@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tether settings</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="tb" data-tauri-drag-region>
+  <span data-tauri-drag-region>Settings</span>
+  <span class="winbtns">
+    <button id="min" type="button" aria-label="Minimize"><svg viewBox="0 0 24 24" width="14" height="14"><path d="M5 12h14"/></svg></button>
+    <button id="close" type="button" aria-label="Close"><svg viewBox="0 0 24 24" width="14" height="14"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+  </span>
+</header>
+<div class="wb">
+  <nav class="side" aria-label="Pages">
+    <button type="button" class="on" data-page="audio" aria-current="page">
+      <svg viewBox="0 0 24 24" width="19" height="19"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path d="M15.5 9a4 4 0 0 1 0 6"/><path d="M18 6.5a8 8 0 0 1 0 11"/></svg>Audio
+    </button>
+    <button type="button" data-page="general">
+      <svg viewBox="0 0 24 24" width="19" height="19"><circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M18.7 5.3l-2.1 2.1M7.4 16.6l-2.1 2.1"/></svg>General
+    </button>
+  </nav>
+  <main class="main">
+    <section id="page-audio">
+      <h1>Audio</h1>
+      <div class="set">
+        <div class="fr">
+          <label for="phone">Phone<small id="phone-help">Plays its sound through this PC.</small></label>
+          <div class="r"><select id="phone"></select></div>
+        </div>
+        <div class="fr">
+          <span id="l-auto">Connect automatically<small>When the phone is in Bluetooth range.</small></span>
+          <div class="r"><button type="button" class="sw" role="switch" id="auto" aria-labelledby="l-auto"></button></div>
+        </div>
+        <div class="fr">
+          <span id="l-pause">Pause connection<small>Stops connecting until you turn it back on.</small></span>
+          <div class="r"><button type="button" class="sw" role="switch" id="paused" aria-labelledby="l-pause"></button></div>
+        </div>
+      </div>
+      <h2>Status</h2>
+      <div class="set">
+        <div class="fr">
+          <div aria-live="polite">
+            <span class="st"><span class="dot" id="dot"></span><span id="status-text"></span></span>
+            <small id="status-sub"></small>
+          </div>
+          <div class="r"><button type="button" class="bt" id="action" hidden></button></div>
+        </div>
+      </div>
+      <p class="note" id="hint" hidden></p>
+      <p class="links">Phone not listed? Pair it in Windows first.
+        <button type="button" class="link" id="bt-settings">Open Bluetooth settings</button>
+        <button type="button" class="link" id="refresh">Look again</button>
+      </p>
+    </section>
+    <section id="page-general" hidden>
+      <h1>General</h1>
+      <div class="set">
+        <div class="fr">
+          <span id="l-start">Start with Windows<small>Tether waits by the clock, ready to connect.</small></span>
+          <div class="r"><button type="button" class="sw" role="switch" id="start" aria-labelledby="l-start"></button></div>
+        </div>
+        <div class="fr">
+          <div>Log file<small>What Tether did, without names or personal details.</small></div>
+          <div class="r"><button type="button" class="bt" id="open-log">Open folder</button></div>
+        </div>
+        <div class="fr">
+          <div>Version</div>
+          <div class="r muted" id="version"></div>
+        </div>
+      </div>
+    </section>
+    <p class="note err" id="error" role="alert" hidden></p>
+  </main>
+</div>
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,14 @@
+[package]
+name = "tether-core"
+description = "Platform-free logic for Tether: settings, phone-audio reconnect rules, log file."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+log = { version = "0.4", features = ["std"] }
+
+[dev-dependencies]
+tempfile = "3"
