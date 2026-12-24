@@ -10,6 +10,9 @@ val repoRoot: File = rootProject.projectDir.parentFile
 val emulatorAbi = providers.gradleProperty("emulatorAbi").map { it.toBoolean() }.getOrElse(false)
 val keystorePath: String? = System.getenv("TETHER_KEYSTORE")?.takeIf { it.isNotBlank() }
 val keystorePasswordFile: String? = System.getenv("TETHER_KEYSTORE_PASSWORD_FILE")?.takeIf { it.isNotBlank() }
+// CI only: run the instrumented test against the minified release build, the one that
+// gets installed. It is then signed with the throwaway debug key.
+val testRelease = providers.gradleProperty("testRelease").map { it.toBoolean() }.getOrElse(false)
 
 android {
     namespace = "app.tether.phone"
@@ -55,8 +58,11 @@ android {
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.findByName("release")
+                ?: if (testRelease) signingConfigs.getByName("debug") else null
         }
     }
+
+    if (testRelease) testBuildType = "release"
 
     buildFeatures {
         compose = true
@@ -174,6 +180,7 @@ dependencies {
     implementation(libs.zxing.core)
 
     debugImplementation(libs.compose.ui.test.manifest)
+    if (testRelease) "releaseImplementation"(libs.compose.ui.test.manifest)
 
     testImplementation(bom)
     testImplementation(libs.junit)
