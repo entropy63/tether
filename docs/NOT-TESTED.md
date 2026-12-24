@@ -27,7 +27,6 @@ uses Win+V and uninstalls. What it cannot show:
   at most 2 minutes late).
 - What Windows answers when another receiver app already holds the phone. Tether shows
   the "close the other app" advice only when Windows says "denied".
-- Music buttons and a volume bar are not built; they wait for a test.
 
 ## Phone control (PC half)
 

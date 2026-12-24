@@ -10,6 +10,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use rustls::{ServerConfig, ServerConnection, StreamOwned};
+use serde_json::Value;
 
 use crate::identity::{Fingerprint, Identity};
 use crate::pairing::{self, Claim, PairCode, Window};
@@ -26,7 +27,8 @@ const IDLE_TIMEOUT: Duration = Duration::from_secs(90);
 /// address. Paired phones are counted apart, so strangers cannot take their place.
 const MAX_WAITING: usize = 24;
 const MAX_WAITING_PER_ADDRESS: usize = 4;
-const MAX_PER_PHONE: usize = 3;
+/// A phone holds separate connections for commands, waiting and transfers.
+const MAX_PER_PHONE: usize = 6;
 
 /// What the PC part of the app provides.
 pub trait Handler: Send + Sync + 'static {
@@ -40,6 +42,12 @@ pub trait Handler: Send + Sync + 'static {
     /// shown the right code, may pair. Blocks until answered, at most about a
     /// minute. No default: forgetting it must not mean "yes".
     fn approve_pairing(&self, name: &str) -> bool;
+    /// Answer a sync message from the paired phone `phone`. May block for up to a
+    /// minute (long poll); each connection has its own thread. `None` means this
+    /// PC does not sync.
+    fn sync(&self, _phone: Fingerprint, _body: Value) -> Option<Value> {
+        None
+    }
     /// A phone paired, connected or left.
     fn phones_changed(&self) {}
 }
@@ -338,6 +346,10 @@ fn serve(stream: TcpStream, config: Arc<ServerConfig>, shared: &Shared, id: u64)
                     Request::Hello => Response::Info { info: info(shared, reached) },
                     Request::GetState => Response::State { state: shared.handler.state() },
                     Request::Run { command } => run(shared, &command),
+                    Request::Sync { body } => match shared.handler.sync(phone, body) {
+                        Some(body) => Response::Sync { body },
+                        None => Response::Refused { why: Refusal::Command(CommandError::Unavailable) },
+                    },
                     Request::Pair { .. } => Response::Refused { why: Refusal::BadMessage },
                 }
             }

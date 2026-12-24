@@ -21,8 +21,8 @@ pub fn parse_mac(text: &str) -> Option<[u8; 6]> {
 /// Six bytes of 0xFF, then the address sixteen times.
 pub fn magic_packet(mac: [u8; 6]) -> [u8; 102] {
     let mut packet = [0xFF; 102];
-    for chunk in packet[6..].chunks_exact_mut(6) {
-        chunk.copy_from_slice(&mac);
+    for i in 0..16 {
+        packet[6 + i * 6..12 + i * 6].copy_from_slice(&mac);
     }
     packet
 }
