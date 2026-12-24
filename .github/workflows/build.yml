@@ -108,12 +108,24 @@ jobs:
           cp app/build/outputs/apk/debug/app-debug.apk ../ci-android/
           cp app/build/outputs/apk/release/app-release-unsigned.apk ../ci-android/
       - name: Start the emulator
+        timeout-minutes: 12
+        shell: bash
         run: |
+          mkdir -p ci-android
+          # avdmanager and the emulator disagree on the default folder on these machines.
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          adb="$ANDROID_HOME/platform-tools/adb"
           echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n ci -k "system-images;android-37.0;google_apis;x86_64" -d pixel_7 --force
-          "$ANDROID_HOME/emulator/emulator" -avd ci -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot >emulator.log 2>&1 &
-          "$ANDROID_HOME/platform-tools/adb" wait-for-device
-          timeout 600 bash -c 'until [ "$($ANDROID_HOME/platform-tools/adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" = 1 ]; do sleep 5; done'
-          "$ANDROID_HOME/platform-tools/adb" shell input keyevent 82
+          "$ANDROID_HOME/emulator/emulator" -avd ci -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot >ci-android/emulator.log 2>&1 &
+          emulator=$!
+          for i in $(seq 1 120); do
+            [ "$($adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && break
+            kill -0 $emulator || { echo "the emulator stopped"; tail -30 ci-android/emulator.log; exit 1; }
+            [ "$i" = 120 ] && { echo "the emulator did not start in time"; tail -30 ci-android/emulator.log; exit 1; }
+            sleep 5
+          done
+          $adb shell input keyevent 82
       - name: Pair and control the pretend PC on the emulator (debug and release)
         shell: bash
         run: |
