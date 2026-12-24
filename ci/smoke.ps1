@@ -110,7 +110,7 @@ function PopupWindow { [Win]::FindWindow([NullString]::Value, 'Tether clipboard'
 function PopupShown { $h = PopupWindow; $h -ne [IntPtr]::Zero -and [Win]::IsWindowVisible($h) }
 function Clip($op, $value) {
   $a = @('-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', 'ci/clip.ps1', '-Op', $op)
-  if ($value) { $a += @('-Value', "`"$value`"") }
+  if ($value) { $a += @('-Value', $value) }
   & powershell.exe @a
 }
 function Copy-Item-Text($op, $value) { Clip $op $value | Out-Null; Start-Sleep -Milliseconds 1200 }
@@ -123,6 +123,11 @@ function Start-Target {
   Start-Sleep 2
 }
 function TargetWindow { [Win]::FindWindow([NullString]::Value, 'Paste target') }
+function Check-Text($name, $expected) {
+  $got = (TargetText) -replace "`r", ''
+  Check $name ($got -ceq $expected)
+  if ($got -cne $expected) { Say ("      wanted [{0}] got [{1}]" -f ($expected -replace "`n", '\n'), ($got -replace "`n", '\n')) }
+}
 function Focus-Target {
   # A tap on Alt lets this script move the focus.
   Chord @([byte]$VK.Alt); [void][Win]::SetForegroundWindow((TargetWindow)); Chord @([byte]$VK.Alt)
@@ -133,6 +138,8 @@ function Clear-Target { Focus-Target; Chord @([byte]$VK.Ctrl, [byte]$VK.A); Pres
 
 # Presses the shortcut and waits for the popup; returns the milliseconds it took.
 function Open-Popup($keys = @([byte]$VK.Win, [byte]$VK.Alt, [byte]$VK.V), [switch]$NoFocus) {
+  # A popup left open would be toggled shut by the shortcut.
+  if (PopupShown) { Say 'NOTE  the popup was still open'; Press 'Esc' }
   if (-not $NoFocus) { Focus-Target }
   foreach ($k in $keys) { Key $k }
   $watch = [System.Diagnostics.Stopwatch]::StartNew()
@@ -229,29 +236,35 @@ Check 'the shortcut opens the popup' ($ms -ge 0)
 Check 'the popup has the keyboard' ([Win]::GetForegroundWindow() -eq (PopupWindow))
 Shot 'popup-dark' (PopupWindow)
 Press 'Down'; Press 'Enter'; Start-Sleep 2
-Check 'Enter pastes the chosen item into the window that was in front' ((TargetText) -ceq $alpha)
+Check-Text 'Enter pastes the chosen item into the window that was in front' $alpha
 Check 'the popup closes after pasting' (-not (PopupShown))
 
 Clear-Target
 Open-Popup | Out-Null; Press 'Enter'; Start-Sleep 2
-Check 'a password marked private is kept, and pasting did not reorder the list' ((TargetText) -ceq $secret)
+Check-Text 'a password marked private is kept, and pasting did not reorder the list' $secret
 
 Clear-Target
 Open-Popup | Out-Null
 Press 'Space'; Press 'Down'; Press 'Space'
 Shot 'popup-ticked' (PopupWindow)
 Press 'Enter'; Start-Sleep 3
-Check 'two ticked items paste together; the repeated copy moved up and is listed once' (((TargetText) -replace "`r", '') -ceq "$secret`n$alpha")
+Check-Text 'two ticked items paste together; the repeated copy moved up and is listed once' "$secret`n$alpha"
 
 Clear-Target
 Open-Popup | Out-Null; Type-Text 'beta'; Start-Sleep 1
 Shot 'popup-search' (PopupWindow)
 Press 'Enter'; Start-Sleep 2
-Check 'typing searches' ((TargetText) -ceq $beta)
+Check-Text 'typing searches' $beta
 
 Open-Popup | Out-Null; Press 'Esc'
 Check 'Esc closes the popup' (-not (PopupShown))
-Open-Popup | Out-Null; Focus-Target; Start-Sleep 1
+Open-Popup | Out-Null
+$t = New-Object Win+RECT; [void][Win]::GetWindowRect((TargetWindow), [ref]$t)
+$p = New-Object Win+RECT; [void][Win]::GetWindowRect((PopupWindow), [ref]$p)
+$x = if ($p.R -lt $t.R - 160) { $t.R - 160 } else { $t.L + 80 }
+[void][Win]::SetCursorPos($x, $t.T + 15); Start-Sleep -Milliseconds 300
+[Win]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); [Win]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero); Start-Sleep 2
+Say ("NOTE  after the click the target is in front: {0}" -f ([Win]::GetForegroundWindow() -eq (TargetWindow)))
 Check 'clicking elsewhere closes the popup' (-not (PopupShown))
 
 # A picture.
@@ -285,7 +298,7 @@ Stop-Tether
 Start-Process $exe -ArgumentList '--autostart'; Start-Sleep 15
 Clear-Target
 Open-Popup | Out-Null; Type-Text 'beta'; Start-Sleep 1; Press 'Enter'; Start-Sleep 2
-Check 'the history is still there after a restart' ((TargetText) -ceq $beta)
+Check-Text 'the history is still there after a restart' $beta
 
 Theme $true
 Stop-Tether
@@ -341,6 +354,7 @@ Open-Popup | Out-Null
 Shot 'popup-5000' (PopupWindow)
 Type-Text 'needle'; Chord @([byte]0xBD); Type-Text '4321'; Start-Sleep 1
 Press 'Enter'; Start-Sleep 2
+Copy-Item $log (Join-Path $Out 'tether.log') -Force
 Check '5,000 items: search finds one and pastes it' ((TargetText).StartsWith('needle-4321 '))
 Measure-Tether '5,000 items, after use' | Out-Null
 
@@ -361,8 +375,7 @@ if (Get-Process explorer -ErrorAction SilentlyContinue) {
   Check 'Explorer restarts and the taskbar comes back' (($LASTEXITCODE -eq 0) -and [bool](Get-Process explorer -ErrorAction SilentlyContinue))
   Start-Sleep 8
   $json = Get-Content $cfg -Raw | ConvertFrom-Json
-  $json.clipboard | Add-Member -NotePropertyName use_win_v -NotePropertyValue $true -Force
-  if (-not $json.clipboard) { $json | Add-Member -NotePropertyName clipboard -NotePropertyValue @{ use_win_v = $true } -Force }
+  $json | Add-Member -NotePropertyName clipboard -NotePropertyValue @{ use_win_v = $true } -Force
   $json | ConvertTo-Json -Depth 5 | Set-Content $cfg -Encoding ascii
   Start-Process $exe -ArgumentList '--autostart'; Start-Sleep 15
   $ms = Open-Popup @([byte]$VK.Win, [byte]$VK.V)
