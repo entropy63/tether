@@ -81,8 +81,10 @@ fun ConfirmSheet(
     action: String,
     onCancel: () -> Unit,
     onConfirm: () -> Unit,
+    /** Something is lost by saying yes: red icon and button. */
+    danger: Boolean = true,
 ) {
-    Sheet(onDismiss = onCancel) { ConfirmContent(icon, question, loss, action, onCancel, onConfirm) }
+    Sheet(onDismiss = onCancel) { ConfirmContent(icon, question, loss, action, onCancel, onConfirm, danger) }
 }
 
 /** The inside of [ConfirmSheet], also used by the widget's dialog. */
@@ -94,12 +96,13 @@ fun ConfirmContent(
     action: String,
     onCancel: () -> Unit,
     onConfirm: () -> Unit,
+    danger: Boolean = true,
 ) {
     val colors = LocalColors.current
     Box(
-        Modifier.size(54.dp).clip(CircleShape).background(colors.dangerFill),
+        Modifier.size(54.dp).clip(CircleShape).background(if (danger) colors.dangerFill else colors.selected),
         contentAlignment = Alignment.Center,
-    ) { Glyph(icon, 28.dp, colors.danger) }
+    ) { Glyph(icon, 28.dp, if (danger) colors.danger else colors.onSelected) }
     Label(question, inter(20f, 700), Modifier.padding(top = 14.dp))
     Label(loss, inter(14f, 450, 1.4f), Modifier.padding(top = 6.dp, bottom = 20.dp), colors.muted)
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -109,7 +112,7 @@ fun ConfirmContent(
         Button(
             onConfirm,
             Modifier.weight(1f).height(48.dp).testTag("confirm"),
-            kind = ButtonKind.DangerSolid,
+            kind = if (danger) ButtonKind.DangerSolid else ButtonKind.Primary,
             radius = 14.dp,
         ) {
             Label(action, inter(15f, 700))

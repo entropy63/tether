@@ -13,7 +13,15 @@ import app.tether.phone.link.Phase
 import app.tether.phone.widget.WidgetButton
 import app.tether.phone.widget.WidgetButtons
 import app.tether.phone.widget.widgetMessage
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -27,6 +35,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import java.util.concurrent.CompletableFuture
 
 /** Seals by flipping bits, which is enough to see that nothing is stored as it is. */
 class FlipBox : SecretBox {
@@ -47,7 +56,14 @@ private class FakeLink : Link {
     private fun answer(ok: () -> String) = down?.let { """{"error":"$it"}""" } ?: """{"ok":${ok()}}"""
 
     override fun newIdentity() = byteArrayOf(1, 2, 3)
-    override fun pair(identity: ByteArray, qr: String, phoneName: String) = answer { RECORD }
+    var pairs = 0
+    /** While set, pairing hangs as if nobody had pressed Allow yet. */
+    var personAtPc: CompletableFuture<Unit>? = null
+    override fun pair(identity: ByteArray, qr: String, phoneName: String): String {
+        pairs++
+        personAtPc?.get()
+        return answer { RECORD }
+    }
     override fun open(identity: ByteArray, record: String): String {
         opens++
         return answer {
@@ -253,6 +269,57 @@ class RepositoryTest {
         assertEquals(OnceResult.Done, repository.wakeOnce())
         assertEquals(1, link.wakes)
         assertEquals(0, link.opens)
+    }
+
+    private fun blocking(block: suspend CoroutineScope.(PcRepository, PcStore) -> Unit) {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val store = PcStore(folder.newFolder(), FlipBox())
+        val repository = PcRepository(
+            link, store, network, scope, Dispatchers.IO, System::currentTimeMillis,
+        ) { allowed }
+        try {
+            runBlocking { withTimeout(10_000) { block(repository, store) } }
+        } finally {
+            link.personAtPc?.complete(Unit)
+            scope.cancel()
+        }
+    }
+
+    private suspend fun until(what: () -> Boolean) {
+        while (!what()) delay(5)
+    }
+
+    @Test
+    fun waiting_for_the_person_at_the_pc_blocks_nothing_else() = blocking { repository, _ ->
+        repository.pair("tether1:x", "Phone")
+        val answer = CompletableFuture<Unit>()
+        link.personAtPc = answer
+        val second = async(Dispatchers.IO) { repository.pair("tether1:y", "Phone") }
+        until { link.pairs == 2 }
+        // The widget still works with the PC paired before.
+        assertEquals(OnceResult.Done, repository.once { Command.Lock })
+        answer.complete(Unit)
+        assertEquals(Answer.Ok(Unit), second.await())
+    }
+
+    @Test
+    fun a_cancelled_pairing_is_thrown_away_even_if_the_pc_allows_it() = blocking { repository, store ->
+        val answer = CompletableFuture<Unit>()
+        link.personAtPc = answer
+        val result = async(Dispatchers.IO) { repository.pair("tether1:x", "Phone") }
+        until { link.pairs == 1 }
+        repository.cancelPairing()
+        answer.complete(Unit)
+        assertNull(result.await())
+        assertNull(store.record())
+    }
+
+    @Test
+    fun a_declined_pairing_keeps_the_old_pc() = test { repository, store ->
+        repository.pair("tether1:x", "Phone")
+        link.down = "declined"
+        assertEquals(Answer.Error(LinkCode.Declined), repository.pair("tether1:y", "Phone"))
+        assertEquals(RECORD, store.record())
     }
 
     @Test

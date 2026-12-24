@@ -37,7 +37,7 @@ class ConfirmActivity : ComponentActivity() {
         }
         val name = app.store.record()?.let(Answers::pcName)
         val question = command?.let { confirmationFor(it, name ?: "the PC") }
-        if (button == null || question == null || name == null) {
+        if (button == null || question == null || name == null || lockedOut(this)) {
             finish()
             return
         }

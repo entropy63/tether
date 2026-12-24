@@ -30,6 +30,8 @@ import app.tether.phone.ui.settings.SettingsScreen
 import app.tether.phone.ui.settings.SettingsUi
 import app.tether.phone.ui.setup.PairScreen
 import app.tether.phone.ui.setup.PairState
+import app.tether.phone.ui.setup.PairingController
+import app.tether.phone.ui.setup.PairingFlow
 import app.tether.phone.ui.setup.Permission
 import app.tether.phone.ui.setup.PermissionsScreen
 import app.tether.phone.ui.theme.LocalColors
@@ -42,6 +44,8 @@ import app.tether.phone.widget.widgetViews
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.github.takahirom.roborazzi.captureScreenRoboImage
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -163,15 +167,41 @@ class ScreenshotTest(private val theme: String) {
 
     @Test
     fun pairing() {
-        show { PairScreen(PairState.Scanning, Permission.Allowed, Permission.Allowed, {}, {}, {}) }
+        show { PairScreen(PairState.Scanning, Permission.Allowed, Permission.Allowed, {}, {}, {}, {}) }
         shot("pairing")
     }
 
     @Test
     fun pairing_failed() {
         val failed = PairState.Failed(app.tether.phone.ui.setup.pairError(app.tether.phone.link.LinkCode.Unreachable))
-        show { PairScreen(failed, Permission.Allowed, Permission.Allowed, {}, {}, {}, back = {}) }
+        show { PairScreen(failed, Permission.Allowed, Permission.Allowed, {}, {}, {}, {}, back = {}) }
         shot("pairing-failed")
+    }
+
+    private fun asked(current: String?, name: String) {
+        val controller = PairingController(CoroutineScope(Dispatchers.Unconfined), { null }, {})
+        controller.scanned(codeFor(name))
+        show { PairingFlow(controller, current, Permission.Allowed, Permission.Allowed, {}, {}) }
+    }
+
+    @Test
+    fun pairing_confirm() {
+        asked(null, "Ali-PC")
+        shot("pairing-confirm")
+    }
+
+    @Test
+    fun pairing_replace() {
+        asked("Ali-PC", "Office-PC")
+        shot("pairing-replace")
+    }
+
+    @Test
+    fun pairing_waiting() {
+        show {
+            PairScreen(PairState.Waiting("Ali-PC"), Permission.Allowed, Permission.Allowed, {}, {}, {}, {})
+        }
+        shot("pairing-waiting")
     }
 
     @Test

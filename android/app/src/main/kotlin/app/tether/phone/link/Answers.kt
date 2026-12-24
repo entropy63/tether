@@ -23,6 +23,8 @@ enum class LinkCode(val wire: String) {
     NotPaired("not_paired"),
     BadCode("bad_code"),
     CodeExpired("code_expired"),
+    /** The person at the PC did not allow this phone. */
+    Declined("declined"),
     WrongPc("wrong_pc"),
     Protocol("protocol"),
     Invalid("invalid"),

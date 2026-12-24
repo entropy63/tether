@@ -62,7 +62,15 @@ android {
         }
     }
 
-    if (testRelease) testBuildType = "release"
+    if (testRelease) {
+        testBuildType = "release"
+        // The test APK uses the app's own copies of the libraries, so R8 must leave
+        // those in. The rule that matters, for the native library, stays the shipped one.
+        buildTypes.getByName("release").proguardFile("proguard-test-release.pro")
+        defaultConfig.testProguardFile("proguard-test-apk.pro")
+        // The empty activity UI tests draw into, not exported.
+        sourceSets.getByName("release").manifest.srcFile("src/debug/AndroidManifest.xml")
+    }
 
     buildFeatures {
         compose = true

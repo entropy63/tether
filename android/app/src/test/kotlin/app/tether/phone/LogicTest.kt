@@ -22,7 +22,10 @@ import app.tether.phone.ui.home.homeUi
 import app.tether.phone.ui.home.remainingSeconds
 import app.tether.phone.ui.setup.PairState
 import app.tether.phone.ui.setup.decodeQr
-import app.tether.phone.ui.setup.shouldPair
+import app.tether.phone.ui.setup.cleanName
+import app.tether.phone.ui.setup.pairError
+import app.tether.phone.ui.setup.pcNameInCode
+import app.tether.phone.ui.setup.shouldOffer
 import app.tether.phone.widget.WidgetButton
 import app.tether.phone.widget.WidgetButtons
 import com.google.zxing.BarcodeFormat
@@ -33,6 +36,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import java.util.Base64
 
 val SampleState = PcState(
     volume = 42,
@@ -264,12 +268,33 @@ class HomeModelTest {
 
 class PairingTest {
     @Test
-    fun only_tether_codes_are_tried_once() {
-        assertTrue(shouldPair("tether1:abc", PairState.Scanning, null))
-        assertFalse(shouldPair("https://example.com", PairState.Scanning, null))
-        assertFalse(shouldPair("tether1:abc", PairState.Working, null))
-        assertFalse(shouldPair("tether1:abc", PairState.Failed("x"), "tether1:abc"))
-        assertTrue(shouldPair("tether1:new", PairState.Failed("x"), "tether1:abc"))
+    fun only_tether_codes_are_offered_and_not_twice() {
+        assertTrue(shouldOffer("tether1:abc", PairState.Scanning, null))
+        assertFalse(shouldOffer("https://example.com", PairState.Scanning, null))
+        assertFalse(shouldOffer("tether1:abc", PairState.Waiting("x"), null))
+        assertFalse(shouldOffer("tether1:abc", PairState.Confirm("tether1:other", "x"), null))
+        assertFalse(shouldOffer("tether1:abc", PairState.Failed("x"), "tether1:abc"))
+        assertTrue(shouldOffer("tether1:new", PairState.Failed("x"), "tether1:abc"))
+    }
+
+    @Test
+    fun the_name_in_a_code_is_cleaned_before_it_is_shown() {
+        assertEquals("Ali-PC", pcNameInCode(codeFor("Ali-PC")))
+        // Line breaks, a bell, a direction override and a zero width space.
+        assertEquals("Ali PC evil", pcNameInCode(codeFor("  Ali\\n\\tPC\\u0007 \\u202eevil\\u200b  ")))
+        assertEquals(40, pcNameInCode(codeFor("x".repeat(500)))?.length)
+        // Never half of a character that takes two.
+        assertEquals("\uD83D\uDE00".repeat(40), cleanName("\uD83D\uDE00".repeat(60)))
+        assertEquals("this PC", pcNameInCode(codeFor("\\u0000 ")))
+        assertNull(pcNameInCode("tether1:%%%"))
+        assertNull(pcNameInCode("tether1:" + Base64.getUrlEncoder().encodeToString("{}".toByteArray())))
+        assertNull(pcNameInCode("tether1:" + "A".repeat(5000)))
+    }
+
+    @Test
+    fun a_declined_pairing_says_so() {
+        assertTrue(pairError(LinkCode.Declined).startsWith("The PC did not allow this phone"))
+        assertEquals(LinkCode.Declined, LinkCode.of("declined"))
     }
 
     @Test
@@ -289,3 +314,7 @@ class PairingTest {
         assertNull(decodeQr(ByteArray(100 * 100) { 90 }, 100, 100, 100))
     }
 }
+
+/** A pairing code as the PC draws it; [name] goes into the JSON as written. */
+fun codeFor(name: String, secret: String = "s"): String = "tether1:" + Base64.getUrlEncoder().withoutPadding()
+    .encodeToString("""{"f":"00","s":"$secret","p":47820,"a":["192.168.1.2"],"n":"$name"}""".toByteArray())

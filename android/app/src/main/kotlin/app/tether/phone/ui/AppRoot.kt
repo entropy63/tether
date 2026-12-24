@@ -14,7 +14,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -22,7 +21,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.tether.phone.BuildConfig
 import app.tether.phone.TetherApp
-import app.tether.phone.link.Answer
 import app.tether.phone.link.LinkCode
 import app.tether.phone.link.Phase
 import app.tether.phone.ui.home.HomeActions
@@ -31,13 +29,11 @@ import app.tether.phone.ui.home.homeUi
 import app.tether.phone.ui.settings.SettingsActions
 import app.tether.phone.ui.settings.SettingsScreen
 import app.tether.phone.ui.settings.SettingsUi
-import app.tether.phone.ui.setup.PairScreen
 import app.tether.phone.ui.setup.PairState
+import app.tether.phone.ui.setup.PairingFlow
 import app.tether.phone.ui.setup.Permission
 import app.tether.phone.ui.setup.PermissionsScreen
 import app.tether.phone.ui.setup.Scanner
-import app.tether.phone.ui.setup.pairError
-import app.tether.phone.ui.setup.shouldPair
 import app.tether.phone.ui.theme.LocalColors
 import app.tether.phone.widget.TetherWidget
 import app.tether.phone.widget.WidgetButtons
@@ -60,6 +56,15 @@ fun AppRoot(app: TetherApp) {
     val localNetwork = rememberLocalNetwork(onChange = repository::refresh)
     val camera = rememberCamera()
     var screen by rememberSaveable { mutableStateOf(Screen.Home) }
+
+    // Here and not on the pairing screen: the first pairing takes that screen away.
+    val pairState by app.pairing.state.collectAsStateWithLifecycle()
+    LaunchedEffect(pairState) {
+        if (pairState == PairState.Paired) {
+            screen = Screen.Home
+            app.pairing.reset()
+        }
+    }
 
     var notice by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(repository) {
@@ -85,15 +90,23 @@ fun AppRoot(app: TetherApp) {
                 next = app.settings::setSetupSeen,
             )
 
-            unpaired || screen == Screen.PairAgain -> {
-                val back = if (unpaired) null else ({ screen = Screen.Home })
-                if (back != null) BackHandler(onBack = back)
-                Pairing(app, localNetwork, camera, back) { screen = Screen.Home }
-            }
+            unpaired || screen == Screen.PairAgain -> PairingFlow(
+                controller = app.pairing,
+                currentPc = if (unpaired) null else link.pcName,
+                localNetwork = localNetwork.state,
+                camera = camera.state,
+                allowLocalNetwork = localNetwork.allow,
+                allowCamera = camera.allow,
+                back = if (unpaired) null else ({ screen = Screen.Home }),
+                preview = {
+                    Scanner { code ->
+                        if (localNetwork.state == Permission.Allowed) app.pairing.scanned(code)
+                    }
+                },
+            )
 
             screen == Screen.Settings -> {
                 BackHandler { screen = Screen.Home }
-                val scope = rememberCoroutineScope()
                 SettingsScreen(
                     SettingsUi(
                         theme = prefs.theme,
@@ -113,6 +126,7 @@ fun AppRoot(app: TetherApp) {
                         },
                         removePc = {
                             screen = Screen.Home
+                            app.pairing.reset()
                             // Not the screen's scope: removing the PC takes this screen away.
                             app.scope.launch { repository.forget() }
                         },
@@ -136,55 +150,4 @@ fun AppRoot(app: TetherApp) {
             )
         }
     }
-}
-
-@Composable
-private fun Pairing(
-    app: TetherApp,
-    localNetwork: PermissionControl,
-    camera: PermissionControl,
-    back: (() -> Unit)?,
-    done: () -> Unit,
-) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var state by remember { mutableStateOf<PairState>(PairState.Scanning) }
-    var lastFailed by remember { mutableStateOf<String?>(null) }
-
-    fun pair(code: String) {
-        state = PairState.Working
-        // The app's scope: leaving the screen must not abandon a half-done pairing.
-        val result = app.scope.launch {
-            when (val answer = app.repository.pair(code, phoneName(context))) {
-                is Answer.Ok -> Unit
-                is Answer.Error -> {
-                    lastFailed = code
-                    state = PairState.Failed(pairError(answer.code))
-                }
-            }
-        }
-        scope.launch {
-            result.join()
-            if (state == PairState.Working) done()
-        }
-    }
-
-    PairScreen(
-        state = state,
-        localNetwork = localNetwork.state,
-        camera = camera.state,
-        allowLocalNetwork = localNetwork.allow,
-        allowCamera = camera.allow,
-        retry = {
-            // Scanning starts again and may take the same code.
-            lastFailed = null
-            state = PairState.Scanning
-        },
-        back = back,
-        preview = {
-            Scanner { code ->
-                if (localNetwork.state == Permission.Allowed && shouldPair(code, state, lastFailed)) pair(code)
-            }
-        },
-    )
 }

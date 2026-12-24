@@ -30,6 +30,9 @@ import app.tether.phone.link.TimerAction
 import app.tether.phone.ui.home.HomeActions
 import app.tether.phone.ui.home.HomeScreen
 import app.tether.phone.ui.home.homeUi
+import app.tether.phone.ui.setup.PairingController
+import app.tether.phone.ui.setup.PairingFlow
+import app.tether.phone.ui.setup.Permission
 import app.tether.phone.ui.theme.TetherTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -112,9 +115,31 @@ class LinkInstrumentedTest {
             link, store, wifi, scope, Dispatchers.IO, SystemClock::elapsedRealtime,
         ) { true }
 
+        val pairing = PairingController(
+            CoroutineScope(scope.coroutineContext + Dispatchers.Main),
+            { repository.pair(it, "Emulator") },
+            repository::cancelPairing,
+        )
+
         try {
+            // Pair the way a person does, with the camera's part done by hand.
+            compose.setContent {
+                val ui by repository.ui.collectAsState()
+                TetherTheme(dark = true) {
+                    if (ui.phase == Phase.NotPaired) {
+                        PairingFlow(pairing, null, Permission.Allowed, Permission.Allowed, {}, {})
+                    } else {
+                        HomeScreen(homeUi(ui), HomeActions(wake = repository::wake, run = repository::send))
+                    }
+                }
+            }
+            compose.runOnUiThread { pairing.scanned(qr!!) }
+            compose.onNodeWithText("Pair with Test-PC?").assertExists()
+            assertEquals("nothing is sent before the yes", Phase.NotPaired, repository.ui.value.phase)
+            compose.onNodeWithTag("confirm").performClick()
+            compose.waitUntil(15_000) { repository.ui.value.phase != Phase.NotPaired }
+
             runBlocking {
-                assertEquals(Answer.Ok(Unit), repository.pair(qr!!, "Emulator"))
                 repository.setVisible(true)
                 withTimeout(15_000) { repository.ui.first { it.phase == Phase.Online } }
 
@@ -127,12 +152,6 @@ class LinkInstrumentedTest {
                 assertEquals(null, run(Command.CancelTimer).timer)
             }
 
-            compose.setContent {
-                val ui by repository.ui.collectAsState()
-                TetherTheme(dark = true) {
-                    HomeScreen(homeUi(ui), HomeActions(wake = repository::wake, run = repository::send))
-                }
-            }
             val shutDown = """{"do":"shut_down"}"""
 
             // Asking, then changing one's mind, sends nothing.

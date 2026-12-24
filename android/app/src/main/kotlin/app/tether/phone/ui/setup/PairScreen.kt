@@ -2,6 +2,7 @@ package app.tether.phone.ui.setup
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
@@ -43,6 +44,7 @@ fun PairScreen(
     allowLocalNetwork: () -> Unit,
     allowCamera: () -> Unit,
     retry: () -> Unit,
+    cancel: () -> Unit,
     modifier: Modifier = Modifier,
     back: (() -> Unit)? = null,
     preview: (@Composable BoxScope.() -> Unit)? = null,
@@ -68,32 +70,45 @@ fun PairScreen(
                 Modifier.fillMaxSize().clip(RoundedCornerShape(28.dp)).background(colors.card),
                 contentAlignment = Alignment.Center,
             ) {
-                if (preview != null && camera == Permission.Allowed) {
+                // While waiting for the PC the camera is off.
+                if (state is PairState.Waiting) {
+                    Column(
+                        Modifier.padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(20.dp),
+                    ) {
+                        CircularProgressIndicator(color = colors.accent)
+                        Label(state.pcName, inter(20f, 700), align = TextAlign.Center, lines = 2)
+                    }
+                } else if (preview != null && camera == Permission.Allowed) {
                     preview()
                 } else {
                     Glyph(R.drawable.ic_qr, 120.dp, colors.line)
                 }
-                if (state == PairState.Working) {
-                    Box(Modifier.fillMaxSize().background(colors.card), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(color = colors.accent)
-                    }
-                }
             }
             CornerFrame()
         }
+        val waiting = state is PairState.Waiting
+        val allowed = localNetwork == Permission.Allowed && camera == Permission.Allowed
         val note = when {
+            waiting -> "Now press Allow on the PC."
             localNetwork != Permission.Allowed -> "Tether needs local network access to reach your PC."
             camera != Permission.Allowed -> "Tether needs the camera to scan the code."
-            state == PairState.Working -> "Pairing…"
             state is PairState.Failed -> state.message
             else -> "You only do this once. It works on your home Wi-Fi only."
         }
-        val failed = state is PairState.Failed && localNetwork == Permission.Allowed && camera == Permission.Allowed
+        val failed = state is PairState.Failed && allowed
         Label(
-            note, inter(13f, 450, 1.5f), Modifier.fillMaxWidth(),
-            if (failed) colors.danger else colors.muted, align = TextAlign.Center,
+            note, if (waiting) inter(16f, 650, 1.5f) else inter(13f, 450, 1.5f), Modifier.fillMaxWidth(),
+            when {
+                waiting -> colors.text
+                failed && (state as PairState.Failed).problem -> colors.danger
+                else -> colors.muted
+            },
+            align = TextAlign.Center,
         )
         val action: Pair<String, () -> Unit>? = when {
+            waiting -> null
             localNetwork != Permission.Allowed -> allowText(localNetwork, "Allow local network") to allowLocalNetwork
             camera != Permission.Allowed -> allowText(camera, "Allow camera") to allowCamera
             failed -> "Try again" to retry
@@ -105,7 +120,12 @@ fun PairScreen(
                 kind = ButtonKind.Primary, radius = 16.dp,
             ) { Label(text, inter(15f, 800)) }
         }
-        back?.let {
+        if (waiting) {
+            Button(cancel, Modifier.fillMaxWidth().padding(top = 16.dp).height(48.dp), radius = 14.dp) {
+                Label("Cancel", inter(15f, 700))
+            }
+        }
+        back?.takeUnless { waiting }?.let {
             Button(it, Modifier.fillMaxWidth().padding(top = 10.dp).height(48.dp), radius = 14.dp) {
                 Label("Back", inter(15f, 700))
             }

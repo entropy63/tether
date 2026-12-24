@@ -11,6 +11,7 @@ import app.tether.phone.link.PcRepository
 import app.tether.phone.link.Phase
 import app.tether.phone.link.Projection
 import app.tether.phone.link.TimerAction
+import app.tether.phone.ui.setup.pcNameInCode
 import app.tether.phone.widget.WidgetButton
 import app.tether.phone.widget.WidgetButtons
 import kotlinx.coroutines.CoroutineScope
@@ -64,6 +65,8 @@ class NativeCoreTest {
 
             runBlocking {
                 assertEquals(Answer.Error(LinkCode.BadCode), repository.pair("tether1:nonsense", "Test phone"))
+                // The name shown before agreeing is read from the real code.
+                assertEquals("Test-PC", pcNameInCode(qrFile.readText().trim()))
                 assertEquals(Answer.Ok(Unit), repository.pair(qrFile.readText(), "Test phone"))
                 repository.setVisible(true)
                 val ui = withTimeout(10_000) { repository.ui.first { it.phase == Phase.Online } }

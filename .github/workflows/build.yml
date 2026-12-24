@@ -116,7 +116,8 @@ jobs:
           for variant in Debug Release; do
             extra=""; [ "$variant" = Release ] && extra="-PtestRelease=true"
             rm -f "$RUNNER_TEMP/fake-pc/qr.txt" "$RUNNER_TEMP/fake-pc/commands.log"
-            kill $pc; target/debug/examples/fake-pc 10.0.2.2 "$RUNNER_TEMP/fake-pc" & pc=$!
+            kill $pc; wait $pc || true
+            target/debug/examples/fake-pc 10.0.2.2 "$RUNNER_TEMP/fake-pc" & pc=$!
             timeout 30 bash -c "until [ -s '$RUNNER_TEMP/fake-pc/qr.txt' ]; do sleep 1; done"
             (cd android && ./gradlew --no-daemon connected${variant}AndroidTest -PemulatorAbi=true $extra \
               -Pandroid.testInstrumentationRunnerArguments.qr="$(base64 -w0 "$RUNNER_TEMP/fake-pc/qr.txt")") || status=1
@@ -131,7 +132,9 @@ jobs:
         if: always()
         run: |
           adb="$ANDROID_HOME/platform-tools/adb"
-          $adb install -r ci-android/app-debug.apk || exit 0
+          # The APK collected above is ARM only; the emulator needs the x86_64 one.
+          (cd android && ./gradlew --no-daemon assembleDebug -PemulatorAbi=true) || exit 0
+          $adb install -r android/app/build/outputs/apk/debug/app-debug.apk || exit 0
           $adb shell am start -W -n app.tether.phone/.MainActivity
           sleep 8
           $adb exec-out screencap -p > ci-android/emulator-first-screen.png

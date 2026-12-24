@@ -1,5 +1,6 @@
 package app.tether.phone.widget
 
+import android.app.KeyguardManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -13,6 +14,7 @@ import kotlinx.coroutines.launch
 class WidgetActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val button = buttonOf(intent) ?: return
+        if (lockedOut(context)) return
         val app = context.applicationContext as TetherApp
         val pending = goAsync()
         app.scope.launch {
@@ -30,6 +32,13 @@ class WidgetActionReceiver : BroadcastReceiver() {
             }
         }
     }
+}
+
+/** Nothing on the widget works on a locked phone; says so when that is the case. */
+fun lockedOut(context: Context): Boolean {
+    if (context.getSystemService(KeyguardManager::class.java)?.isDeviceLocked != true) return false
+    Toast.makeText(context.applicationContext, "Unlock the phone first", Toast.LENGTH_SHORT).show()
+    return true
 }
 
 fun buttonOf(intent: Intent): WidgetButton? =

@@ -11,4 +11,4 @@
     android:targetCellHeight="2"
     android:targetCellWidth="5"
     android:updatePeriodMillis="0"
-    android:widgetCategory="home_screen" />
+    android:widgetCategory="home_screen|not_keyguard" />

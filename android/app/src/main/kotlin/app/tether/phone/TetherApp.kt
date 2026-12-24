@@ -11,6 +11,8 @@ import app.tether.phone.link.AndroidNetwork
 import app.tether.phone.link.NativeLink
 import app.tether.phone.link.PcRepository
 import app.tether.phone.ui.hasLocalNetwork
+import app.tether.phone.ui.phoneName
+import app.tether.phone.ui.setup.PairingController
 import app.tether.phone.widget.TetherWidget
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -36,6 +38,10 @@ class TetherApp : Application() {
             clock = SystemClock::elapsedRealtime,
             localNetworkAllowed = { hasLocalNetwork(this) },
         )
+    }
+
+    val pairing by lazy {
+        PairingController(scope, { repository.pair(it, phoneName(this)) }, { repository.cancelPairing() })
     }
 
     fun setTheme(theme: ThemeChoice) {

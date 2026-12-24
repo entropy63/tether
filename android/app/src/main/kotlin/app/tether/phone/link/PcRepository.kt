@@ -90,6 +90,8 @@ class PcRepository(
     @Volatile private var visible = false
     private var wakingUntil: Long? = null
     private var forgotten = store.forgotten
+    /** Goes up with every pairing started or cancelled; only the newest may be kept. */
+    @Volatile private var pairing = 0
 
     private val _ui = MutableStateFlow(initialUi())
     val ui: StateFlow<LinkUi> = _ui.asStateFlow()
@@ -294,20 +296,30 @@ class PcRepository(
         }
     }
 
-    /** Pair with the PC whose code was scanned. */
-    suspend fun pair(qr: String, phoneName: String): Answer<Unit> = mutex.withLock {
-        withContext(NonCancellable) {
-            if (!localNetworkAllowed() || !network.useWifi()) return@withContext Answer.Error(LinkCode.Unreachable)
-            val identity = onIo { store.identity() ?: link.newIdentity().also { if (it.isNotEmpty()) store.saveIdentity(it) } }
-            if (identity.isEmpty()) return@withContext Answer.Error(LinkCode.Protocol)
-            when (val answer = onIo { Answers.record(link.pair(identity, qr, phoneName)) }) {
-                is Answer.Error -> answer
-                is Answer.Ok -> {
+    /**
+     * Pair with the PC whose code was scanned. This waits for a person to press Allow on
+     * the PC, up to about 70 s, so the lock is not held meanwhile. `null`: it was
+     * cancelled, and whatever the PC answered is not kept.
+     */
+    suspend fun pair(qr: String, phoneName: String): Answer<Unit>? = withContext(NonCancellable) {
+        if (!localNetworkAllowed() || !network.useWifi()) return@withContext Answer.Error(LinkCode.Unreachable)
+        val attempt = ++pairing
+        val identity = mutex.withLock {
+            onIo { store.identity() ?: link.newIdentity().also { if (it.isNotEmpty()) store.saveIdentity(it) } }
+        }
+        if (identity.isEmpty()) return@withContext Answer.Error(LinkCode.Protocol)
+        val answer = onIo { Answers.record(link.pair(identity, qr, phoneName)) }
+        mutex.withLock {
+            when {
+                attempt != pairing -> null
+                answer is Answer.Error -> answer
+                else -> {
+                    val record = (answer as Answer.Ok).value
                     drop()
                     forgotten = false
                     wakingUntil = null
-                    store.savePaired(answer.value)
-                    _ui.value = LinkUi(phase = Phase.Connecting, pcName = Answers.pcName(answer.value).orEmpty())
+                    store.savePaired(record)
+                    _ui.value = LinkUi(phase = Phase.Connecting, pcName = Answers.pcName(record).orEmpty())
                     refresh()
                     Answer.Ok(Unit)
                 }
@@ -315,9 +327,15 @@ class PcRepository(
         }
     }
 
+    /** Stop waiting for a pairing: its answer will be thrown away. */
+    fun cancelPairing() {
+        pairing++
+    }
+
     /** "Remove this PC": forget the PC and this phone's key. */
     suspend fun forget() = mutex.withLock {
         withContext(NonCancellable) {
+            cancelPairing()
             drop()
             forgotten = false
             wakingUntil = null
