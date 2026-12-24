@@ -156,11 +156,11 @@ pub fn history_changed(app: &AppHandle) {
     }
 }
 
+/// Suspending stops the page's processor use. Its memory is left in place: asking for
+/// the low memory level too made the first opening after a while several times slower.
 #[cfg(windows)]
 fn sleep(window: &WebviewWindow) {
-    use webview2_com::Microsoft::Web::WebView2::Win32::{
-        ICoreWebView2_19, ICoreWebView2_3, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
-    };
+    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_3;
     use webview2_com::TrySuspendCompletedHandler;
     use windows_core::Interface;
 
@@ -175,9 +175,6 @@ fn sleep(window: &WebviewWindow) {
             let controller = view.controller();
             let _ = controller.SetIsVisible(false);
             let Ok(core) = controller.CoreWebView2() else { return };
-            if let Ok(v) = core.cast::<ICoreWebView2_19>() {
-                let _ = v.SetMemoryUsageTargetLevel(COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW);
-            }
             if let Ok(v) = core.cast::<ICoreWebView2_3>() {
                 let done = TrySuspendCompletedHandler::create(Box::new(|result, asleep| {
                     log::info!("popup asleep: {}", result.is_ok() && asleep);
@@ -191,9 +188,7 @@ fn sleep(window: &WebviewWindow) {
 
 #[cfg(windows)]
 fn wake(window: &WebviewWindow) {
-    use webview2_com::Microsoft::Web::WebView2::Win32::{
-        ICoreWebView2_19, ICoreWebView2_3, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
-    };
+    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_3;
     use windows_core::Interface;
 
     let _ = window.with_webview(|view| {
@@ -203,9 +198,6 @@ fn wake(window: &WebviewWindow) {
             if let Ok(core) = controller.CoreWebView2() {
                 if let Ok(v) = core.cast::<ICoreWebView2_3>() {
                     let _ = v.Resume();
-                }
-                if let Ok(v) = core.cast::<ICoreWebView2_19>() {
-                    let _ = v.SetMemoryUsageTargetLevel(COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL);
                 }
             }
             let _ = controller.SetIsVisible(true);
