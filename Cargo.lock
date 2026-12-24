@@ -3693,6 +3693,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "tether-sync"
+version = "0.3.0"
+dependencies = [
+ "base64 0.22.1",
+ "log",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tether-clip",
+ "tether-link",
+]
+
+[[package]]
 name = "tether-win"
 version = "0.3.0"
 dependencies = [

@@ -50,6 +50,28 @@ impl Cipher {
     }
 }
 
+/// Seals the data key under another key that the platform keeps safe. The phone uses
+/// this: Android's Keystore unwraps `key`, which never touches the disk in the clear.
+pub struct KeyProtector {
+    cipher: Cipher,
+}
+
+impl KeyProtector {
+    pub fn new(key: &[u8; KEY_LEN]) -> Self {
+        Self { cipher: Cipher::new(key) }
+    }
+}
+
+impl crate::Protector for KeyProtector {
+    fn protect(&self, plain: &[u8]) -> Result<Vec<u8>, String> {
+        self.cipher.seal(b"tether key", plain).map_err(|e| e.to_string())
+    }
+
+    fn unprotect(&self, sealed: &[u8]) -> Result<Vec<u8>, String> {
+        self.cipher.open(b"tether key", sealed.to_vec()).map_err(|e| e.to_string())
+    }
+}
+
 pub(crate) fn random<const N: usize>() -> io::Result<[u8; N]> {
     let mut bytes = [0u8; N];
     getrandom::fill(&mut bytes).map_err(|_| io::Error::other("no source of randomness"))?;

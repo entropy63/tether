@@ -71,7 +71,7 @@ fn deleting_leaves_only_a_tombstone_that_survives_rewrites_and_expires() {
     assert_eq!(records_of(&s, &gone), (1, false));
     assert_eq!(records_of(&s, &picture), (1, false));
     assert_eq!(blob_count(dir.path()), 0);
-    assert_eq!(s.index.tombs.get(&gone), Some(&5000));
+    assert_eq!(s.index.tombs.get(&gone).map(|t| t.ms), Some(5000));
 
     let mut s = open(dir.path());
     assert_eq!(s.index.tombs.len(), 2);

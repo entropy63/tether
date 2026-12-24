@@ -10,13 +10,16 @@
 //! Nothing that was copied is ever written in plain text, and nothing is ever logged but
 //! counts and error kinds. A store that cannot be read is never emptied or overwritten.
 
+mod change;
 mod crypto;
 mod disk;
 mod record;
 mod store;
 mod types;
 
-pub use store::Store;
+pub use change::*;
+pub use crypto::KeyProtector;
+pub use store::{content_hash, Store};
 pub use types::*;
 
 /// Seals and unseals the data key. Implemented by tether-win with DPAPI; tests use a fake.

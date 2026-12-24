@@ -107,6 +107,10 @@ pub struct Item {
     pub height: u32,
     pub file_count: u32,
     pub file_bytes: u64,
+    /// The latest copy was made on the phone (otherwise on the PC).
+    pub from_phone: bool,
+    /// The content is still on the other device and can be fetched with Transfer.
+    pub away: bool,
     /// Small PNG, images only.
     pub thumb: Option<std::sync::Arc<Vec<u8>>>,
 }

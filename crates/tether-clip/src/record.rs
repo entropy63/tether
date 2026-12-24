@@ -49,6 +49,14 @@ pub(crate) enum Body {
         paths: Vec<String>,
         bytes: u64,
     },
+    /// The content is on the other device: files (names and sizes) or a big picture.
+    Away {
+        names: Vec<(String, u64)>,
+        bytes: u64,
+        width: u32,
+        height: u32,
+        thumb: Option<BlobRef>,
+    },
 }
 
 /// The whole state of one item.
@@ -69,7 +77,36 @@ pub(crate) struct Entry {
     /// Of the content, to know a repeat. Only ever stored encrypted.
     pub hash: String,
     pub body: Body,
+    /// When `history` last changed (0 in records from 0.2.0: `copied_ms`).
+    #[serde(default)]
+    pub history_ms: u64,
+    /// When `saved` or the title last changed.
+    #[serde(default)]
+    pub saved_ms: u64,
+    #[serde(flatten)]
+    pub sync: SyncMeta,
+    /// The latest copy was made on the phone.
+    #[serde(default)]
+    pub from_phone: bool,
 }
+
+/// What sync keeps about a record, for items and deletions alike.
+#[derive(Serialize, Deserialize, Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub(crate) struct SyncMeta {
+    /// Goes up with every change made to the item, so the other side can ask for
+    /// what is new (0 in records from 0.2.0).
+    #[serde(default)]
+    pub rev: u64,
+    /// Changed here and not yet taken by the other side: [`DIRTY_HISTORY`], [`DIRTY_SAVED`].
+    #[serde(default)]
+    pub dirty: u8,
+    /// Never leaves this device: copied while sync was off, or removed by cleaning.
+    #[serde(default)]
+    pub local: bool,
+}
+
+pub(crate) const DIRTY_HISTORY: u8 = 1;
+pub(crate) const DIRTY_SAVED: u8 = 2;
 
 #[derive(Serialize, Deserialize)]
 pub(crate) enum Record {
@@ -78,6 +115,16 @@ pub(crate) enum Record {
     Dead {
         id: String,
         ms: u64,
+        #[serde(default)]
+        history_ms: u64,
+        #[serde(default)]
+        saved_ms: u64,
+        #[serde(flatten)]
+        sync: SyncMeta,
+        /// Of the deleted content, so that sync can tell an older copy of the same
+        /// thing on the other device from a new one. Only ever stored encrypted.
+        #[serde(default)]
+        hash: String,
     },
 }
 
@@ -196,7 +243,14 @@ mod tests {
     use super::*;
 
     fn dead(n: u64) -> Record {
-        Record::Dead { id: format!("{n:032}"), ms: n }
+        Record::Dead {
+            id: format!("{n:032}"),
+            ms: n,
+            history_ms: 0,
+            saved_ms: 0,
+            sync: SyncMeta::default(),
+            hash: String::new(),
+        }
     }
 
     fn log_of(c: &Cipher, n: u64) -> (Vec<u8>, Vec<usize>) {
