@@ -29,6 +29,7 @@ public static class Win {
 '@
 
 [void][Win]::SetProcessDPIAware()
+function Stop-Tether { Stop-Process -Name tether -Force -ErrorAction SilentlyContinue; Start-Sleep 3 }
 function SettingsWindow { [Win]::FindWindow([NullString]::Value, 'Tether settings') }
 # Tether itself plus every process it started (the web view runs as child processes).
 function Tree {
@@ -159,7 +160,7 @@ $after = Measure-Tether 'window closed again'
 Check 'closed again: under 60 MB private working set' ($after.PrivateMB -lt 60)
 
 # 3. A chosen phone that does not exist: exercises the real Windows Bluetooth calls.
-Stop-Process -Name tether -Force; Start-Sleep 3
+Stop-Tether
 '{"audio":{"phone":{"id":"ci-no-such-device","name":"Test phone"},"auto_connect":true,"paused":false}}' | Set-Content $cfg -Encoding ascii
 Theme $true
 Start-Process $exe -ArgumentList '--autostart'
@@ -170,13 +171,13 @@ Start-Process $exe
 Start-Sleep 15
 Shot 'settings-light-missing-phone'
 
-Stop-Process -Name tether -Force; Start-Sleep 3
+Stop-Tether
 Check 'log written' (Test-Path $log)
 Copy-Item $log (Join-Path $Out 'tether.log')
 Check 'log holds no device name or id' (-not (Select-String -Path $log -Pattern 'Test phone|ci-no-such-device' -Quiet))
 
 # 4. Clipboard history: copy, open the popup, paste into a real window.
-Stop-Process -Name tether -Force; Start-Sleep 3
+Stop-Tether
 '{"version":1,"start_with_windows":true,"audio":{"phone":null,"auto_connect":true,"paused":false}}' | Set-Content $cfg -Encoding ascii
 $history = Join-Path $env:LOCALAPPDATA 'app.tether.pc\clipboard'
 $pictures = Join-Path ([Environment]::GetFolderPath('MyPictures')) 'Tether'
@@ -249,14 +250,14 @@ Press 'Enter'; Start-Sleep 2
 Check 'copied files go back on the clipboard' ((Clip 'get-files') -eq "$f1|$f2")
 
 # Restart: the history is read back with the key Windows keeps.
-Stop-Process -Name tether -Force; Start-Sleep 3
+Stop-Tether
 Start-Process $exe -ArgumentList '--autostart'; Start-Sleep 15
 Clear-Target
 Open-Popup | Out-Null; Type-Text 'beta'; Start-Sleep 1; Press 'Enter'; Start-Sleep 2
 Check 'the history is still there after a restart' ((TargetText) -ceq $beta)
 
 Theme $true
-Stop-Process -Name tether -Force; Start-Sleep 3
+Stop-Tether
 Start-Process $exe -ArgumentList '--autostart'; Start-Sleep 15
 Open-Popup | Out-Null
 Shot 'popup-light' (PopupWindow)
@@ -264,7 +265,7 @@ Press 'Esc'
 Theme $false
 
 # 5. Nothing copied is readable on disk or in the log.
-Stop-Process -Name tether -Force; Start-Sleep 3
+Stop-Tether
 Stop-Process -Id $target.Id -Force
 Remove-Item $targetFile -ErrorAction SilentlyContinue
 $needles = @($alpha, $beta, $secret, 'report-secretname')
@@ -313,7 +314,7 @@ Check '5,000 items: search finds one and pastes it' ((TargetText).StartsWith('ne
 Measure-Tether '5,000 items, after use' | Out-Null
 
 # 7. Win+V: the opt-in change to Windows, and giving it back.
-Stop-Process -Name tether -Force; Start-Sleep 3
+Stop-Tether
 $adv = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
 function Letters { (Get-ItemProperty $adv -Name DisabledHotkeys -ErrorAction SilentlyContinue).DisabledHotkeys }
 Remove-ItemProperty $adv -Name DisabledHotkeys -ErrorAction SilentlyContinue
@@ -337,7 +338,7 @@ if (Get-Process explorer -ErrorAction SilentlyContinue) {
   Check 'after the restart, Win+V opens Tether' ($ms -ge 0)
   Shot 'popup-win-v' (PopupWindow)
   if (PopupShown) { Press 'Esc' }
-  Stop-Process -Name tether -Force; Start-Sleep 3
+  Stop-Tether
 } else {
   Say 'SKIP  no Explorer on this build machine: Win+V after a restart is not tested here'
 }
