@@ -1,8 +1,30 @@
+; Offer to take the phone link's firewall rule away too. Tether adds it only when
+; asked, and removing it needs Windows' permission, so a silent or passive uninstall
+; leaves it and never asks anything. netsh's words differ between languages; its exit
+; code (0: the rule exists) does not.
+!macro TETHER_OFFER_FIREWALL_REMOVAL
+  ${IfNot} ${Silent}
+  ${AndIf} $PassiveMode <> 1
+    Push $0
+    Push $1
+    nsExec::ExecToStack '"$SYSDIR\netsh.exe" advfirewall firewall show rule name="Tether phone link"'
+    Pop $0
+    Pop $1
+    ${If} $0 == "0"
+      MessageBox MB_YESNO|MB_ICONQUESTION "Also remove the Windows Firewall rule that let your phone reach Tether? Windows will ask for your permission." /SD IDNO IDNO +2
+      ExecShell "runas" "$SYSDIR\netsh.exe" 'advfirewall firewall delete rule name="Tether phone link"' SW_HIDE
+    ${EndIf}
+    Pop $1
+    Pop $0
+  ${EndIf}
+!macroend
+
 ; Uninstalling must give Win+V back to Windows. Runs while the program is still there.
 ; Tether only removes what it added itself; it takes effect at the next sign-in.
 !macro NSIS_HOOK_PREUNINSTALL
   ${If} $UpdateMode <> 1
     ExecWait '"$INSTDIR\tether.exe" --undo-winv'
+    !insertmacro TETHER_OFFER_FIREWALL_REMOVAL
   ${EndIf}
 !macroend
 

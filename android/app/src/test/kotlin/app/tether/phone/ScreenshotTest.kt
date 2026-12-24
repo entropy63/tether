@@ -1,0 +1,277 @@
+package app.tether.phone
+
+import android.widget.FrameLayout
+import androidx.activity.ComponentActivity
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import app.tether.phone.data.ThemeChoice
+import app.tether.phone.link.LinkUi
+import app.tether.phone.link.PcState
+import app.tether.phone.link.Phase
+import app.tether.phone.link.Projection
+import app.tether.phone.link.TimerAction
+import app.tether.phone.link.TimerState
+import app.tether.phone.ui.home.HomeActions
+import app.tether.phone.ui.home.HomeScreen
+import app.tether.phone.ui.home.homeUi
+import app.tether.phone.ui.settings.SettingsActions
+import app.tether.phone.ui.settings.SettingsScreen
+import app.tether.phone.ui.settings.SettingsUi
+import app.tether.phone.ui.setup.PairScreen
+import app.tether.phone.ui.setup.PairState
+import app.tether.phone.ui.setup.PairingController
+import app.tether.phone.ui.setup.PairingFlow
+import app.tether.phone.ui.setup.Permission
+import app.tether.phone.ui.setup.PermissionsScreen
+import app.tether.phone.ui.theme.LocalColors
+import app.tether.phone.ui.theme.TetherTheme
+import app.tether.phone.widget.ConfirmCard
+import app.tether.phone.widget.WidgetButton
+import app.tether.phone.widget.WidgetButtons
+import app.tether.phone.widget.WidgetModel
+import app.tether.phone.widget.widgetViews
+import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
+import com.github.takahirom.roborazzi.captureRoboImage
+import com.github.takahirom.roborazzi.captureScreenRoboImage
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.ParameterizedRobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.util.Locale
+import java.util.TimeZone
+
+/** The real composables, rendered on this machine at 412 x 915 dp, dark and light. */
+@OptIn(ExperimentalRoborazziApi::class)
+@RunWith(ParameterizedRobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(qualifiers = "w412dp-h915dp-xhdpi")
+class ScreenshotTest(private val theme: String) {
+    companion object {
+        @JvmStatic
+        @ParameterizedRobolectricTestRunner.Parameters(name = "{0}")
+        fun themes() = listOf("dark", "light")
+    }
+
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    private val dark get() = theme == "dark"
+    private fun file(name: String) = "${System.getProperty("tether.shots")}/$name-$theme.png"
+
+    @Before
+    fun fixed() {
+        Locale.setDefault(Locale.UK)
+        TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
+    }
+
+    private var scene by mutableStateOf<@Composable () -> Unit>({})
+
+    private fun show(content: @Composable () -> Unit) {
+        scene = content
+        compose.setContent {
+            TetherTheme(dark) {
+                Box(Modifier.fillMaxSize().background(LocalColors.current.window)) { scene() }
+            }
+        }
+        compose.waitForIdle()
+    }
+
+    private fun shot(name: String) {
+        compose.waitForIdle()
+        captureScreenRoboImage(file(name))
+    }
+
+    @Composable
+    private fun Home(phase: Phase, state: PcState? = SampleState, last: PcState? = SampleState) {
+        HomeScreen(
+            homeUi(LinkUi(phase, "Ali-PC", state.takeIf { phase == Phase.Online }, last)),
+            HomeActions(),
+            phoneName = "Galaxy S23 Ultra",
+            // 14:05 UTC, 108 seconds after the timer in the sample began.
+            wallTime = { 14 * 3_600_000L + 5 * 60_000L + 108_000L },
+        )
+    }
+
+    @Test
+    fun home_on() {
+        show { Home(Phase.Online) }
+        shot("home-on")
+    }
+
+    @Test
+    fun home_off() {
+        show { Home(Phase.Off) }
+        shot("home-off")
+    }
+
+    @Test
+    fun home_tv_mode() {
+        val tv = SampleState.copy(tvMode = true, lights = false, projection = Projection.SecondOnly)
+        show { Home(Phase.Online, tv, tv) }
+        shot("home-tv")
+    }
+
+    // A shorter window, so the page really scrolls and the small header shows.
+    @Test
+    @Config(qualifiers = "w412dp-h640dp-xhdpi")
+    fun home_lower_part() {
+        show { Home(Phase.Online) }
+        compose.onNodeWithText("Start timer").performScrollTo()
+        shot("home-lower")
+    }
+
+    @Test
+    fun home_timer_waiting() {
+        val waiting = SampleState.copy(timer = TimerState(TimerAction.Sleep, 3600, 3492))
+        show { Home(Phase.Online, waiting) }
+        compose.onNodeWithText("Cancel").performScrollTo()
+        shot("home-timer-wait")
+    }
+
+    @Test
+    fun home_shut_down_confirm() {
+        show { Home(Phase.Online) }
+        // The first is the power button; the second belongs to the timer.
+        compose.onAllNodesWithText("Shut down")[0].performClick()
+        shot("home-confirm")
+    }
+
+    @Test
+    fun home_forgotten() {
+        show { Home(Phase.Forgotten) }
+        shot("home-forgotten")
+    }
+
+    @Test
+    fun custom_timer() {
+        show { Home(Phase.Online) }
+        compose.onNodeWithText("Custom").performScrollTo().performClick()
+        shot("custom-timer")
+    }
+
+    @Test
+    fun pairing() {
+        show { PairScreen(PairState.Scanning, Permission.Allowed, Permission.Allowed, {}, {}, {}, {}) }
+        shot("pairing")
+    }
+
+    @Test
+    fun pairing_failed() {
+        val failed = PairState.Failed(app.tether.phone.ui.setup.pairError(app.tether.phone.link.LinkCode.Unreachable))
+        show { PairScreen(failed, Permission.Allowed, Permission.Allowed, {}, {}, {}, {}, back = {}) }
+        shot("pairing-failed")
+    }
+
+    private fun asked(current: String?, name: String) {
+        val controller = PairingController(CoroutineScope(Dispatchers.Unconfined), { null }, {})
+        controller.scanned(codeFor(name))
+        show { PairingFlow(controller, current, Permission.Allowed, Permission.Allowed, {}, {}) }
+    }
+
+    @Test
+    fun pairing_confirm() {
+        asked(null, "Ali-PC")
+        shot("pairing-confirm")
+    }
+
+    @Test
+    fun pairing_replace() {
+        asked("Ali-PC", "Office-PC")
+        shot("pairing-replace")
+    }
+
+    @Test
+    fun pairing_waiting() {
+        show {
+            PairScreen(PairState.Waiting("Ali-PC"), Permission.Allowed, Permission.Allowed, {}, {}, {}, {})
+        }
+        shot("pairing-waiting")
+    }
+
+    @Test
+    fun permissions() {
+        show { PermissionsScreen(Permission.Allowed, Permission.Ask, {}, {}, {}) }
+        shot("permissions")
+    }
+
+    @Test
+    fun settings() {
+        show {
+            SettingsScreen(
+                SettingsUi(
+                    theme = ThemeChoice.Dark,
+                    widgetButtons = WidgetButtons.DEFAULT,
+                    pcName = "Ali-PC",
+                    phase = Phase.Online,
+                    pairedAt = 1_798_070_400_000, // 24 Dec 2026
+                    version = "0.1.0",
+                    localNetworkMissing = false,
+                ),
+                SettingsActions(),
+            )
+        }
+        shot("settings")
+    }
+
+    @Test
+    fun widget_confirm() {
+        show {
+            Box(Modifier.fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.Center) {
+                ConfirmCard(
+                    app.tether.phone.ui.home.confirmationFor(app.tether.phone.link.Command.Restart, "Ali-PC")!!,
+                    {}, {},
+                )
+            }
+        }
+        shot("widget-confirm")
+    }
+
+    private fun widget(name: String, phase: Phase, state: PcState?, buttons: List<WidgetButton> = WidgetButtons.DEFAULT) {
+        RuntimeEnvironment.setQualifiers(if (dark) "+night" else "+notnight")
+        val activity = compose.activity
+        compose.runOnUiThread {
+            val density = activity.resources.displayMetrics.density
+            val frame = FrameLayout(activity)
+            val model = WidgetModel(true, "Ali-PC", phase, state, buttons, ThemeChoice.System)
+            val view = widgetViews(activity, model).apply(activity, frame)
+            activity.setContentView(
+                frame.apply {
+                    addView(view, FrameLayout.LayoutParams((380 * density).toInt(), (140 * density).toInt()))
+                },
+            )
+        }
+        compose.waitForIdle()
+        compose.runOnUiThread {
+            val frame = activity.findViewById<FrameLayout>(android.R.id.content).getChildAt(0) as FrameLayout
+            frame.getChildAt(0).captureRoboImage(file(name))
+        }
+    }
+
+    @Test
+    fun widget_on() = widget("widget-on", Phase.Online, SampleState.copy(tvMode = true))
+
+    @Test
+    fun widget_off() = widget("widget-off", Phase.Off, SampleState)
+
+    @Test
+    fun widget_other_buttons() = widget(
+        "widget-other", Phase.Online, SampleState.copy(phoneAudioPaused = true),
+        listOf(WidgetButton.Lock, WidgetButton.Restart, WidgetButton.ShutDown, WidgetButton.PlayPause, WidgetButton.PhoneSound),
+    )
+}

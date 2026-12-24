@@ -1,0 +1,104 @@
+//! A pretend PC for testing the phone app: it pairs and answers like the real one,
+//! but only remembers what it was asked. Nothing sleeps or shuts down.
+//!
+//!     cargo run -p tether-link --example fake-pc -- <address-the-phone-uses> <folder>
+//!
+//! It writes the QR text to `<folder>/qr.txt`, a new one whenever the last was used,
+//! and every command to `<folder>/commands.log`.
+
+use std::io::Write;
+use std::net::Ipv4Addr;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use tether_link::server::{Handler, Server, ServerOptions};
+use tether_link::types::AudioOutput;
+use tether_link::{Command, CommandError, Identity, PhoneStore, Projection, State, WakeTarget};
+
+struct Fake {
+    state: Mutex<State>,
+    log: PathBuf,
+}
+
+impl Handler for Fake {
+    fn state(&self) -> State {
+        self.state.lock().unwrap().clone()
+    }
+
+    fn run(&self, command: &Command) -> Result<(), CommandError> {
+        let mut file =
+            std::fs::OpenOptions::new().create(true).append(true).open(&self.log).map_err(|_| CommandError::Failed)?;
+        let line = serde_json::to_string(command).map_err(|_| CommandError::Failed)?;
+        writeln!(file, "{line}").map_err(|_| CommandError::Failed)?;
+        let mut s = self.state.lock().unwrap();
+        match command {
+            Command::SetVolume { percent } => s.volume = Some(*percent),
+            Command::SetMuted { muted } => s.muted = Some(*muted),
+            Command::SetOutput { id } => {
+                if !s.outputs.iter().any(|o| &o.id == id) {
+                    return Err(CommandError::Invalid);
+                }
+                s.outputs.iter_mut().for_each(|o| o.current = &o.id == id);
+            }
+            Command::SetProjection { mode } => s.projection = Some(*mode),
+            Command::SetLights { on } => s.lights = Some(*on),
+            Command::SetTvMode { on } => {
+                s.tv_mode = Some(*on);
+                s.lights = Some(!*on);
+                s.projection = Some(if *on { Projection::SecondOnly } else { Projection::Extend });
+            }
+            Command::StartTimer { minutes, then } => {
+                let secs = minutes * 60;
+                s.timer = Some(tether_link::types::TimerState { then: *then, total_secs: secs, remaining_secs: secs });
+            }
+            Command::CancelTimer => s.timer = None,
+            Command::SetPhoneAudioPaused { paused } => s.phone_audio_paused = Some(*paused),
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn approve_pairing(&self, _name: &str) -> bool {
+        true
+    }
+    fn pc_name(&self) -> String {
+        "Test-PC".into()
+    }
+
+    fn wake_targets(&self, _reached: Ipv4Addr) -> Vec<WakeTarget> {
+        vec![WakeTarget { mac: "02:00:00:00:00:01".into(), broadcast: "255.255.255.255".into() }]
+    }
+}
+
+fn main() {
+    let mut args = std::env::args().skip(1);
+    let address: Ipv4Addr = args.next().and_then(|a| a.parse().ok()).expect("address the phone uses");
+    let folder = PathBuf::from(args.next().expect("folder"));
+    std::fs::create_dir_all(&folder).expect("folder");
+    let outputs = vec![
+        AudioOutput { id: "speakers".into(), name: "Speakers".into(), current: true },
+        AudioOutput { id: "headphones".into(), name: "Headphones".into(), current: false },
+    ];
+    let state = State {
+        volume: Some(42),
+        muted: Some(false),
+        outputs,
+        projection: Some(Projection::Extend),
+        lights: Some(true),
+        tv_mode: Some(false),
+        timer: None,
+        phone_audio_paused: Some(false),
+    };
+    let handler = Arc::new(Fake { state: Mutex::new(state), log: folder.join("commands.log") });
+    let store = Arc::new(Mutex::new(PhoneStore::load(folder.join("phones.json"))));
+    let identity = Identity::generate().expect("identity");
+    let server = Server::start(ServerOptions::default(), &identity, store, handler).expect("server");
+    loop {
+        if server.pairing_remaining().is_none() {
+            let code = server.open_pairing(vec![address]).expect("code");
+            std::fs::write(folder.join("qr.txt"), code.to_text()).expect("qr.txt");
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+}

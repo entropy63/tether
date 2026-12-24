@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Tether</string>
+    <string name="widget_description">Control your PC from the home screen.</string>
+    <string name="widget_not_paired">Open Tether to pair</string>
+    <!-- The picture in the widget picker. -->
+    <string name="preview_pc">My PC</string>
+    <string name="preview_wake">Wake</string>
+    <string name="preview_sleep">Sleep</string>
+    <string name="preview_tv">TV mode</string>
+    <string name="preview_lights">Lights</string>
+    <string name="preview_mute">Mute</string>
+</resources>

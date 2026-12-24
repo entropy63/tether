@@ -1,0 +1,117 @@
+package app.tether.phone.data
+
+import android.util.AtomicFile
+import app.tether.phone.link.Answers
+import app.tether.phone.link.PcState
+import app.tether.phone.link.Phase
+import java.io.File
+import java.io.IOException
+
+/**
+ * What the phone keeps about its PC, all in app-private files: the identity (sealed),
+ * the PC record from the core, and the last seen status for the widget.
+ * Nothing here is ever logged.
+ */
+class PcStore(
+    private val folder: File,
+    private val box: SecretBox,
+    private val clock: () -> Long = System::currentTimeMillis,
+    /** The widget shows what is stored here, so it hears about every change. */
+    var onStatusChanged: () -> Unit = {},
+) {
+    private val identityFile = AtomicFile(File(folder, "identity.bin"))
+    private val recordFile = AtomicFile(File(folder, "pc.json"))
+    private val stateFile = AtomicFile(File(folder, "state.json"))
+    private val statusFile = AtomicFile(File(folder, "status"))
+    private val pairedFile = AtomicFile(File(folder, "paired_at"))
+    private val forgottenFile = File(folder, "forgotten")
+
+    @Synchronized
+    fun identity(): ByteArray? = read(identityFile)?.let(box::open)
+
+    @Synchronized
+    fun saveIdentity(identity: ByteArray) = write(identityFile, box.seal(identity))
+
+    @Synchronized
+    fun record(): String? = read(recordFile)?.decodeToString()
+
+    @Synchronized
+    fun saveRecord(record: String) {
+        if (record == record()) return
+        write(recordFile, record.encodeToByteArray())
+        onStatusChanged()
+    }
+
+    @Synchronized
+    fun savePaired(record: String) {
+        forgottenFile.delete()
+        stateFile.delete()
+        statusFile.delete()
+        write(pairedFile, clock().toString().encodeToByteArray())
+        write(recordFile, record.encodeToByteArray())
+        onStatusChanged()
+    }
+
+    @Synchronized
+    fun pairedAt(): Long? = read(pairedFile)?.decodeToString()?.toLongOrNull()
+
+    var forgotten: Boolean
+        get() = forgottenFile.exists()
+        set(value) {
+            if (value) {
+                folder.mkdirs()
+                forgottenFile.createNewFile()
+            } else {
+                forgottenFile.delete()
+            }
+        }
+
+    @Synchronized
+    fun lastState(): PcState? = read(stateFile)?.decodeToString()?.let(Answers::storedState)
+
+    @Synchronized
+    fun saveLastState(state: PcState) {
+        // The countdown changes on every poll; only the rest is worth writing.
+        val json = state.copy(timer = null).toJson()
+        if (json == read(stateFile)?.decodeToString()) return
+        write(stateFile, json.encodeToByteArray())
+        onStatusChanged()
+    }
+
+    @Synchronized
+    fun status(): Phase? = read(statusFile)?.decodeToString()?.let { name ->
+        Phase.entries.firstOrNull { it.name == name }
+    }
+
+    @Synchronized
+    fun saveStatus(phase: Phase) {
+        if (phase == status()) return
+        write(statusFile, phase.name.encodeToByteArray())
+        onStatusChanged()
+    }
+
+    @Synchronized
+    fun clear() {
+        listOf(identityFile, recordFile, stateFile, statusFile, pairedFile).forEach { it.delete() }
+        forgottenFile.delete()
+        onStatusChanged()
+    }
+
+    private fun read(file: AtomicFile): ByteArray? = try {
+        file.readFully()
+    } catch (e: IOException) {
+        null
+    }
+
+    private fun write(file: AtomicFile, bytes: ByteArray) {
+        folder.mkdirs()
+        val out = file.startWrite()
+        try {
+            out.write(bytes)
+            file.finishWrite(out)
+        } catch (e: IOException) {
+            file.failWrite(out)
+            throw e
+        }
+    }
+}

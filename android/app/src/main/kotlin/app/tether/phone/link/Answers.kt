@@ -1,0 +1,152 @@
+package app.tether.phone.link
+
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.addJsonObject
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
+
+/** The codes of `LinkError::code` in the shared core. */
+enum class LinkCode(val wire: String) {
+    Unreachable("unreachable"),
+    NotPaired("not_paired"),
+    BadCode("bad_code"),
+    CodeExpired("code_expired"),
+    /** The person at the PC did not allow this phone. */
+    Declined("declined"),
+    WrongPc("wrong_pc"),
+    Protocol("protocol"),
+    Invalid("invalid"),
+    Unavailable("unavailable"),
+    Failed("failed"),
+    ;
+
+    companion object {
+        fun of(wire: String): LinkCode = entries.firstOrNull { it.wire == wire } ?: Protocol
+    }
+}
+
+sealed interface Answer<out T> {
+    data class Ok<T>(val value: T) : Answer<T>
+    data class Error(val code: LinkCode) : Answer<Nothing>
+}
+
+data class AudioOutput(val id: String, val name: String, val current: Boolean)
+
+data class TimerState(val then: TimerAction, val totalSecs: Long, val remainingSecs: Long)
+
+/** What the PC is like now. `null` means the PC cannot do or tell that. */
+data class PcState(
+    val volume: Int? = null,
+    val muted: Boolean? = null,
+    val outputs: List<AudioOutput> = emptyList(),
+    val projection: Projection? = null,
+    val lights: Boolean? = null,
+    val tvMode: Boolean? = null,
+    val timer: TimerState? = null,
+    val phoneAudioPaused: Boolean? = null,
+) {
+    /** The same JSON the core sends, for remembering the last state. */
+    fun toJson(): String = buildJsonObject {
+        put("volume", volume)
+        put("muted", muted)
+        putJsonArray("outputs") {
+            outputs.forEach {
+                addJsonObject {
+                    put("id", it.id)
+                    put("name", it.name)
+                    put("current", it.current)
+                }
+            }
+        }
+        put("projection", projection?.wire)
+        put("lights", lights)
+        put("tv_mode", tvMode)
+        if (timer != null) {
+            putJsonObject("timer") {
+                put("then", timer.then.wire)
+                put("total_secs", timer.totalSecs)
+                put("remaining_secs", timer.remainingSecs)
+            }
+        }
+        put("phone_audio_paused", phoneAudioPaused)
+    }.toString()
+}
+
+data class Opened(val handle: Long, val record: String)
+
+/** Reads the JSON answers of the core. Anything unreadable becomes [LinkCode.Protocol]. */
+object Answers {
+    fun state(text: String): Answer<PcState> = read(text) { stateOf(it as JsonObject) }
+
+    fun open(text: String): Answer<Opened> = read(text) {
+        val ok = it as JsonObject
+        Opened(
+            handle = (ok.getValue("handle") as JsonPrimitive).longOrNull!!,
+            record = (ok.getValue("record") as JsonObject).toString(),
+        )
+    }
+
+    /** The record to store. */
+    fun record(text: String): Answer<String> = read(text) { (it as JsonObject).toString() }
+
+    fun done(text: String): Answer<Unit> = read(text) { }
+
+    fun pcName(record: String): String? = runCatching {
+        ((Json.parseToJsonElement(record) as JsonObject)["name"] as JsonPrimitive).contentOrNull
+    }.getOrNull()?.takeIf { it.isNotBlank() }
+
+    fun storedState(json: String): PcState? = runCatching {
+        stateOf(Json.parseToJsonElement(json) as JsonObject)
+    }.getOrNull()
+
+    private fun <T> read(text: String, ok: (JsonElement) -> T): Answer<T> = try {
+        val answer = Json.parseToJsonElement(text) as JsonObject
+        val error = answer["error"]
+        if (error != null) {
+            Answer.Error(LinkCode.of((error as JsonPrimitive).contentOrNull.orEmpty()))
+        } else {
+            Answer.Ok(ok(answer.getValue("ok")))
+        }
+    } catch (e: RuntimeException) {
+        Answer.Error(LinkCode.Protocol)
+    }
+
+    private fun JsonObject.primitive(key: String): JsonPrimitive? =
+        this[key]?.takeUnless { it is JsonNull } as? JsonPrimitive
+
+    private fun JsonObject.text(key: String) = primitive(key)?.contentOrNull
+    private fun JsonObject.flag(key: String) = primitive(key)?.booleanOrNull
+    private fun JsonObject.number(key: String) = primitive(key)?.longOrNull
+
+    private fun stateOf(o: JsonObject): PcState = PcState(
+        volume = o.primitive("volume")?.intOrNull?.coerceIn(0, 100),
+        muted = o.flag("muted"),
+        outputs = (o["outputs"] as? JsonArray).orEmpty().map {
+            val output = it as JsonObject
+            AudioOutput(output.text("id")!!, output.text("name")!!, output.flag("current") == true)
+        },
+        projection = o.text("projection")?.let { wire -> Projection.entries.firstOrNull { it.wire == wire } },
+        lights = o.flag("lights"),
+        tvMode = o.flag("tv_mode"),
+        timer = (o["timer"] as? JsonObject)?.let { timer ->
+            TimerState(
+                then = TimerAction.entries.first { it.wire == timer.text("then") },
+                totalSecs = timer.number("total_secs")!!,
+                remainingSecs = timer.number("remaining_secs")!!,
+            )
+        },
+        phoneAudioPaused = o.flag("phone_audio_paused"),
+    )
+}

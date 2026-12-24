@@ -1,0 +1,229 @@
+//! The phone side of the link.
+
+use std::io;
+use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpStream};
+use std::time::Duration;
+
+use rustls::pki_types::ServerName;
+use rustls::{ClientConnection, StreamOwned};
+use serde::{Deserialize, Serialize};
+
+use crate::identity::{Fingerprint, Identity};
+use crate::pairing::PairCode;
+use crate::timed::Timed;
+use crate::types::{Envelope, PcInfo, Refusal, Request, Response, State, WakeTarget};
+use crate::{discovery, frame, tls, Command, DISCOVERY_PORT, PROTOCOL};
+
+/// How long one address gets before the next is tried.
+const CONNECT_TIMEOUT: Duration = Duration::from_millis(1500);
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
+const REPLY_TIMEOUT: Duration = Duration::from_secs(8);
+/// Pairing waits for a person at the PC, who has a minute.
+const PAIR_TIMEOUT: Duration = Duration::from_secs(75);
+const DISCOVERY_WAIT: Duration = Duration::from_millis(1500);
+
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum LinkError {
+    /// Not on this network, off or asleep.
+    Unreachable,
+    /// The PC no longer knows this phone.
+    NotPaired,
+    BadCode,
+    CodeExpired,
+    /// The person at the PC did not allow this phone.
+    Declined,
+    /// Something answered that is not the paired PC.
+    WrongPc,
+    /// The two apps are too different.
+    Protocol,
+    Command(crate::CommandError),
+}
+
+impl LinkError {
+    /// Stable name used across the Android boundary.
+    pub fn code(self) -> &'static str {
+        match self {
+            LinkError::Unreachable => "unreachable",
+            LinkError::NotPaired => "not_paired",
+            LinkError::BadCode => "bad_code",
+            LinkError::CodeExpired => "code_expired",
+            LinkError::Declined => "declined",
+            LinkError::WrongPc => "wrong_pc",
+            LinkError::Protocol => "protocol",
+            LinkError::Command(crate::CommandError::Invalid) => "invalid",
+            LinkError::Command(crate::CommandError::Unavailable) => "unavailable",
+            LinkError::Command(crate::CommandError::Failed) => "failed",
+        }
+    }
+}
+
+/// What the phone remembers about its PC. Nothing in it is secret.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct PcRecord {
+    pub pc: Fingerprint,
+    pub name: String,
+    pub port: u16,
+    pub addresses: Vec<Ipv4Addr>,
+    pub wake: Vec<WakeTarget>,
+    /// Where it was reached last, tried first.
+    #[serde(default)]
+    pub last: Option<SocketAddr>,
+}
+
+pub struct Session {
+    tls: StreamOwned<ClientConnection, Timed>,
+    seq: u64,
+    pub address: SocketAddr,
+}
+
+impl Session {
+    pub fn connect(identity: &Identity, pc: Fingerprint, address: SocketAddr) -> Result<Self, LinkError> {
+        let stream = TcpStream::connect_timeout(&address, CONNECT_TIMEOUT).map_err(|_| LinkError::Unreachable)?;
+        let _ = stream.set_nodelay(true);
+        let config = tls::client_config(identity, pc).map_err(|_| LinkError::Protocol)?;
+        let name = ServerName::try_from("tether").map_err(|_| LinkError::Protocol)?;
+        let connection = ClientConnection::new(config, name).map_err(|_| LinkError::Protocol)?;
+        let mut tls = StreamOwned::new(connection, Timed::new(stream));
+        tls.sock.within(HANDSHAKE_TIMEOUT);
+        while tls.conn.is_handshaking() {
+            tls.conn.complete_io(&mut tls.sock).map_err(|e| {
+                // A rejected certificate surfaces as invalid data.
+                if e.kind() == io::ErrorKind::InvalidData {
+                    LinkError::WrongPc
+                } else {
+                    LinkError::Unreachable
+                }
+            })?;
+        }
+        Ok(Self { tls, seq: 0, address })
+    }
+
+    /// Try the last address, then the known ones, then ask the network.
+    pub fn open(identity: &Identity, record: &PcRecord) -> Result<Self, LinkError> {
+        Self::open_via(identity, record, &broadcast_targets(record), DISCOVERY_PORT)
+    }
+
+    pub fn open_via(
+        identity: &Identity,
+        record: &PcRecord,
+        ask: &[Ipv4Addr],
+        discovery_port: u16,
+    ) -> Result<Self, LinkError> {
+        let mut known: Vec<SocketAddr> = record.last.into_iter().collect();
+        for ip in &record.addresses {
+            let address = SocketAddr::V4(SocketAddrV4::new(*ip, record.port));
+            if !known.contains(&address) {
+                known.push(address);
+            }
+        }
+        let mut worst = LinkError::Unreachable;
+        for address in &known {
+            if !discovery::is_local(address.ip()) {
+                continue;
+            }
+            match Self::connect(identity, record.pc, *address) {
+                Ok(s) => return Ok(s),
+                // Another machine may have taken the PC's old address: go on.
+                Err(e) => worst = e,
+            }
+        }
+        // Try every answer: a false one must not hide the real PC behind it.
+        let found = discovery::find(record.pc, ask, discovery_port, DISCOVERY_WAIT, |address| {
+            Self::connect(identity, record.pc, address).ok()
+        });
+        found.ok().flatten().ok_or(worst)
+    }
+
+    /// For tests of the PC's replay check: the next request reuses a number.
+    #[doc(hidden)]
+    pub fn repeat_last_number(&mut self) {
+        self.seq = self.seq.saturating_sub(1);
+    }
+
+    pub fn request(&mut self, body: Request) -> Result<Response, LinkError> {
+        let limit = if matches!(body, Request::Pair { .. }) { PAIR_TIMEOUT } else { REPLY_TIMEOUT };
+        self.tls.sock.within(limit);
+        self.seq += 1;
+        let envelope = Envelope { seq: self.seq, body };
+        frame::write(&mut self.tls, &envelope).map_err(|_| LinkError::Unreachable)?;
+        let answer: Envelope<Response> = frame::read(&mut self.tls).map_err(|e| {
+            if e.kind() == io::ErrorKind::InvalidData {
+                LinkError::Protocol
+            } else {
+                LinkError::Unreachable
+            }
+        })?;
+        if answer.seq != self.seq {
+            return Err(LinkError::Protocol);
+        }
+        match answer.body {
+            Response::Refused { why } => Err(match why {
+                Refusal::NotPaired => LinkError::NotPaired,
+                Refusal::BadCode => LinkError::BadCode,
+                Refusal::CodeExpired => LinkError::CodeExpired,
+                Refusal::Declined => LinkError::Declined,
+                Refusal::BadMessage => LinkError::Protocol,
+                Refusal::Command(c) => LinkError::Command(c),
+            }),
+            other => Ok(other),
+        }
+    }
+
+    pub fn info(&mut self) -> Result<PcInfo, LinkError> {
+        match self.request(Request::Hello)? {
+            Response::Info { info } if info.protocol == PROTOCOL => Ok(info),
+            _ => Err(LinkError::Protocol),
+        }
+    }
+
+    pub fn state(&mut self) -> Result<State, LinkError> {
+        match self.request(Request::GetState)? {
+            Response::State { state } => Ok(state),
+            _ => Err(LinkError::Protocol),
+        }
+    }
+
+    pub fn run(&mut self, command: Command) -> Result<State, LinkError> {
+        match self.request(Request::Run { command })? {
+            Response::State { state } => Ok(state),
+            _ => Err(LinkError::Protocol),
+        }
+    }
+}
+
+/// Where to shout "where are you": everywhere, and the PC's own networks.
+fn broadcast_targets(record: &PcRecord) -> Vec<Ipv4Addr> {
+    let mut out = vec![Ipv4Addr::BROADCAST];
+    for w in &record.wake {
+        if let Ok(ip) = w.broadcast.parse() {
+            if !out.contains(&ip) {
+                out.push(ip);
+            }
+        }
+    }
+    out
+}
+
+/// Pair with the PC whose QR code was scanned.
+pub fn pair(identity: &Identity, qr_text: &str, phone_name: &str) -> Result<PcRecord, LinkError> {
+    let code = PairCode::parse(qr_text).ok_or(LinkError::BadCode)?;
+    let mut record = PcRecord {
+        pc: code.pc,
+        name: code.pc_name.clone(),
+        port: code.port,
+        addresses: code.addresses.clone(),
+        wake: Vec::new(),
+        last: None,
+    };
+    let mut session = Session::open(identity, &record)?;
+    let request = Request::Pair { secret: code.secret, name: phone_name.to_string() };
+    match session.request(request)? {
+        Response::Info { info } if info.protocol == PROTOCOL => {
+            record.name = info.pc_name;
+            record.wake = info.wake;
+            record.last = Some(session.address);
+            Ok(record)
+        }
+        _ => Err(LinkError::Protocol),
+    }
+}

@@ -35,6 +35,7 @@ async function open(browser, file, { config = {}, scheme = "dark", viewport, sca
   });
   await page.addInitScript((c) => { window.__MOCK_CONFIG = c; }, config);
   await page.addInitScript({ path: path.join(__dirname, "mock.js") });
+  await page.addInitScript({ path: path.join(__dirname, "phones-mock.js") });
   await page.goto("http://tether.test/" + file);
   const readyCall = file === "popup.html" ? "popup_ready" : "window_ready";
   await page.waitForFunction((c) => window.__mock.named(c).length > 0, readyCall);
