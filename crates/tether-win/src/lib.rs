@@ -8,11 +8,15 @@
 //! real Bluetooth hardware; see `docs/NOT-TESTED.md`.
 
 #[cfg(windows)]
+mod autostart;
+#[cfg(windows)]
 mod imp;
+#[cfg(windows)]
+pub use autostart::set_autostart;
 #[cfg(windows)]
 pub use imp::{list_phones, watch_power, PowerWatch, WinAudio};
 
 #[cfg(not(windows))]
 mod other;
 #[cfg(not(windows))]
-pub use other::{list_phones, watch_power, PowerWatch, WinAudio};
+pub use other::{list_phones, set_autostart, watch_power, PowerWatch, WinAudio};

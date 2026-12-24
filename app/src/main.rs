@@ -8,7 +8,6 @@ mod window;
 use std::sync::Mutex;
 
 use tauri::{AppHandle, Emitter, Manager, RunEvent};
-use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 use tether_core::logfile::FileLogger;
 use tether_core::settings::LoadNote;
 use tether_core::{AudioHandle, AudioRunner, Settings, SettingsStore, Status, Timing};
@@ -49,23 +48,23 @@ impl App {
             self.audio.apply_settings(new.audio.clone());
         }
         if old.start_with_windows != new.start_with_windows {
-            apply_autostart(app, new.start_with_windows);
+            apply_autostart(new.start_with_windows, true);
         }
         tray::refresh(app);
         Ok(())
     }
 }
 
-fn apply_autostart(app: &AppHandle, on: bool) {
+fn apply_autostart(on: bool, asked: bool) {
     // A developer build must not register itself to start with Windows.
     if cfg!(debug_assertions) {
         return;
     }
-    let launcher = app.autolaunch();
-    let result = if on { launcher.enable() } else { launcher.disable() };
-    // Turning off what was never on reports an error on Windows; that is fine.
-    if result.is_err() && on {
-        log::warn!("could not set start with Windows");
+    let result = std::env::current_exe()
+        .map_err(|e| e.kind().to_string())
+        .and_then(|exe| tether_win::set_autostart(&exe, AUTOSTART_FLAG, on, asked));
+    if let Err(e) = result {
+        log::warn!("could not set start with Windows: {e}");
     }
 }
 
@@ -119,7 +118,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     });
     // Only now, so the first status change finds the app state in place.
     audio.apply_settings(audio_settings);
-    apply_autostart(&handle, start_with_windows);
+    apply_autostart(start_with_windows, false);
     tray::refresh(&handle);
 
     // Started by hand with no phone chosen yet: show where to pick one.
@@ -137,7 +136,6 @@ fn main() {
                 window::open(app);
             }
         }))
-        .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec![AUTOSTART_FLAG])))
         .invoke_handler(tauri::generate_handler![
             commands::get_state,
             commands::window_ready,

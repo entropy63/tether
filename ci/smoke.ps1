@@ -74,7 +74,9 @@ Start-Sleep 30
 Check 'running after 30 s' ([bool](Get-Process tether -ErrorAction SilentlyContinue))
 Check 'no window at sign-in start' ((SettingsWindow) -eq [IntPtr]::Zero)
 Check 'settings file written' (Test-Path $cfg)
-Check 'start-with-Windows entry written' ([bool](Get-ItemProperty $run -Name Tether -ErrorAction SilentlyContinue))
+$entry = (Get-ItemProperty $run -Name Tether -ErrorAction SilentlyContinue).Tether
+Check 'start-with-Windows entry written for this user' ($entry -eq "`"$exe`" --autostart")
+Check 'no machine-wide start entry' (-not (Get-ItemProperty ($run -replace '^HKCU', 'HKLM') -Name Tether -ErrorAction SilentlyContinue))
 $idle = Measure-Tether 'no window, fresh start'
 Check 'no window: under 60 MB private working set' ($idle.PrivateMB -lt 60)
 Check 'no window: no web view processes' ($idle.Count -eq 1)
