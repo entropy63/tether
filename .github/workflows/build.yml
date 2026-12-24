@@ -184,15 +184,15 @@ jobs:
         with:
           name: windows-results
           path: out
-      - name: Push to the ci-results-phone branch
+      - name: Push to the ci-results-sync branch
         working-directory: out
         env:
           TOKEN: ${{ github.token }}
         run: |
-          git init -q -b ci-results-phone
+          git init -q -b ci-results-sync
           git add -A
           git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "results for $GITHUB_SHA"
-          git push -qf "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY" ci-results-phone
+          git push -qf "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY" ci-results-sync
 
   publish-android:
     needs: android
@@ -205,12 +205,12 @@ jobs:
         with:
           name: android-results
           path: out
-      - name: Push to the ci-results-android branch
+      - name: Push to the ci-results-sync-android branch
         working-directory: out
         env:
           TOKEN: ${{ github.token }}
         run: |
-          git init -q -b ci-results-android
+          git init -q -b ci-results-sync-android
           git add -A
           git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "results for $GITHUB_SHA"
-          git push -qf "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY" ci-results-android
+          git push -qf "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY" ci-results-sync-android
