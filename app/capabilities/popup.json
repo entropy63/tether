@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "popup-window",
+  "description": "The history popup needs only events beyond Tether's own commands.",
+  "windows": ["popup"],
+  "permissions": ["core:event:default"]
+}

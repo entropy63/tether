@@ -1,10 +1,11 @@
 //! What the settings window can ask for.
 
 use serde::Serialize;
-use tauri::{AppHandle, Manager, State, WebviewWindow};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 use tether_core::{AudioEvent, PhoneRef, Settings, Status};
 
-use crate::App;
+use crate::history::{Clip, Problem};
+use crate::{window, App};
 
 #[derive(Serialize, Clone)]
 pub struct StatusView {
@@ -15,32 +16,69 @@ pub struct StatusView {
 }
 
 #[derive(Serialize, Clone)]
+pub struct ClipboardView {
+    count: usize,
+    bytes: u64,
+    shortcut_label: String,
+    shortcut_error: Option<String>,
+    winv_waiting: bool,
+    problem: Option<&'static str>,
+}
+
+#[derive(Serialize, Clone)]
 pub struct StateView {
     settings: Settings,
     status: StatusView,
+    clipboard: ClipboardView,
     version: &'static str,
 }
 
 pub fn state_with(app: &AppHandle, status: Status) -> Option<StateView> {
     let state = app.try_state::<App>()?;
-    Some(view(&state, status))
+    let clip = app.try_state::<Clip>()?;
+    Some(view(&state, &clip, status))
 }
 
-fn view(app: &App, status: Status) -> StateView {
+/// Tell the settings window, if it is open.
+pub fn push_state(app: &AppHandle) {
+    if app.get_webview_window(window::LABEL).is_none() {
+        return;
+    }
+    if let Some(state) = app.try_state::<App>() {
+        // The window may be gone by the time this runs; that is fine.
+        let _ = app.emit_to(window::LABEL, "state", state_with(app, state.audio.status()));
+    }
+}
+
+fn clipboard(app: &App, clip: &Clip) -> ClipboardView {
+    let (shortcut_label, shortcut_error, winv_waiting) = clip.keys_view(&app.settings().clipboard);
+    let history = clip.history();
+    ClipboardView {
+        count: history.store.as_ref().map_or(0, |s| s.len()),
+        bytes: history.store.as_ref().map_or(0, |s| s.stored_bytes()),
+        shortcut_label,
+        shortcut_error,
+        winv_waiting,
+        problem: history.problem.map(Problem::name),
+    }
+}
+
+fn view(app: &App, clip: &Clip, status: Status) -> StateView {
     StateView {
         settings: app.settings(),
         status: StatusView { text: status.text(), hint: status.hint(), status },
+        clipboard: clipboard(app, clip),
         version: env!("CARGO_PKG_VERSION"),
     }
 }
 
-fn current(app: &App) -> StateView {
-    view(app, app.audio.status())
+pub fn current(handle: &AppHandle, app: &App) -> StateView {
+    view(app, &handle.state::<Clip>(), app.audio.status())
 }
 
 #[tauri::command]
-pub fn get_state(app: State<'_, App>) -> StateView {
-    current(&app)
+pub fn get_state(handle: AppHandle, app: State<'_, App>) -> StateView {
+    current(&handle, &app)
 }
 
 #[tauri::command]
@@ -67,13 +105,13 @@ pub fn set_option(handle: AppHandle, app: State<'_, App>, name: String, value: b
         "paused" => s.audio.paused = value,
         _ => s.start_with_windows = value,
     })?;
-    Ok(current(&app))
+    Ok(current(&handle, &app))
 }
 
 #[tauri::command]
 pub fn select_phone(handle: AppHandle, app: State<'_, App>, id: String, name: String) -> Result<StateView, String> {
     app.update(&handle, |s| s.audio.phone = Some(PhoneRef { id, name }))?;
-    Ok(current(&app))
+    Ok(current(&handle, &app))
 }
 
 #[tauri::command]

@@ -1,7 +1,10 @@
 // No console window in release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod clip_commands;
 mod commands;
+mod history;
+mod popup;
 mod tray;
 mod window;
 
@@ -100,6 +103,8 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     }
 
     tray::create(&handle)?;
+    app.manage(history::Clip::new(app.path().app_local_data_dir()?.join("clipboard")));
+    app.manage(popup::Popup::default());
 
     let for_status = handle.clone();
     let runner = AudioRunner::start(WinAudio::new, Timing::default(), move |s| on_status(&for_status, s));
@@ -109,6 +114,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let audio_settings = settings.audio.clone();
     let start_with_windows = settings.start_with_windows;
     let needs_phone = settings.audio.phone.is_none();
+    let clipboard_settings = settings.clipboard.clone();
     app.manage(App {
         store,
         settings: Mutex::new(settings),
@@ -120,6 +126,8 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     audio.apply_settings(audio_settings);
     apply_autostart(start_with_windows, false);
     tray::refresh(&handle);
+    popup::create(&handle);
+    history::start(&handle, &clipboard_settings);
 
     // Started by hand with no phone chosen yet: show where to pick one.
     if needs_phone && !std::env::args().any(|a| a == AUTOSTART_FLAG) {
@@ -128,7 +136,13 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+/// Run by the uninstaller: give Win+V back to Windows.
+const UNDO_WINV_FLAG: &str = "--undo-winv";
+
 fn main() {
+    if std::env::args().any(|a| a == UNDO_WINV_FLAG) {
+        std::process::exit(i32::from(tether_win::winv::disable().is_err()));
+    }
     let result = tauri::Builder::default()
         // Must be first: a second launch just shows the running one's settings.
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
@@ -146,6 +160,20 @@ fn main() {
             commands::disconnect_now,
             commands::open_bluetooth_settings,
             commands::open_log_folder,
+            clip_commands::clip_list,
+            clip_commands::clip_reveal,
+            clip_commands::clip_paste,
+            clip_commands::clip_pin,
+            clip_commands::clip_remove,
+            clip_commands::clip_add_saved,
+            clip_commands::clip_save_image,
+            clip_commands::clip_start_fresh,
+            clip_commands::popup_hide,
+            clip_commands::popup_ready,
+            clip_commands::set_clipboard_option,
+            clip_commands::set_shortcut,
+            clip_commands::set_win_v,
+            clip_commands::restart_explorer,
         ])
         .setup(setup)
         .build(tauri::generate_context!());

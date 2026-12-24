@@ -1,6 +1,7 @@
 # Installs the freshly built app on the CI Windows machine, runs it and records what
-# can be checked without Bluetooth hardware: it starts, stays windowless, the
-# settings window opens and is destroyed, memory and processor use, clean uninstall.
+# can be checked without Bluetooth hardware: it starts, the settings window opens
+# and is destroyed, the clipboard history copies, pastes into a real window and keeps
+# nothing readable on disk, speed, memory and processor use, Win+V, clean uninstall.
 param([Parameter(Mandatory)][string]$Out)
 $ErrorActionPreference = 'Stop'
 New-Item -ItemType Directory -Force $Out | Out-Null
@@ -19,9 +20,16 @@ public static class Win {
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, IntPtr extra);
+  [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] public static extern void mouse_event(uint flags, int x, int y, uint data, IntPtr extra);
+  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
 }
 '@
 
+[void][Win]::SetProcessDPIAware()
+function Stop-Tether { Stop-Process -Name tether -Force -ErrorAction SilentlyContinue; Start-Sleep 3 }
 function SettingsWindow { [Win]::FindWindow([NullString]::Value, 'Tether settings') }
 # Tether itself plus every process it started (the web view runs as child processes).
 function Tree {
@@ -38,8 +46,7 @@ function Measure-Tether($label) {
   Say ("MEM   {0}: {1} process(es), private working set {2:N1} MB, working set {3:N1} MB, commit {4:N1} MB" -f $label, $p.Count, ($priv / 1MB), ($ws / 1MB), ($commit / 1MB))
   return @{ Count = $p.Count; PrivateMB = $priv / 1MB }
 }
-function Shot($name) {
-  $h = SettingsWindow
+function Shot($name, $h = (SettingsWindow)) {
   $r = New-Object Win+RECT
   [void][Win]::SetForegroundWindow($h); Start-Sleep 1
   [void][Win]::GetWindowRect($h, [ref]$r)
@@ -53,6 +60,58 @@ function Theme($light) {
   $k = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
   New-Item -Path $k -Force | Out-Null
   Set-ItemProperty $k AppsUseLightTheme ([int]$light) -Type DWord
+}
+
+# ---- keys, the popup and the paste target -----------------------------------
+$VK = @{ Ctrl = 0x11; Shift = 0x10; Alt = 0x12; Win = 0x5B; Enter = 0x0D; Esc = 0x1B; Down = 0x28; Space = 0x20; Del = 0x2E; A = 0x41; V = 0x56 }
+function Key([byte]$vk, [switch]$Up) {
+  $flags = if ($Up) { 2 } else { 0 }
+  if ($vk -in 0x5B, 0x28, 0x2E) { $flags = $flags -bor 1 } # extended keys
+  [Win]::keybd_event($vk, 0, $flags, [IntPtr]::Zero)
+}
+function Chord([byte[]]$keys) {
+  foreach ($k in $keys) { Key $k; Start-Sleep -Milliseconds 15 }
+  [array]::Reverse($keys)
+  foreach ($k in $keys) { Key $k -Up; Start-Sleep -Milliseconds 15 }
+}
+function Press($name) { Chord @([byte]$VK[$name]); Start-Sleep -Milliseconds 250 }
+function Type-Text($text) { foreach ($c in $text.ToUpper().ToCharArray()) { Chord @([byte][char]$c); Start-Sleep -Milliseconds 40 } }
+function PopupWindow { [Win]::FindWindow([NullString]::Value, 'Tether clipboard') }
+function PopupShown { $h = PopupWindow; $h -ne [IntPtr]::Zero -and [Win]::IsWindowVisible($h) }
+function Clip($op, $value) {
+  $a = @('-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', 'ci/clip.ps1', '-Op', $op)
+  if ($value) { $a += @('-Value', "`"$value`"") }
+  & powershell.exe @a
+}
+function Copy-Item-Text($op, $value) { Clip $op $value | Out-Null; Start-Sleep -Milliseconds 1200 }
+
+$targetFile = Join-Path $env:RUNNER_TEMP 'tether-target.txt'
+function Start-Target {
+  Remove-Item $targetFile -ErrorAction SilentlyContinue
+  $script:target = Start-Process powershell.exe -PassThru -ArgumentList '-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', 'ci/target.ps1', '-OutFile', "`"$targetFile`""
+  foreach ($i in 1..100) { Start-Sleep -Milliseconds 200; if ((TargetWindow) -ne [IntPtr]::Zero) { break } }
+  Start-Sleep 2
+}
+function TargetWindow { [Win]::FindWindow([NullString]::Value, 'Paste target') }
+function Focus-Target {
+  # A tap on Alt lets this script move the focus.
+  Chord @([byte]$VK.Alt); [void][Win]::SetForegroundWindow((TargetWindow)); Chord @([byte]$VK.Alt)
+  Start-Sleep -Milliseconds 400
+}
+function TargetText { if (Test-Path $targetFile) { [string](Get-Content $targetFile -Raw) } else { '' } }
+function Clear-Target { Focus-Target; Chord @([byte]$VK.Ctrl, [byte]$VK.A); Press 'Del'; Start-Sleep -Milliseconds 500 }
+
+# Presses the shortcut and waits for the popup; returns the milliseconds it took.
+function Open-Popup($keys = @([byte]$VK.Win, [byte]$VK.Alt, [byte]$VK.V), [switch]$NoFocus) {
+  if (-not $NoFocus) { Focus-Target }
+  foreach ($k in $keys) { Key $k }
+  $watch = [System.Diagnostics.Stopwatch]::StartNew()
+  $ms = -1
+  while ($watch.ElapsedMilliseconds -lt 3000) { if (PopupShown) { $ms = $watch.Elapsed.TotalMilliseconds; break } }
+  [array]::Reverse($keys)
+  foreach ($k in $keys) { Key $k -Up }
+  Start-Sleep -Milliseconds 900
+  return $ms
 }
 
 $os = Get-CimInstance Win32_OperatingSystem
@@ -78,8 +137,8 @@ $entry = (Get-ItemProperty $run -Name Tether -ErrorAction SilentlyContinue).Teth
 Check 'start-with-Windows entry written for this user' ($entry -eq "`"$exe`" --autostart")
 Check 'no machine-wide start entry' (-not (Get-ItemProperty ($run -replace '^HKCU', 'HKLM') -Name Tether -ErrorAction SilentlyContinue))
 $idle = Measure-Tether 'no window, fresh start'
-Check 'no window: under 60 MB private working set' ($idle.PrivateMB -lt 60)
-Check 'no window: no web view processes' ($idle.Count -eq 1)
+Check 'waiting (popup prepared, asleep): under 60 MB private working set' ($idle.PrivateMB -lt 60)
+Check 'the prepared popup was put to sleep' ([bool](Select-String -Path $log -Pattern 'popup asleep: true' -Quiet))
 $before = (Get-Process tether).TotalProcessorTime
 Start-Sleep 120
 $cpu = ((Get-Process tether).TotalProcessorTime - $before).TotalSeconds
@@ -98,11 +157,10 @@ Start-Sleep 30
 Check 'closing destroys the window' ((SettingsWindow) -eq [IntPtr]::Zero)
 Check 'app keeps running after the window closes' ([bool](Get-Process tether -ErrorAction SilentlyContinue))
 $after = Measure-Tether 'window closed again'
-Check 'closed again: web view processes gone' ($after.Count -eq 1)
 Check 'closed again: under 60 MB private working set' ($after.PrivateMB -lt 60)
 
 # 3. A chosen phone that does not exist: exercises the real Windows Bluetooth calls.
-Stop-Process -Name tether -Force; Start-Sleep 3
+Stop-Tether
 '{"audio":{"phone":{"id":"ci-no-such-device","name":"Test phone"},"auto_connect":true,"paused":false}}' | Set-Content $cfg -Encoding ascii
 Theme $true
 Start-Process $exe -ArgumentList '--autostart'
@@ -113,15 +171,187 @@ Start-Process $exe
 Start-Sleep 15
 Shot 'settings-light-missing-phone'
 
-Stop-Process -Name tether -Force; Start-Sleep 3
+Stop-Tether
 Check 'log written' (Test-Path $log)
 Copy-Item $log (Join-Path $Out 'tether.log')
 Check 'log holds no device name or id' (-not (Select-String -Path $log -Pattern 'Test phone|ci-no-such-device' -Quiet))
 
-# 4. Uninstall.
+# 4. Clipboard history: copy, open the popup, paste into a real window.
+Stop-Tether
+'{"version":1,"start_with_windows":true,"audio":{"phone":null,"auto_connect":true,"paused":false}}' | Set-Content $cfg -Encoding ascii
+$history = Join-Path $env:LOCALAPPDATA 'app.tether.pc\clipboard'
+$pictures = Join-Path ([Environment]::GetFolderPath('MyPictures')) 'Tether'
+Theme $false
+Start-Process $exe -ArgumentList '--autostart'
+Start-Sleep 15
+Start-Target
+$alpha = 'alpha-secret-7f3a'; $beta = 'beta-secret-91c2'; $secret = 'pw-secret-qx81'
+Copy-Item-Text 'set-text' $alpha
+Copy-Item-Text 'set-text' $beta
+Copy-Item-Text 'set-text' $alpha
+Copy-Item-Text 'set-private' $secret
+Start-Sleep 2
+
+$ms = Open-Popup
+Say ("TIME  first popup, shortcut to window on screen: {0:N0} ms" -f $ms)
+Check 'the shortcut opens the popup' ($ms -ge 0)
+Check 'the popup has the keyboard' ([Win]::GetForegroundWindow() -eq (PopupWindow))
+Shot 'popup-dark' (PopupWindow)
+Press 'Down'; Press 'Enter'; Start-Sleep 2
+Check 'Enter pastes the chosen item into the window that was in front' ((TargetText) -ceq $alpha)
+Check 'the popup closes after pasting' (-not (PopupShown))
+
+Clear-Target
+Open-Popup | Out-Null; Press 'Enter'; Start-Sleep 2
+Check 'a password marked private is kept, and pasting did not reorder the list' ((TargetText) -ceq $secret)
+
+Clear-Target
+Open-Popup | Out-Null
+Press 'Space'; Press 'Down'; Press 'Space'
+Shot 'popup-ticked' (PopupWindow)
+Press 'Enter'; Start-Sleep 3
+Check 'two ticked items paste together; the repeated copy moved up and is listed once' (((TargetText) -replace "`r", '') -ceq "$secret`n$alpha")
+
+Clear-Target
+Open-Popup | Out-Null; Type-Text 'beta'; Start-Sleep 1
+Shot 'popup-search' (PopupWindow)
+Press 'Enter'; Start-Sleep 2
+Check 'typing searches' ((TargetText) -ceq $beta)
+
+Open-Popup | Out-Null; Press 'Esc'
+Check 'Esc closes the popup' (-not (PopupShown))
+Open-Popup | Out-Null; Focus-Target; Start-Sleep 1
+Check 'clicking elsewhere closes the popup' (-not (PopupShown))
+
+# A picture.
+Copy-Item-Text 'set-image' ''
+Start-Sleep 2
+Open-Popup | Out-Null
+Shot 'popup-image' (PopupWindow)
+$r = New-Object Win+RECT; [void][Win]::GetWindowRect((PopupWindow), [ref]$r)
+$scale = ($r.R - $r.L) / 400
+[void][Win]::SetCursorPos([int]($r.R - 55 * $scale), [int]($r.T + 130 * $scale)); Start-Sleep -Milliseconds 500
+[Win]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); [Win]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero); Start-Sleep 2
+Shot 'popup-image-saved' (PopupWindow)
+Check 'Save writes the picture to Pictures\Tether' (@(Get-ChildItem $pictures -Filter *.png -ErrorAction SilentlyContinue).Count -eq 1)
+if (PopupShown) { Press 'Esc' }
+Copy-Item-Text 'clear' ''
+Open-Popup | Out-Null; Press 'Enter'; Start-Sleep 2
+Check 'a picture goes back on the clipboard' ((Clip 'get-image') -eq '320x200')
+
+# Files.
+$f1 = Join-Path $env:RUNNER_TEMP 'report-secretname.pdf'; $f2 = Join-Path $env:RUNNER_TEMP 'clip-0412.mp4'
+'x' | Set-Content $f1; 'y' | Set-Content $f2
+Copy-Item-Text 'set-files' "$f1|$f2"
+Copy-Item-Text 'clear' ''
+Open-Popup | Out-Null
+Shot 'popup-files' (PopupWindow)
+Press 'Enter'; Start-Sleep 2
+Check 'copied files go back on the clipboard' ((Clip 'get-files') -eq "$f1|$f2")
+
+# Restart: the history is read back with the key Windows keeps.
+Stop-Tether
+Start-Process $exe -ArgumentList '--autostart'; Start-Sleep 15
+Clear-Target
+Open-Popup | Out-Null; Type-Text 'beta'; Start-Sleep 1; Press 'Enter'; Start-Sleep 2
+Check 'the history is still there after a restart' ((TargetText) -ceq $beta)
+
+Theme $true
+Stop-Tether
+Start-Process $exe -ArgumentList '--autostart'; Start-Sleep 15
+Open-Popup | Out-Null
+Shot 'popup-light' (PopupWindow)
+Press 'Esc'
+Theme $false
+
+# 5. Nothing copied is readable on disk or in the log.
+Stop-Tether
+Stop-Process -Id $target.Id -Force
+Remove-Item $targetFile -ErrorAction SilentlyContinue
+$needles = @($alpha, $beta, $secret, 'report-secretname')
+$files = @(Get-ChildItem (Join-Path $env:LOCALAPPDATA 'app.tether.pc'), (Join-Path $env:APPDATA 'app.tether.pc') -Recurse -File -Force)
+$files += @(Get-ChildItem $env:TEMP -Recurse -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -notin 'report-secretname.pdf', 'clip-0412.mp4' })
+$found = @()
+$latin = [System.Text.Encoding]::GetEncoding(28591)
+foreach ($f in $files) {
+  try { $text = $latin.GetString([System.IO.File]::ReadAllBytes($f.FullName)) } catch { continue }
+  foreach ($n in $needles) {
+    $wide = $latin.GetString([System.Text.Encoding]::Unicode.GetBytes($n))
+    if ($text.Contains($n) -or $text.Contains($wide)) { $found += "$($f.FullName) holds $n" }
+  }
+}
+Say "DISK  searched $($files.Count) files in the app folders and TEMP"
+$found | ForEach-Object { Say "      $_" }
+Check 'no copied text or file name readable on disk' ($found.Count -eq 0)
+Check 'history files exist' ([bool](Get-ChildItem $history -File -ErrorAction SilentlyContinue))
+
+# 6. 5,000 stored items.
+Remove-Item $history -Recurse -Force
+& target\release\examples\ci-tool.exe seed $history 5000 | ForEach-Object { Say "SEED  $_" }
+Start-Process $exe -ArgumentList '--autostart'; Start-Sleep 45
+$big = Measure-Tether '5,000 items, waiting'
+Check '5,000 items waiting: under 60 MB private working set' ($big.PrivateMB -lt 60)
+$ids = @(Tree).Id
+$cpu0 = (Get-Process -Id $ids -ErrorAction SilentlyContinue | ForEach-Object { $_.TotalProcessorTime.TotalSeconds } | Measure-Object -Sum).Sum
+Start-Sleep 120
+$cpu1 = (Get-Process -Id $ids -ErrorAction SilentlyContinue | ForEach-Object { $_.TotalProcessorTime.TotalSeconds } | Measure-Object -Sum).Sum
+Say ("CPU   5,000 items, 120 s of waiting, all Tether processes: {0:N3} s ({1:N3}% of one core)" -f ($cpu1 - $cpu0), (($cpu1 - $cpu0) / 120 * 100))
+Check '5,000 items waiting: close to 0% processor' (($cpu1 - $cpu0) -lt 0.6)
+Start-Target
+$times = @()
+foreach ($i in 1..7) { $times += Open-Popup; Press 'Esc'; Start-Sleep 3 }
+$drawn = @(Select-String -Path $log -Pattern 'popup drawn in (\d+) ms' | Select-Object -Last 7 | ForEach-Object { [int]$_.Matches[0].Groups[1].Value })
+Say ("TIME  5,000 items, shortcut to window on screen: {0} ms" -f (($times | ForEach-Object { [int]$_ }) -join ', '))
+Say ("TIME  5,000 items, window asked for to fresh list drawn: {0} ms" -f ($drawn -join ', '))
+Check '5,000 items: popup on screen in under 150 ms every time' (($times | Where-Object { $_ -lt 0 -or $_ -ge 150 }).Count -eq 0)
+Check '5,000 items: list drawn in under 150 ms every time' ($drawn.Count -eq 7 -and ($drawn | Where-Object { $_ -ge 150 }).Count -eq 0)
+Clear-Target
+Open-Popup | Out-Null
+Shot 'popup-5000' (PopupWindow)
+Type-Text 'needle'; Chord @([byte]0xBD); Type-Text '4321'; Start-Sleep 1
+Press 'Enter'; Start-Sleep 2
+Check '5,000 items: search finds one and pastes it' ((TargetText).StartsWith('needle-4321 '))
+Measure-Tether '5,000 items, after use' | Out-Null
+
+# 7. Win+V: the opt-in change to Windows, and giving it back.
+Stop-Tether
+$adv = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+function Letters { (Get-ItemProperty $adv -Name DisabledHotkeys -ErrorAction SilentlyContinue).DisabledHotkeys }
+Remove-ItemProperty $adv -Name DisabledHotkeys -ErrorAction SilentlyContinue
+& target\release\examples\ci-tool.exe winv-on
+Check 'Win+V on: V is added where there was no value' ((Letters) -ceq 'V')
+Start-Process $exe -ArgumentList '--undo-winv' -Wait
+Check 'Win+V off: a value Tether made is deleted' ($null -eq (Letters))
+Set-ItemProperty $adv -Name DisabledHotkeys -Value 'E' -Type ExpandString
+& target\release\examples\ci-tool.exe winv-on
+Check 'Win+V on: other letters are kept' ((Letters) -ceq 'EV')
+if (Get-Process explorer -ErrorAction SilentlyContinue) {
+  & target\release\examples\ci-tool.exe restart-explorer
+  Check 'Explorer restarts and the taskbar comes back' (($LASTEXITCODE -eq 0) -and [bool](Get-Process explorer -ErrorAction SilentlyContinue))
+  Start-Sleep 8
+  $json = Get-Content $cfg -Raw | ConvertFrom-Json
+  $json.clipboard | Add-Member -NotePropertyName use_win_v -NotePropertyValue $true -Force
+  if (-not $json.clipboard) { $json | Add-Member -NotePropertyName clipboard -NotePropertyValue @{ use_win_v = $true } -Force }
+  $json | ConvertTo-Json -Depth 5 | Set-Content $cfg -Encoding ascii
+  Start-Process $exe -ArgumentList '--autostart'; Start-Sleep 15
+  $ms = Open-Popup @([byte]$VK.Win, [byte]$VK.V)
+  Check 'after the restart, Win+V opens Tether' ($ms -ge 0)
+  Shot 'popup-win-v' (PopupWindow)
+  if (PopupShown) { Press 'Esc' }
+  Stop-Tether
+} else {
+  Say 'SKIP  no Explorer on this build machine: Win+V after a restart is not tested here'
+}
+Stop-Process -Id $target.Id -Force
+Remove-Item $targetFile -ErrorAction SilentlyContinue
+Copy-Item $log (Join-Path $Out 'tether.log') -Force
+Check 'log holds nothing that was copied' (-not (Select-String -Path $log -Pattern 'secret|needle-|report-' -Quiet))
+
+# 8. Uninstall.
 Start-Process (Join-Path $env:LOCALAPPDATA 'Tether\uninstall.exe') -ArgumentList '/S' -Wait
 Start-Sleep 10
 Check 'uninstall removes the app' (-not (Test-Path $exe))
 Check 'uninstall removes the start-with-Windows entry' (-not (Get-ItemProperty $run -Name Tether -ErrorAction SilentlyContinue))
+Check 'uninstall gives Win+V back and keeps other letters' ((Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced' -Name DisabledHotkeys -ErrorAction SilentlyContinue).DisabledHotkeys -ceq 'E')
 
 if ($script:failed.Count) { throw "Failed checks: $($script:failed -join '; ')" }

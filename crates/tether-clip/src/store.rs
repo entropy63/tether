@@ -1,0 +1,928 @@
+//! The history itself: an index in memory over the encrypted log and blob files.
+//!
+//! Order of writing, so that a crash at any point loses nothing that was finished:
+//! new blobs (flushed), then the record that points to them (flushed), and only then are
+//! blobs that nothing points to any more deleted.
+
+use crate::crypto::{hex, random, random_id, Cipher, KEY_LEN};
+use crate::record::{self, BlobRef, Body, Entry, Record};
+use crate::{disk, Added, Capture, Content, Item, Kind, Limits, OpenError, OpenReport, Page, Protector, Tab};
+use sha2::{Digest, Sha256};
+use std::collections::{HashMap, HashSet};
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, ErrorKind, Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
+use zeroize::Zeroizing;
+
+const KEY_FILE: &str = "key.bin";
+const KEY_TMP: &str = "key.tmp";
+const LOG_FILE: &str = "log.bin";
+const LOG_TMP: &str = "log.tmp";
+/// Start of the name of a log that was copied aside because it was damaged.
+const DAMAGED: &str = "log.damaged-";
+const BLOB_DIR: &str = "blobs";
+
+/// Text kept in a record and searched. Longer or rich text also gets a blob.
+const HEAD_MAX: usize = 16 * 1024;
+const PREVIEW_CHARS: usize = 300;
+const DAY_MS: u64 = 86_400_000;
+const TOMBSTONE_MS: u64 = 90 * DAY_MS;
+/// The log is rewritten once this much of it, and more than half, is out of date.
+const STALE_MIN: usize = 1 << 20;
+/// An interrupted save leaves a blob or two behind. With more unknown files than this,
+/// something else happened and they are all kept.
+const SWEEP_MAX: usize = 8;
+
+/// What the index keeps of one item. Full text and paths stay on disk.
+struct Meta {
+    kind: Kind,
+    private: bool,
+    history: bool,
+    saved: Option<(u64, u64)>,
+    title: Option<String>,
+    title_fold: String,
+    created_ms: u64,
+    copied_ms: u64,
+    seq: u64,
+    hash: String,
+    /// Where the item's newest record is in the log.
+    at: usize,
+    len: usize,
+    preview: String,
+    /// Lower-cased start of the text, or the file names.
+    search: String,
+    width: u32,
+    height: u32,
+    file_count: u32,
+    file_bytes: u64,
+    blob: Option<BlobRef>,
+    thumb: Option<BlobRef>,
+}
+
+impl Meta {
+    fn new(e: Entry, at: usize, len: usize) -> Meta {
+        let title_fold = e.title.as_deref().map(fold).unwrap_or_default();
+        let mut m = Meta {
+            kind: e.kind,
+            private: e.private,
+            history: e.history,
+            saved: e.saved,
+            title: e.title,
+            title_fold,
+            created_ms: e.created_ms,
+            copied_ms: e.copied_ms,
+            seq: e.seq,
+            hash: e.hash,
+            at,
+            len,
+            preview: String::new(),
+            search: String::new(),
+            width: 0,
+            height: 0,
+            file_count: 0,
+            file_bytes: 0,
+            blob: None,
+            thumb: None,
+        };
+        match e.body {
+            Body::Text { head, blob } => {
+                m.preview = one_line(&head);
+                m.search = fold(&head);
+                m.blob = blob;
+            }
+            Body::Image { width, height, png, thumb } => {
+                (m.width, m.height) = (width, height);
+                m.blob = Some(png);
+                m.thumb = thumb;
+            }
+            Body::Files { paths, bytes } => {
+                let names: Vec<&str> = paths.iter().map(|p| file_name(p)).collect();
+                m.preview = one_line(&names.join(", "));
+                m.search = fold(head_of(&names.join("\n")));
+                m.file_count = u32::try_from(paths.len()).unwrap_or(u32::MAX);
+                m.file_bytes = bytes;
+            }
+        }
+        m
+    }
+
+    /// Bytes this item takes on disk.
+    fn size(&self) -> u64 {
+        let blobs: u64 = self.blob.iter().chain(&self.thumb).map(|b| b.len).sum();
+        self.len as u64 + blobs
+    }
+
+    fn blob_names(&self) -> impl Iterator<Item = &String> {
+        self.blob.iter().chain(&self.thumb).map(|b| &b.name)
+    }
+}
+
+#[derive(Default)]
+struct Index {
+    items: HashMap<String, Meta>,
+    /// Content hash to id, to know a repeat.
+    hashes: HashMap<String, String>,
+    /// Deleted ids and when.
+    tombs: HashMap<String, u64>,
+    seq: u64,
+    /// Bytes of the log taken by records that newer ones replaced.
+    stale: usize,
+    /// The log still holds content of a deleted item.
+    purge: bool,
+    /// Blob files that a record pointed to and a newer one does not.
+    dropped: Vec<String>,
+}
+
+impl Index {
+    fn apply(&mut self, at: usize, len: usize, record: Record) {
+        match record {
+            Record::Put(entry) => {
+                let id = entry.id.clone();
+                self.tombs.remove(&id);
+                let new = Meta::new(*entry, at, len);
+                self.seq = self.seq.max(new.seq).max(new.saved.map_or(0, |s| s.1));
+                if let Some(old) = self.items.get(&id) {
+                    self.stale += old.len;
+                    let kept: Vec<&String> = new.blob_names().collect();
+                    self.dropped.extend(old.blob_names().filter(|n| !kept.contains(n)).cloned());
+                    if old.hash != new.hash && self.hashes.get(&old.hash) == Some(&id) {
+                        self.hashes.remove(&old.hash);
+                    }
+                }
+                self.hashes.insert(new.hash.clone(), id.clone());
+                self.items.insert(id, new);
+            }
+            Record::Dead { id, ms } => {
+                if let Some(old) = self.items.remove(&id) {
+                    self.stale += old.len;
+                    self.purge = true;
+                    self.dropped.extend(old.blob_names().cloned());
+                    if self.hashes.get(&old.hash) == Some(&id) {
+                        self.hashes.remove(&old.hash);
+                    }
+                }
+                self.tombs.insert(id, ms);
+            }
+        }
+    }
+
+    fn next_seq(&self) -> u64 {
+        self.seq + 1
+    }
+}
+
+/// The clipboard history in one folder. Only one `Store` may use a folder at a time.
+pub struct Store {
+    dir: PathBuf,
+    cipher: Cipher,
+    index: Index,
+    /// Length of the good part of the log.
+    end: usize,
+    /// Flush to disk as it goes. Only tests that need speed switch it off.
+    durable: bool,
+}
+
+/// Never prints what is stored.
+impl std::fmt::Debug for Store {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Store({} items)", self.len())
+    }
+}
+
+impl Store {
+    pub fn open(dir: &Path, protector: &dyn Protector) -> Result<(Store, OpenReport), OpenError> {
+        fs::create_dir_all(dir)?;
+        let cipher = load_key(dir, protector)?;
+        let log = dir.join(LOG_FILE);
+        let mut damaged = 0;
+        // Set when there is no log at all to copy aside.
+        let mut lost = false;
+        let data = match fs::read(&log) {
+            Ok(data) => data,
+            Err(e) if e.kind() == ErrorKind::NotFound => match unfinished_log(dir, &cipher)? {
+                Some(data) => data,
+                None => {
+                    // Blobs without a log: the log was lost. Keep them, and say so.
+                    if has_files(&dir.join(BLOB_DIR))? {
+                        disk::write_new(&dir.join(damaged_name(0)), &[], true)?;
+                        damaged += 1;
+                        lost = true;
+                    }
+                    let data = record::header(&cipher)?;
+                    disk::replace(&log, &dir.join(LOG_TMP), &data, true)?;
+                    data
+                }
+            },
+            Err(e) => return Err(e.into()),
+        };
+
+        let version = record::header_version(&cipher, &data);
+        if version.is_some_and(|v| v != record::VERSION) {
+            return Err(OpenError::Io(ErrorKind::Unsupported));
+        }
+        let mut index = Index::default();
+        let scan = record::scan(&cipher, &data, |at, len, r| index.apply(at, len, r));
+        if version.is_none() {
+            // Not one thing opens with this key: the wrong key, or a ruined file. Leave it.
+            if scan.read == 0 && data.len() >= record::HEADER_LEN {
+                return Err(OpenError::Locked);
+            }
+            damaged += 1;
+        }
+        damaged += scan.damaged;
+
+        let mut store = Store { dir: dir.to_path_buf(), cipher, index, end: scan.end, durable: true };
+        if damaged > 0 {
+            log::warn!("clipboard history: {damaged} records could not be read; a copy of the log is kept");
+            if !lost {
+                keep_copy(dir, &data)?;
+                store.compact(&data, None)?;
+            }
+        } else {
+            if scan.end < data.len() {
+                // A half-written last record. Cut it off so that new ones follow cleanly.
+                let f = OpenOptions::new().write(true).open(&log)?;
+                f.set_len(scan.end as u64)?;
+                f.sync_all()?;
+            }
+            // Left over from an interrupted rewrite.
+            let _ = disk::remove_if_there(&dir.join(LOG_TMP));
+        }
+        store.tidy(None);
+        if damaged == 0 {
+            store.sweep();
+        }
+        Ok((store, OpenReport { damaged }))
+    }
+
+    /// Move the whole folder aside (never delete), so that a new history can start.
+    pub fn set_aside(dir: &Path, now_ms: u64) -> io::Result<()> {
+        match fs::symlink_metadata(dir) {
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
+            other => other?,
+        };
+        let name = dir.file_name().ok_or_else(|| io::Error::from(ErrorKind::InvalidInput))?;
+        for n in 0..1000u32 {
+            let mut aside = name.to_os_string();
+            aside.push(format!(".aside-{now_ms}"));
+            if n > 0 {
+                aside.push(format!("-{n}"));
+            }
+            let target = dir.with_file_name(aside);
+            if fs::symlink_metadata(&target).is_err() {
+                return disk::rename(dir, &target);
+            }
+        }
+        Err(ErrorKind::AlreadyExists.into())
+    }
+
+    /// Store a copy. The same content again moves to the top and keeps its id.
+    pub fn add(&mut self, capture: Capture, now_ms: u64) -> io::Result<Added> {
+        let Capture { content, private } = capture;
+        let hash = content_hash(&content);
+        let existing = self.index.hashes.get(&hash).cloned();
+        let old = existing.as_ref().and_then(|id| self.index.items.get(id));
+        let repeated = old.is_some();
+        let saved = old.and_then(|m| m.saved);
+        let title = old.and_then(|m| m.title.clone());
+        let private = private || old.is_some_and(|m| m.private);
+        let created_ms = old.map_or(now_ms, |m| m.created_ms);
+        let id = match existing {
+            Some(id) => id,
+            None => random_id()?,
+        };
+        let entry = Entry {
+            id: id.clone(),
+            kind: content.kind(),
+            private,
+            history: true,
+            saved,
+            title,
+            created_ms,
+            copied_ms: now_ms,
+            seq: self.index.next_seq(),
+            hash,
+            body: Body::Text { head: String::new(), blob: None },
+        };
+        // A repeat writes its content afresh: newer formatting wins and a lost blob heals.
+        self.put_new(entry, &content)?;
+        self.tidy(Some(now_ms));
+        Ok(Added { id, repeated })
+    }
+
+    /// Newest first (Saved tab: newest pin first). `query` is a case-insensitive substring
+    /// of text, title or file names; empty matches all.
+    pub fn list(&self, tab: Tab, query: &str, offset: usize, limit: usize) -> Page {
+        let query = fold(query);
+        let mut hits: Vec<((u64, u64), &String, &Meta)> = self
+            .index
+            .items
+            .iter()
+            .filter_map(|(id, m)| {
+                let order = match tab {
+                    Tab::History => m.history.then_some((m.copied_ms, m.seq))?,
+                    Tab::Saved => m.saved?,
+                };
+                let hit = query.is_empty() || m.search.contains(&query) || m.title_fold.contains(&query);
+                hit.then_some((order, id, m))
+            })
+            .collect();
+        hits.sort_unstable_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(b.1)));
+        let total = hits.len();
+        let items = hits.into_iter().skip(offset).take(limit).map(|(_, id, m)| self.to_item(id, m)).collect();
+        Page { items, total }
+    }
+
+    pub fn item(&self, id: &str) -> Option<Item> {
+        self.index.items.get(id).map(|m| self.to_item(id, m))
+    }
+
+    /// Everything needed to put the item back on the clipboard.
+    pub fn content(&self, id: &str) -> io::Result<Content> {
+        let entry = self.read_entry(id)?;
+        Ok(match entry.body {
+            Body::Text { head, blob: None } => Content::Text { text: head, html: None, rtf: None },
+            Body::Text { blob: Some(blob), .. } => decode_text(&self.read_blob(id, "text", &blob)?)?,
+            Body::Image { width, height, png, thumb } => Content::Image {
+                png: self.read_blob(id, "png", &png)?,
+                width,
+                height,
+                // The picture still pastes without its thumbnail.
+                thumb: thumb.and_then(|t| self.read_blob(id, "thumb", &t).ok()).unwrap_or_default(),
+            },
+            Body::Files { paths, bytes } => Content::Files { paths, bytes },
+        })
+    }
+
+    /// Keep a text for good (the Saved tab). Only text items; others return Ok(false).
+    pub fn pin(&mut self, id: &str, now_ms: u64) -> io::Result<bool> {
+        match self.index.items.get(id) {
+            Some(m) if m.kind == Kind::Text && m.saved.is_some() => return Ok(true),
+            Some(m) if m.kind == Kind::Text => {}
+            _ => return Ok(false),
+        }
+        let mut entry = self.read_entry(id)?;
+        entry.saved = Some((now_ms, self.index.next_seq()));
+        self.commit(vec![Record::Put(Box::new(entry))])?;
+        self.tidy(Some(now_ms));
+        Ok(true)
+    }
+
+    /// A text typed in by the person, straight into Saved. If the same text is already
+    /// stored, that item is pinned instead (and given the title, if there is one).
+    pub fn add_saved(&mut self, title: &str, text: &str, now_ms: u64) -> io::Result<String> {
+        if text.is_empty() {
+            return Err(ErrorKind::InvalidInput.into());
+        }
+        let title = Some(title.trim()).filter(|t| !t.is_empty()).map(str::to_owned);
+        let content = Content::Text { text: text.to_owned(), html: None, rtf: None };
+        let hash = content_hash(&content);
+        let saved = Some((now_ms, self.index.next_seq()));
+        let id = if let Some(id) = self.index.hashes.get(&hash).cloned() {
+            let mut entry = self.read_entry(&id)?;
+            entry.saved = saved;
+            entry.title = title.or(entry.title);
+            self.commit(vec![Record::Put(Box::new(entry))])?;
+            id
+        } else {
+            let id = random_id()?;
+            let entry = Entry {
+                id: id.clone(),
+                kind: Kind::Text,
+                private: false,
+                history: false,
+                saved,
+                title,
+                created_ms: now_ms,
+                copied_ms: now_ms,
+                seq: self.index.next_seq(),
+                hash,
+                body: Body::Text { head: String::new(), blob: None },
+            };
+            self.put_new(entry, &content)?;
+            id
+        };
+        self.tidy(Some(now_ms));
+        Ok(id)
+    }
+
+    /// History tab: take it out of history (a saved one stays in Saved).
+    /// Saved tab: stop keeping it (it stays in history if it is there). Gone from both = deleted.
+    /// An unknown id is not an error.
+    pub fn remove(&mut self, id: &str, tab: Tab, now_ms: u64) -> io::Result<()> {
+        let Some(m) = self.index.items.get(id) else { return Ok(()) };
+        let (here, elsewhere) = match tab {
+            Tab::History => (m.history, m.saved.is_some()),
+            Tab::Saved => (m.saved.is_some(), m.history),
+        };
+        if !here {
+            return Ok(());
+        }
+        let record = if elsewhere {
+            let mut entry = self.read_entry(id)?;
+            match tab {
+                Tab::History => entry.history = false,
+                Tab::Saved => {
+                    entry.saved = None;
+                    entry.title = None;
+                }
+            }
+            Record::Put(Box::new(entry))
+        } else {
+            Record::Dead { id: id.to_owned(), ms: now_ms }
+        };
+        self.commit(vec![record])?;
+        self.tidy(Some(now_ms));
+        Ok(())
+    }
+
+    /// Age rules per kind, then the size limit (oldest first until it fits). Saved never go.
+    /// Returns how many items left History.
+    pub fn clean(&mut self, limits: &Limits, now_ms: u64) -> io::Result<usize> {
+        let mut records = Vec::new();
+        let mut removed = 0;
+        let mut total = 0;
+        let mut kept_for_good = 0;
+        let mut candidates = Vec::new();
+        for (id, m) in &self.index.items {
+            let days = u64::from(limits.days(m.kind));
+            let aged = m.history && days > 0 && now_ms.saturating_sub(m.copied_ms) > days * DAY_MS;
+            if aged && m.saved.is_none() {
+                records.push(Record::Dead { id: id.clone(), ms: now_ms });
+                removed += 1;
+                continue;
+            }
+            total += m.size();
+            if m.saved.is_some() {
+                kept_for_good += m.size();
+                if aged {
+                    // It only leaves History. An unreadable record stays as it is.
+                    match self.read_entry(id) {
+                        Ok(mut entry) => {
+                            entry.history = false;
+                            records.push(Record::Put(Box::new(entry)));
+                            removed += 1;
+                        }
+                        Err(e) => log::warn!("clipboard history: a saved item could not be read: {}", e.kind()),
+                    }
+                }
+            } else {
+                candidates.push((m.size(), (m.copied_ms, m.seq), id));
+            }
+        }
+        if limits.max_bytes > 0 && total > limits.max_bytes {
+            // One that could never fit goes first, rather than emptying the history for it.
+            candidates
+                .sort_unstable_by_key(|&(size, age, _)| (size.saturating_add(kept_for_good) <= limits.max_bytes, age));
+            for (size, _, id) in candidates {
+                if total <= limits.max_bytes {
+                    break;
+                }
+                total -= size;
+                records.push(Record::Dead { id: id.clone(), ms: now_ms });
+                removed += 1;
+            }
+        }
+        if !records.is_empty() {
+            self.commit(records)?;
+        }
+        self.drop_blobs();
+        let expired = self.index.tombs.values().any(|&ms| now_ms.saturating_sub(ms) > TOMBSTONE_MS);
+        if self.index.purge || self.index.stale > 0 || expired {
+            // The removals are already safe, so a failure here is not one of `clean`.
+            if let Err(e) = self.rewrite(Some(now_ms)) {
+                log::warn!("clipboard history: the log could not be rewritten: {}", e.kind());
+            }
+        }
+        Ok(removed)
+    }
+
+    /// Live items.
+    pub fn len(&self) -> usize {
+        self.index.items.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.index.items.is_empty()
+    }
+
+    /// What the size limit counts.
+    pub fn stored_bytes(&self) -> u64 {
+        self.index.items.values().map(Meta::size).sum()
+    }
+
+    fn to_item(&self, id: &str, m: &Meta) -> Item {
+        Item {
+            id: id.to_owned(),
+            kind: m.kind,
+            private: m.private,
+            saved: m.saved.is_some(),
+            title: m.title.clone(),
+            created_ms: m.created_ms,
+            copied_ms: m.copied_ms,
+            size: m.size(),
+            preview: m.preview.clone(),
+            width: m.width,
+            height: m.height,
+            file_count: m.file_count,
+            file_bytes: m.file_bytes,
+            thumb: m.thumb.as_ref().and_then(|t| self.read_blob(id, "thumb", t).ok()).map(Arc::new),
+        }
+    }
+
+    /// Write the content's blobs, then the record that points to them.
+    fn put_new(&mut self, mut entry: Entry, content: &Content) -> io::Result<()> {
+        let mut written = Vec::new();
+        let done = self.write_body(&entry.id, content, &mut written).and_then(|body| {
+            entry.body = body;
+            self.commit(vec![Record::Put(Box::new(entry))])
+        });
+        if done.is_err() {
+            for name in written {
+                let _ = disk::remove_if_there(&self.dir.join(BLOB_DIR).join(name));
+            }
+        }
+        done
+    }
+
+    fn write_body(&self, id: &str, content: &Content, written: &mut Vec<String>) -> io::Result<Body> {
+        let mut blob = |role: &str, plain: &[u8]| -> io::Result<BlobRef> {
+            let dir = self.dir.join(BLOB_DIR);
+            fs::create_dir_all(&dir)?;
+            let name = random_id()?;
+            let sealed = self.cipher.seal(&blob_aad(id, role, &name), plain)?;
+            disk::write_new(&dir.join(&name), &sealed, self.durable)?;
+            written.push(name.clone());
+            if self.durable {
+                disk::sync_dir(&dir);
+            }
+            Ok(BlobRef { name, len: sealed.len() as u64 })
+        };
+        Ok(match content {
+            Content::Text { text, html: None, rtf: None } if text.len() <= HEAD_MAX => {
+                Body::Text { head: text.clone(), blob: None }
+            }
+            Content::Text { text, html, rtf } => Body::Text {
+                head: head_of(text).to_owned(),
+                blob: Some(blob("text", &encode_text(text, html.as_deref(), rtf.as_deref()))?),
+            },
+            Content::Image { png, width, height, thumb } => Body::Image {
+                width: *width,
+                height: *height,
+                png: blob("png", png)?,
+                thumb: if thumb.is_empty() { None } else { Some(blob("thumb", thumb)?) },
+            },
+            Content::Files { paths, bytes } => Body::Files { paths: paths.clone(), bytes: *bytes },
+        })
+    }
+
+    fn read_blob(&self, id: &str, role: &str, blob: &BlobRef) -> io::Result<Vec<u8>> {
+        if !is_blob_name(&blob.name) {
+            return Err(ErrorKind::InvalidData.into());
+        }
+        let sealed = fs::read(self.dir.join(BLOB_DIR).join(&blob.name))?;
+        self.cipher.open(&blob_aad(id, role, &blob.name), sealed)
+    }
+
+    fn read_entry(&self, id: &str) -> io::Result<Entry> {
+        let m = self.index.items.get(id).ok_or_else(|| io::Error::from(ErrorKind::NotFound))?;
+        let mut f = File::open(self.dir.join(LOG_FILE))?;
+        f.seek(SeekFrom::Start(m.at as u64))?;
+        let mut bytes = vec![0; m.len];
+        f.read_exact(&mut bytes)?;
+        match record::read_frame(&self.cipher, &bytes) {
+            Some((_, Record::Put(entry))) if entry.id == id => Ok(*entry),
+            _ => Err(ErrorKind::InvalidData.into()),
+        }
+    }
+
+    /// Append records in one write, then bring the index up to date. On failure neither
+    /// the log nor the index changes.
+    fn commit(&mut self, records: Vec<Record>) -> io::Result<()> {
+        let mut bytes = Vec::new();
+        let mut placed = Vec::with_capacity(records.len());
+        for r in records {
+            let frame = record::frame(&self.cipher, &r)?;
+            placed.push((self.end + bytes.len(), frame.len(), r));
+            bytes.extend(frame);
+        }
+        // Never `create`: a log without its header would be of no use.
+        let mut f = OpenOptions::new().write(true).open(self.dir.join(LOG_FILE))?;
+        let end = self.end as u64;
+        let on_disk = f.metadata()?.len();
+        if on_disk < end {
+            return Err(ErrorKind::InvalidData.into());
+        }
+        if on_disk > end {
+            // What an earlier failed write left behind.
+            f.set_len(end)?;
+        }
+        f.seek(SeekFrom::Start(end))?;
+        let done = f.write_all(&bytes).and_then(|()| if self.durable { f.sync_data() } else { Ok(()) });
+        if let Err(e) = done {
+            let _ = f.set_len(end);
+            return Err(e);
+        }
+        self.end += bytes.len();
+        for (at, len, r) in placed {
+            self.index.apply(at, len, r);
+        }
+        Ok(())
+    }
+
+    /// After a change: remove content that is gone, and keep the log from growing for ever.
+    /// A failure here is tried again later; the change itself is already safe.
+    fn tidy(&mut self, now_ms: Option<u64>) {
+        self.drop_blobs();
+        let stale = self.index.stale;
+        if self.index.purge || (stale > STALE_MIN && stale > self.end.saturating_sub(stale)) {
+            if let Err(e) = self.rewrite(now_ms) {
+                log::warn!("clipboard history: the log could not be rewritten: {}", e.kind());
+            }
+        }
+    }
+
+    fn rewrite(&mut self, now_ms: Option<u64>) -> io::Result<()> {
+        let data = fs::read(self.dir.join(LOG_FILE))?;
+        self.compact(&data, now_ms)
+    }
+
+    /// Write a new log with only the newest record of each item and the tombstones (those
+    /// too old are left out when the time is known), and put it in place of the old one.
+    /// `data` is the old log, which the index points into.
+    fn compact(&mut self, data: &[u8], now_ms: Option<u64>) -> io::Result<()> {
+        let mut out = record::header(&self.cipher)?;
+        let mut live: Vec<(&String, &mut Meta)> = self.index.items.iter_mut().collect();
+        live.sort_unstable_by_key(|(_, m)| m.at);
+        let mut places = Vec::with_capacity(live.len());
+        for (_, m) in &live {
+            let record = data
+                .get(m.at..m.at + m.len)
+                .filter(|r| record::is_whole_frame(r))
+                .ok_or_else(|| io::Error::from(ErrorKind::InvalidData))?;
+            places.push(out.len());
+            out.extend_from_slice(record);
+        }
+        let expired = |ms: u64| now_ms.is_some_and(|now| now.saturating_sub(ms) > TOMBSTONE_MS);
+        for (id, &ms) in self.index.tombs.iter().filter(|(_, &ms)| !expired(ms)) {
+            out.extend(record::frame(&self.cipher, &Record::Dead { id: id.clone(), ms })?);
+        }
+        disk::replace(&self.dir.join(LOG_FILE), &self.dir.join(LOG_TMP), &out, self.durable)?;
+        for ((_, m), at) in live.into_iter().zip(places) {
+            m.at = at;
+        }
+        self.index.tombs.retain(|_, &mut ms| !expired(ms));
+        self.index.stale = 0;
+        self.index.purge = false;
+        self.end = out.len();
+        Ok(())
+    }
+
+    /// Delete blob files that records have let go of. One that will not go is tried again.
+    fn drop_blobs(&mut self) {
+        if self.index.dropped.is_empty() {
+            return;
+        }
+        let live: HashSet<&String> = self.index.items.values().flat_map(Meta::blob_names).collect();
+        let dir = self.dir.join(BLOB_DIR);
+        let mut dropped = std::mem::take(&mut self.index.dropped);
+        dropped.retain(|name| {
+            !live.contains(name) && is_blob_name(name) && disk::remove_if_there(&dir.join(name)).is_err()
+        });
+        self.index.dropped = dropped;
+    }
+
+    /// Delete blobs that no record ever pointed to, as an interrupted save leaves them.
+    /// Only when nothing suggests that records have been lost.
+    fn sweep(&self) {
+        if self.index.items.is_empty() && self.index.tombs.is_empty() {
+            return;
+        }
+        if damaged_copies(&self.dir).map_or(true, |copies| !copies.is_empty()) {
+            return;
+        }
+        let live: HashSet<&String> = self.index.items.values().flat_map(Meta::blob_names).collect();
+        let Ok(files) = fs::read_dir(self.dir.join(BLOB_DIR)) else { return };
+        let unknown: Vec<PathBuf> = files
+            .filter_map(Result::ok)
+            .filter(|f| f.file_name().into_string().is_ok_and(|n| is_blob_name(&n) && !live.contains(&n)))
+            .map(|f| f.path())
+            .collect();
+        if unknown.len() <= SWEEP_MAX {
+            for path in unknown {
+                let _ = disk::remove_if_there(&path);
+            }
+        }
+    }
+}
+
+/// Unseal the data key, or make one if there is no history at all.
+fn load_key(dir: &Path, protector: &dyn Protector) -> Result<Cipher, OpenError> {
+    let path = dir.join(KEY_FILE);
+    match fs::read(&path) {
+        Ok(sealed) => {
+            let plain = Zeroizing::new(protector.unprotect(&sealed).map_err(|_| OpenError::Locked)?);
+            let key: &[u8; KEY_LEN] = plain.as_slice().try_into().map_err(|_| OpenError::Locked)?;
+            Ok(Cipher::new(key))
+        }
+        Err(e) if e.kind() == ErrorKind::NotFound => {
+            if has_history(dir)? {
+                return Err(OpenError::Locked);
+            }
+            let key = Zeroizing::new(random::<KEY_LEN>()?);
+            let failed = |_| OpenError::Io(ErrorKind::Other);
+            let sealed = protector.protect(&*key).map_err(failed)?;
+            // Make sure it comes back before anything depends on it.
+            if Zeroizing::new(protector.unprotect(&sealed).map_err(failed)?).as_slice() != key.as_slice() {
+                return Err(OpenError::Io(ErrorKind::Other));
+            }
+            disk::replace(&path, &dir.join(KEY_TMP), &sealed, true)?;
+            Ok(Cipher::new(&key))
+        }
+        Err(e) => Err(e.into()),
+    }
+}
+
+fn has_history(dir: &Path) -> io::Result<bool> {
+    for entry in fs::read_dir(dir)? {
+        if entry?.file_name().to_string_lossy().starts_with("log.") {
+            return Ok(true);
+        }
+    }
+    has_files(&dir.join(BLOB_DIR))
+}
+
+fn has_files(dir: &Path) -> io::Result<bool> {
+    match fs::read_dir(dir) {
+        Ok(mut entries) => Ok(entries.next().is_some()),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+/// A new log that was written but never got its name (`log.bin` is missing). One with
+/// anything in it, or with an intact header, is taken into use and read like any log.
+fn unfinished_log(dir: &Path, cipher: &Cipher) -> io::Result<Option<Vec<u8>>> {
+    let tmp = dir.join(LOG_TMP);
+    let data = match fs::read(&tmp) {
+        Ok(data) => data,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    if data.len() <= record::HEADER_LEN && record::header_version(cipher, &data).is_none() {
+        return Ok(None);
+    }
+    disk::rename(&tmp, &dir.join(LOG_FILE))?;
+    Ok(Some(data))
+}
+
+fn damaged_name(n: u32) -> String {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis());
+    format!("{DAMAGED}{now}-{n}")
+}
+
+fn damaged_copies(dir: &Path) -> io::Result<Vec<PathBuf>> {
+    let mut found = Vec::new();
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        if entry.file_name().to_string_lossy().starts_with(DAMAGED) {
+            found.push(entry.path());
+        }
+    }
+    Ok(found)
+}
+
+/// Copy a damaged log aside, unless the very same bytes are already kept.
+fn keep_copy(dir: &Path, data: &[u8]) -> io::Result<()> {
+    for copy in damaged_copies(dir)? {
+        if fs::metadata(&copy)?.len() == data.len() as u64 && fs::read(&copy)? == data {
+            return Ok(());
+        }
+    }
+    let mut n = 0;
+    loop {
+        match disk::write_new(&dir.join(damaged_name(n)), data, true) {
+            Err(e) if e.kind() == ErrorKind::AlreadyExists && n < 1000 => n += 1,
+            done => break done?,
+        }
+    }
+    disk::sync_dir(dir);
+    Ok(())
+}
+
+fn is_blob_name(name: &str) -> bool {
+    name.len() == 32 && name.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// Ties a blob to its item, its purpose and its file name.
+fn blob_aad(id: &str, role: &str, name: &str) -> Vec<u8> {
+    ["tether-clip blob", id, role, name].join("\0").into_bytes()
+}
+
+/// Same kind and bytes, same hash. For text only the plain text counts.
+fn content_hash(content: &Content) -> String {
+    let mut h = Sha256::new();
+    match content {
+        Content::Text { text, .. } => {
+            h.update(b"t");
+            h.update(text.as_bytes());
+        }
+        Content::Image { png, .. } => {
+            h.update(b"i");
+            h.update(png);
+        }
+        Content::Files { paths, .. } => {
+            h.update(b"f");
+            for p in paths {
+                h.update((p.len() as u64).to_le_bytes());
+                h.update(p.as_bytes());
+            }
+        }
+    }
+    hex(&h.finalize())
+}
+
+/// Plain text, HTML and RTF in one piece: each a presence byte, a length and the bytes.
+fn encode_text(text: &str, html: Option<&[u8]>, rtf: Option<&[u8]>) -> Zeroizing<Vec<u8>> {
+    let parts = [Some(text.as_bytes()), html, rtf];
+    let size = parts.iter().map(|p| 9 + p.map_or(0, <[u8]>::len)).sum();
+    let mut out = Zeroizing::new(Vec::with_capacity(size));
+    for part in parts {
+        out.push(u8::from(part.is_some()));
+        let part = part.unwrap_or_default();
+        out.extend_from_slice(&(part.len() as u64).to_le_bytes());
+        out.extend_from_slice(part);
+    }
+    out
+}
+
+fn decode_text(mut data: &[u8]) -> io::Result<Content> {
+    let bad = || io::Error::from(ErrorKind::InvalidData);
+    let mut part = || -> io::Result<Option<Vec<u8>>> {
+        let (head, rest) = data.split_first_chunk::<9>().ok_or_else(bad)?;
+        let len = usize::try_from(u64::from_le_bytes(head[1..].try_into().map_err(|_| bad())?)).map_err(|_| bad())?;
+        let (bytes, rest) = rest.split_at_checked(len).ok_or_else(bad)?;
+        data = rest;
+        Ok((head[0] == 1).then(|| bytes.to_vec()))
+    };
+    let text = String::from_utf8(part()?.ok_or_else(bad)?).map_err(|_| bad())?;
+    Ok(Content::Text { text, html: part()?, rtf: part()? })
+}
+
+/// At most the first `HEAD_MAX` bytes, cut between characters.
+fn head_of(text: &str) -> &str {
+    let mut end = text.len().min(HEAD_MAX);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
+}
+
+/// Lower case, for search.
+fn fold(text: &str) -> String {
+    if text.is_ascii() {
+        text.to_ascii_lowercase()
+    } else {
+        text.chars().flat_map(char::to_lowercase).collect()
+    }
+}
+
+/// The start of `text` on one line.
+fn one_line(text: &str) -> String {
+    let mut out = String::new();
+    let mut count = 0;
+    let mut gap = false;
+    for c in text.chars() {
+        if c.is_whitespace() || c.is_control() {
+            gap = count > 0;
+            continue;
+        }
+        if count + usize::from(gap) >= PREVIEW_CHARS {
+            break;
+        }
+        if gap {
+            out.push(' ');
+            count += 1;
+            gap = false;
+        }
+        out.push(c);
+        count += 1;
+    }
+    out.shrink_to_fit();
+    out
+}
+
+/// The last part of a Windows or Unix path.
+fn file_name(path: &str) -> &str {
+    let name = path.trim_end_matches(['\\', '/']).rsplit(['\\', '/']).next().unwrap_or_default();
+    if name.is_empty() {
+        path
+    } else {
+        name
+    }
+}
+
+#[cfg(test)]
+mod tests;

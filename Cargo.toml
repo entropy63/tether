@@ -1,11 +1,11 @@
 [workspace]
 resolver = "2"
-members = ["crates/tether-core", "crates/tether-link", "crates/tether-jni", "crates/tether-win", "app"]
+members = ["crates/tether-core", "crates/tether-clip", "crates/tether-link", "crates/tether-jni", "crates/tether-win", "app"]
 # Linux/CI-friendly default: logic crates only. The app crate needs Windows (or webkit2gtk) to link.
-default-members = ["crates/tether-core", "crates/tether-link", "crates/tether-jni", "crates/tether-win"]
+default-members = ["crates/tether-core", "crates/tether-clip", "crates/tether-link", "crates/tether-jni", "crates/tether-win"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 license = "UNLICENSED"
 publish = false
