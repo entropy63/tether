@@ -49,6 +49,13 @@ pub fn place(width: f64, height: f64, x: i32, y: i32, caret: i32, work: Rect, sc
     (left, top.max(work.top + gap), width, height)
 }
 
+#[derive(Clone, Debug)]
+pub enum HostEvent {
+    Copy(tether_clip::Capture),
+    /// The shortcut was pressed. The target is what was in front at that moment.
+    Hotkey(Target),
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -73,11 +80,4 @@ mod tests {
             }
         }
     }
-}
-
-#[derive(Clone, Debug)]
-pub enum HostEvent {
-    Copy(tether_clip::Capture),
-    /// The shortcut was pressed. The target is what was in front at that moment.
-    Hotkey(Target),
 }

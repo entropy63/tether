@@ -158,7 +158,7 @@ pub fn dib_to_rgba(dib: &[u8]) -> Result<Rgba, Reject> {
     for (y, out) in data.chunks_exact_mut(width as usize * 4).enumerate() {
         let source = if bottom_up { height as usize - 1 - y } else { y };
         let row = &body[source * stride..source * stride + row_bytes];
-        for (x, px) in out.chunks_exact_mut(4).enumerate() {
+        for (x, px) in out.as_chunks_mut::<4>().0.iter_mut().enumerate() {
             match bpp {
                 1 | 4 | 8 => {
                     let bits = usize::from(bpp);
@@ -184,7 +184,7 @@ pub fn dib_to_rgba(dib: &[u8]) -> Result<Rgba, Reject> {
     }
     // Many programs leave the fourth byte at zero: that means "no transparency", not "invisible".
     if masks[3] != 0 && bpp >= 16 && !any_alpha {
-        data.chunks_exact_mut(4).for_each(|p| p[3] = 255);
+        data.as_chunks_mut::<4>().0.iter_mut().for_each(|p| p[3] = 255);
     }
     Ok(Rgba { width, height, data })
 }
@@ -209,7 +209,7 @@ pub fn rgba_to_dibv5(img: &Rgba) -> Vec<u8> {
     put(56, 0x7352_4742); // "sRGB"
     put(108, 4); // picture intent
     for line in img.data.chunks_exact(row.max(1)).rev() {
-        for p in line.chunks_exact(4) {
+        for p in line.as_chunks::<4>().0 {
             out.extend_from_slice(&[p[2], p[1], p[0], p[3]]);
         }
     }
@@ -260,8 +260,10 @@ pub fn decode_png(data: &[u8]) -> Result<Rgba, Reject> {
     buf.truncate(frame.buffer_size());
     let data = match frame.color_type {
         png::ColorType::Rgba => buf,
-        png::ColorType::Rgb => buf.chunks_exact(3).flat_map(|p| [p[0], p[1], p[2], 255]).collect(),
-        png::ColorType::GrayscaleAlpha => buf.chunks_exact(2).flat_map(|p| [p[0], p[0], p[0], p[1]]).collect(),
+        png::ColorType::Rgb => buf.as_chunks::<3>().0.iter().flat_map(|p| [p[0], p[1], p[2], 255]).collect(),
+        png::ColorType::GrayscaleAlpha => {
+            buf.as_chunks::<2>().0.iter().flat_map(|p| [p[0], p[0], p[0], p[1]]).collect()
+        }
         png::ColorType::Grayscale => buf.iter().flat_map(|&g| [g, g, g, 255]).collect(),
         png::ColorType::Indexed => return Err(Reject::Bad),
     };
@@ -273,10 +275,10 @@ pub fn decode_png(data: &[u8]) -> Result<Rgba, Reject> {
 }
 
 pub fn encode_png(img: &Rgba) -> Result<Vec<u8>, Reject> {
-    let opaque = img.data.chunks_exact(4).all(|p| p[3] == 255);
+    let opaque = img.data.as_chunks::<4>().0.iter().all(|p| p[3] == 255);
     let rgb: Vec<u8>;
     let (color, pixels) = if opaque {
-        rgb = img.data.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]).collect();
+        rgb = img.data.as_chunks::<4>().0.iter().flat_map(|p| [p[0], p[1], p[2]]).collect();
         (png::ColorType::Rgb, &rgb[..])
     } else {
         (png::ColorType::Rgba, &img.data[..])
@@ -315,7 +317,7 @@ pub fn thumbnail(img: &Rgba) -> Rgba {
             for row in y0..y1 {
                 let from = ((row * w + x0) * 4) as usize;
                 let to = ((row * w + x1) * 4) as usize;
-                for p in img.data[from..to].chunks_exact(4) {
+                for p in img.data[from..to].as_chunks::<4>().0 {
                     let a = u64::from(p[3]);
                     sum[0] += u64::from(p[0]) * a;
                     sum[1] += u64::from(p[1]) * a;
@@ -339,7 +341,7 @@ pub fn parse_dropfiles(data: &[u8]) -> Vec<String> {
     let Some(list) = data.get(start as usize..).filter(|_| start >= 20) else { return Vec::new() };
     let mut out = Vec::new();
     if wide != 0 {
-        let units: Vec<u16> = list.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+        let units: Vec<u16> = list.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
         for name in units.split(|&u| u == 0).take_while(|n| !n.is_empty()) {
             out.push(String::from_utf16_lossy(name));
         }
@@ -368,7 +370,7 @@ pub fn build_dropfiles(paths: &[String]) -> Vec<u8> {
 /// The text of a `CF_UNICODETEXT` block, up to its end mark. `None` if it is empty.
 pub fn unicode_text(data: &[u8]) -> Result<Option<String>, Reject> {
     let units: Vec<u16> =
-        data.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|&u| u != 0).collect();
+        data.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|&u| u != 0).collect();
     // Each unit is at least one byte of UTF-8.
     if units.len() > MAX_TEXT {
         return Err(Reject::TooLarge);
