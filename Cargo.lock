@@ -2645,6 +2645,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ea015e6c901a4b227b5ac92585b059d1720fe90df351638af4557da4823a5aca"
 
 [[package]]
+name = "qrcode"
+version = "0.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ace1a365f55004297f2cf24acfd96d02966246ca423385273b58a7dc873ee14d"
+
+[[package]]
 name = "quick-xml"
 version = "0.42.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3609,13 +3615,16 @@ version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
  "log",
+ "qrcode",
  "serde",
  "serde_json",
  "tauri",
  "tauri-build",
  "tauri-plugin-single-instance",
  "tether-clip",
+ "tether-control",
  "tether-core",
+ "tether-link",
  "tether-win",
  "webview2-com",
  "windows-core 0.62.2",
@@ -3633,6 +3642,19 @@ dependencies = [
  "sha2",
  "tempfile",
  "zeroize",
+]
+
+[[package]]
+name = "tether-control"
+version = "0.2.0"
+dependencies = [
+ "log",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tether-link",
+ "windows 0.101.0",
+ "windows-registry",
 ]
 
 [[package]]

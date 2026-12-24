@@ -12,7 +12,7 @@ concurrency:
 
 jobs:
   windows:
-    if: github.ref != 'refs/heads/ci-results-clip'
+    if: github.ref != 'refs/heads/ci-results-phone'
     runs-on: windows-latest
     timeout-minutes: 40
     steps:
@@ -39,7 +39,7 @@ jobs:
       - name: Run it on Windows and measure
         shell: pwsh
         run: ./ci/smoke.ps1 -Out ci-out
-      - name: Publish installer and results to the ci-results-clip branch
+      - name: Publish installer and results to the ci-results-phone branch
         if: always()
         shell: bash
         run: |
@@ -47,7 +47,7 @@ jobs:
           cp target/release/bundle/nsis/*.exe ci-out/ 2>/dev/null || true
           echo "commit $GITHUB_SHA run $GITHUB_RUN_ID job ${{ job.status }}" > ci-out/RUN.txt
           cd ci-out
-          git init -q -b ci-results-clip
+          git init -q -b ci-results-phone
           git add -A
           git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "results for $GITHUB_SHA"
-          git push -qf "https://x-access-token:${{ github.token }}@github.com/$GITHUB_REPOSITORY" ci-results-clip
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/$GITHUB_REPOSITORY" ci-results-phone

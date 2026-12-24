@@ -62,6 +62,36 @@ function Theme($light) {
   Set-ItemProperty $k AppsUseLightTheme ([int]$light) -Type DWord
 }
 
+# ---- the phone link: sockets, the firewall rule and the settings page ---------
+# Every socket Tether itself holds open (the web view's own processes are not counted).
+function Sockets {
+  $ids = @(Get-Process tether -ErrorAction SilentlyContinue | ForEach-Object Id)
+  @(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object { $ids -contains $_.OwningProcess })
+  @(Get-NetUDPEndpoint -ErrorAction SilentlyContinue | Where-Object { $ids -contains $_.OwningProcess })
+}
+function RuleText { (& netsh.exe advfirewall firewall show rule name="Tether phone link" verbose) -join "`n" }
+function HasRule { (RuleText) -match 'Tether phone link' }
+# Presses a button of the settings window by its name, the way a screen reader would.
+function Invoke-Ui($name) {
+  foreach ($i in 1..20) {
+    try {
+      Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+      $window = [System.Windows.Automation.AutomationElement]::FromHandle((SettingsWindow))
+      $named = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::NameProperty), $name
+      $isButton = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::ControlTypeProperty), ([System.Windows.Automation.ControlType]::Button)
+      $both = New-Object System.Windows.Automation.AndCondition $named, $isButton
+      $button = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $both)
+      if ($button) {
+        $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+        Start-Sleep 3
+        return $true
+      }
+    } catch { }
+    Start-Sleep -Milliseconds 500
+  }
+  return $false
+}
+
 # ---- keys, the popup and the paste target -----------------------------------
 $VK = @{ Ctrl = 0x11; Shift = 0x10; Alt = 0x12; Win = 0x5B; Enter = 0x0D; Esc = 0x1B; Down = 0x28; Space = 0x20; Del = 0x2E; A = 0x41; V = 0x56 }
 function Key([byte]$vk, [switch]$Up) {
@@ -132,6 +162,7 @@ Start-Process $exe -ArgumentList '--autostart'
 Start-Sleep 30
 Check 'running after 30 s' ([bool](Get-Process tether -ErrorAction SilentlyContinue))
 Check 'no window at sign-in start' ((SettingsWindow) -eq [IntPtr]::Zero)
+Check 'no phone paired: Tether holds no listening socket' (@(Sockets).Count -eq 0)
 Check 'settings file written' (Test-Path $cfg)
 $entry = (Get-ItemProperty $run -Name Tether -ErrorAction SilentlyContinue).Tether
 Check 'start-with-Windows entry written for this user' ($entry -eq "`"$exe`" --autostart")
@@ -347,7 +378,44 @@ Remove-Item $targetFile -ErrorAction SilentlyContinue
 Copy-Item $log (Join-Path $Out 'tether.log') -Force
 Check 'log holds nothing that was copied' (-not (Select-String -Path $log -Pattern 'secret|needle-|report-' -Quiet))
 
-# 8. Uninstall.
+# 8. The Phones page. Nothing is paired here; no power command is ever sent.
+Stop-Tether
+Start-Process $exe -ArgumentList '--autostart'; Start-Sleep 10
+Start-Process $exe; Start-Sleep 10
+if (Invoke-Ui 'Phones') {
+  Shot 'phones-dark'
+  Check 'the Phones page opens' ([bool](Select-String -Path $log -Pattern 'phones: page shown' -Quiet))
+  Check 'looking at the Phones page opens no socket' (@(Sockets).Count -eq 0)
+  Check 'no firewall rule is added by itself' (-not (HasRule))
+  if (Invoke-Ui 'Show the code') {
+    Shot 'phones-explain'
+    Check 'the rule is explained first: still no rule and no socket' ((-not (HasRule)) -and (@(Sockets).Count -eq 0))
+    # This machine's user already has administrator rights, so Windows does not ask.
+    if (Invoke-Ui 'Allow and show the code') {
+      Start-Sleep 5
+      $rule = RuleText
+      Say $rule
+      Check 'the rule is for this program, private networks, the same network, TCP and UDP' (
+        $rule.ToLower().Contains($exe.ToLower()) -and ($rule -match 'Profiles:\s+Private\s') -and
+        ($rule -match 'RemoteIP:\s+LocalSubnet') -and ($rule -match 'Protocol:\s+TCP') -and ($rule -match 'Protocol:\s+UDP'))
+      Check 'while the code shows, the PC listens' (@(Sockets).Count -ge 1)
+      Shot 'phones-code'
+      [void][Win]::PostMessage((SettingsWindow), 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) # WM_CLOSE
+      Start-Sleep 8
+      Check 'closing the window closes pairing and the socket' (@(Sockets).Count -eq 0)
+      Start-Process $exe; Start-Sleep 10
+      Check 'with no phone paired, the button removes the rule' (
+        (Invoke-Ui 'Phones') -and (Invoke-Ui 'Remove the firewall rule') -and (-not (HasRule)))
+    } else { Check 'the Allow button can be pressed' $false }
+  } else { Check 'the Show the code button can be pressed' $false }
+} else {
+  Say 'SKIP  the settings window could not be driven from this script: Phones page not tested here'
+}
+Stop-Tether
+Copy-Item $log (Join-Path $Out 'tether.log') -Force
+Check 'log holds no pairing code' (-not (Select-String -Path $log -Pattern 'tether1:' -Quiet))
+
+# 9. Uninstall.
 Start-Process (Join-Path $env:LOCALAPPDATA 'Tether\uninstall.exe') -ArgumentList '/S' -Wait
 Start-Sleep 10
 Check 'uninstall removes the app' (-not (Test-Path $exe))
@@ -355,3 +423,5 @@ Check 'uninstall removes the start-with-Windows entry' (-not (Get-ItemProperty $
 Check 'uninstall gives Win+V back and keeps other letters' ((Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced' -Name DisabledHotkeys -ErrorAction SilentlyContinue).DisabledHotkeys -ceq 'E')
 
 if ($script:failed.Count) { throw "Failed checks: $($script:failed -join '; ')" }
+# netsh and friends leave their own exit code behind; only the checks above decide.
+$global:LASTEXITCODE = 0

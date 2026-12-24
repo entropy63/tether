@@ -1,0 +1,83 @@
+//! The real PC. Every call here changes or reads this machine, so none of the
+//! changing ones is run by any test.
+
+mod adapters;
+mod audio;
+mod com;
+mod display;
+pub mod firewall;
+mod policy;
+mod power;
+mod shell;
+
+use tether_link::types::AudioOutput;
+use tether_link::{CommandError, Projection};
+
+use crate::machine::Machine;
+use crate::net::Adapter;
+
+pub use adapters::public_network;
+
+/// Holds nothing: every call asks Windows afresh, from whatever thread it is on.
+#[derive(Default)]
+pub struct SystemMachine;
+
+/// Log which step Windows refused, by its code only.
+fn refused(what: &str, e: windows::core::Error) -> CommandError {
+    log::warn!("control: {what} failed, windows code {:#x}", e.code().0);
+    CommandError::Failed
+}
+
+impl Machine for SystemMachine {
+    fn pc_name(&self) -> String {
+        power::computer_name()
+    }
+    fn adapters(&self) -> Vec<Adapter> {
+        adapters::list().into_iter().map(|a| a.adapter).collect()
+    }
+    fn sleep(&self) -> Result<(), CommandError> {
+        power::sleep()
+    }
+    fn restart(&self) -> Result<(), CommandError> {
+        power::shut_down(true)
+    }
+    fn shut_down(&self) -> Result<(), CommandError> {
+        power::shut_down(false)
+    }
+    fn lock(&self) -> Result<(), CommandError> {
+        power::lock()
+    }
+    fn volume(&self) -> Option<(u8, bool)> {
+        audio::volume()
+    }
+    fn set_volume(&self, percent: u8) -> Result<(), CommandError> {
+        audio::set_volume(percent)
+    }
+    fn set_muted(&self, muted: bool) -> Result<(), CommandError> {
+        audio::set_muted(muted)
+    }
+    fn play_pause(&self) -> Result<(), CommandError> {
+        audio::media_key(audio::MediaKey::PlayPause)
+    }
+    fn next_track(&self) -> Result<(), CommandError> {
+        audio::media_key(audio::MediaKey::Next)
+    }
+    fn outputs(&self) -> Vec<AudioOutput> {
+        audio::outputs()
+    }
+    fn set_output(&self, id: &str) -> Result<(), CommandError> {
+        policy::set_default(id).map_err(|e| refused("changing the sound output", e))
+    }
+    fn projection(&self) -> Option<Projection> {
+        display::current()
+    }
+    fn set_projection(&self, mode: Projection) -> Result<(), CommandError> {
+        display::set(mode)
+    }
+    fn has_signalrgb(&self) -> bool {
+        shell::has_signalrgb()
+    }
+    fn open_lights_link(&self, link: &str) -> Result<(), CommandError> {
+        shell::open_lights_link(link)
+    }
+}

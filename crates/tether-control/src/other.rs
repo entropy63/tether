@@ -1,0 +1,90 @@
+//! Inert stand-ins so the app builds on other systems. Nothing is ever changed.
+
+use std::path::Path;
+
+use tether_link::types::AudioOutput;
+use tether_link::{CommandError, Projection};
+
+use crate::machine::Machine;
+use crate::net::Adapter;
+
+#[derive(Default)]
+pub struct SystemMachine;
+
+impl Machine for SystemMachine {
+    fn pc_name(&self) -> String {
+        "PC".into()
+    }
+    fn adapters(&self) -> Vec<Adapter> {
+        Vec::new()
+    }
+    fn sleep(&self) -> Result<(), CommandError> {
+        Err(CommandError::Unavailable)
+    }
+    fn restart(&self) -> Result<(), CommandError> {
+        Err(CommandError::Unavailable)
+    }
+    fn shut_down(&self) -> Result<(), CommandError> {
+        Err(CommandError::Unavailable)
+    }
+    fn lock(&self) -> Result<(), CommandError> {
+        Err(CommandError::Unavailable)
+    }
+    fn volume(&self) -> Option<(u8, bool)> {
+        None
+    }
+    fn set_volume(&self, _percent: u8) -> Result<(), CommandError> {
+        Err(CommandError::Unavailable)
+    }
+    fn set_muted(&self, _muted: bool) -> Result<(), CommandError> {
+        Err(CommandError::Unavailable)
+    }
+    fn play_pause(&self) -> Result<(), CommandError> {
+        Err(CommandError::Unavailable)
+    }
+    fn next_track(&self) -> Result<(), CommandError> {
+        Err(CommandError::Unavailable)
+    }
+    fn outputs(&self) -> Vec<AudioOutput> {
+        Vec::new()
+    }
+    fn set_output(&self, _id: &str) -> Result<(), CommandError> {
+        Err(CommandError::Unavailable)
+    }
+    fn projection(&self) -> Option<Projection> {
+        None
+    }
+    fn set_projection(&self, _mode: Projection) -> Result<(), CommandError> {
+        Err(CommandError::Unavailable)
+    }
+    fn has_signalrgb(&self) -> bool {
+        false
+    }
+    fn open_lights_link(&self, _link: &str) -> Result<(), CommandError> {
+        Err(CommandError::Unavailable)
+    }
+}
+
+pub fn public_network() -> bool {
+    false
+}
+
+pub mod firewall {
+    use super::Path;
+
+    #[derive(Debug, PartialEq, Eq)]
+    pub enum Error {
+        Refused,
+        Failed,
+    }
+
+    pub fn allows(_exe: &Path) -> bool {
+        false
+    }
+    pub fn add(_exe: &Path) -> Result<(), Error> {
+        Err(Error::Failed)
+    }
+    pub fn remove() -> Result<(), Error> {
+        Err(Error::Failed)
+    }
+}

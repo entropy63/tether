@@ -1,0 +1,344 @@
+//! The rules behind every command.
+
+use std::net::Ipv4Addr;
+use std::path::PathBuf;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::time::{Duration, SystemTime};
+
+use tether_link::types::TimerState;
+use tether_link::{Command, CommandError, Handler, Projection, State, TimerAction, WakeTarget};
+
+use crate::lights::{self, LightsSetting};
+use crate::machine::Machine;
+use crate::net;
+use crate::saved::{Saved, SavedFile};
+use crate::timer::{Check, Timer};
+
+/// What only the app knows.
+pub trait Hooks: Send + Sync + 'static {
+    /// Whether the PC's playing of phone sound is paused; `None` when no phone is
+    /// chosen for that.
+    fn phone_audio_paused(&self) -> Option<bool>;
+    fn set_phone_audio_paused(&self, paused: bool) -> Result<(), CommandError>;
+    /// A phone paired, connected or left.
+    fn phones_changed(&self) {}
+}
+
+/// Times, so tests need not wait for them.
+#[derive(Clone)]
+pub struct Options {
+    /// Sleep, restart and shut down wait this long, so the answer reaches the phone.
+    pub power_delay: Duration,
+    /// A timer found later than this after its time is dropped, not run.
+    pub too_late: Duration,
+    /// The longest single wait of a running timer, so sleep is noticed.
+    pub timer_step: Duration,
+    pub clock: Arc<dyn Fn() -> SystemTime + Send + Sync>,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            power_delay: Duration::from_millis(800),
+            too_late: Duration::from_secs(60),
+            timer_step: Duration::from_secs(10),
+            clock: Arc::new(SystemTime::now),
+        }
+    }
+}
+
+#[derive(Default)]
+struct Slot {
+    /// Bumped by every new or cancelled timer, so an older waiter leaves.
+    generation: u64,
+    timer: Option<Timer>,
+}
+
+struct Inner<M> {
+    machine: M,
+    hooks: Box<dyn Hooks>,
+    options: Options,
+    file: SavedFile,
+    /// Held while a command or a reading runs, so two phones cannot interleave.
+    saved: Mutex<Saved>,
+    slot: Mutex<Slot>,
+    slot_changed: Condvar,
+}
+
+pub struct Controller<M: Machine> {
+    inner: Arc<Inner<M>>,
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+impl<M: Machine> Controller<M> {
+    /// `state_file` keeps TV mode, the lights and their setting across restarts.
+    pub fn new(machine: M, hooks: impl Hooks, state_file: PathBuf) -> Self {
+        Self::with_options(machine, hooks, state_file, Options::default())
+    }
+
+    pub fn with_options(machine: M, hooks: impl Hooks, state_file: PathBuf, options: Options) -> Self {
+        let file = SavedFile::new(state_file);
+        let saved = Mutex::new(file.load());
+        let inner = Inner {
+            machine,
+            hooks: Box::new(hooks),
+            options,
+            file,
+            saved,
+            slot: Mutex::default(),
+            slot_changed: Condvar::new(),
+        };
+        Self { inner: Arc::new(inner) }
+    }
+
+    pub fn machine(&self) -> &M {
+        &self.inner.machine
+    }
+
+    /// The "lights on" choice; `None` without SignalRGB.
+    pub fn lights_setting(&self) -> Option<LightsSetting> {
+        self.inner.machine.has_signalrgb().then(|| lock(&self.inner.saved).lights_setting())
+    }
+
+    pub fn set_lights_setting(&self, effect: &str, color: &str) -> Result<(), String> {
+        let setting = LightsSetting::new(effect, color)?;
+        let mut saved = lock(&self.inner.saved);
+        let mut next = saved.clone();
+        next.lights = Some(setting);
+        self.inner.file.save(&next).map_err(|_| "Could not save the setting. Is the disk full?".to_string())?;
+        *saved = next;
+        Ok(())
+    }
+
+    pub fn cancel_timer(&self) {
+        let mut slot = lock(&self.inner.slot);
+        slot.generation += 1;
+        slot.timer = None;
+        self.inner.slot_changed.notify_all();
+    }
+
+    fn start_timer(&self, minutes: u32, then: TimerAction) -> Result<(), CommandError> {
+        let now = (self.inner.options.clock)();
+        let total = Duration::from_secs(u64::from(minutes) * 60);
+        let generation = {
+            let mut slot = lock(&self.inner.slot);
+            slot.generation += 1;
+            slot.timer = Some(Timer::new(then, total, now));
+            self.inner.slot_changed.notify_all();
+            slot.generation
+        };
+        let inner = self.inner.clone();
+        std::thread::Builder::new()
+            .name("control-timer".into())
+            .spawn(move || wait_for_timer(&inner, generation))
+            .map(|_| ())
+            .map_err(|_| {
+                self.cancel_timer();
+                CommandError::Failed
+            })
+    }
+
+    fn timer_state(&self) -> Option<TimerState> {
+        let now = (self.inner.options.clock)();
+        let mut slot = lock(&self.inner.slot);
+        let timer = slot.timer?;
+        if timer.check(now, self.inner.options.too_late) == Check::Overdue {
+            log::info!("control: the timer's time passed while the PC slept; dropped");
+            slot.generation += 1;
+            slot.timer = None;
+            self.inner.slot_changed.notify_all();
+            return None;
+        }
+        Some(timer.state(now))
+    }
+
+    /// Run a power action after the answer has gone to the phone.
+    fn later(&self, action: fn(&M) -> Result<(), CommandError>) -> Result<(), CommandError> {
+        let inner = self.inner.clone();
+        std::thread::Builder::new()
+            .name("control-power".into())
+            .spawn(move || {
+                std::thread::sleep(inner.options.power_delay);
+                if action(&inner.machine).is_err() {
+                    log::warn!("control: Windows refused the power action");
+                }
+            })
+            .map(|_| ())
+            .map_err(|_| CommandError::Failed)
+    }
+
+    fn keep(&self, saved: &Saved) {
+        if let Err(e) = self.inner.file.save(saved) {
+            log::warn!("control: state not saved: {}", e.kind());
+        }
+    }
+
+    fn lights(&self, saved: &mut Saved, on: bool) -> Result<(), CommandError> {
+        if !self.inner.machine.has_signalrgb() {
+            return Err(CommandError::Unavailable);
+        }
+        let link = if on { saved.lights_setting().on_link() } else { lights::OFF_LINK.to_string() };
+        self.inner.machine.open_lights_link(&link)?;
+        saved.lights_on = Some(on);
+        self.keep(saved);
+        Ok(())
+    }
+
+    /// TV mode: lights off and second screen only; back again restores both.
+    fn tv_mode(&self, saved: &mut Saved, on: bool) -> Result<(), CommandError> {
+        let machine = &self.inner.machine;
+        if on {
+            let now = machine.projection().ok_or(CommandError::Unavailable)?;
+            if !(saved.tv_mode && now == Projection::SecondOnly) {
+                machine.set_projection(Projection::SecondOnly)?;
+                saved.tv_mode = true;
+                saved.before_tv = Some(now);
+                self.keep(saved);
+            }
+        } else {
+            if !saved.tv_mode {
+                return Ok(());
+            }
+            if let Err(e) = machine.set_projection(saved.before_tv.unwrap_or(Projection::Extend)) {
+                // With the second screen gone there is nothing to switch back.
+                if machine.projection().is_some() {
+                    return Err(e);
+                }
+            }
+            saved.tv_mode = false;
+            saved.before_tv = None;
+            self.keep(saved);
+        }
+        // The screen is the main thing: a light that does not answer does not undo it.
+        if machine.has_signalrgb() && self.lights(saved, !on).is_err() {
+            log::warn!("control: TV mode changed the screen but not the lights");
+        }
+        Ok(())
+    }
+}
+
+fn wait_for_timer<M: Machine>(inner: &Inner<M>, generation: u64) {
+    let mut slot = lock(&inner.slot);
+    loop {
+        if slot.generation != generation {
+            return;
+        }
+        let Some(timer) = slot.timer else { return };
+        match timer.check((inner.options.clock)(), inner.options.too_late) {
+            Check::Wait(left) => {
+                let wait = left.min(inner.options.timer_step);
+                slot = inner.slot_changed.wait_timeout(slot, wait).unwrap_or_else(|p| p.into_inner()).0;
+            }
+            Check::Overdue => {
+                log::info!("control: the timer's time passed while the PC slept; dropped");
+                slot.timer = None;
+                return;
+            }
+            Check::Due => {
+                slot.timer = None;
+                drop(slot);
+                log::info!("control: the timer ran out");
+                let done = match timer.then {
+                    TimerAction::Sleep => inner.machine.sleep(),
+                    TimerAction::ShutDown => inner.machine.shut_down(),
+                };
+                if done.is_err() {
+                    log::warn!("control: Windows refused the power action");
+                }
+                return;
+            }
+        }
+    }
+}
+
+impl<M: Machine> Handler for Controller<M> {
+    fn state(&self) -> State {
+        let machine = &self.inner.machine;
+        let mut saved = lock(&self.inner.saved);
+        let volume = machine.volume();
+        let projection = machine.projection();
+        // Changed on the PC itself (Win+P): TV mode is over.
+        if saved.tv_mode && projection.is_some_and(|p| p != Projection::SecondOnly) {
+            saved.tv_mode = false;
+            saved.before_tv = None;
+            self.keep(&saved);
+        }
+        State {
+            volume: volume.map(|v| v.0),
+            muted: volume.map(|v| v.1),
+            outputs: machine.outputs(),
+            projection,
+            // Lights Tether never touched are taken to be on, so they can be turned off.
+            lights: machine.has_signalrgb().then(|| saved.lights_on.unwrap_or(true)),
+            tv_mode: (projection.is_some() || saved.tv_mode).then_some(saved.tv_mode),
+            timer: self.timer_state(),
+            phone_audio_paused: self.inner.hooks.phone_audio_paused(),
+        }
+    }
+
+    fn run(&self, command: &Command) -> Result<(), CommandError> {
+        if !command.is_valid() {
+            return Err(CommandError::Invalid);
+        }
+        let machine = &self.inner.machine;
+        let mut saved = lock(&self.inner.saved);
+        let has_sound = || machine.volume().map(|_| ()).ok_or(CommandError::Unavailable);
+        match command {
+            Command::Sleep => self.later(M::sleep),
+            Command::Restart => self.later(M::restart),
+            Command::ShutDown => self.later(M::shut_down),
+            Command::Lock => machine.lock(),
+            Command::StartTimer { minutes, then } => self.start_timer(*minutes, *then),
+            Command::CancelTimer => {
+                self.cancel_timer();
+                Ok(())
+            }
+            Command::SetVolume { percent } => has_sound().and_then(|()| machine.set_volume(*percent)),
+            Command::SetMuted { muted } => has_sound().and_then(|()| machine.set_muted(*muted)),
+            Command::PlayPause => machine.play_pause(),
+            Command::NextTrack => machine.next_track(),
+            Command::SetOutput { id } => {
+                // Only an id Windows lists right now is ever handed back to it.
+                let listed = machine.outputs().into_iter().find(|o| o.id == *id).ok_or(CommandError::Invalid)?;
+                machine.set_output(&listed.id)
+            }
+            Command::SetProjection { mode } => {
+                machine.projection().ok_or(CommandError::Unavailable)?;
+                machine.set_projection(*mode)?;
+                if saved.tv_mode && *mode != Projection::SecondOnly {
+                    saved.tv_mode = false;
+                    saved.before_tv = None;
+                    self.keep(&saved);
+                }
+                Ok(())
+            }
+            Command::SetLights { on } => self.lights(&mut saved, *on),
+            Command::SetTvMode { on } => self.tv_mode(&mut saved, *on),
+            Command::SetPhoneAudioPaused { paused } => {
+                self.inner.hooks.phone_audio_paused().ok_or(CommandError::Unavailable)?;
+                self.inner.hooks.set_phone_audio_paused(*paused)
+            }
+        }
+    }
+
+    fn pc_name(&self) -> String {
+        self.inner.machine.pc_name()
+    }
+
+    fn wake_targets(&self, reached: Ipv4Addr) -> Vec<WakeTarget> {
+        net::wake_targets(&self.inner.machine.adapters(), reached)
+    }
+
+    fn phones_changed(&self) {
+        self.inner.hooks.phones_changed();
+    }
+}
+
+impl<M: Machine> Drop for Controller<M> {
+    fn drop(&mut self) {
+        self.cancel_timer();
+    }
+}

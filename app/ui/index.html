@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Tether settings</title>
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="phones.css">
 </head>
 <body>
 <header class="tb" data-tauri-drag-region>
@@ -21,6 +22,9 @@
     </button>
     <button type="button" data-page="audio">
       <svg viewBox="0 0 24 24" width="19" height="19"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path d="M15.5 9a4 4 0 0 1 0 6"/><path d="M18 6.5a8 8 0 0 1 0 11"/></svg>Audio
+    </button>
+    <button type="button" data-page="phones" id="nav-phones">
+      <svg viewBox="0 0 24 24" width="19" height="19"><rect x="7" y="3" width="10" height="18" rx="2.5"/><path d="M11 17.5h2"/></svg>Phones
     </button>
     <button type="button" data-page="shortcuts">
       <svg viewBox="0 0 24 24" width="19" height="19"><rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6.5 10h.01M10 10h.01M14 10h.01M17.5 10h.01M7 14h10"/></svg>Shortcuts
@@ -102,6 +106,50 @@
         <button type="button" class="link" id="refresh">Look again</button>
       </p>
     </section>
+    <section id="page-phones" hidden>
+      <h1>Phones</h1>
+      <p class="banner-note" id="ph-key" role="status" hidden>The pairing key cannot be opened on this PC, so phones paired before cannot connect. Show a new code and pair your phone again.</p>
+      <p class="banner-note" id="ph-public" role="status" hidden>Windows treats this network as Public, so the phone cannot connect. Set the network to Private in Windows network settings.</p>
+      <p class="banner-note" id="ph-norule" hidden>Windows Firewall has no rule for Tether, so the phone may not reach this PC. <button type="button" class="link ph-fix" id="ph-fix">Add the rule</button></p>
+      <ul class="set ph-list" id="ph-list" aria-label="Paired phones" hidden></ul>
+      <p class="note ph-empty" id="ph-none" hidden>No phone is paired.</p>
+      <h2>Pair a phone</h2>
+      <div class="set ph-card">
+        <div class="ph-tile" id="ph-tile">
+          <svg id="ph-idle" viewBox="0 0 24 24" width="72" height="72" aria-hidden="true"><rect x="3.5" y="3.5" width="6.5" height="6.5" rx="1.5"/><rect x="14" y="3.5" width="6.5" height="6.5" rx="1.5"/><rect x="3.5" y="14" width="6.5" height="6.5" rx="1.5"/><path d="M14 14h3v3M20.5 14v.01M14 20.5h.01M17.5 20.5h3V17"/></svg>
+          <img id="ph-qr" alt="Pairing code" width="200" height="200" hidden>
+        </div>
+        <div class="ph-body">
+          <p>Open the app on the phone and scan this code. It works once, on your home Wi-Fi only.</p>
+          <p id="ph-explain" hidden>First, Windows Firewall has to let the phone in. Tether will add a rule named &#8220;Tether phone link&#8221;: incoming connections, for Tether only, on private networks only, from devices on the same network only. It replaces any older firewall rules for Tether. Windows will ask you to allow this.</p>
+          <p id="ph-left" hidden></p>
+          <div class="ph-btns">
+            <button type="button" class="bt pri" id="ph-show">Show the code</button>
+            <button type="button" class="bt pri" id="ph-allow" hidden>Allow and show the code</button>
+            <button type="button" class="bt" id="ph-new" hidden>New code</button>
+            <button type="button" class="bt" id="ph-cancel" hidden>Cancel</button>
+          </div>
+        </div>
+      </div>
+      <p class="links" id="ph-rule" hidden>The firewall rule for the phone is still there.
+        <button type="button" class="link" id="ph-remove-rule">Remove the firewall rule</button>
+      </p>
+      <div id="ph-lights" hidden>
+        <h2>Lights</h2>
+        <div class="set">
+          <div class="fr">
+            <label for="ph-effect">Effect<small>The SignalRGB effect for &#8220;lights on&#8221;.</small></label>
+            <div class="r"><input id="ph-effect" class="ph-text" type="text" maxlength="80" autocomplete="off" spellcheck="false"></div>
+          </div>
+          <div class="fr">
+            <label for="ph-color">Color<small>Such as #F6000F, or empty.</small></label>
+            <div class="r"><input id="ph-color" class="ph-text color" type="text" maxlength="7" autocomplete="off" spellcheck="false"></div>
+          </div>
+        </div>
+        <p class="note">Used when the phone turns the lights on, and when TV mode ends. &#8220;Lights off&#8221; is always solid black.</p>
+      </div>
+      <p class="note err" id="ph-error" role="alert" hidden></p>
+    </section>
     <section id="page-shortcuts" hidden>
       <h1>Shortcuts</h1>
       <div class="set">
@@ -157,5 +205,6 @@
   </div>
 </div>
 <script src="app.js"></script>
+<script src="phones.js"></script>
 </body>
 </html>

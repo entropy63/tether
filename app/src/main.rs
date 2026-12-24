@@ -4,13 +4,14 @@
 mod clip_commands;
 mod commands;
 mod history;
+mod phones;
 mod popup;
 mod tray;
 mod window;
 
 use std::sync::Mutex;
 
-use tauri::{AppHandle, Emitter, Manager, RunEvent};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, WindowEvent};
 use tether_core::logfile::FileLogger;
 use tether_core::settings::LoadNote;
 use tether_core::{AudioHandle, AudioRunner, Settings, SettingsStore, Status, Timing};
@@ -128,6 +129,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     tray::refresh(&handle);
     popup::create(&handle);
     history::start(&handle, &clipboard_settings);
+    phones::start(&handle, &app.path().app_data_dir()?, &app.path().app_local_data_dir()?);
 
     // Started by hand with no phone chosen yet: show where to pick one.
     if needs_phone && !std::env::args().any(|a| a == AUTOSTART_FLAG) {
@@ -150,6 +152,12 @@ fn main() {
                 window::open(app);
             }
         }))
+        // Closing the settings window also closes phone pairing.
+        .on_window_event(|w, event| {
+            if w.label() == window::LABEL && matches!(event, WindowEvent::Destroyed) {
+                phones::window_closed(w.app_handle());
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             commands::get_state,
             commands::window_ready,
@@ -174,6 +182,13 @@ fn main() {
             clip_commands::set_shortcut,
             clip_commands::set_win_v,
             clip_commands::restart_explorer,
+            phones::phones_state,
+            phones::phones_pair,
+            phones::phones_allow,
+            phones::phones_cancel,
+            phones::phones_remove,
+            phones::phones_remove_rule,
+            phones::phones_set_lights,
         ])
         .setup(setup)
         .build(tauri::generate_context!());

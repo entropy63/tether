@@ -15,8 +15,11 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 log = "0.4"
 base64 = "0.22"
+qrcode = { version = "0.15", default-features = false, features = ["svg"] }
 tether-clip = { path = "../crates/tether-clip" }
+tether-control = { path = "../crates/tether-control" }
 tether-core = { path = "../crates/tether-core" }
+tether-link = { path = "../crates/tether-link" }
 tether-win = { path = "../crates/tether-win" }
 
 [target.'cfg(windows)'.dependencies]
