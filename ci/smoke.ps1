@@ -235,7 +235,7 @@ Say ("TIME  first popup, shortcut to window on screen: {0:N0} ms" -f $ms)
 Check 'the shortcut opens the popup' ($ms -ge 0)
 Check 'the popup has the keyboard' ([Win]::GetForegroundWindow() -eq (PopupWindow))
 Shot 'popup-dark' (PopupWindow)
-Press 'Down'; Press 'Enter'; Start-Sleep 2
+Press 'Down'; Press 'Down'; Press 'Enter'; Start-Sleep 2
 Check-Text 'Enter pastes the chosen item into the window that was in front' $alpha
 Check 'the popup closes after pasting' (-not (PopupShown))
 

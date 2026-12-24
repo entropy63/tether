@@ -9,5 +9,7 @@ $box = New-Object System.Windows.Forms.TextBox
 $box.Multiline = $true; $box.Dock = 'Fill'
 $box.add_TextChanged({ [System.IO.File]::WriteAllText($OutFile, $box.Text) })
 $form.Controls.Add($box)
+# A multi-line box does not select all by itself; the test clears it that way.
+$box.add_KeyDown({ param($s, $e) if ($e.Control -and $e.KeyCode -eq 'A') { $box.SelectAll(); $e.SuppressKeyPress = $true } })
 $form.add_Shown({ $form.Activate(); $box.Focus() })
 [void]$form.ShowDialog()
