@@ -30,14 +30,20 @@ jobs:
             target
           key: windows-${{ hashFiles('Cargo.lock') }}
       - name: Format
-        run: cargo fmt --all --check
+        shell: bash
+        run: |
+          mkdir -p ci-out
+          cargo fmt --all --check 2>&1 | tee ci-out/1-format.log
       - name: Lint
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+        shell: bash
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings 2>&1 | tee ci-out/2-lint.log
       - name: Tests
-        run: cargo test --workspace --locked
+        shell: bash
+        run: cargo test --workspace --locked 2>&1 | tee ci-out/3-tests.log
       - name: Installer
         working-directory: app
-        run: npx --yes @tauri-apps/cli@2.13.1 build -- --locked
+        shell: bash
+        run: npx --yes @tauri-apps/cli@2.13.1 build -- --locked 2>&1 | tee ../ci-out/4-installer.log
       - name: Test helper
         run: cargo build --release --locked -p tether-win --example ci-tool
       - name: Run it on Windows and measure
@@ -90,7 +96,10 @@ jobs:
           sudo udevadm trigger --name-match=kvm
       - name: Lint and unit tests, with the real core against the pretend PC
         working-directory: android
-        run: ./gradlew --no-daemon lintRelease testDebugUnitTest -PhostNativeTest=true -PshotDir="$GITHUB_WORKSPACE/ci-android/screens"
+        shell: bash
+        run: |
+          mkdir -p ../ci-android
+          ./gradlew --no-daemon lintRelease testDebugUnitTest -PhostNativeTest=true -PshotDir="$GITHUB_WORKSPACE/ci-android/screens" 2>&1 | tee ../ci-android/1-tests.log
       - name: APKs (debug, and release without a signature)
         working-directory: android
         run: |
@@ -106,7 +115,9 @@ jobs:
           timeout 600 bash -c 'until [ "$($ANDROID_HOME/platform-tools/adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" = 1 ]; do sleep 5; done'
           "$ANDROID_HOME/platform-tools/adb" shell input keyevent 82
       - name: Pair and control the pretend PC on the emulator (debug and release)
+        shell: bash
         run: |
+          exec > >(tee ci-android/2-emulator.log) 2>&1
           cargo build -p tether-link --example fake-pc --locked
           (cd android && ./gradlew --no-daemon assembleDebugAndroidTest -PemulatorAbi=true)
           (cd android && ./gradlew --no-daemon assembleReleaseAndroidTest -PemulatorAbi=true -PtestRelease=true)
