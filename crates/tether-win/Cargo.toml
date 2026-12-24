@@ -6,6 +6,7 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+tether-clip = { path = "../tether-clip" }
 tether-core = { path = "../tether-core" }
 log = "0.4"
 

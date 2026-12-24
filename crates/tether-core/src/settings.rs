@@ -37,17 +37,74 @@ impl Default for AudioSettings {
     }
 }
 
+/// A keyboard shortcut: Windows virtual-key code plus the modifier keys held.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(default)]
+pub struct Shortcut {
+    pub win: bool,
+    pub ctrl: bool,
+    pub alt: bool,
+    pub shift: bool,
+    pub key: u32,
+}
+
+impl Default for Shortcut {
+    /// Win+Alt+V: Windows and Office leave it free.
+    fn default() -> Self {
+        Self { win: true, ctrl: false, alt: true, shift: false, key: 0x56 }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(default)]
+pub struct ClipboardSettings {
+    /// Show items that apps mark as private (password managers) as dots.
+    pub mask_private: bool,
+    /// Days an item is kept after it was last copied. 0 keeps it for ever.
+    pub text_days: u32,
+    pub photo_days: u32,
+    pub video_days: u32,
+    pub file_days: u32,
+    /// Size limit of the whole history in megabytes. 0 means no limit.
+    pub max_mb: u64,
+    /// Opens the popup.
+    pub shortcut: Shortcut,
+    /// Take Win+V over from Windows. Off unless the person asks for it.
+    pub use_win_v: bool,
+}
+
+impl Default for ClipboardSettings {
+    fn default() -> Self {
+        Self {
+            mask_private: true,
+            text_days: 30,
+            photo_days: 7,
+            video_days: 7,
+            file_days: 7,
+            max_mb: 2048,
+            shortcut: Shortcut::default(),
+            use_win_v: false,
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(default)]
 pub struct Settings {
     pub version: u32,
     pub start_with_windows: bool,
     pub audio: AudioSettings,
+    pub clipboard: ClipboardSettings,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { version: SCHEMA_VERSION, start_with_windows: true, audio: AudioSettings::default() }
+        Self {
+            version: SCHEMA_VERSION,
+            start_with_windows: true,
+            audio: AudioSettings::default(),
+            clipboard: ClipboardSettings::default(),
+        }
     }
 }
 

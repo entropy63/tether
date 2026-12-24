@@ -3282,7 +3282,7 @@ dependencies = [
 
 [[package]]
 name = "tether"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "log",
  "serde",
@@ -3290,13 +3290,24 @@ dependencies = [
  "tauri",
  "tauri-build",
  "tauri-plugin-single-instance",
+ "tether-clip",
  "tether-core",
  "tether-win",
 ]
 
 [[package]]
+name = "tether-clip"
+version = "0.2.0"
+dependencies = [
+ "log",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "tether-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "log",
  "serde",
@@ -3306,9 +3317,10 @@ dependencies = [
 
 [[package]]
 name = "tether-win"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "log",
+ "tether-clip",
  "tether-core",
  "windows 0.101.0",
  "windows-registry",

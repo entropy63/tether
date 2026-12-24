@@ -10,4 +10,4 @@ pub mod settings;
 
 pub use audio::{AudioEvent, Command, Controller, Outcome, Status, StatusKind, Timing};
 pub use runner::{AudioBackend, AudioHandle, AudioRunner};
-pub use settings::{AudioSettings, PhoneRef, Settings, SettingsStore};
+pub use settings::{AudioSettings, ClipboardSettings, PhoneRef, Settings, SettingsStore, Shortcut};

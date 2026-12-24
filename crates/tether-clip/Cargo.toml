@@ -1,0 +1,14 @@
+[package]
+name = "tether-clip"
+description = "Clipboard history: encrypted store, repeats, cleaning and search. No Windows calls."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+log = "0.4"
+
+[dev-dependencies]
+tempfile = "3"
