@@ -3,7 +3,7 @@
 //! (both threads are blocked in the operating system).
 
 use std::io;
-use std::net::{Ipv4Addr, Shutdown, SocketAddr, SocketAddrV4, TcpListener, TcpStream, UdpSocket};
+use std::net::{IpAddr, Ipv4Addr, Shutdown, SocketAddr, SocketAddrV4, TcpListener, TcpStream, UdpSocket};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
@@ -14,14 +14,19 @@ use rustls::{ServerConfig, ServerConnection, StreamOwned};
 use crate::identity::{Fingerprint, Identity};
 use crate::pairing::{self, Claim, PairCode, Window};
 use crate::store::{clean_name, PairedPhone, PhoneStore};
+use crate::timed::Timed;
 use crate::types::{Command, CommandError, Envelope, PcInfo, Refusal, Request, Response, State, WakeTarget};
 use crate::{discovery, frame, tls, PROTOCOL};
 
-/// A handshake or a first message must arrive this fast.
+/// The handshake and the first message together must be done this fast.
 const FIRST_TIMEOUT: Duration = Duration::from_secs(10);
 /// A paired phone that says nothing for this long is dropped.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(90);
-const MAX_CONNECTIONS: usize = 8;
+/// Connections that have not proved they are a paired phone: in all, and from one
+/// address. Paired phones are counted apart, so strangers cannot take their place.
+const MAX_WAITING: usize = 24;
+const MAX_WAITING_PER_ADDRESS: usize = 4;
+const MAX_PER_PHONE: usize = 3;
 
 /// What the PC part of the app provides.
 pub trait Handler: Send + Sync + 'static {
@@ -31,6 +36,10 @@ pub trait Handler: Send + Sync + 'static {
     fn pc_name(&self) -> String;
     /// Network cards to wake, preferably the one the phone reached (`reached`).
     fn wake_targets(&self, reached: Ipv4Addr) -> Vec<WakeTarget>;
+    /// Ask the person at the PC whether the phone calling itself `name`, which has
+    /// shown the right code, may pair. Blocks until answered, at most about a
+    /// minute. No default: forgetting it must not mean "yes".
+    fn approve_pairing(&self, name: &str) -> bool;
     /// A phone paired, connected or left.
     fn phones_changed(&self) {}
 }
@@ -52,8 +61,26 @@ impl Default for ServerOptions {
 
 struct Live {
     id: u64,
+    from: IpAddr,
     phone: Option<Fingerprint>,
+    /// Showed the right code and is waiting for the person at the PC.
+    asking: bool,
     stream: TcpStream,
+}
+
+/// Which waiting connection makes room for a new one from `from`, if any must.
+fn victim(waiting: &[(u64, IpAddr)], from: IpAddr) -> Option<u64> {
+    let count = |ip: IpAddr| waiting.iter().filter(|(_, a)| *a == ip).count();
+    let oldest_of = |ip: IpAddr| waiting.iter().filter(|(_, a)| *a == ip).map(|(id, _)| *id).min();
+    if count(from) >= MAX_WAITING_PER_ADDRESS {
+        return oldest_of(from);
+    }
+    if waiting.len() >= MAX_WAITING {
+        // From whoever holds the most; among equals, the oldest.
+        let busiest = waiting.iter().max_by_key(|(id, a)| (count(*a), u64::MAX - *id))?.1;
+        return oldest_of(busiest);
+    }
+    None
 }
 
 struct Shared {
@@ -221,18 +248,15 @@ fn accept_loop(listener: TcpListener, config: Arc<ServerConfig>, shared: Arc<Sha
         let id = shared.next_id.fetch_add(1, Ordering::SeqCst);
         {
             let mut live = lock(&shared.live);
-            if live.len() >= MAX_CONNECTIONS {
-                // Unpaired callers must not be able to lock the paired phone out.
-                match live.iter().position(|l| l.phone.is_none()) {
-                    Some(i) => {
-                        let old = live.remove(i);
-                        let _ = old.stream.shutdown(Shutdown::Both);
-                    }
-                    None => continue,
+            let waiting: Vec<(u64, IpAddr)> =
+                live.iter().filter(|l| l.phone.is_none() && !l.asking).map(|l| (l.id, l.from)).collect();
+            if let Some(old) = victim(&waiting, from.ip()) {
+                if let Some(i) = live.iter().position(|l| l.id == old) {
+                    let _ = live.remove(i).stream.shutdown(Shutdown::Both);
                 }
             }
             let Ok(clone) = stream.try_clone() else { continue };
-            live.push(Live { id, phone: None, stream: clone });
+            live.push(Live { id, from: from.ip(), phone: None, asking: false, stream: clone });
         }
         let shared_conn = shared.clone();
         let config = config.clone();
@@ -257,7 +281,6 @@ fn accept_loop(listener: TcpListener, config: Arc<ServerConfig>, shared: Arc<Sha
 }
 
 fn serve(stream: TcpStream, config: Arc<ServerConfig>, shared: &Shared, id: u64) -> io::Result<()> {
-    stream.set_read_timeout(Some(FIRST_TIMEOUT))?;
     stream.set_write_timeout(Some(FIRST_TIMEOUT))?;
     let _ = stream.set_nodelay(true);
     let reached = match stream.local_addr()? {
@@ -265,14 +288,12 @@ fn serve(stream: TcpStream, config: Arc<ServerConfig>, shared: &Shared, id: u64)
         SocketAddr::V6(_) => Ipv4Addr::UNSPECIFIED,
     };
     let connection = ServerConnection::new(config).map_err(io::Error::other)?;
-    let mut tls = StreamOwned::new(connection, stream);
+    let mut tls = StreamOwned::new(connection, Timed::new(stream));
 
-    // Finish the handshake within one deadline, however slowly the bytes come.
-    let deadline = Instant::now() + FIRST_TIMEOUT;
+    // One deadline for the handshake and the first message, however slowly the
+    // bytes come.
+    tls.sock.within(FIRST_TIMEOUT);
     while tls.conn.is_handshaking() {
-        if Instant::now() > deadline {
-            return Err(io::ErrorKind::TimedOut.into());
-        }
         tls.conn.complete_io(&mut tls.sock)?;
     }
     let phone = tls
@@ -294,18 +315,23 @@ fn serve(stream: TcpStream, config: Arc<ServerConfig>, shared: &Shared, id: u64)
 
         let paired = lock(&shared.store).is_paired(phone);
         let response = match message.body {
-            Request::Pair { secret, name } => match pair(shared, phone, &secret, &name) {
-                Ok(()) => {
-                    admit(shared, id, phone, &tls.sock)?;
-                    admitted = true;
-                    Response::Info { info: info(shared, reached) }
+            Request::Pair { secret, name } => {
+                let result = pair(shared, id, phone, &secret, &name);
+                // The person may have taken a while to answer.
+                tls.sock.within(FIRST_TIMEOUT);
+                match result {
+                    Ok(()) => {
+                        admit(shared, id, phone, &mut tls.sock)?;
+                        admitted = true;
+                        Response::Info { info: info(shared, reached) }
+                    }
+                    Err(why) => Response::Refused { why },
                 }
-                Err(why) => Response::Refused { why },
-            },
+            }
             _ if !paired => Response::Refused { why: Refusal::NotPaired },
             body => {
                 if !admitted {
-                    admit(shared, id, phone, &tls.sock)?;
+                    admit(shared, id, phone, &mut tls.sock)?;
                     admitted = true;
                 }
                 match body {
@@ -319,7 +345,11 @@ fn serve(stream: TcpStream, config: Arc<ServerConfig>, shared: &Shared, id: u64)
         let last = matches!(
             response,
             Response::Refused {
-                why: Refusal::NotPaired | Refusal::BadCode | Refusal::CodeExpired | Refusal::BadMessage
+                why: Refusal::NotPaired
+                    | Refusal::BadCode
+                    | Refusal::CodeExpired
+                    | Refusal::Declined
+                    | Refusal::BadMessage
             }
         );
         reply(&mut tls, message.seq, response)?;
@@ -331,14 +361,22 @@ fn serve(stream: TcpStream, config: Arc<ServerConfig>, shared: &Shared, id: u64)
     }
 }
 
-fn reply(tls: &mut StreamOwned<ServerConnection, TcpStream>, seq: u64, body: Response) -> io::Result<()> {
+fn reply(tls: &mut StreamOwned<ServerConnection, Timed>, seq: u64, body: Response) -> io::Result<()> {
     frame::write(tls, &Envelope { seq, body })
 }
 
-fn admit(shared: &Shared, id: u64, phone: Fingerprint, sock: &TcpStream) -> io::Result<()> {
-    sock.set_read_timeout(Some(IDLE_TIMEOUT))?;
-    if let Some(live) = lock(&shared.live).iter_mut().find(|l| l.id == id) {
-        live.phone = Some(phone);
+fn admit(shared: &Shared, id: u64, phone: Fingerprint, sock: &mut Timed) -> io::Result<()> {
+    sock.relax(IDLE_TIMEOUT)?;
+    {
+        let mut live = lock(&shared.live);
+        if let Some(l) = live.iter_mut().find(|l| l.id == id) {
+            l.phone = Some(phone);
+        }
+        // A phone that lost its connections silently must not pile them up.
+        while live.iter().filter(|l| l.phone == Some(phone)).count() > MAX_PER_PHONE {
+            let Some(i) = live.iter().position(|l| l.phone == Some(phone) && l.id != id) else { break };
+            let _ = live.remove(i).stream.shutdown(Shutdown::Both);
+        }
     }
     shared.handler.phones_changed();
     Ok(())
@@ -383,8 +421,10 @@ fn info(shared: &Shared, reached: Ipv4Addr) -> PcInfo {
     PcInfo { protocol: PROTOCOL, pc_name: shared.handler.pc_name(), wake: shared.handler.wake_targets(reached) }
 }
 
-fn pair(shared: &Shared, phone: Fingerprint, secret: &str, name: &str) -> Result<(), Refusal> {
-    match lock(&shared.window).claim(secret, Instant::now()) {
+fn pair(shared: &Shared, id: u64, phone: Fingerprint, secret: &str, name: &str) -> Result<(), Refusal> {
+    // Bound first, so the lock is not held while the person decides.
+    let claim = lock(&shared.window).claim(secret, Instant::now());
+    match claim {
         Claim::Accepted => {}
         Claim::Wrong => {
             log::warn!("link: wrong pairing secret");
@@ -392,12 +432,51 @@ fn pair(shared: &Shared, phone: Fingerprint, secret: &str, name: &str) -> Result
         }
         Claim::Expired => return Err(Refusal::CodeExpired),
     }
+    let name = clean_name(name);
+    let asking = |yes: bool| {
+        if let Some(l) = lock(&shared.live).iter_mut().find(|l| l.id == id) {
+            l.asking = yes;
+        }
+    };
+    asking(true);
+    let allowed = shared.handler.approve_pairing(&name);
+    asking(false);
+    if !allowed || shared.stop.load(Ordering::SeqCst) {
+        log::info!("link: pairing was not allowed at the PC");
+        return Err(Refusal::Declined);
+    }
     let paired_at = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-    let entry = PairedPhone { fingerprint: phone, name: clean_name(name), paired_at };
+    let entry = PairedPhone { fingerprint: phone, name, paired_at };
     lock(&shared.store).add(entry).map_err(|e| {
         log::error!("link: pairing not saved: {}", e.kind());
         Refusal::Command(CommandError::Failed)
     })?;
     log::info!("link: a phone was paired");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ip(n: u8) -> IpAddr {
+        IpAddr::from([192, 168, 1, n])
+    }
+
+    #[test]
+    fn a_greedy_address_only_pushes_out_itself() {
+        let waiting: Vec<_> = (1..=4).map(|i| (i, ip(66))).chain([(5, ip(10))]).collect();
+        assert_eq!(victim(&waiting, ip(66)), Some(1));
+        assert_eq!(victim(&waiting, ip(10)), None);
+    }
+
+    #[test]
+    fn when_full_the_busiest_address_loses_its_oldest() {
+        let mut waiting: Vec<(u64, IpAddr)> = vec![(1, ip(10))];
+        for i in 2..=MAX_WAITING as u64 {
+            waiting.push((i, ip(20 + (i % 8) as u8)));
+        }
+        let gone = victim(&waiting, ip(200)).unwrap();
+        assert_ne!(gone, 1, "the lone connection stays");
+    }
 }

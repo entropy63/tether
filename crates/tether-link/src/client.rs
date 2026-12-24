@@ -10,12 +10,16 @@ use serde::{Deserialize, Serialize};
 
 use crate::identity::{Fingerprint, Identity};
 use crate::pairing::PairCode;
+use crate::timed::Timed;
 use crate::types::{Envelope, PcInfo, Refusal, Request, Response, State, WakeTarget};
 use crate::{discovery, frame, tls, Command, DISCOVERY_PORT, PROTOCOL};
 
 /// How long one address gets before the next is tried.
 const CONNECT_TIMEOUT: Duration = Duration::from_millis(1500);
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 const REPLY_TIMEOUT: Duration = Duration::from_secs(8);
+/// Pairing waits for a person at the PC, who has a minute.
+const PAIR_TIMEOUT: Duration = Duration::from_secs(75);
 const DISCOVERY_WAIT: Duration = Duration::from_millis(1500);
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
@@ -26,6 +30,8 @@ pub enum LinkError {
     NotPaired,
     BadCode,
     CodeExpired,
+    /// The person at the PC did not allow this phone.
+    Declined,
     /// Something answered that is not the paired PC.
     WrongPc,
     /// The two apps are too different.
@@ -41,6 +47,7 @@ impl LinkError {
             LinkError::NotPaired => "not_paired",
             LinkError::BadCode => "bad_code",
             LinkError::CodeExpired => "code_expired",
+            LinkError::Declined => "declined",
             LinkError::WrongPc => "wrong_pc",
             LinkError::Protocol => "protocol",
             LinkError::Command(crate::CommandError::Invalid) => "invalid",
@@ -64,7 +71,7 @@ pub struct PcRecord {
 }
 
 pub struct Session {
-    tls: StreamOwned<ClientConnection, TcpStream>,
+    tls: StreamOwned<ClientConnection, Timed>,
     seq: u64,
     pub address: SocketAddr,
 }
@@ -72,13 +79,12 @@ pub struct Session {
 impl Session {
     pub fn connect(identity: &Identity, pc: Fingerprint, address: SocketAddr) -> Result<Self, LinkError> {
         let stream = TcpStream::connect_timeout(&address, CONNECT_TIMEOUT).map_err(|_| LinkError::Unreachable)?;
-        stream.set_read_timeout(Some(REPLY_TIMEOUT)).map_err(|_| LinkError::Unreachable)?;
-        stream.set_write_timeout(Some(REPLY_TIMEOUT)).map_err(|_| LinkError::Unreachable)?;
         let _ = stream.set_nodelay(true);
         let config = tls::client_config(identity, pc).map_err(|_| LinkError::Protocol)?;
         let name = ServerName::try_from("tether").map_err(|_| LinkError::Protocol)?;
         let connection = ClientConnection::new(config, name).map_err(|_| LinkError::Protocol)?;
-        let mut tls = StreamOwned::new(connection, stream);
+        let mut tls = StreamOwned::new(connection, Timed::new(stream));
+        tls.sock.within(HANDSHAKE_TIMEOUT);
         while tls.conn.is_handshaking() {
             tls.conn.complete_io(&mut tls.sock).map_err(|e| {
                 // A rejected certificate surfaces as invalid data.
@@ -121,10 +127,11 @@ impl Session {
                 Err(e) => worst = e,
             }
         }
-        match discovery::find(record.pc, ask, discovery_port, DISCOVERY_WAIT) {
-            Ok(Some(address)) => Self::connect(identity, record.pc, address),
-            _ => Err(worst),
-        }
+        // Try every answer: a false one must not hide the real PC behind it.
+        let found = discovery::find(record.pc, ask, discovery_port, DISCOVERY_WAIT, |address| {
+            Self::connect(identity, record.pc, address).ok()
+        });
+        found.ok().flatten().ok_or(worst)
     }
 
     /// For tests of the PC's replay check: the next request reuses a number.
@@ -134,6 +141,8 @@ impl Session {
     }
 
     pub fn request(&mut self, body: Request) -> Result<Response, LinkError> {
+        let limit = if matches!(body, Request::Pair { .. }) { PAIR_TIMEOUT } else { REPLY_TIMEOUT };
+        self.tls.sock.within(limit);
         self.seq += 1;
         let envelope = Envelope { seq: self.seq, body };
         frame::write(&mut self.tls, &envelope).map_err(|_| LinkError::Unreachable)?;
@@ -152,6 +161,7 @@ impl Session {
                 Refusal::NotPaired => LinkError::NotPaired,
                 Refusal::BadCode => LinkError::BadCode,
                 Refusal::CodeExpired => LinkError::CodeExpired,
+                Refusal::Declined => LinkError::Declined,
                 Refusal::BadMessage => LinkError::Protocol,
                 Refusal::Command(c) => LinkError::Command(c),
             }),

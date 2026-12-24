@@ -19,6 +19,9 @@ impl Handler for Fake {
         self.0.lock().unwrap().push(c.clone());
         Ok(())
     }
+    fn approve_pairing(&self, _name: &str) -> bool {
+        true
+    }
     fn pc_name(&self) -> String {
         "Test-PC".into()
     }

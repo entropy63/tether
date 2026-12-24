@@ -141,6 +141,8 @@ pub enum Refusal {
     BadCode,
     /// The PC is not showing a code (closed or timed out).
     CodeExpired,
+    /// The person at the PC did not allow this phone.
+    Declined,
     /// Message number not higher than the last one, or unreadable message.
     BadMessage,
     Command(CommandError),

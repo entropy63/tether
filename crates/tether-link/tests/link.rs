@@ -31,6 +31,9 @@ impl Handler for FakePc {
         self.ran.lock().unwrap().push(command.clone());
         Ok(())
     }
+    fn approve_pairing(&self, name: &str) -> bool {
+        name != "not this one"
+    }
     fn pc_name(&self) -> String {
         "Test-PC".into()
     }
@@ -124,17 +127,33 @@ fn a_code_works_once() {
 }
 
 #[test]
-fn guessing_burns_the_code() {
+fn the_person_at_the_pc_can_say_no() {
     let rig = rig();
-    let code = rig.code();
+    let text = rig.code().to_text();
     let phone = Identity::generate().unwrap();
-    for _ in 0..5 {
-        let mut s = Session::connect(&phone, code.pc, rig.address()).unwrap();
-        let guess = Request::Pair { secret: "no".into(), name: "x".into() };
-        assert_eq!(s.request(guess).unwrap_err(), LinkError::BadCode);
-    }
-    assert!(rig.server.pairing_remaining().is_none());
-    assert_eq!(client::pair(&phone, &code.to_text(), "x").unwrap_err(), LinkError::CodeExpired);
+    assert_eq!(client::pair(&phone, &text, "not this one").unwrap_err(), LinkError::Declined);
+    assert!(rig.store.lock().unwrap().phones().is_empty());
+    // the code is used up all the same
+    assert_eq!(client::pair(&phone, &text, "x").unwrap_err(), LinkError::CodeExpired);
+}
+
+#[test]
+fn a_trickling_caller_is_cut_off() {
+    let rig = rig();
+    let mut slow = TcpStream::connect(rig.address()).unwrap();
+    // The start of a TLS record, one byte at a time, for longer than the limit.
+    let started = std::time::Instant::now();
+    let mut bytes = [0x16u8, 0x03, 0x01, 0x40, 0x00].into_iter().chain(std::iter::repeat(0));
+    let cut = loop {
+        std::thread::sleep(Duration::from_secs(1));
+        if slow.write_all(&[bytes.next().unwrap()]).is_err() {
+            break true;
+        }
+        if started.elapsed() > Duration::from_secs(16) {
+            break false;
+        }
+    };
+    assert!(cut, "still connected after {:?}", started.elapsed());
 }
 
 #[test]

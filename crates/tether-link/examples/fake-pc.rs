@@ -59,6 +59,9 @@ impl Handler for Fake {
         Ok(())
     }
 
+    fn approve_pairing(&self, _name: &str) -> bool {
+        true
+    }
     fn pc_name(&self) -> String {
         "Test-PC".into()
     }

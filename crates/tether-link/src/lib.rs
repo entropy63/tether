@@ -19,6 +19,7 @@ pub mod identity;
 pub mod pairing;
 pub mod server;
 pub mod store;
+mod timed;
 mod tls;
 pub mod types;
 pub mod wol;

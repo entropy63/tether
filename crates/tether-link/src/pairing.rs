@@ -11,8 +11,6 @@ use crate::identity::Fingerprint;
 
 /// How long a code works.
 pub const CODE_LIFETIME: Duration = Duration::from_secs(120);
-/// Wrong secrets before the code is thrown away.
-pub const MAX_WRONG: u32 = 5;
 const PREFIX: &str = "tether1:";
 
 /// Everything in the QR code.
@@ -75,12 +73,11 @@ pub struct Window {
 struct Open {
     secret: String,
     until: Instant,
-    wrong: u32,
 }
 
 impl Window {
     pub fn open(&mut self, secret: String, now: Instant) {
-        self.open = Some(Open { secret, until: now + CODE_LIFETIME, wrong: 0 });
+        self.open = Some(Open { secret, until: now + CODE_LIFETIME });
     }
 
     pub fn close(&mut self) {
@@ -99,14 +96,12 @@ impl Window {
             self.open = None;
             return Claim::Expired;
         }
-        let Some(open) = self.open.as_mut() else { return Claim::Expired };
+        let Some(open) = self.open.as_ref() else { return Claim::Expired };
+        // Wrong answers do not use up the code: with 128 random bits and two minutes
+        // there is nothing to guess, and a limit would let a stranger burn it.
         if same(open.secret.as_bytes(), secret.as_bytes()) {
             self.open = None;
             return Claim::Accepted;
-        }
-        open.wrong += 1;
-        if open.wrong >= MAX_WRONG {
-            self.open = None;
         }
         Claim::Wrong
     }
@@ -140,14 +135,14 @@ mod tests {
     }
 
     #[test]
-    fn five_wrong_tries_burn_the_code() {
+    fn a_stranger_guessing_does_not_burn_the_code() {
         let now = Instant::now();
         let mut w = Window::default();
         w.open("abc".into(), now);
-        for _ in 0..MAX_WRONG {
+        for _ in 0..100 {
             assert_eq!(w.claim("abd", now), Claim::Wrong);
         }
-        assert_eq!(w.claim("abc", now), Claim::Expired);
+        assert_eq!(w.claim("abc", now), Claim::Accepted);
     }
 
     #[test]

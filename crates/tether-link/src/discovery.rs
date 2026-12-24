@@ -10,7 +10,8 @@ use crate::identity::Fingerprint;
 const QUERY: &[u8; 6] = b"TTHR?1";
 const ANSWER: &[u8; 6] = b"TTHR!1";
 
-/// Only someone who has paired knows the PC's fingerprint, so only they can ask.
+/// Picks out which PC is meant. It is not a secret (it travels in the clear), and
+/// nothing is decided on it.
 fn tag(pc: Fingerprint) -> [u8; 16] {
     let mut input = b"tether-discover".to_vec();
     input.extend_from_slice(&pc.0);
@@ -41,8 +42,16 @@ pub fn answer(datagram: &[u8], from: IpAddr, pc: Fingerprint, port: u16) -> Opti
     Some(out)
 }
 
-/// Ask on each of `targets` and return the first answer's address.
-pub fn find(pc: Fingerprint, targets: &[Ipv4Addr], port: u16, wait: Duration) -> io::Result<Option<SocketAddr>> {
+/// Ask on each of `targets`. Every new address that answers is handed to `accept`,
+/// until it takes one or the time is up.
+pub fn find<T>(
+    pc: Fingerprint,
+    targets: &[Ipv4Addr],
+    port: u16,
+    wait: Duration,
+    mut accept: impl FnMut(SocketAddr) -> Option<T>,
+) -> io::Result<Option<T>> {
+    let mut tried: Vec<SocketAddr> = Vec::new();
     let socket = UdpSocket::bind(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 0))?;
     socket.set_broadcast(true)?;
     let mut query = QUERY.to_vec();
@@ -66,7 +75,13 @@ pub fn find(pc: Fingerprint, targets: &[Ipv4Addr], port: u16, wait: Duration) ->
         match socket.recv_from(&mut buf) {
             Ok((24, from)) if &buf[..6] == ANSWER && buf[6..22] == tag(pc) && is_local(from.ip()) => {
                 let tcp = u16::from_be_bytes([buf[22], buf[23]]);
-                return Ok(Some(SocketAddr::new(from.ip(), tcp)));
+                let address = SocketAddr::new(from.ip(), tcp);
+                if tried.len() < 4 && !tried.contains(&address) {
+                    tried.push(address);
+                    if let Some(found) = accept(address) {
+                        return Ok(Some(found));
+                    }
+                }
             }
             Ok(_) => {}
             Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {}
