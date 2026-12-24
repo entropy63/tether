@@ -9,8 +9,8 @@
 //! * Start-up: connect straight away.
 //! * After sleep: wait a few seconds for Bluetooth to wake, then connect.
 //! * Phone drops or a try fails: try again after 5 s, then 10, 20, 40 ... up to 2 min.
-//! * Phone seen in range again: try now (but never twice within a few seconds) and
-//!   start the slow-down from the beginning.
+//! * Phone seen in range again: try now, but not within 30 s of the last try, and
+//!   without restarting the slow-down (Windows may report this often).
 //! * "Disconnect" in the UI holds the connection off until "Connect" is pressed,
 //!   the app restarts, or a related setting changes.
 
@@ -69,7 +69,7 @@ pub struct Timing {
 
 impl Default for Timing {
     fn default() -> Self {
-        Self { first_retry_ms: 5_000, max_retry_ms: 120_000, resume_settle_ms: 5_000, min_gap_ms: 5_000 }
+        Self { first_retry_ms: 5_000, max_retry_ms: 120_000, resume_settle_ms: 5_000, min_gap_ms: 30_000 }
     }
 }
 
@@ -250,7 +250,7 @@ impl Controller {
             AudioEvent::InRange => {
                 let recent = self.last_try_at.is_some_and(|t| now.saturating_sub(t) < self.timing.min_gap_ms);
                 if self.wanted() && !recent && matches!(self.phase, Phase::Idle | Phase::Waiting { .. }) {
-                    self.attempt = 0;
+                    // The slow-down is kept: Windows may report this often.
                     self.start_connect(now, &mut out);
                 }
             }
@@ -290,11 +290,7 @@ impl Controller {
         let phone_changed = new.phone != self.cfg.phone;
         let pause_changed = new.paused != self.cfg.paused;
         let auto_changed = new.auto_connect != self.cfg.auto_connect;
-        let first = self.cfg.phone.is_none()
-            && !self.cfg.auto_connect
-            && self.last_try_at.is_none()
-            && self.phase == Phase::Idle;
-        if new == self.cfg && !first {
+        if new == self.cfg {
             return;
         }
         self.cfg = new;
@@ -492,26 +488,27 @@ mod tests {
     }
 
     #[test]
-    fn in_range_tries_now_and_restarts_the_slow_down() {
+    fn in_range_tries_now_without_restarting_the_slow_down() {
         let mut c = ctl();
         c.handle(AudioEvent::Settings(cfg(true, false)), 0);
         c.handle(AudioEvent::ConnectDone(Outcome::TimedOut), 0);
         c.handle(AudioEvent::Tick, 5_000);
         c.handle(AudioEvent::ConnectDone(Outcome::TimedOut), 5_000);
         c.handle(AudioEvent::Tick, 15_000);
-        c.handle(AudioEvent::ConnectDone(Outcome::TimedOut), 15_000); // next wait 40 s
-        assert_eq!(c.handle(AudioEvent::InRange, 30_000), connect());
-        c.handle(AudioEvent::ConnectDone(Outcome::TimedOut), 31_000);
-        assert_eq!(c.next_wake(), Some(36_000), "first short wait again");
+        c.handle(AudioEvent::ConnectDone(Outcome::TimedOut), 15_000); // next wait 20 s
+        assert_eq!(c.handle(AudioEvent::InRange, 50_000), connect());
+        c.handle(AudioEvent::ConnectDone(Outcome::TimedOut), 51_000);
+        assert_eq!(c.next_wake(), Some(91_000), "40 s: the slow-down went on");
     }
 
     #[test]
-    fn in_range_spam_is_limited() {
+    fn frequent_in_range_reports_cannot_cause_frequent_tries() {
         let mut c = ctl();
         c.handle(AudioEvent::Settings(cfg(true, false)), 0);
         c.handle(AudioEvent::ConnectDone(Outcome::TimedOut), 100);
-        assert!(c.handle(AudioEvent::InRange, 2_000).is_empty(), "tried 1.9 s ago");
-        assert_eq!(c.handle(AudioEvent::InRange, 6_000), connect());
+        assert!(c.handle(AudioEvent::InRange, 6_000).is_empty());
+        assert!(c.handle(AudioEvent::InRange, 29_000).is_empty());
+        assert_eq!(c.handle(AudioEvent::InRange, 30_000), connect());
     }
 
     #[test]

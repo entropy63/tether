@@ -132,7 +132,11 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 fn main() {
     let result = tauri::Builder::default()
         // Must be first: a second launch just shows the running one's settings.
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| window::open(app)))
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            if !args.iter().any(|a| a == AUTOSTART_FLAG) {
+                window::open(app);
+            }
+        }))
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec![AUTOSTART_FLAG])))
         .invoke_handler(tauri::generate_handler![
             commands::get_state,
