@@ -1,0 +1,114 @@
+//! The same calls in plain Rust, so they can be tested on any machine.
+//!
+//! Every answer is `{"ok": …}` or `{"error": "<code>"}`. The codes are
+//! [`LinkError::code`].
+//!
+//! All calls block on the network: call them off the UI thread.
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+
+use serde::Serialize;
+use serde_json::json;
+use tether_link::client::{self, LinkError, PcRecord};
+use tether_link::{wol, Command, Identity, Session};
+
+type Sessions = Mutex<HashMap<i64, Arc<Mutex<Session>>>>;
+
+fn sessions() -> &'static Sessions {
+    static SESSIONS: OnceLock<Sessions> = OnceLock::new();
+    SESSIONS.get_or_init(Default::default)
+}
+
+fn ok(value: impl Serialize) -> String {
+    json!({ "ok": value }).to_string()
+}
+
+fn error(code: &str) -> String {
+    json!({ "error": code }).to_string()
+}
+
+fn answer<T: Serialize>(result: Result<T, LinkError>) -> String {
+    match result {
+        Ok(v) => ok(v),
+        Err(e) => error(e.code()),
+    }
+}
+
+/// A new key and certificate for this phone, or nothing if it could not be made.
+pub fn new_identity() -> Vec<u8> {
+    Identity::generate().map(|i| i.to_bytes()).unwrap_or_default()
+}
+
+/// `ok` is the record to store: `{pc, name, port, addresses, wake, last}`.
+pub fn pair(identity: &[u8], qr: &str, phone_name: &str) -> String {
+    let Some(identity) = Identity::from_bytes(identity) else { return error("protocol") };
+    answer(client::pair(&identity, qr, phone_name))
+}
+
+/// Connect. `ok` is `{handle, record}`: store the record again, it may have a new
+/// address, name or network card.
+pub fn open(identity: &[u8], record: &str) -> String {
+    let (Some(identity), Ok(mut record)) = (Identity::from_bytes(identity), serde_json::from_str::<PcRecord>(record))
+    else {
+        return error("protocol");
+    };
+    let connect = || -> Result<(Session, PcRecord), LinkError> {
+        let mut session = Session::open(&identity, &record)?;
+        let info = session.info()?;
+        record.name = info.pc_name;
+        if !info.wake.is_empty() {
+            record.wake = info.wake;
+        }
+        record.last = Some(session.address);
+        Ok((session, record))
+    };
+    match connect() {
+        Ok((session, record)) => {
+            static NEXT: AtomicI64 = AtomicI64::new(1);
+            let handle = NEXT.fetch_add(1, Ordering::SeqCst);
+            lock(sessions()).insert(handle, Arc::new(Mutex::new(session)));
+            ok(json!({ "handle": handle, "record": record }))
+        }
+        Err(e) => error(e.code()),
+    }
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// Run `what` on a session, and drop the session if the connection is gone.
+fn with<T: Serialize>(handle: i64, what: impl FnOnce(&mut Session) -> Result<T, LinkError>) -> String {
+    let Some(session) = lock(sessions()).get(&handle).cloned() else { return error("unreachable") };
+    let result = what(&mut lock(&session));
+    if matches!(result, Err(LinkError::Unreachable | LinkError::NotPaired | LinkError::Protocol)) {
+        close(handle);
+    }
+    answer(result)
+}
+
+/// `ok` is the PC's state.
+pub fn state(handle: i64) -> String {
+    with(handle, Session::state)
+}
+
+/// `command` is such as `{"do":"set_volume","percent":30}`. `ok` is the new state.
+pub fn run(handle: i64, command: &str) -> String {
+    let Ok(command) = serde_json::from_str::<Command>(command) else { return error("invalid") };
+    with(handle, |s| s.run(command))
+}
+
+pub fn close(handle: i64) {
+    lock(sessions()).remove(&handle);
+}
+
+/// Send the wake packet to the PC in `record`.
+pub fn wake(record: &str) -> String {
+    let Ok(record) = serde_json::from_str::<PcRecord>(record) else { return error("protocol") };
+    match wol::wake(&record.wake) {
+        Ok(()) => ok(()),
+        Err(_) => error("unreachable"),
+    }
+}

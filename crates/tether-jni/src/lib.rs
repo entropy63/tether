@@ -1,0 +1,93 @@
+//! The Android boundary. Every call takes and returns plain data: bytes for the
+//! identity, JSON text for everything else. The JSON forms are in [`api`].
+
+pub mod api;
+
+use jni::objects::{JByteArray, JClass, JString};
+use jni::sys::{jbyteArray, jlong, jstring};
+use jni::JNIEnv;
+
+fn text(env: &mut JNIEnv, s: &JString) -> String {
+    env.get_string(s).map(Into::into).unwrap_or_default()
+}
+
+fn bytes(env: &mut JNIEnv, a: &JByteArray) -> Vec<u8> {
+    env.convert_byte_array(a).unwrap_or_default()
+}
+
+fn out(env: &mut JNIEnv, s: String) -> jstring {
+    env.new_string(s).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut())
+}
+
+// Names follow Kotlin's `app.tether.phone.core.Native`.
+
+#[no_mangle]
+pub extern "system" fn Java_app_tether_phone_core_Native_newIdentity(env: JNIEnv, _class: JClass) -> jbyteArray {
+    let made = api::new_identity();
+    env.byte_array_from_slice(&made).map(|a| a.into_raw()).unwrap_or(std::ptr::null_mut())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_app_tether_phone_core_Native_pair(
+    mut env: JNIEnv,
+    _class: JClass,
+    identity: JByteArray,
+    qr: JString,
+    phone_name: JString,
+) -> jstring {
+    let identity = bytes(&mut env, &identity);
+    let (qr, phone_name) = (text(&mut env, &qr), text(&mut env, &phone_name));
+    let result = api::pair(&identity, &qr, &phone_name);
+    out(&mut env, result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_app_tether_phone_core_Native_open(
+    mut env: JNIEnv,
+    _class: JClass,
+    identity: JByteArray,
+    record: JString,
+) -> jstring {
+    let identity = bytes(&mut env, &identity);
+    let record = text(&mut env, &record);
+    let result = api::open(&identity, &record);
+    out(&mut env, result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_app_tether_phone_core_Native_state(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) -> jstring {
+    let result = api::state(handle);
+    out(&mut env, result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_app_tether_phone_core_Native_run(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    command: JString,
+) -> jstring {
+    let command = text(&mut env, &command);
+    let result = api::run(handle, &command);
+    out(&mut env, result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_app_tether_phone_core_Native_close(_env: JNIEnv, _class: JClass, handle: jlong) {
+    api::close(handle);
+}
+
+#[no_mangle]
+pub extern "system" fn Java_app_tether_phone_core_Native_wake(
+    mut env: JNIEnv,
+    _class: JClass,
+    record: JString,
+) -> jstring {
+    let record = text(&mut env, &record);
+    let result = api::wake(&record);
+    out(&mut env, result)
+}

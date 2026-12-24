@@ -1,0 +1,91 @@
+//! The calls exactly as the Android app makes them, against a fake PC.
+
+use std::net::Ipv4Addr;
+use std::sync::{Arc, Mutex};
+
+use serde_json::Value;
+use tether_jni::api;
+use tether_link::server::{Handler, Server, ServerOptions};
+use tether_link::{Command, CommandError, PhoneStore, Projection, State, TimerAction, WakeTarget};
+
+#[derive(Default)]
+struct Fake(Mutex<Vec<Command>>);
+
+impl Handler for Fake {
+    fn state(&self) -> State {
+        State { projection: Some(Projection::Extend), muted: Some(false), ..State::default() }
+    }
+    fn run(&self, c: &Command) -> Result<(), CommandError> {
+        self.0.lock().unwrap().push(c.clone());
+        Ok(())
+    }
+    fn pc_name(&self) -> String {
+        "Test-PC".into()
+    }
+    fn wake_targets(&self, _: Ipv4Addr) -> Vec<WakeTarget> {
+        vec![WakeTarget { mac: "aa:bb:cc:dd:ee:ff".into(), broadcast: "127.255.255.255".into() }]
+    }
+}
+
+fn parse(s: String) -> Value {
+    serde_json::from_str(&s).unwrap()
+}
+
+#[test]
+fn pair_open_run_close() {
+    let dir = tempfile::tempdir().unwrap();
+    let pc = Arc::new(Fake::default());
+    let store = Arc::new(Mutex::new(PhoneStore::load(dir.path().join("p.json"))));
+    let identity = tether_link::Identity::generate().unwrap();
+    let options = ServerOptions { port: 0, discovery_port: 0, loopback_only: true };
+    let server = Server::start(options, &identity, store, pc.clone()).unwrap();
+    let qr = server.open_pairing(vec![Ipv4Addr::LOCALHOST]).unwrap().to_text();
+
+    let phone = api::new_identity();
+    let paired = parse(api::pair(&phone, &qr, "S23"));
+    assert_eq!(paired["ok"]["name"], "Test-PC", "{paired}");
+    let record = paired["ok"].to_string();
+
+    let opened = parse(api::open(&phone, &record));
+    let handle = opened["ok"]["handle"].as_i64().unwrap();
+    assert_eq!(opened["ok"]["record"]["wake"][0]["mac"], "aa:bb:cc:dd:ee:ff");
+
+    assert_eq!(parse(api::state(handle))["ok"]["projection"], "extend");
+    let commands = [
+        r#"{"do":"sleep"}"#,
+        r#"{"do":"restart"}"#,
+        r#"{"do":"shut_down"}"#,
+        r#"{"do":"lock"}"#,
+        r#"{"do":"start_timer","minutes":30,"then":"shut_down"}"#,
+        r#"{"do":"cancel_timer"}"#,
+        r#"{"do":"set_volume","percent":40}"#,
+        r#"{"do":"set_muted","muted":true}"#,
+        r#"{"do":"play_pause"}"#,
+        r#"{"do":"next_track"}"#,
+        r#"{"do":"set_output","id":"x"}"#,
+        r#"{"do":"set_projection","mode":"second_only"}"#,
+        r#"{"do":"set_lights","on":false}"#,
+        r#"{"do":"set_tv_mode","on":true}"#,
+        r#"{"do":"set_phone_audio_paused","paused":true}"#,
+    ];
+    for command in commands {
+        let answer = parse(api::run(handle, command));
+        assert!(answer.get("ok").is_some(), "{command}: {answer}");
+    }
+    {
+        let ran = pc.0.lock().unwrap();
+        assert_eq!(ran.len(), commands.len());
+        assert_eq!(ran[4], Command::StartTimer { minutes: 30, then: TimerAction::ShutDown });
+    }
+    assert_eq!(parse(api::run(handle, r#"{"do":"run","text":"calc.exe"}"#))["error"], "invalid");
+    api::close(handle);
+    assert_eq!(parse(api::state(handle))["error"], "unreachable");
+}
+
+#[test]
+fn bad_input_is_an_error_not_a_crash() {
+    assert_eq!(parse(api::pair(b"junk", "junk", "x"))["error"], "protocol");
+    assert_eq!(parse(api::pair(&api::new_identity(), "junk", "x"))["error"], "bad_code");
+    assert_eq!(parse(api::open(&api::new_identity(), "{}"))["error"], "protocol");
+    assert_eq!(parse(api::wake("nope"))["error"], "protocol");
+}

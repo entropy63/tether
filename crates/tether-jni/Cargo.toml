@@ -1,0 +1,19 @@
+[package]
+name = "tether-jni"
+description = "The shared link core as a library the Android app loads."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+name = "tether_jni"
+crate-type = ["cdylib", "lib"]
+
+[dependencies]
+tether-link = { path = "../tether-link" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+jni = "0.21"
+
+[dev-dependencies]
+tempfile = "3"

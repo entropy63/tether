@@ -1,0 +1,18 @@
+[package]
+name = "tether-link"
+description = "The link between the PC and the phone: pairing, encryption, discovery, commands. Used by both halves."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+log = "0.4"
+base64 = "0.22"
+ring = "0.17"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "logging"] }
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring"] }
+
+[dev-dependencies]
+tempfile = "3"
