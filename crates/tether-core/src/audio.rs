@@ -8,7 +8,7 @@
 //! * Connect when a phone is chosen, auto-connect is on and the pause switch is off.
 //! * Start-up: connect straight away.
 //! * After sleep: wait a few seconds for Bluetooth to wake, then connect.
-//! * Phone drops or a try fails: try again after 5 s, then 10, 20, 40 ... up to 2 min.
+//! * Phone drops or a try fails: try again after 2 s, then 4, 8, 16 ... up to 2 min.
 //! * Phone seen in range again: try now, but not within 30 s of the last try, and
 //!   without restarting the slow-down (Windows may report this often).
 //! * "Disconnect" in the UI holds the connection off until "Connect" is pressed,
@@ -69,7 +69,7 @@ pub struct Timing {
 
 impl Default for Timing {
     fn default() -> Self {
-        Self { first_retry_ms: 5_000, max_retry_ms: 120_000, resume_settle_ms: 5_000, min_gap_ms: 30_000 }
+        Self { first_retry_ms: 2_000, max_retry_ms: 120_000, resume_settle_ms: 5_000, min_gap_ms: 30_000 }
     }
 }
 
@@ -452,7 +452,7 @@ mod tests {
             now = at;
             assert_eq!(c.handle(AudioEvent::Tick, now), connect());
         }
-        assert_eq!(waits, vec![5_000, 10_000, 20_000, 40_000, 80_000, 120_000, 120_000, 120_000, 120_000, 120_000]);
+        assert_eq!(waits, vec![2_000, 4_000, 8_000, 16_000, 32_000, 64_000, 120_000, 120_000, 120_000, 120_000]);
     }
 
     #[test]
@@ -460,8 +460,8 @@ mod tests {
         let mut c = ctl();
         c.handle(AudioEvent::Settings(cfg(true, false)), 0);
         c.handle(AudioEvent::ConnectDone(Outcome::TimedOut), 0);
-        assert!(c.handle(AudioEvent::Tick, 4_999).is_empty());
-        assert_eq!(c.handle(AudioEvent::Tick, 5_000), connect());
+        assert!(c.handle(AudioEvent::Tick, 1_999).is_empty());
+        assert_eq!(c.handle(AudioEvent::Tick, 2_000), connect());
     }
 
     #[test]
@@ -469,13 +469,13 @@ mod tests {
         let mut c = ctl();
         c.handle(AudioEvent::Settings(cfg(true, false)), 0);
         c.handle(AudioEvent::ConnectDone(Outcome::TimedOut), 0);
-        c.handle(AudioEvent::Tick, 5_000);
-        c.handle(AudioEvent::ConnectDone(Outcome::TimedOut), 5_000);
-        c.handle(AudioEvent::Tick, 15_000);
-        c.handle(AudioEvent::ConnectDone(Outcome::Connected), 15_000);
+        c.handle(AudioEvent::Tick, 2_000);
+        c.handle(AudioEvent::ConnectDone(Outcome::TimedOut), 2_000);
+        c.handle(AudioEvent::Tick, 6_000);
+        c.handle(AudioEvent::ConnectDone(Outcome::Connected), 6_000);
         assert_eq!(c.status().attempt, 0);
         c.handle(AudioEvent::Dropped, 100_000);
-        assert_eq!(c.next_wake(), Some(105_000), "back to the short first wait");
+        assert_eq!(c.next_wake(), Some(102_000), "back to the short first wait");
     }
 
     #[test]
@@ -483,8 +483,8 @@ mod tests {
         let mut c = connected();
         assert!(c.handle(AudioEvent::Dropped, 60_000).is_empty());
         assert_eq!(c.status().kind, StatusKind::Waiting);
-        assert_eq!(c.status().retry_in_s, Some(5));
-        assert_eq!(c.handle(AudioEvent::Tick, 65_000), connect());
+        assert_eq!(c.status().retry_in_s, Some(2));
+        assert_eq!(c.handle(AudioEvent::Tick, 62_000), connect());
     }
 
     #[test]
@@ -492,13 +492,13 @@ mod tests {
         let mut c = ctl();
         c.handle(AudioEvent::Settings(cfg(true, false)), 0);
         c.handle(AudioEvent::ConnectDone(Outcome::TimedOut), 0);
-        c.handle(AudioEvent::Tick, 5_000);
-        c.handle(AudioEvent::ConnectDone(Outcome::TimedOut), 5_000);
-        c.handle(AudioEvent::Tick, 15_000);
-        c.handle(AudioEvent::ConnectDone(Outcome::TimedOut), 15_000); // next wait 20 s
+        c.handle(AudioEvent::Tick, 2_000);
+        c.handle(AudioEvent::ConnectDone(Outcome::TimedOut), 2_000);
+        c.handle(AudioEvent::Tick, 6_000);
+        c.handle(AudioEvent::ConnectDone(Outcome::TimedOut), 6_000); // next wait 8 s
         assert_eq!(c.handle(AudioEvent::InRange, 50_000), connect());
         c.handle(AudioEvent::ConnectDone(Outcome::TimedOut), 51_000);
-        assert_eq!(c.next_wake(), Some(91_000), "40 s: the slow-down went on");
+        assert_eq!(c.next_wake(), Some(67_000), "16 s: the slow-down went on");
     }
 
     #[test]
@@ -630,7 +630,7 @@ mod tests {
         let st = c.status();
         assert_eq!(st.last_failure, Some(Outcome::Denied));
         assert!(st.hint().unwrap().contains("other Bluetooth receiver app"));
-        assert_eq!(st.text(), "Not connected, trying again in 5 s");
+        assert_eq!(st.text(), "Not connected, trying again in 2 s");
     }
 
     #[test]
@@ -639,8 +639,8 @@ mod tests {
         c.handle(AudioEvent::Settings(cfg(true, false)), 0);
         c.handle(AudioEvent::ConnectDone(Outcome::NotFound), 0);
         assert!(c.status().hint().unwrap().contains("paired"));
-        c.handle(AudioEvent::Tick, 5_000);
-        c.handle(AudioEvent::ConnectDone(Outcome::TimedOut), 5_000);
+        c.handle(AudioEvent::Tick, 2_000);
+        c.handle(AudioEvent::ConnectDone(Outcome::TimedOut), 2_000);
         assert!(c.status().hint().unwrap().contains("Bluetooth is on"));
     }
 

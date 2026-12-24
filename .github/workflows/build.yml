@@ -34,6 +34,8 @@ jobs:
       - name: Installer
         working-directory: app
         run: npx --yes @tauri-apps/cli@2.13.1 build -- --locked
+      - name: Test helper
+        run: cargo build --release --locked -p tether-win --example ci-tool
       - name: Run it on Windows and measure
         shell: pwsh
         run: ./ci/smoke.ps1 -Out ci-out

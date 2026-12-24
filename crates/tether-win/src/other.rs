@@ -1,7 +1,10 @@
 //! Stand-ins for non-Windows builds (developer machines, Linux CI).
 
+use crate::host::{HostEvent, Rect, Target};
 use tether_core::settings::PhoneRef;
-use tether_core::{AudioBackend, AudioHandle, Outcome};
+use tether_core::{AudioBackend, AudioHandle, Outcome, Shortcut};
+
+const NEEDS_WINDOWS: &str = "The clipboard history needs Windows";
 
 pub struct WinAudio;
 
@@ -30,4 +33,55 @@ pub struct PowerWatch;
 
 pub fn watch_power(_h: AudioHandle) -> Option<PowerWatch> {
     None
+}
+
+pub struct Dpapi;
+
+impl tether_clip::Protector for Dpapi {
+    fn protect(&self, _plain: &[u8]) -> Result<Vec<u8>, String> {
+        Err(NEEDS_WINDOWS.into())
+    }
+    fn unprotect(&self, _sealed: &[u8]) -> Result<Vec<u8>, String> {
+        Err(NEEDS_WINDOWS.into())
+    }
+}
+
+pub struct ClipHost;
+
+impl ClipHost {
+    pub fn start(_on_event: impl FnMut(HostEvent) + Send + 'static) -> Result<ClipHost, String> {
+        Err(NEEDS_WINDOWS.into())
+    }
+    pub fn set_shortcut(&self, _shortcut: Option<Shortcut>) -> Result<(), String> {
+        Err(NEEDS_WINDOWS.into())
+    }
+}
+
+pub fn set_clipboard(_content: &tether_clip::Content, _plain: bool) -> Result<(), String> {
+    Err(NEEDS_WINDOWS.into())
+}
+
+pub fn paste_into(_window: isize) -> Result<(), String> {
+    Err(NEEDS_WINDOWS.into())
+}
+
+pub fn current_target() -> Target {
+    Target { window: 0, x: 0, y: 0, height: 0, work: Rect::default(), scale: 1.0 }
+}
+
+pub mod winv {
+    pub fn enable() -> Result<(), String> {
+        Err(super::NEEDS_WINDOWS.into())
+    }
+    /// Nothing was changed, so there is nothing to undo.
+    pub fn disable() -> Result<(), String> {
+        Ok(())
+    }
+    pub fn restart_explorer() -> Result<(), String> {
+        Err(super::NEEDS_WINDOWS.into())
+    }
+}
+
+pub fn foreground_window() -> isize {
+    0
 }

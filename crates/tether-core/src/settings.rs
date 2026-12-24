@@ -182,6 +182,23 @@ mod tests {
     }
 
     #[test]
+    fn settings_of_0_1_0_keep_their_values_and_gain_clipboard_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        std::fs::write(
+            &path,
+            r#"{"version":1,"start_with_windows":false,"audio":{"phone":{"id":"abc","name":"Phone"},"auto_connect":false,"paused":true}}"#,
+        )
+        .unwrap();
+        let (s, note) = SettingsStore::new(&path).load();
+        assert_eq!(note, LoadNote::Loaded);
+        assert!(!s.start_with_windows);
+        assert_eq!(s.audio.phone, Some(PhoneRef { id: "abc".into(), name: "Phone".into() }));
+        assert!(!s.audio.auto_connect && s.audio.paused);
+        assert_eq!(s.clipboard, ClipboardSettings::default());
+    }
+
+    #[test]
     fn missing_file_gives_defaults() {
         let (_d, s) = store();
         let (cfg, note) = s.load();

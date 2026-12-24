@@ -16,15 +16,61 @@
 </header>
 <div class="wb">
   <nav class="side" aria-label="Pages">
-    <button type="button" class="on" data-page="audio" aria-current="page">
+    <button type="button" class="on" data-page="clipboard" aria-current="page">
+      <svg viewBox="0 0 24 24" width="19" height="19"><rect x="6" y="4.5" width="12" height="16" rx="2"/><path d="M9.5 4.5V4a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1v.5"/></svg>Clipboard
+    </button>
+    <button type="button" data-page="audio">
       <svg viewBox="0 0 24 24" width="19" height="19"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path d="M15.5 9a4 4 0 0 1 0 6"/><path d="M18 6.5a8 8 0 0 1 0 11"/></svg>Audio
+    </button>
+    <button type="button" data-page="shortcuts">
+      <svg viewBox="0 0 24 24" width="19" height="19"><rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6.5 10h.01M10 10h.01M14 10h.01M17.5 10h.01M7 14h10"/></svg>Shortcuts
     </button>
     <button type="button" data-page="general">
       <svg viewBox="0 0 24 24" width="19" height="19"><circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M18.7 5.3l-2.1 2.1M7.4 16.6l-2.1 2.1"/></svg>General
     </button>
   </nav>
   <main class="main">
-    <section id="page-audio">
+    <section id="page-clipboard">
+      <h1>Clipboard</h1>
+      <p class="banner-note" id="clip-problem" role="status" hidden></p>
+      <div class="set">
+        <div class="fr">
+          <span id="l-mask">Show passwords as dots<small>Click Show to see one in the popup.</small></span>
+          <div class="r"><button type="button" class="sw" role="switch" id="mask" aria-labelledby="l-mask"></button></div>
+        </div>
+      </div>
+      <h2>Clean up</h2>
+      <div class="set">
+        <div class="fr">
+          <label for="text-days">Text<small id="text-days-help">Saved texts are never cleaned.</small></label>
+          <div class="r"><select id="text-days" class="short" data-days="text_days"></select></div>
+        </div>
+        <div class="fr">
+          <label for="photo-days">Photos</label>
+          <div class="r"><select id="photo-days" class="short" data-days="photo_days"></select></div>
+        </div>
+        <div class="fr">
+          <label for="video-days">Videos</label>
+          <div class="r"><select id="video-days" class="short" data-days="video_days"></select></div>
+        </div>
+        <div class="fr">
+          <label for="file-days">Files</label>
+          <div class="r"><select id="file-days" class="short" data-days="file_days"></select></div>
+        </div>
+      </div>
+      <h2>Size limit</h2>
+      <div class="set">
+        <div class="fr">
+          <label for="max">Keep at most<small>When passed, the oldest items go until it fits.</small></label>
+          <div class="r">
+            <input id="max" class="num" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" maxlength="7">
+            <select id="unit" class="unit" aria-label="Unit"><option value="mb">MB</option><option value="gb">GB</option><option value="none">No limit</option></select>
+          </div>
+        </div>
+      </div>
+      <p class="note" id="usage"></p>
+    </section>
+    <section id="page-audio" hidden>
       <h1>Audio</h1>
       <div class="set">
         <div class="fr">
@@ -56,6 +102,29 @@
         <button type="button" class="link" id="refresh">Look again</button>
       </p>
     </section>
+    <section id="page-shortcuts" hidden>
+      <h1>Shortcuts</h1>
+      <div class="set">
+        <div class="fr">
+          <div class="grow">Open clipboard<small id="combo-help" aria-live="polite" hidden></small><small id="combo-error" class="err-text" role="alert" hidden></small></div>
+          <div class="r">
+            <span class="combo" id="combo"></span>
+            <button type="button" class="bt" id="change">Change</button>
+          </div>
+        </div>
+      </div>
+      <h2>Win+V</h2>
+      <div class="set">
+        <div class="fr">
+          <span id="l-winv" class="grow">Use Win+V<small>Windows&#8217; own clipboard panel no longer opens with Win+V, and other Win+V shortcuts (for example Win+Shift+V) stop too. Windows Explorer must restart for this.</small></span>
+          <div class="r"><button type="button" class="sw" role="switch" id="winv" aria-labelledby="l-winv"></button></div>
+        </div>
+        <div class="fr" id="winv-waiting" hidden>
+          <div class="grow">Waiting for a restart<small>Win+V starts working after Windows Explorer restarts, or at your next sign-in.</small></div>
+          <div class="r"><button type="button" class="bt" id="restart">Restart Explorer</button></div>
+        </div>
+      </div>
+    </section>
     <section id="page-general" hidden>
       <h1>General</h1>
       <div class="set">
@@ -75,6 +144,17 @@
     </section>
     <p class="note err" id="error" role="alert" hidden></p>
   </main>
+</div>
+<div class="scrim" id="confirm" hidden>
+  <div class="dialog" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-text">
+    <h2 id="confirm-title"></h2>
+    <p id="confirm-text"></p>
+    <div class="btns">
+      <button type="button" class="bt" id="confirm-cancel">Cancel</button>
+      <button type="button" class="bt" id="confirm-later">Later, at next sign-in</button>
+      <button type="button" class="bt pri" id="confirm-now">Restart Explorer now</button>
+    </div>
+  </div>
 </div>
 <script src="app.js"></script>
 </body>

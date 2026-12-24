@@ -1,6 +1,6 @@
 [package]
 name = "tether-win"
-description = "Windows-only parts of Tether: AudioPlaybackConnection backend and power events."
+description = "Windows-only parts of Tether: phone audio, power events and the clipboard."
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
@@ -9,6 +9,7 @@ publish.workspace = true
 tether-clip = { path = "../tether-clip" }
 tether-core = { path = "../tether-core" }
 log = "0.4"
+png = "0.18"
 
 [target.'cfg(windows)'.dependencies]
 windows-registry = "0.6"
@@ -17,7 +18,21 @@ windows = { version = "0.101", features = [
   "Devices_Enumeration",
   "Media_Audio",
   "Win32_Foundation",
+  "Win32_Graphics_Gdi",
+  "Win32_Security",
+  "Win32_Security_Cryptography",
+  "Win32_System_Com",
+  "Win32_System_DataExchange",
+  "Win32_System_LibraryLoader",
+  "Win32_System_Memory",
+  "Win32_System_Ole",
   "Win32_System_Power",
+  "Win32_System_RemoteDesktop",
+  "Win32_System_Threading",
+  "Win32_System_Variant",
   "Win32_System_WinRT",
+  "Win32_UI_Accessibility",
+  "Win32_UI_HiDpi",
+  "Win32_UI_Input_KeyboardAndMouse",
   "Win32_UI_WindowsAndMessaging",
 ] }

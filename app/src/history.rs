@@ -1,0 +1,229 @@
+//! The clipboard part that stays running: the encrypted history, the copy listener
+//! and the shortcut. Nothing here logs what was copied.
+
+use std::path::PathBuf;
+use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use tauri::{AppHandle, Manager};
+use tether_clip::{Capture, Limits, OpenError, Store};
+use tether_core::{ClipboardSettings, Shortcut};
+use tether_win::{ClipHost, Dpapi, HostEvent};
+
+use crate::{commands, popup, App};
+
+/// How often old items are cleaned while nothing else happens.
+const CLEAN_EVERY: Duration = Duration::from_secs(3600);
+const V: u32 = 0x56;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Problem {
+    /// Windows cannot unlock the key: nothing is touched until the person decides.
+    Locked,
+    /// Some records could not be read; the files were copied aside.
+    Damaged,
+    /// The disk refused.
+    Failed,
+}
+
+impl Problem {
+    pub fn name(self) -> &'static str {
+        match self {
+            Problem::Locked => "locked",
+            Problem::Damaged => "damaged",
+            Problem::Failed => "failed",
+        }
+    }
+}
+
+pub struct History {
+    pub store: Option<Store>,
+    pub problem: Option<Problem>,
+}
+
+#[derive(Default, Clone)]
+struct Keys {
+    error: Option<String>,
+    winv_waiting: bool,
+    /// The combination that opens the popup right now.
+    active: Option<Shortcut>,
+}
+
+pub struct Clip {
+    dir: PathBuf,
+    history: Mutex<History>,
+    host: OnceLock<ClipHost>,
+    keys: Mutex<Keys>,
+}
+
+pub fn now_ms() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
+pub fn limits(s: &ClipboardSettings) -> Limits {
+    Limits {
+        text_days: s.text_days,
+        photo_days: s.photo_days,
+        video_days: s.video_days,
+        file_days: s.file_days,
+        max_bytes: s.max_mb.saturating_mul(1024 * 1024),
+    }
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+fn open(dir: &std::path::Path) -> History {
+    match Store::open(dir, &Dpapi) {
+        Ok((store, report)) => {
+            log::info!("history: {} items, {} unreadable records", store.len(), report.damaged);
+            History { problem: (report.damaged > 0).then_some(Problem::Damaged), store: Some(store) }
+        }
+        Err(e) => {
+            log::error!("history not opened: {e:?}");
+            let problem = if e == OpenError::Locked { Problem::Locked } else { Problem::Failed };
+            History { store: None, problem: Some(problem) }
+        }
+    }
+}
+
+impl Clip {
+    pub fn new(dir: PathBuf) -> Self {
+        let history = Mutex::new(open(&dir));
+        Self { dir, history, host: OnceLock::new(), keys: Mutex::default() }
+    }
+
+    pub fn history(&self) -> MutexGuard<'_, History> {
+        lock(&self.history)
+    }
+
+    /// Keep the old files aside and begin an empty history. Only on the person's click.
+    pub fn start_fresh(&self) -> Result<(), String> {
+        let mut history = self.history();
+        if history.problem != Some(Problem::Locked) {
+            return Ok(());
+        }
+        Store::set_aside(&self.dir, now_ms()).map_err(|_| "Could not move the old history aside".to_string())?;
+        *history = open(&self.dir);
+        Ok(())
+    }
+
+    fn add(&self, capture: Capture, limits: &Limits) {
+        let mut history = self.history();
+        let History { store, problem } = &mut *history;
+        let Some(store) = store else { return };
+        match store.add(capture, now_ms()) {
+            Ok(_) => {
+                if *problem == Some(Problem::Failed) {
+                    *problem = None;
+                }
+                if let Err(e) = store.clean(limits, now_ms()) {
+                    log::warn!("history not cleaned: {}", e.kind());
+                }
+            }
+            Err(e) => {
+                log::error!("copy not saved: {}", e.kind());
+                *problem = Some(Problem::Failed);
+            }
+        }
+    }
+
+    pub fn clean(&self, limits: &Limits) {
+        if let Some(store) = self.history().store.as_mut() {
+            match store.clean(limits, now_ms()) {
+                Ok(0) => {}
+                Ok(n) => log::info!("history: cleaned {n} items"),
+                Err(e) => log::warn!("history not cleaned: {}", e.kind()),
+            }
+        }
+    }
+
+    /// Register what the settings ask for. With Win+V chosen but still held by
+    /// Windows (Explorer not restarted), the normal shortcut stays in charge.
+    pub fn apply_shortcut(&self, s: &ClipboardSettings) {
+        let Some(host) = self.host.get() else { return };
+        let mut keys = Keys::default();
+        if s.use_win_v {
+            let win_v = Shortcut { win: true, ctrl: false, alt: false, shift: false, key: V };
+            match host.set_shortcut(Some(win_v)) {
+                Ok(()) => keys.active = Some(win_v),
+                Err(_) => keys.winv_waiting = true,
+            }
+        }
+        if keys.active.is_none() {
+            match host.set_shortcut(Some(s.shortcut)) {
+                Ok(()) => keys.active = Some(s.shortcut),
+                Err(_) => {
+                    let _ = host.set_shortcut(None);
+                    keys.error = Some(format!("{} is taken by another program. Choose another.", label(s.shortcut)));
+                }
+            }
+        }
+        log::info!("shortcut: set {}, win+v waiting {}", keys.active.is_some(), keys.winv_waiting);
+        *lock(&self.keys) = keys;
+    }
+
+    /// Try a new shortcut; the old one stays if it is refused.
+    pub fn try_shortcut(&self, new: Shortcut) -> Result<(), String> {
+        let host = self.host.get().ok_or("The shortcut is not available")?;
+        host.set_shortcut(Some(new)).map_err(|_| format!("{} cannot be used. Another program may have it.", label(new)))
+    }
+
+    pub fn keys_view(&self, s: &ClipboardSettings) -> (String, Option<String>, bool) {
+        let keys = lock(&self.keys).clone();
+        (label(keys.active.unwrap_or(s.shortcut)), keys.error, keys.winv_waiting)
+    }
+}
+
+/// "Win+Alt+V"
+pub fn label(s: Shortcut) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    for (on, name) in [(s.win, "Win"), (s.ctrl, "Ctrl"), (s.alt, "Alt"), (s.shift, "Shift")] {
+        if on {
+            parts.push(name.into());
+        }
+    }
+    parts.push(match s.key {
+        0x30..=0x39 | 0x41..=0x5A => char::from(s.key as u8).to_string(),
+        0x70..=0x87 => format!("F{}", s.key - 0x6F),
+        _ => "?".into(),
+    });
+    parts.join("+")
+}
+
+fn on_event(app: &AppHandle, event: HostEvent) {
+    let (Some(state), Some(clip)) = (app.try_state::<App>(), app.try_state::<Clip>()) else { return };
+    match event {
+        HostEvent::Copy(capture) => {
+            clip.add(capture, &limits(&state.settings().clipboard));
+            popup::history_changed(app);
+            commands::push_state(app);
+        }
+        HostEvent::Hotkey(target) => popup::toggle(app, target),
+    }
+}
+
+/// Start listening for copies and the shortcut, and the slow cleaning round.
+pub fn start(app: &AppHandle, settings: &ClipboardSettings) {
+    let Some(clip) = app.try_state::<Clip>() else { return };
+    let for_events = app.clone();
+    match ClipHost::start(move |e| on_event(&for_events, e)) {
+        Ok(host) => {
+            let _ = clip.host.set(host);
+            clip.apply_shortcut(settings);
+        }
+        Err(e) => {
+            log::error!("clipboard listener not started: {e}");
+            clip.history().problem = Some(Problem::Failed);
+        }
+    }
+    clip.clean(&limits(settings));
+    let app = app.clone();
+    std::thread::spawn(move || loop {
+        std::thread::sleep(CLEAN_EVERY);
+        if let (Some(state), Some(clip)) = (app.try_state::<App>(), app.try_state::<Clip>()) {
+            clip.clean(&limits(&state.settings().clipboard));
+        }
+    });
+}
