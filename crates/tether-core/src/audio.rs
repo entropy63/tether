@@ -141,7 +141,7 @@ impl Status {
     /// Advice for the person, or `None` when there is nothing to add.
     pub fn hint(&self) -> Option<&'static str> {
         match (self.kind, self.last_failure) {
-            (StatusKind::NoPhone, _) => Some("Pick your phone in Audio settings. It must be paired in Windows first."),
+            (StatusKind::NoPhone, _) => Some("Pick your phone above. It must be paired in Windows first."),
             (StatusKind::Paused, _) => Some("Turn off Pause connection to connect again."),
             (StatusKind::Held, _) => Some("Press Connect to use the phone again."),
             (StatusKind::Waiting | StatusKind::Idle, Some(Outcome::Denied)) => {
