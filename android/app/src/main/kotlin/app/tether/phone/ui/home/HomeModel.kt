@@ -1,0 +1,136 @@
+package app.tether.phone.ui.home
+
+import app.tether.phone.link.AudioOutput
+import app.tether.phone.link.LinkUi
+import app.tether.phone.link.PcState
+import app.tether.phone.link.Phase
+import app.tether.phone.link.Projection
+import app.tether.phone.link.TimerState
+
+enum class StatusDot { Ok, Off, Warn }
+
+enum class WakeStyle {
+    /** PC on (or not known yet): dashed outline. */
+    Quiet,
+    /** PC not reachable: the one solid accent button. */
+    Solid,
+    /** No use pressing it: faded. */
+    Disabled,
+}
+
+/** A switch the PC has. `on == null`: not known, shown as a dash. */
+data class Switch(val on: Boolean?)
+
+/** Everything the home screen shows. A `null` control is not shown at all. */
+data class HomeUi(
+    val pcName: String,
+    val status: String,
+    /** The status for the small header once the page is scrolled. */
+    val shortStatus: String,
+    val dot: StatusDot,
+    /** Controls are live; otherwise they are faded and do nothing. */
+    val enabled: Boolean,
+    val wake: WakeStyle,
+    val volumeShown: Boolean,
+    val volume: Int?,
+    val muteShown: Boolean,
+    val muted: Boolean?,
+    val outputs: List<AudioOutput>,
+    val projectionShown: Boolean,
+    val projection: Projection?,
+    val lights: Switch?,
+    val tvMode: Switch?,
+    val phoneSound: Switch?,
+    val timer: TimerState?,
+    /** When [timer] was read. */
+    val timerAt: Long,
+    val offerPairAgain: Boolean,
+    val offerLocalNetwork: Boolean,
+)
+
+/** Shown before the PC has ever answered: assume it can do everything. */
+private val Everything = PcState(
+    volume = 0,
+    muted = false,
+    outputs = emptyList(),
+    projection = Projection.Extend,
+    lights = false,
+    tvMode = false,
+    phoneAudioPaused = false,
+)
+
+fun statusText(phase: Phase): String = when (phase) {
+    Phase.NotPaired -> "Not paired"
+    Phase.Connecting -> "Connecting…"
+    Phase.Online -> "On"
+    Phase.Off -> "Off or asleep"
+    Phase.NoWifi -> "Not on Wi-Fi"
+    Phase.NoPermission -> "Local network not allowed"
+    Phase.Waking -> "Waking…"
+    Phase.Forgotten -> "This PC no longer knows this phone"
+    Phase.WrongPc -> "Another device answered, not your PC"
+    Phase.Mismatch -> "Update Tether on the PC and phone"
+}
+
+fun homeUi(link: LinkUi): HomeUi {
+    val live = link.state.takeIf { link.phase == Phase.Online }
+    // What the PC can do: from the live state, else from the last one seen.
+    val shape = live ?: link.lastState ?: Everything
+    return HomeUi(
+        pcName = link.pcName.ifBlank { "Your PC" },
+        status = statusText(link.phase),
+        shortStatus = when (link.phase) {
+            Phase.Online -> "On"
+            Phase.Off -> "Off or asleep"
+            Phase.NoWifi -> "Not on Wi-Fi"
+            Phase.Waking -> "Waking…"
+            Phase.Connecting -> "Connecting…"
+            else -> "Not connected"
+        },
+        dot = when (link.phase) {
+            Phase.Online -> StatusDot.Ok
+            Phase.Forgotten, Phase.WrongPc, Phase.Mismatch, Phase.NoPermission -> StatusDot.Warn
+            else -> StatusDot.Off
+        },
+        enabled = live != null,
+        wake = when (link.phase) {
+            Phase.Online, Phase.Connecting -> WakeStyle.Quiet
+            // No packet can be sent from here.
+            // Nor would it help a PC that answers but will not talk to this phone.
+            Phase.NoWifi, Phase.NoPermission, Phase.NotPaired, Phase.Forgotten, Phase.Mismatch -> WakeStyle.Disabled
+            else -> WakeStyle.Solid
+        },
+        volumeShown = shape.volume != null,
+        volume = live?.volume,
+        muteShown = shape.muted != null,
+        muted = live?.muted,
+        outputs = live?.outputs ?: shape.outputs.map { it.copy(current = false) },
+        projectionShown = shape.projection != null,
+        projection = live?.projection,
+        lights = shape.lights?.let { Switch(live?.lights) },
+        tvMode = shape.tvMode?.let { Switch(live?.tvMode) },
+        phoneSound = shape.phoneAudioPaused?.let { Switch(live?.phoneAudioPaused) },
+        timer = live?.timer,
+        timerAt = link.stateAt,
+        offerPairAgain = link.phase == Phase.Forgotten,
+        offerLocalNetwork = link.phase == Phase.NoPermission,
+    )
+}
+
+/** Seconds still to go, counted down on the phone between two reads. */
+fun remainingSeconds(timer: TimerState, readAt: Long, now: Long): Long =
+    (timer.remainingSecs - (now - readAt).coerceAtLeast(0) / 1000).coerceIn(0, timer.totalSecs)
+
+fun countdownText(seconds: Long): String =
+    "%d:%02d:%02d".format(java.util.Locale.ROOT, seconds / 3600, seconds / 60 % 60, seconds % 60)
+
+fun durationText(totalSeconds: Long): String {
+    val minutes = totalSeconds / 60
+    val hours = minutes / 60
+    val rest = minutes % 60
+    return when {
+        hours == 0L -> "$rest min"
+        rest == 0L -> if (hours == 1L) "1 hour" else "$hours hours"
+        else -> "$hours h $rest min"
+    }
+}

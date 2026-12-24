@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="window">#0E1428</color>
+    <color name="raise">#1D2547</color>
+    <color name="text">#EEF1FF</color>
+    <color name="muted">#A9B3DE</color>
+    <color name="accent">#8F82FF</color>
+    <color name="ok">#34D399</color>
+</resources>

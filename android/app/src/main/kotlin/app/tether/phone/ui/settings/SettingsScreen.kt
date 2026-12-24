@@ -1,0 +1,196 @@
+package app.tether.phone.ui.settings
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
+import app.tether.phone.R
+import app.tether.phone.data.ThemeChoice
+import app.tether.phone.link.Phase
+import app.tether.phone.ui.Button
+import app.tether.phone.ui.ButtonKind
+import app.tether.phone.ui.Choice
+import app.tether.phone.ui.ConfirmSheet
+import app.tether.phone.ui.Dot
+import app.tether.phone.ui.Glyph
+import app.tether.phone.ui.Label
+import app.tether.phone.ui.Tile
+import app.tether.phone.ui.TileTitle
+import app.tether.phone.ui.home.statusText
+import app.tether.phone.ui.theme.LocalColors
+import app.tether.phone.ui.theme.inter
+import app.tether.phone.widget.WidgetButton
+import app.tether.phone.widget.WidgetButtons
+import java.text.DateFormat
+import java.util.Date
+
+data class SettingsUi(
+    val theme: ThemeChoice,
+    val widgetButtons: List<WidgetButton>,
+    val pcName: String,
+    val phase: Phase,
+    /** Wall time of pairing, if known. */
+    val pairedAt: Long?,
+    val version: String,
+    val localNetworkMissing: Boolean,
+)
+
+class SettingsActions(
+    val back: () -> Unit = {},
+    val theme: (ThemeChoice) -> Unit = {},
+    val toggleWidgetButton: (WidgetButton) -> Unit = {},
+    val removePc: () -> Unit = {},
+    val allowLocalNetwork: () -> Unit = {},
+)
+
+@Composable
+fun SettingsScreen(ui: SettingsUi, actions: SettingsActions, modifier: Modifier = Modifier) {
+    val colors = LocalColors.current
+    var removing by rememberSaveable { mutableStateOf(false) }
+    Column(
+        modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable(role = Role.Button, onClick = actions.back),
+                contentAlignment = Alignment.Center,
+            ) { Glyph(R.drawable.ic_back, 22.dp, description = "Back") }
+            Label("Settings", inter(22f, 750), Modifier.padding(start = 4.dp, top = 8.dp, bottom = 10.dp))
+        }
+
+        if (ui.localNetworkMissing) {
+            Tile(Modifier.fillMaxWidth()) {
+                Label("Local network access is off, so Tether cannot reach your PC.", inter(14f, 550))
+                Spacer(Modifier.height(12.dp))
+                Button(actions.allowLocalNetwork, kind = ButtonKind.Primary) { Label("Allow", inter(13f, 700)) }
+            }
+        }
+
+        Tile(Modifier.fillMaxWidth()) {
+            TileTitle("Theme")
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                ThemeChoice.entries.forEach { choice ->
+                    Choice(
+                        selected = ui.theme == choice,
+                        onClick = { actions.theme(choice) },
+                        modifier = Modifier.weight(1f),
+                    ) { Label(choice.name, inter(13f, 600)) }
+                }
+            }
+        }
+
+        Tile(Modifier.fillMaxWidth()) {
+            TileTitle("Paired PC")
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Box(
+                    Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)).background(colors.raise),
+                    contentAlignment = Alignment.Center,
+                ) { Glyph(R.drawable.ic_monitor, 22.dp, colors.icon) }
+                Column(Modifier.weight(1f)) {
+                    Label(ui.pcName, inter(14f, 650))
+                    Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Dot(if (ui.phase == Phase.Online) colors.ok else colors.muted)
+                        val now = if (ui.phase == Phase.Online) "Connected" else statusText(ui.phase)
+                        val since = ui.pairedAt?.let {
+                            " · paired " + DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(it))
+                        }.orEmpty()
+                        Label(now + since, inter(12f, 450), Modifier.padding(start = 6.dp), colors.muted)
+                    }
+                }
+            }
+            Button(
+                { removing = true },
+                Modifier.fillMaxWidth().padding(top = 12.dp),
+                kind = ButtonKind.Danger,
+                padding = PaddingValues(12.dp),
+            ) {
+                Glyph(R.drawable.ic_trash, 16.dp)
+                Label("Remove this PC", inter(13f, 700))
+            }
+        }
+
+        Tile(Modifier.fillMaxWidth()) {
+            TileTitle("Widget buttons · ${ui.widgetButtons.size} of ${WidgetButtons.MAX}")
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                WidgetButton.entries.chunked(2).forEach { pair ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        pair.forEach { button ->
+                            val chosen = button in ui.widgetButtons
+                            val possible = chosen || ui.widgetButtons.size < WidgetButtons.MAX
+                            Choice(
+                                selected = chosen,
+                                onClick = { actions.toggleWidgetButton(button) },
+                                enabled = possible,
+                                role = Role.Checkbox,
+                                modifier = Modifier.weight(1f).alpha(if (possible) 1f else 0.42f)
+                                    .testTag("widget ${button.name}"),
+                                padding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                            ) {
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(9.dp),
+                                ) {
+                                    Glyph(button.icon, 18.dp)
+                                    Label(button.label, inter(13f, 600), lines = 2)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Tile(Modifier.fillMaxWidth()) {
+            Row {
+                Label("Version", inter(14f, 550), Modifier.weight(1f))
+                Label(ui.version, inter(14f, 450), color = colors.muted)
+            }
+        }
+    }
+
+    if (removing) {
+        ConfirmSheet(
+            R.drawable.ic_trash,
+            "Remove ${ui.pcName}?",
+            "This phone forgets the PC. To use it again, scan a new code.",
+            "Remove",
+            onCancel = { removing = false },
+            onConfirm = {
+                removing = false
+                actions.removePc()
+            },
+        )
+    }
+}

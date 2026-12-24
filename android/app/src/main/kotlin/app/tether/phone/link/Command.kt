@@ -1,0 +1,76 @@
+package app.tether.phone.link
+
+import kotlinx.serialization.json.JsonObjectBuilder
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+
+/** Mirrors `tether_link::types::Command`; [json] is exactly what the Rust side reads. */
+sealed class Command(private val name: String) {
+    data object Sleep : Command("sleep")
+    data object Restart : Command("restart")
+    data object ShutDown : Command("shut_down")
+    data object Lock : Command("lock")
+    data class StartTimer(val minutes: Int, val then: TimerAction) : Command("start_timer") {
+        override fun JsonObjectBuilder.arguments() {
+            put("minutes", minutes)
+            put("then", then.wire)
+        }
+    }
+    data object CancelTimer : Command("cancel_timer")
+    data class SetVolume(val percent: Int) : Command("set_volume") {
+        override fun JsonObjectBuilder.arguments() {
+            put("percent", percent)
+        }
+    }
+    data class SetMuted(val muted: Boolean) : Command("set_muted") {
+        override fun JsonObjectBuilder.arguments() {
+            put("muted", muted)
+        }
+    }
+    data object PlayPause : Command("play_pause")
+    data object NextTrack : Command("next_track")
+    data class SetOutput(val id: String) : Command("set_output") {
+        override fun JsonObjectBuilder.arguments() {
+            put("id", id)
+        }
+    }
+    data class SetProjection(val mode: Projection) : Command("set_projection") {
+        override fun JsonObjectBuilder.arguments() {
+            put("mode", mode.wire)
+        }
+    }
+    data class SetLights(val on: Boolean) : Command("set_lights") {
+        override fun JsonObjectBuilder.arguments() {
+            put("on", on)
+        }
+    }
+    data class SetTvMode(val on: Boolean) : Command("set_tv_mode") {
+        override fun JsonObjectBuilder.arguments() {
+            put("on", on)
+        }
+    }
+    data class SetPhoneAudioPaused(val paused: Boolean) : Command("set_phone_audio_paused") {
+        override fun JsonObjectBuilder.arguments() {
+            put("paused", paused)
+        }
+    }
+
+    protected open fun JsonObjectBuilder.arguments() {}
+
+    fun json(): String = buildJsonObject {
+        put("do", name)
+        arguments()
+    }.toString()
+}
+
+enum class TimerAction(val wire: String) {
+    Sleep("sleep"),
+    ShutDown("shut_down"),
+}
+
+enum class Projection(val wire: String) {
+    PcOnly("pc_only"),
+    Duplicate("duplicate"),
+    Extend("extend"),
+    SecondOnly("second_only"),
+}
