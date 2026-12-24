@@ -6,14 +6,16 @@ use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use serde_json::{json, Value};
 use tether_link::client::{self, LinkError};
 use tether_link::server::{Handler, Server, ServerOptions};
-use tether_link::types::Request;
-use tether_link::{Command, CommandError, Identity, PairCode, PhoneStore, Session, State, WakeTarget};
+use tether_link::types::{Request, Response};
+use tether_link::{Command, CommandError, Fingerprint, Identity, PairCode, PhoneStore, Session, State, WakeTarget};
 
 #[derive(Default)]
 struct FakePc {
     ran: Mutex<Vec<Command>>,
+    synced: Mutex<Vec<Fingerprint>>,
 }
 
 impl Handler for FakePc {
@@ -33,6 +35,17 @@ impl Handler for FakePc {
     }
     fn approve_pairing(&self, name: &str) -> bool {
         name != "not this one"
+    }
+    fn sync(&self, phone: Fingerprint, body: Value) -> Option<Value> {
+        if body == json!("no sync") {
+            return None;
+        }
+        // Longer than a normal reply may take.
+        if body == json!("wait") {
+            std::thread::sleep(Duration::from_secs(9));
+        }
+        self.synced.lock().unwrap().push(phone);
+        Some(json!({ "echo": body }))
     }
     fn pc_name(&self) -> String {
         "Test-PC".into()
@@ -252,6 +265,39 @@ fn a_repeated_message_number_is_refused() {
     session.repeat_last_number();
     assert_eq!(session.run(Command::Lock).unwrap_err(), LinkError::Protocol);
     assert_eq!(rig.pc.ran.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn a_paired_phone_can_sync_and_wait_for_the_answer() {
+    let rig = rig();
+    let phone = Identity::generate().unwrap();
+    let record = client::pair(&phone, &rig.code().to_text(), "p").unwrap();
+    let mut session = Session::open(&phone, &record).unwrap();
+    let answer = session.sync(json!({ "since": 4 }), Duration::ZERO).unwrap();
+    assert_eq!(answer, json!({ "echo": { "since": 4 } }));
+    let held = session.sync(json!("wait"), Duration::from_secs(5)).unwrap();
+    assert_eq!(held, json!({ "echo": "wait" }));
+    let none = session.sync(json!("no sync"), Duration::ZERO);
+    assert_eq!(none.unwrap_err(), LinkError::Command(CommandError::Unavailable));
+    // and the connection still works
+    session.state().unwrap();
+    assert_eq!(*rig.pc.synced.lock().unwrap(), vec![phone.fingerprint(); 2]);
+}
+
+#[test]
+fn an_unpaired_phone_cannot_sync() {
+    let rig = rig();
+    let stranger = Identity::generate().unwrap();
+    let mut session = Session::connect(&stranger, rig.identity.fingerprint(), rig.address()).unwrap();
+    assert_eq!(session.sync(json!({}), Duration::ZERO).unwrap_err(), LinkError::NotPaired);
+    assert!(rig.pc.synced.lock().unwrap().is_empty());
+}
+
+#[test]
+fn what_is_synced_never_shows_in_debug_text() {
+    let request = Request::Sync { body: json!("hunter2") };
+    let response = Response::Sync { body: json!("hunter2") };
+    assert_eq!(format!("{request:?} {response:?}"), "Sync Sync");
 }
 
 #[test]

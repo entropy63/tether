@@ -7,6 +7,7 @@ use std::time::Duration;
 use rustls::pki_types::ServerName;
 use rustls::{ClientConnection, StreamOwned};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::identity::{Fingerprint, Identity};
 use crate::pairing::PairCode;
@@ -142,6 +143,10 @@ impl Session {
 
     pub fn request(&mut self, body: Request) -> Result<Response, LinkError> {
         let limit = if matches!(body, Request::Pair { .. }) { PAIR_TIMEOUT } else { REPLY_TIMEOUT };
+        self.request_within(body, limit)
+    }
+
+    fn request_within(&mut self, body: Request, limit: Duration) -> Result<Response, LinkError> {
         self.tls.sock.within(limit);
         self.seq += 1;
         let envelope = Envelope { seq: self.seq, body };
@@ -179,6 +184,15 @@ impl Session {
     pub fn state(&mut self) -> Result<State, LinkError> {
         match self.request(Request::GetState)? {
             Response::State { state } => Ok(state),
+            _ => Err(LinkError::Protocol),
+        }
+    }
+
+    /// Send a sync message. `wait` is how long the PC may hold the answer back
+    /// (long poll), on top of the usual time for a reply.
+    pub fn sync(&mut self, body: Value, wait: Duration) -> Result<Value, LinkError> {
+        match self.request_within(Request::Sync { body }, REPLY_TIMEOUT + wait)? {
+            Response::Sync { body } => Ok(body),
             _ => Err(LinkError::Protocol),
         }
     }

@@ -161,9 +161,16 @@ pub enum Request {
     Run {
         command: Command,
     },
+    /// Clipboard sync. The link does not look inside; the PC's [`Handler::sync`]
+    /// decides what it means.
+    ///
+    /// [`Handler::sync`]: crate::server::Handler::sync
+    Sync {
+        body: serde_json::Value,
+    },
 }
 
-/// Never print the secret.
+/// Never print the secret or what is being synced.
 impl std::fmt::Debug for Request {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -171,16 +178,30 @@ impl std::fmt::Debug for Request {
             Request::Hello => f.write_str("Hello"),
             Request::GetState => f.write_str("GetState"),
             Request::Run { command } => write!(f, "Run {command:?}"),
+            Request::Sync { .. } => f.write_str("Sync"),
         }
     }
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Response {
     Info { info: PcInfo },
     State { state: State },
     Refused { why: Refusal },
+    Sync { body: serde_json::Value },
+}
+
+/// Never print what is being synced.
+impl std::fmt::Debug for Response {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Response::Info { info } => write!(f, "Info {info:?}"),
+            Response::State { state } => write!(f, "State {state:?}"),
+            Response::Refused { why } => write!(f, "Refused {why:?}"),
+            Response::Sync { .. } => f.write_str("Sync"),
+        }
+    }
 }
 
 /// Every request carries a number that must go up on each connection.
