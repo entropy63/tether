@@ -31,6 +31,8 @@ show that:
 - The four screen choices and TV mode with the real TV, including a TV that is switched off.
 - SignalRGB lights off and on, without taking the focus from a full-screen game.
 - "Pause connection" of phone audio from the phone.
-- Removing Tether leaves the firewall rule behind if it was not removed on the Phones page
-  first (the uninstaller has no administrator rights).
+- The "Allow this phone?" box with a real phone, including no answer for a minute.
+- Pairing ending when the settings window is minimized or hidden.
+- The uninstaller's offer to remove the firewall rule, and its permission prompt. A silent
+  or passive uninstall leaves the rule.
 

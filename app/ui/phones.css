@@ -17,7 +17,9 @@
 .ph-body p+p{margin-top:8px}
 .ph-btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
 
-.ph-fix{margin-left:4px;font-size:12.5px}
+/* The title bar stays usable: closing or minimizing also means "no". */
+.ph-ask{top:40px}
+.ph-ask h2{overflow-wrap:anywhere}
 .ph-text{width:220px;background:var(--raise);border:1px solid var(--line);border-radius:8px;padding:7px 12px;font-size:13px;font-weight:600}
 .ph-text.color{width:110px}
 #page-phones>.note.err{margin-top:12px}

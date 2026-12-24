@@ -8,6 +8,7 @@
 //! The phone can only ask for the fixed commands of `tether-link`. No text from the
 //! phone is ever run, opened or put into a link.
 
+pub mod approval;
 mod controller;
 pub mod lights;
 mod machine;

@@ -94,11 +94,93 @@ test("removing the last phone offers to remove the rule",
     assert.ok(!(await shows(page, "ph-rule")));
   });
 
-test("warnings show only when true", { keyLost: true, publicNetwork: true, phones: [{}] }, async (page) => {
+test("warnings show only when true", { keyLost: true, publicNetwork: true, rule: true }, async (page) => {
   await go(page);
-  for (const id of ["ph-key", "ph-public", "ph-norule"]) assert.ok(await shows(page, id), id);
-  await click(page, "#ph-fix");
+  for (const id of ["ph-key", "ph-public"]) assert.ok(await shows(page, id), id);
+  assert.ok(!(await shows(page, "ph-norule")));
+});
+
+test("a missing rule is said, with the same Allow button", { phones: [{ connected: false }] }, async (page) => {
+  await go(page);
+  assert.ok(await shows(page, "ph-norule"));
   assert.ok(await shows(page, "ph-explain"));
+  assert.deepEqual(await buttons(page), ["Allow and show the code"]);
+  await click(page, "#ph-allow");
+  assert.ok(!(await shows(page, "ph-norule")));
+  assert.ok(await shows(page, "ph-qr"));
+});
+
+const asked = async (page, name) => {
+  await go(page);
+  await click(page, "#ph-show");
+  await page.evaluate((n) => window.__phones.ask(n), name);
+  await settle(page);
+};
+
+test("a phone is let in only by pressing Allow", { rule: true }, async (page) => {
+  await asked(page, "<b>Galaxy</b> S23");
+  assert.ok(await shows(page, "ph-ask"));
+  assert.equal(await page.textContent("#ph-ask-title"), "Allow <b>Galaxy</b> S23?");
+  assert.equal(await page.$$eval("#ph-ask-title b", (b) => b.length), 0);
+  assert.equal(await page.textContent("#ph-ask-text"), "A phone showed the code. Allow it only if it is yours.");
+  assert.equal(await page.evaluate(() => document.activeElement.id), "ph-deny");
+  await page.keyboard.press("Tab");
+  assert.equal(await page.evaluate(() => document.activeElement.id), "ph-yes");
+  await page.keyboard.press("Tab");
+  assert.equal(await page.evaluate(() => document.activeElement.id), "ph-deny");
+  assert.deepEqual(await calls(page, "phones_answer"), []);
+  await click(page, "#ph-yes");
+  assert.deepEqual(await calls(page, "phones_answer"), [{ id: 1, allow: true }]);
+  assert.ok(!(await shows(page, "ph-ask")));
+  assert.equal(await page.textContent(".ph-name"), "<b>Galaxy</b> S23");
+});
+
+test("Enter, Escape and Don't allow all say no", { rule: true }, async (page) => {
+  await asked(page, "Phone");
+  await page.keyboard.press("Enter");
+  await settle(page);
+  await page.evaluate(() => window.__phones.ask("Phone"));
+  await settle(page);
+  await page.keyboard.press("Escape");
+  await settle(page);
+  await page.evaluate(() => window.__phones.ask("Phone"));
+  await settle(page);
+  await click(page, "#ph-deny");
+  assert.deepEqual(await calls(page, "phones_answer"),
+    [{ id: 1, allow: false }, { id: 2, allow: false }, { id: 3, allow: false }]);
+  assert.ok(!(await shows(page, "ph-list")));
+});
+
+test("an unanswered question goes away", { rule: true }, async (page) => {
+  await asked(page, "Phone");
+  await page.evaluate(() => window.__phones.giveUp());
+  await settle(page);
+  assert.ok(!(await shows(page, "ph-ask")));
+  assert.deepEqual(await calls(page, "phones_answer"), []);
+});
+
+test("leaving the page ends pairing", { rule: true }, async (page) => {
+  await go(page);
+  await click(page, "#ph-show");
+  await click(page, '[data-page="audio"]');
+  assert.equal((await calls(page, "phones_leave")).length, 1);
+  await click(page, '[data-page="general"]');
+  assert.equal((await calls(page, "phones_leave")).length, 1, "only when leaving Phones");
+  await go(page);
+  assert.ok(!(await shows(page, "ph-qr")));
+  assert.deepEqual(await buttons(page), ["Show the code"]);
+});
+
+test("a hidden window ends pairing", { rule: true }, async (page) => {
+  await go(page);
+  await click(page, "#ph-show");
+  await page.evaluate(() => {
+    Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await settle(page);
+  assert.equal((await calls(page, "phones_cancel")).length, 1);
+  assert.ok(!(await shows(page, "ph-qr")));
 });
 
 test("no warnings on a healthy PC", { rule: true, phones: [{}] }, async (page) => {
@@ -169,6 +251,13 @@ test("other pages still switch", {}, async (page) => {
       }
       await page.context().close();
     }
+  }
+  for (const scheme of ["dark", "light"]) {
+    const page = await open(browser, "index.html", { config: { phones: { rule: true } }, scheme, scale: 1.5,
+      viewport: { width: 780, height: 600 } });
+    await asked(page, "Galaxy S23 Ultra");
+    await page.screenshot({ path: path.join(OUT, scheme, "pc-phones-allow.png") });
+    await page.context().close();
   }
   await browser.close();
   console.log("pictures in " + OUT);

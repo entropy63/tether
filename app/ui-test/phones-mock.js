@@ -35,6 +35,7 @@
     lights: config.noLights ? null : { effect: "Solid Color", color: "#F6000F" },
     key_lost: !!config.keyLost,
     public_network: !!config.publicNetwork,
+    question: null,
     refuse: !!config.refuse,
   };
 
@@ -47,6 +48,7 @@
     rule_missing: state.phones.length > 0 && !state.rule,
     rule_left: !state.phones.length && !state.code && state.rule,
     public_network: state.public_network,
+    question: state.question,
   });
 
   const show = () => {
@@ -69,6 +71,15 @@
     },
     phones_cancel() {
       state.code = null;
+      state.question = null;
+      return view();
+    },
+    phones_leave: () => commands.phones_cancel(),
+    phones_answer({ id, allow }) {
+      const asked = state.question;
+      if (!asked || asked.id !== id) return view();
+      state.question = null;
+      if (allow) state.phones.push(phone({ name: asked.name }));
       return view();
     },
     phones_remove({ id }) {
@@ -93,7 +104,19 @@
     return commands[cmd](args || {});
   };
   // What a phone would do.
+  let questions = 0;
   window.__phones = {
+    // A phone has shown the right code and waits for the person.
+    ask(name) {
+      state.code = null;
+      state.question = { id: ++questions, name };
+      window.__mock.emit("phones", null);
+    },
+    // Nobody answered in time.
+    giveUp() {
+      state.question = null;
+      window.__mock.emit("phones", null);
+    },
     pair(o) {
       state.code = null;
       state.phones.push(phone(o));

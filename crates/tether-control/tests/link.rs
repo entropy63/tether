@@ -3,7 +3,7 @@
 
 use std::net::Ipv4Addr;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -128,6 +128,9 @@ impl Machine for FakeMachine {
 struct FakeApp {
     paused: Arc<Mutex<Option<bool>>>,
     changes: Arc<AtomicUsize>,
+    /// Names asked about; `decline` turns the answer to no.
+    asked: Arc<Mutex<Vec<String>>>,
+    decline: Arc<AtomicBool>,
 }
 
 impl Hooks for FakeApp {
@@ -137,6 +140,10 @@ impl Hooks for FakeApp {
     fn set_phone_audio_paused(&self, paused: bool) -> Result<(), CommandError> {
         *self.paused.lock().unwrap() = Some(paused);
         Ok(())
+    }
+    fn approve_pairing(&self, name: &str) -> bool {
+        self.asked.lock().unwrap().push(name.to_string());
+        !self.decline.load(Ordering::SeqCst)
     }
     fn phones_changed(&self) {
         self.changes.fetch_add(1, Ordering::SeqCst);
@@ -259,6 +266,21 @@ fn power_happens_only_after_the_answer_is_out() {
     assert_eq!(rig.pc.done(), ["shut down"]);
     rig.session.run(Command::Lock).unwrap();
     assert_eq!(rig.pc.done(), ["shut down", "lock"]);
+}
+
+#[test]
+fn a_phone_the_person_does_not_allow_stays_out() {
+    let rig = rig();
+    assert_eq!(*rig.app.asked.lock().unwrap(), ["Phone"]);
+    rig.app.decline.store(true, Ordering::SeqCst);
+    let stranger = Identity::generate().unwrap();
+    let code = rig.server.open_pairing(vec![Ipv4Addr::LOCALHOST]).unwrap();
+    let result = client::pair(&stranger, &code.to_text(), "Other phone");
+    assert_eq!(result.unwrap_err(), LinkError::Declined);
+    assert_eq!(*rig.app.asked.lock().unwrap(), ["Phone", "Other phone"]);
+    let mut session = Session::connect(&stranger, rig.pc_key, rig.session.address).unwrap();
+    assert_eq!(session.state().unwrap_err(), LinkError::NotPaired);
+    assert!(rig.pc.done().is_empty());
 }
 
 #[test]

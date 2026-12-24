@@ -400,6 +400,14 @@ if (Invoke-Ui 'Phones') {
         ($rule -match 'RemoteIP:\s+LocalSubnet') -and ($rule -match 'Protocol:\s+TCP') -and ($rule -match 'Protocol:\s+UDP'))
       Check 'while the code shows, the PC listens' (@(Sockets).Count -ge 1)
       Shot 'phones-code'
+      Check 'leaving the Phones page ends pairing and closes the socket' ((Invoke-Ui 'General') -and (@(Sockets).Count -eq 0))
+      Check 'a new code can be shown after coming back' ((Invoke-Ui 'Phones') -and (Invoke-Ui 'Show the code') -and (@(Sockets).Count -ge 1))
+      [void][Win]::PostMessage((SettingsWindow), 0x0112, [IntPtr]0xF020, [IntPtr]::Zero) # minimize
+      Start-Sleep 5
+      Check 'minimizing the window ends pairing and closes the socket' (@(Sockets).Count -eq 0)
+      [void][Win]::PostMessage((SettingsWindow), 0x0112, [IntPtr]0xF120, [IntPtr]::Zero) # restore
+      Start-Sleep 3
+      Check 'the code can be shown once more' ((Invoke-Ui 'Show the code') -and (@(Sockets).Count -ge 1))
       [void][Win]::PostMessage((SettingsWindow), 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) # WM_CLOSE
       Start-Sleep 8
       Check 'closing the window closes pairing and the socket' (@(Sockets).Count -eq 0)
@@ -415,10 +423,13 @@ Stop-Tether
 Copy-Item $log (Join-Path $Out 'tether.log') -Force
 Check 'log holds no pairing code' (-not (Select-String -Path $log -Pattern 'tether1:' -Quiet))
 
-# 9. Uninstall.
+# 9. Uninstall. Silent, so it must ask nothing and leave a firewall rule alone.
+& netsh.exe advfirewall firewall add rule name="Tether phone link" dir=in action=allow program="$exe" profile=private | Out-Null
 Start-Process (Join-Path $env:LOCALAPPDATA 'Tether\uninstall.exe') -ArgumentList '/S' -Wait
 Start-Sleep 10
 Check 'uninstall removes the app' (-not (Test-Path $exe))
+Check 'silent uninstall leaves the firewall rule and asks nothing' (HasRule)
+& netsh.exe advfirewall firewall delete rule name="Tether phone link" | Out-Null
 Check 'uninstall removes the start-with-Windows entry' (-not (Get-ItemProperty $run -Name Tether -ErrorAction SilentlyContinue))
 Check 'uninstall gives Win+V back and keeps other letters' ((Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced' -Name DisabledHotkeys -ErrorAction SilentlyContinue).DisabledHotkeys -ceq 'E')
 

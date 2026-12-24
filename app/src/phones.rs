@@ -1,17 +1,21 @@
 //! Phone control: pairing, the list of paired phones, and the listener.
 //!
-//! The listener exists only while a phone is paired or a pairing code is showing;
-//! otherwise no socket is open. Nothing here logs a key, a secret or a code.
+//! The listener exists only while a pairing code is showing or being answered, or a
+//! phone is paired and the firewall rule is there (without the rule Windows would
+//! ask with its own pop-up and could make a wider one). A code works only while the
+//! Phones page is on screen, and a phone that shows it still needs the person's yes.
+//! Nothing here logs a key, a secret or a code.
 
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use base64::Engine;
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State, Window, WindowEvent};
 use tether_clip::Protector;
+use tether_control::approval::{Approval, ANSWER_TIME};
 use tether_control::{firewall, net, public_network, Controller, Hooks, LightsSetting, Machine, SystemMachine};
 use tether_link::{CommandError, Fingerprint, Identity, PhoneStore, Server, ServerOptions};
 use tether_win::Dpapi;
@@ -20,8 +24,8 @@ use crate::{commands, window, App};
 
 /// Tells the settings page to look again.
 const EVENT: &str = "phones";
-/// After a code stops showing, the listener stays this long before it may close, so
-/// that a phone which just used the code still gets its answer.
+/// After a code is used or a question answered, the listener stays this long before
+/// it may close, so that the phone still gets its reply.
 const LINGER: Duration = Duration::from_secs(3);
 
 struct AppHooks(AppHandle);
@@ -37,6 +41,13 @@ impl Hooks for AppHooks {
         app.update(&self.0, |s| s.audio.paused = paused).map_err(|_| CommandError::Failed)?;
         commands::push_state(&self.0);
         Ok(())
+    }
+
+    fn approve_pairing(&self, name: &str) -> bool {
+        let Some(phones) = self.0.try_state::<Phones>() else { return false };
+        let allowed = phones.approval.ask(name, ANSWER_TIME, || changed(&self.0));
+        changed(&self.0);
+        allowed
     }
 
     fn phones_changed(&self) {
@@ -66,6 +77,8 @@ struct Link {
     qr: Option<String>,
     /// Counts codes, so the watcher of an older one leaves.
     shown: u64,
+    /// The person has left the Phones page: no code may appear.
+    away: bool,
     /// The stored key cannot be used: paired phones cannot connect.
     key_lost: bool,
 }
@@ -76,6 +89,7 @@ pub struct Phones {
     store: Arc<Mutex<PhoneStore>>,
     key_path: PathBuf,
     link: Mutex<Link>,
+    approval: Approval,
 }
 
 #[derive(Serialize)]
@@ -94,15 +108,23 @@ pub struct CodeView {
 }
 
 #[derive(Serialize)]
+pub struct QuestionView {
+    id: u64,
+    name: String,
+}
+
+#[derive(Serialize)]
 pub struct PhonesView {
     phones: Vec<PhoneRow>,
     code: Option<CodeView>,
+    /// A phone showed the code and waits for the person.
+    question: Option<QuestionView>,
     /// `None` without SignalRGB.
     lights: Option<LightsSetting>,
     key_lost: bool,
     /// Asked for a code, but the firewall rule has to be allowed first.
     need_rule: bool,
-    /// Phones are paired but the rule is gone.
+    /// Phones are paired but the rule is gone, so nothing is listening for them.
     rule_missing: bool,
     /// No phone is paired and the rule is still there.
     rule_left: bool,
@@ -185,18 +207,19 @@ impl Phones {
         Ok(())
     }
 
-    /// Open or close the listener to match: a paired phone or a showing code.
+    /// Open or close the listener to match what is allowed now.
     fn settle(&self, link: &mut Link) {
         let showing = link.server.as_ref().and_then(Server::pairing_remaining).is_some();
         if !showing {
             link.qr = None;
         }
-        if !self.store().phones().is_empty() {
-            if !link.key_lost {
-                // Said in the log by `listen` if it fails.
-                let _ = self.listen(link);
-            }
-        } else if !showing {
+        let paired = !self.store().phones().is_empty();
+        // Listening for paired phones needs the rule, read through the firewall's
+        // own interface, so the Windows language does not matter.
+        if paired && !link.key_lost && exe().is_ok_and(|exe| firewall::allows(&exe)) {
+            // Said in the log by `listen` if it fails.
+            let _ = self.listen(link);
+        } else if !showing && !self.approval.holding(LINGER) {
             // Dropping the server closes its sockets.
             link.server = None;
         }
@@ -229,17 +252,23 @@ impl Phones {
     }
 
     fn show_code(&self) -> Result<(), String> {
+        // Asked before locking: this waits for the main thread.
+        let visible = on_screen(&self.app);
         let mut link = self.link();
-        // The window may have closed while Windows was asking.
-        if self.app.get_webview_window(window::LABEL).is_none() {
+        // The person may have left while Windows was asking.
+        if !visible || link.away {
+            self.settle(&mut link);
             return Ok(());
         }
+        // A new code ends the old one, and whatever was asked about it.
+        self.approval.close();
         let addresses = net::pairing_addresses(&self.controller.machine().adapters());
         if addresses.is_empty() {
             return Err("This PC is not on a home network.".into());
         }
         self.ready_key(&mut link)?;
         self.listen(&mut link)?;
+        self.approval.open();
         let shown = link.server.as_ref().ok_or("Not listening".to_string()).and_then(|s| {
             let code = s.open_pairing(addresses)?;
             picture(&code.to_text())
@@ -256,7 +285,9 @@ impl Phones {
         Ok(())
     }
 
+    /// End pairing: no code works and an open question is answered "no".
     fn close(&self, link: &mut Link) {
+        self.approval.close();
         if let Some(server) = &link.server {
             server.close_pairing();
         }
@@ -289,6 +320,7 @@ impl Phones {
             rule_left: phones.is_empty() && code.is_none() && allowed,
             public_network: public_network(),
             lights: self.controller.lights_setting(),
+            question: self.approval.question().map(|q| QuestionView { id: q.id, name: q.name }),
             phones,
             code,
             key_lost,
@@ -296,22 +328,48 @@ impl Phones {
     }
 }
 
-/// Close the listener again when the code runs out or has been used.
+/// Whether the settings window can be seen. Waits for the main thread, so it is
+/// never called while `link` is locked.
+fn on_screen(app: &AppHandle) -> bool {
+    app.get_webview_window(window::LABEL)
+        .is_some_and(|w| w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(true))
+}
+
+/// Runs while a code or a question is open: ends pairing when the window is out of
+/// sight, and closes the listener again once nothing is left to do.
 fn watch(app: AppHandle, shown: u64) {
     std::thread::spawn(move || {
         let phones = app.state::<Phones>();
+        let mut quiet_since = None;
+        let mut was = (true, false);
         loop {
             std::thread::sleep(Duration::from_millis(500));
-            let link = phones.link();
+            let visible = on_screen(&app);
+            let mut link = phones.link();
             if link.shown != shown {
                 return;
             }
-            if link.server.as_ref().and_then(Server::pairing_remaining).is_none() {
+            let showing = |link: &Link| link.server.as_ref().and_then(Server::pairing_remaining).is_some();
+            if !visible && (showing(&link) || phones.approval.question().is_some()) {
+                phones.close(&mut link);
+            }
+            let now = (showing(&link), phones.approval.question().is_some());
+            let busy = now.0 || phones.approval.holding(LINGER);
+            drop(link);
+            // The code went, or a question came or went.
+            if now != was {
+                was = now;
+                changed(&app);
+            }
+            if busy {
+                quiet_since = None;
+                continue;
+            }
+            // A used code is gone a moment before its question appears.
+            if quiet_since.get_or_insert_with(Instant::now).elapsed() >= LINGER {
                 break;
             }
         }
-        changed(&app);
-        std::thread::sleep(LINGER);
         let mut link = phones.link();
         if link.shown == shown {
             phones.settle(&mut link);
@@ -336,26 +394,50 @@ pub fn start(app: &AppHandle, data: &Path, local: &Path) {
     if link.key_lost {
         log::error!("phones: the pairing key cannot be opened");
     }
-    let phones = Phones {
+    app.manage(Phones {
         app: app.clone(),
         controller,
         store: Arc::new(Mutex::new(store)),
         key_path,
-        link: Mutex::new(Link::default()),
-    };
-    phones.settle(&mut link);
-    *phones.link() = link;
-    app.manage(phones);
+        link: Mutex::new(link),
+        approval: Approval::default(),
+    });
+    // Reading the firewall can take a moment and must not hold up the start.
+    settle_aside(app);
 }
 
-/// Closing the settings window closes pairing.
-pub fn window_closed(app: &AppHandle) {
+fn settle_aside(app: &AppHandle) {
     let app = app.clone();
     std::thread::spawn(move || {
         if let Some(phones) = app.try_state::<Phones>() {
-            phones.close(&mut phones.link());
+            phones.settle(&mut phones.link());
         }
     });
+}
+
+/// A code works only while it can be seen: closing, minimizing or hiding the
+/// settings window ends pairing.
+pub fn window_event(w: &Window, event: &WindowEvent) {
+    if w.label() != window::LABEL {
+        return;
+    }
+    let gone = match event {
+        WindowEvent::Destroyed => true,
+        // Minimizing and hiding have no event of their own.
+        WindowEvent::Resized(_) | WindowEvent::Focused(false) => {
+            w.is_minimized().unwrap_or(false) || !w.is_visible().unwrap_or(true)
+        }
+        _ => false,
+    };
+    if gone {
+        let app = w.app_handle().clone();
+        std::thread::spawn(move || {
+            if let Some(phones) = app.try_state::<Phones>() {
+                phones.close(&mut phones.link());
+                changed(&app);
+            }
+        });
+    }
 }
 
 // All of these run off the main thread: they ask Windows things and may wait.
@@ -364,7 +446,28 @@ pub fn window_closed(app: &AppHandle) {
 pub fn phones_state(phones: State<'_, Phones>, opened: bool) -> PhonesView {
     if opened {
         log::info!("phones: page shown");
+        let mut link = phones.link();
+        link.away = false;
+        // The rule may have been added or removed since.
+        phones.settle(&mut link);
     }
+    phones.view(false)
+}
+
+/// The person went to another page.
+#[tauri::command(async)]
+pub fn phones_leave(phones: State<'_, Phones>) -> PhonesView {
+    {
+        let mut link = phones.link();
+        link.away = true;
+        phones.close(&mut link);
+    }
+    phones.view(false)
+}
+
+#[tauri::command(async)]
+pub fn phones_answer(phones: State<'_, Phones>, id: u64, allow: bool) -> PhonesView {
+    phones.approval.answer(id, allow);
     phones.view(false)
 }
 
@@ -385,8 +488,10 @@ pub fn phones_allow(phones: State<'_, Phones>) -> Result<PhonesView, String> {
     if !firewall::allows(&exe) {
         firewall::add(&exe)
             .map_err(|e| firewall_message(e, "Windows did not get permission to add the rule, so no code is shown."))?;
+        // Paired phones are heard again even if no code can be shown now.
+        phones.settle(&mut phones.link());
     }
-    // With phones already paired this only restores the rule; a code is shown too.
+    // With phones already paired this restores the rule, and they are heard again.
     phones.show_code()?;
     Ok(phones.view(false))
 }

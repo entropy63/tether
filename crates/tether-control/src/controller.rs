@@ -20,6 +20,9 @@ pub trait Hooks: Send + Sync + 'static {
     /// chosen for that.
     fn phone_audio_paused(&self) -> Option<bool>;
     fn set_phone_audio_paused(&self, paused: bool) -> Result<(), CommandError>;
+    /// Ask the person at the PC whether this phone may pair; blocks until answered.
+    /// `name` is the phone's own word for itself. No default: silence is "no".
+    fn approve_pairing(&self, name: &str) -> bool;
     /// A phone paired, connected or left.
     fn phones_changed(&self) {}
 }
@@ -330,6 +333,11 @@ impl<M: Machine> Handler for Controller<M> {
 
     fn wake_targets(&self, reached: Ipv4Addr) -> Vec<WakeTarget> {
         net::wake_targets(&self.inner.machine.adapters(), reached)
+    }
+
+    fn approve_pairing(&self, name: &str) -> bool {
+        // No lock is held here: the person may take a while.
+        self.inner.hooks.approve_pairing(name)
     }
 
     fn phones_changed(&self) {

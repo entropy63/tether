@@ -11,7 +11,7 @@ mod window;
 
 use std::sync::Mutex;
 
-use tauri::{AppHandle, Emitter, Manager, RunEvent, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, RunEvent};
 use tether_core::logfile::FileLogger;
 use tether_core::settings::LoadNote;
 use tether_core::{AudioHandle, AudioRunner, Settings, SettingsStore, Status, Timing};
@@ -152,12 +152,8 @@ fn main() {
                 window::open(app);
             }
         }))
-        // Closing the settings window also closes phone pairing.
-        .on_window_event(|w, event| {
-            if w.label() == window::LABEL && matches!(event, WindowEvent::Destroyed) {
-                phones::window_closed(w.app_handle());
-            }
-        })
+        // A phone pairing code works only while the settings window can be seen.
+        .on_window_event(phones::window_event)
         .invoke_handler(tauri::generate_handler![
             commands::get_state,
             commands::window_ready,
@@ -183,6 +179,8 @@ fn main() {
             clip_commands::set_win_v,
             clip_commands::restart_explorer,
             phones::phones_state,
+            phones::phones_leave,
+            phones::phones_answer,
             phones::phones_pair,
             phones::phones_allow,
             phones::phones_cancel,

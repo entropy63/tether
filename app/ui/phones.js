@@ -9,6 +9,8 @@
 
   let view = null;
   let explaining = false; // showing what the firewall rule is, before adding it
+  let onPage = false;
+  let asked = null; // the id of the question on screen
   let sent = 0; // numbers the requests, so a late answer cannot undo a newer one
   let taken = 0;
   let seconds = 0;
@@ -101,7 +103,8 @@
 
   function renderCard() {
     const code = view.code;
-    const asking = explaining && !code;
+    // Without the rule, the explanation and its Allow button are always there.
+    const asking = (explaining || view.rule_missing) && !code;
     $("ph-tile").classList.toggle("code", !!code);
     $("ph-idle").toggleAttribute("hidden", !!code);
     $("ph-qr").hidden = !code;
@@ -112,7 +115,7 @@
     $("ph-show").hidden = !!code || asking;
     $("ph-allow").hidden = !asking;
     $("ph-new").hidden = !code;
-    $("ph-cancel").hidden = !code && !asking;
+    $("ph-cancel").hidden = !code && !explaining;
     stopTicker();
     if (code) {
       seconds = code.seconds;
@@ -135,6 +138,32 @@
     }
   }
 
+  function renderQuestion() {
+    const q = onPage ? view.question : null;
+    $("ph-ask").hidden = !q;
+    if (!q) {
+      asked = null;
+      return;
+    }
+    if (q.id === asked) return;
+    asked = q.id;
+    $("ph-ask-title").textContent = "Allow " + q.name + "?";
+    // Enter pressed out of habit must not let a phone in.
+    $("ph-deny").focus();
+  }
+
+  const reply = (allow, button) => call("phones_answer", { id: asked, allow }, button);
+
+  // The code only works while it can be seen.
+  function leave() {
+    onPage = false;
+    explaining = false;
+    stopTicker();
+    $("ph-ask").hidden = true;
+    asked = null;
+    call("phones_leave", {});
+  }
+
   function apply(next) {
     view = next;
     if (view.need_rule) explaining = true;
@@ -147,6 +176,7 @@
     renderCard();
     renderLights();
     if (view.need_rule) $("ph-allow").focus();
+    renderQuestion();
   }
 
   $("ph-show").addEventListener("click", () => call("phones_pair", {}, $("ph-show")));
@@ -156,10 +186,18 @@
     explaining = false;
     call("phones_cancel", {}, $("ph-cancel"));
   });
-  $("ph-fix").addEventListener("click", () => {
-    explaining = true;
-    apply(view);
-    $("ph-allow").focus();
+  $("ph-yes").addEventListener("click", () => reply(true, $("ph-yes")));
+  $("ph-deny").addEventListener("click", () => reply(false, $("ph-deny")));
+  document.addEventListener("keydown", (e) => {
+    if ($("ph-ask").hidden) return;
+    if (e.key === "Escape") {
+      e.preventDefault();
+      reply(false, $("ph-deny"));
+    } else if (e.key === "Tab") {
+      // Keep the focus inside the box.
+      e.preventDefault();
+      $(document.activeElement === $("ph-deny") ? "ph-yes" : "ph-deny").focus();
+    }
   });
   $("ph-remove-rule").addEventListener("click", () => call("phones_remove_rule", {}, $("ph-remove-rule")));
 
@@ -179,8 +217,20 @@
     });
   }
 
-  $("nav-phones").addEventListener("click", () => refresh(true));
+  document.querySelectorAll(".side button").forEach((b) => {
+    b.addEventListener("click", () => {
+      if (b.id === "nav-phones") {
+        onPage = true;
+        refresh(true);
+      } else if (onPage) {
+        leave();
+      }
+    });
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden && onPage && view && (view.code || view.question)) call("phones_cancel", {});
+  });
   listen("phones", () => {
-    if (!$("page-phones").hidden) refresh(false);
+    if (onPage) refresh(false);
   });
 })();
