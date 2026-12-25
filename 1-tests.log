@@ -1,0 +1,307 @@
+Fetching distribution.
+Downloading https://services.gradle.org/distributions/gradle-9.9.4-bin.zip
+............10%.............20%.............30%.............40%.............50%.............60%.............70%.............80%............90%.............100%
+
+Welcome to Gradle 9.9.4!
+
+Here are the highlights of this release:
+ - Performance improvements for Kotlin DSL compilation
+ - Test filtering for non-method JUnit Platform tests
+ - Wrapper settings preserved on upgrade
+ - Predefined groups in the Problems API
+
+For more details see https://docs.gradle.org/9.9.4/release-notes.html
+
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/9.9.4/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+> Task :app:preBuild UP-TO-DATE
+> Task :app:preReleaseBuild UP-TO-DATE
+> Task :app:generateReleaseBuildConfig
+> Task :app:generateReleaseResources
+> Task :app:packageReleaseResources
+> Task :app:processReleaseNavigationResources
+> Task :app:javaPreCompileRelease
+> Task :app:extractProguardFiles
+> Task :app:extractDeepLinksRelease
+> Task :app:parseReleaseLocalResources
+> Task :app:processReleaseMainManifest
+> Task :app:preDebugBuild UP-TO-DATE
+> Task :app:generateDebugBuildConfig
+> Task :app:generateDebugResources FROM-CACHE
+> Task :app:generateReleaseRFile
+> Task :app:packageDebugResources
+> Task :app:processDebugNavigationResources FROM-CACHE
+> Task :app:parseDebugLocalResources FROM-CACHE
+> Task :app:generateDebugRFile FROM-CACHE
+> Task :app:compileReleaseKotlin
+> Task :app:compileDebugKotlin
+w: file:///home/runner/work/tether/tether/android/app/src/main/kotlin/app/tether/phone/clip/ClipboardEngine.kt:439:22 Unused return value of 'runCatching'.
+w: file:///home/runner/work/tether/tether/android/app/src/main/kotlin/app/tether/phone/clip/ClipboardEngine.kt:549:13 Unused return value of 'runCatching'.
+w: file:///home/runner/work/tether/tether/android/app/src/main/kotlin/app/tether/phone/clip/Intake.kt:132:51 Unused return value of 'runCatching'. It was coerced to 'Unit' due to a functional parameter type.
+w: file:///home/runner/work/tether/tether/android/app/src/main/kotlin/app/tether/phone/clip/Intake.kt:138:34 Unused return value of 'runCatching'. It was coerced to 'Unit' due to a functional parameter type.
+w: file:///home/runner/work/tether/tether/android/app/src/main/kotlin/app/tether/phone/clip/LogAccess.kt:31:13 Unused return value of 'runCatching'.
+w: file:///home/runner/work/tether/tether/android/app/src/main/kotlin/app/tether/phone/clip/LogAccess.kt:65:17 Unused return value of 'runCatching'. It was coerced to 'Unit' due to a functional parameter type.
+w: file:///home/runner/work/tether/tether/android/app/src/main/kotlin/app/tether/phone/clip/PublicFiles.kt:76:20 Unused return value of 'runCatching'.
+w: file:///home/runner/work/tether/tether/android/app/src/main/kotlin/app/tether/phone/clip/SyncLoop.kt:146:21 Unused return value of 'runCatching'.
+w: file:///home/runner/work/tether/tether/android/app/src/main/kotlin/app/tether/phone/clip/SyncLoop.kt:388:17 Unused return value of 'runCatching'. It was coerced to 'Unit' due to a functional parameter type.
+w: file:///home/runner/work/tether/tether/android/app/src/main/kotlin/app/tether/phone/ui/Sheets.kt:43:22 'fun rememberModalBottomSheetState(skipPartiallyExpanded: Boolean = ..., confirmValueChange: (SheetValue) -> Boolean = ...): SheetState' is deprecated. Use rememberBottomSheetState with Hidden initial value.
+w: file:///home/runner/work/tether/tether/android/app/src/main/kotlin/app/tether/phone/ui/clip/ClipParts.kt:95:5 'fun BasicTextField(value: String, onValueChange: (String) -> Unit, modifier: Modifier = ..., enabled: Boolean = ..., readOnly: Boolean = ..., textStyle: TextStyle = ..., keyboardOptions: KeyboardOptions = ..., keyboardActions: KeyboardActions = ..., singleLine: Boolean = ..., maxLines: Int = ..., minLines: Int = ..., visualTransformation: VisualTransformation = ..., onTextLayout: (TextLayoutResult) -> Unit = ..., interactionSource: MutableInteractionSource? = ..., cursorBrush: Brush = ..., decorationBox: ComposableFunction1<ComposableFunction0<Unit>, Unit> = ...): Unit' is deprecated. Use the BasicTextField(state: TextFieldState, ...) overload instead. To migrate: create a TextFieldState via rememberTextFieldState(initialText) in composition or TextFieldState(initialText) in a state holder; read text from state.text and update it programmatically via state.edit { ... } or state.setTextAndPlaceCursorAtEnd(text); observe text changes for side effects via snapshotFlow { state.text }.collect { ... }; and replace onValueChange input filtering with InputTransformation, visualTransformation with OutputTransformation (or BasicSecureTextField for passwords), singleLine/maxLines/minLines with TextFieldLineLimits, decorationBox with TextFieldDecorator, and keyboardActions with KeyboardActionHandler. See https://developer.android.com/develop/ui/compose/text/migrate-state-based for full migration guidance.
+w: file:///home/runner/work/tether/tether/android/app/src/main/kotlin/app/tether/phone/ui/home/CustomTimerSheet.kt:80:9 'fun BasicTextField(value: String, onValueChange: (String) -> Unit, modifier: Modifier = ..., enabled: Boolean = ..., readOnly: Boolean = ..., textStyle: TextStyle = ..., keyboardOptions: KeyboardOptions = ..., keyboardActions: KeyboardActions = ..., singleLine: Boolean = ..., maxLines: Int = ..., minLines: Int = ..., visualTransformation: VisualTransformation = ..., onTextLayout: (TextLayoutResult) -> Unit = ..., interactionSource: MutableInteractionSource? = ..., cursorBrush: Brush = ..., decorationBox: ComposableFunction1<ComposableFunction0<Unit>, Unit> = ...): Unit' is deprecated. Use the BasicTextField(state: TextFieldState, ...) overload instead. To migrate: create a TextFieldState via rememberTextFieldState(initialText) in composition or TextFieldState(initialText) in a state holder; read text from state.text and update it programmatically via state.edit { ... } or state.setTextAndPlaceCursorAtEnd(text); observe text changes for side effects via snapshotFlow { state.text }.collect { ... }; and replace onValueChange input filtering with InputTransformation, visualTransformation with OutputTransformation (or BasicSecureTextField for passwords), singleLine/maxLines/minLines with TextFieldLineLimits, decorationBox with TextFieldDecorator, and keyboardActions with KeyboardActionHandler. See https://developer.android.com/develop/ui/compose/text/migrate-state-based for full migration guidance.
+w: file:///home/runner/work/tether/tether/android/app/src/main/kotlin/app/tether/phone/ui/setup/PairScreen.kt:105:34 Cast is redundant.
+w: file:///home/runner/work/tether/tether/android/app/src/main/kotlin/app/tether/phone/ui/setup/Scanner.kt:63:17 Unused return value of 'runCatching'. It was coerced to 'Unit' due to a functional parameter type.
+w: file:///home/runner/work/tether/tether/android/app/src/main/kotlin/app/tether/phone/ui/setup/Scanner.kt:70:33 Unused return value of 'runCatching'.
+
+> Task :app:compileReleaseKotlin
+w: file:///home/runner/work/tether/tether/android/app/src/main/kotlin/app/tether/phone/clip/ClipboardEngine.kt:439:22 Unused return value of 'runCatching'.
+w: file:///home/runner/work/tether/tether/android/app/src/main/kotlin/app/tether/phone/clip/ClipboardEngine.kt:549:13 Unused return value of 'runCatching'.
+w: file:///home/runner/work/tether/tether/android/app/src/main/kotlin/app/tether/phone/clip/Intake.kt:132:51 Unused return value of 'runCatching'. It was coerced to 'Unit' due to a functional parameter type.
+w: file:///home/runner/work/tether/tether/android/app/src/main/kotlin/app/tether/phone/clip/Intake.kt:138:34 Unused return value of 'runCatching'. It was coerced to 'Unit' due to a functional parameter type.
+w: file:///home/runner/work/tether/tether/android/app/src/main/kotlin/app/tether/phone/clip/LogAccess.kt:31:13 Unused return value of 'runCatching'.
+w: file:///home/runner/work/tether/tether/android/app/src/main/kotlin/app/tether/phone/clip/LogAccess.kt:65:17 Unused return value of 'runCatching'. It was coerced to 'Unit' due to a functional parameter type.
+w: file:///home/runner/work/tether/tether/android/app/src/main/kotlin/app/tether/phone/clip/PublicFiles.kt:76:20 Unused return value of 'runCatching'.
+w: file:///home/runner/work/tether/tether/android/app/src/main/kotlin/app/tether/phone/clip/SyncLoop.kt:146:21 Unused return value of 'runCatching'.
+w: file:///home/runner/work/tether/tether/android/app/src/main/kotlin/app/tether/phone/clip/SyncLoop.kt:388:17 Unused return value of 'runCatching'. It was coerced to 'Unit' due to a functional parameter type.
+w: file:///home/runner/work/tether/tether/android/app/src/main/kotlin/app/tether/phone/ui/Sheets.kt:43:22 'fun rememberModalBottomSheetState(skipPartiallyExpanded: Boolean = ..., confirmValueChange: (SheetValue) -> Boolean = ...): SheetState' is deprecated. Use rememberBottomSheetState with Hidden initial value.
+w: file:///home/runner/work/tether/tether/android/app/src/main/kotlin/app/tether/phone/ui/clip/ClipParts.kt:95:5 'fun BasicTextField(value: String, onValueChange: (String) -> Unit, modifier: Modifier = ..., enabled: Boolean = ..., readOnly: Boolean = ..., textStyle: TextStyle = ..., keyboardOptions: KeyboardOptions = ..., keyboardActions: KeyboardActions = ..., singleLine: Boolean = ..., maxLines: Int = ..., minLines: Int = ..., visualTransformation: VisualTransformation = ..., onTextLayout: (TextLayoutResult) -> Unit = ..., interactionSource: MutableInteractionSource? = ..., cursorBrush: Brush = ..., decorationBox: ComposableFunction1<ComposableFunction0<Unit>, Unit> = ...): Unit' is deprecated. Use the BasicTextField(state: TextFieldState, ...) overload instead. To migrate: create a TextFieldState via rememberTextFieldState(initialText) in composition or TextFieldState(initialText) in a state holder; read text from state.text and update it programmatically via state.edit { ... } or state.setTextAndPlaceCursorAtEnd(text); observe text changes for side effects via snapshotFlow { state.text }.collect { ... }; and replace onValueChange input filtering with InputTransformation, visualTransformation with OutputTransformation (or BasicSecureTextField for passwords), singleLine/maxLines/minLines with TextFieldLineLimits, decorationBox with TextFieldDecorator, and keyboardActions with KeyboardActionHandler. See https://developer.android.com/develop/ui/compose/text/migrate-state-based for full migration guidance.
+w: file:///home/runner/work/tether/tether/android/app/src/main/kotlin/app/tether/phone/ui/home/CustomTimerSheet.kt:80:9 'fun BasicTextField(value: String, onValueChange: (String) -> Unit, modifier: Modifier = ..., enabled: Boolean = ..., readOnly: Boolean = ..., textStyle: TextStyle = ..., keyboardOptions: KeyboardOptions = ..., keyboardActions: KeyboardActions = ..., singleLine: Boolean = ..., maxLines: Int = ..., minLines: Int = ..., visualTransformation: VisualTransformation = ..., onTextLayout: (TextLayoutResult) -> Unit = ..., interactionSource: MutableInteractionSource? = ..., cursorBrush: Brush = ..., decorationBox: ComposableFunction1<ComposableFunction0<Unit>, Unit> = ...): Unit' is deprecated. Use the BasicTextField(state: TextFieldState, ...) overload instead. To migrate: create a TextFieldState via rememberTextFieldState(initialText) in composition or TextFieldState(initialText) in a state holder; read text from state.text and update it programmatically via state.edit { ... } or state.setTextAndPlaceCursorAtEnd(text); observe text changes for side effects via snapshotFlow { state.text }.collect { ... }; and replace onValueChange input filtering with InputTransformation, visualTransformation with OutputTransformation (or BasicSecureTextField for passwords), singleLine/maxLines/minLines with TextFieldLineLimits, decorationBox with TextFieldDecorator, and keyboardActions with KeyboardActionHandler. See https://developer.android.com/develop/ui/compose/text/migrate-state-based for full migration guidance.
+w: file:///home/runner/work/tether/tether/android/app/src/main/kotlin/app/tether/phone/ui/setup/PairScreen.kt:105:34 Cast is redundant.
+w: file:///home/runner/work/tether/tether/android/app/src/main/kotlin/app/tether/phone/ui/setup/Scanner.kt:63:17 Unused return value of 'runCatching'. It was coerced to 'Unit' due to a functional parameter type.
+w: file:///home/runner/work/tether/tether/android/app/src/main/kotlin/app/tether/phone/ui/setup/Scanner.kt:70:33 Unused return value of 'runCatching'.
+
+> Task :app:compileReleaseJavaWithJavac
+> Task :app:generateReleaseLintReportModel
+> Task :app:javaPreCompileDebug FROM-CACHE
+> Task :app:compileDebugJavaWithJavac
+> Task :app:checkDebugAarMetadata
+> Task :app:mapDebugSourceSetPaths
+> Task :app:compileDebugNavigationResources
+> Task :app:mergeDebugResources
+> Task :app:createDebugCompatibleScreenManifests
+> Task :app:extractDeepLinksDebug FROM-CACHE
+> Task :app:processDebugMainManifest
+> Task :app:processDebugManifest
+> Task :app:processDebugManifestForPackage
+> Task :app:processDebugResources
+> Task :app:bundleDebugClassesToRuntimeJar
+
+> Task :app:cargoHost
+warning: unused field `license` in `workspace.package`
+  --> Cargo.toml:10:1
+   |
+10 | license = "UNLICENSED"
+   | ^^^^^^^
+   |
+   = note: `cargo::unused_workspace_package_fields` is set to `warn` by default
+help: consider removing the field `workspace.package.license`
+warning: workspace (manifest) generated 1 warning
+    Updating crates.io index
+ Downloading crates ...
+  Downloaded aead v0.5.2
+  Downloaded asn1-rs-impl v0.2.0
+  Downloaded autocfg v1.5.2
+  Downloaded asn1-rs-derive v0.6.0
+  Downloaded asn1-rs v0.7.2
+  Downloaded find-msvc-tools v0.1.18
+  Downloaded data-encoding v2.11.1
+  Downloaded jni v0.21.1
+  Downloaded itoa v1.0.19
+  Downloaded tempfile v3.27.0
+  Downloaded errno v0.3.15
+  Downloaded generic-array v0.14.7
+  Downloaded cesu8 v1.1.0
+  Downloaded cpufeatures v0.2.17
+  Downloaded jni-sys v0.3.1
+  Downloaded crypto-common v0.1.7
+  Downloaded opaque-debug v0.3.1
+  Downloaded thiserror v2.0.24
+  Downloaded cfg-if v1.0.5
+  Downloaded rusticata-macros v4.1.0
+  Downloaded block-buffer v0.12.3
+  Downloaded untrusted v0.9.0
+  Downloaded num-conv v0.2.2
+  Downloaded crypto-common v0.2.2
+  Downloaded deranged v0.5.9
+  Downloaded shlex v2.0.1
+  Downloaded subtle v2.6.1
+  Downloaded digest v0.11.3
+  Downloaded displaydoc v0.2.7
+  Downloaded getrandom v0.3.4
+  Downloaded nom v7.1.3
+  Downloaded thiserror-impl v2.0.24
+  Downloaded time-core v0.1.9
+  Downloaded zmij v1.0.23
+  Downloaded inout v0.1.4
+  Downloaded jni-sys v0.4.1
+  Downloaded jni-sys-macros v0.4.1
+  Downloaded lazy_static v1.5.1
+  Downloaded powerfmt v0.2.1
+  Downloaded same-file v1.0.6
+  Downloaded universal-hash v0.5.1
+  Downloaded chacha20 v0.9.1
+  Downloaded cpufeatures v0.3.2
+  Downloaded hybrid-array v0.4.16
+  Downloaded oid-registry v0.8.1
+  Downloaded once_cell v1.21.4
+  Downloaded poly1305 v0.8.0
+  Downloaded quote v1.0.47
+  Downloaded walkdir v2.5.1
+  Downloaded yasna v0.6.0
+  Downloaded zeroize v1.9.2
+  Downloaded bit-vec v0.9.1
+  Downloaded cipher v0.4.4
+  Downloaded const-oid v0.10.3
+  Downloaded fastrand v2.5.0
+  Downloaded num-integer v0.1.47
+  Downloaded rustls-pki-types v1.16.0
+  Downloaded sha2 v0.11.3
+  Downloaded base64 v0.22.1
+  Downloaded chacha20poly1305 v0.10.1
+  Downloaded log v0.4.35
+  Downloaded memchr v2.8.4
+  Downloaded proc-macro2 v1.0.107
+  Downloaded serde_core v1.0.230
+  Downloaded time-macros v0.2.32
+  Downloaded unicode-ident v1.0.27
+  Downloaded getrandom v0.2.17
+  Downloaded getrandom v0.4.4
+  Downloaded bitflags v2.13.2
+  Downloaded der-parser v10.0.0
+  Downloaded serde_derive v1.0.230
+  Downloaded bytes v1.12.2
+  Downloaded minimal-lexical v0.2.1
+  Downloaded rcgen v0.14.12
+  Downloaded serde v1.0.230
+  Downloaded typenum v1.20.1
+  Downloaded combine v4.6.10
+  Downloaded num-bigint v0.4.8
+  Downloaded x509-parser v0.18.1
+  Downloaded rustls-webpki v0.103.17
+  Downloaded cc v1.15.0
+  Downloaded serde_json v1.0.157
+  Downloaded time v0.3.55
+  Downloaded syn v2.0.119
+  Downloaded syn v3.0.10
+  Downloaded rustls v0.23.49
+  Downloaded rustix v1.1.7
+  Downloaded libc v0.2.192
+  Downloaded ring v0.17.14
+  Downloaded linux-raw-sys v0.12.1
+   Compiling proc-macro2 v1.0.107
+   Compiling typenum v1.20.1
+   Compiling cfg-if v1.0.5
+   Compiling unicode-ident v1.0.27
+   Compiling quote v1.0.47
+   Compiling libc v0.2.192
+   Compiling version_check v0.9.5
+   Compiling generic-array v0.14.7
+   Compiling shlex v2.0.1
+   Compiling find-msvc-tools v0.1.18
+   Compiling zeroize v1.9.2
+   Compiling cc v1.15.0
+   Compiling crypto-common v0.1.7
+   Compiling serde_core v1.0.230
+   Compiling subtle v2.6.1
+   Compiling getrandom v0.2.17
+   Compiling untrusted v0.9.0
+   Compiling memchr v2.8.4
+   Compiling ring v0.17.14
+   Compiling zmij v1.0.23
+   Compiling rustls-pki-types v1.16.0
+   Compiling syn v3.0.10
+   Compiling syn v2.0.119
+   Compiling hybrid-array v0.4.16
+   Compiling time-core v0.1.9
+   Compiling serde_json v1.0.157
+   Compiling num-conv v0.2.2
+   Compiling log v0.4.35
+   Compiling serde v1.0.230
+   Compiling deranged v0.5.9
+   Compiling powerfmt v0.2.1
+
+> Task :app:lintAnalyzeRelease
+
+> Task :app:cargoHost
+   Compiling time v0.3.55
+   Compiling serde_derive v1.0.230
+   Compiling inout v0.1.4
+   Compiling cpufeatures v0.3.2
+   Compiling cpufeatures v0.2.17
+   Compiling once_cell v1.21.4
+   Compiling itoa v1.0.19
+   Compiling rustls v0.23.49
+   Compiling cipher v0.4.4
+   Compiling yasna v0.6.0
+   Compiling block-buffer v0.12.3
+   Compiling crypto-common v0.2.2
+   Compiling rustls-webpki v0.103.17
+   Compiling universal-hash v0.5.1
+   Compiling opaque-debug v0.3.1
+   Compiling getrandom v0.3.4
+   Compiling const-oid v0.10.3
+   Compiling poly1305 v0.8.0
+   Compiling digest v0.11.3
+   Compiling rcgen v0.14.12
+   Compiling chacha20 v0.9.1
+   Compiling jni-sys-macros v0.4.1
+   Compiling aead v0.5.2
+   Compiling base64 v0.22.1
+   Compiling rustix v1.1.7
+   Compiling thiserror v1.0.69
+   Compiling jni-sys v0.3.1
+   Compiling getrandom v0.4.4
+   Compiling chacha20poly1305 v0.10.1
+   Compiling jni-sys v0.4.1
+   Compiling sha2 v0.11.3
+   Compiling tether-link v0.4.0 (/home/runner/work/tether/tether/crates/tether-link)
+   Compiling thiserror-impl v1.0.69
+   Compiling bitflags v2.13.2
+   Compiling bytes v1.12.2
+   Compiling linux-raw-sys v0.12.1
+   Compiling combine v4.6.10
+   Compiling tether-clip v0.4.0 (/home/runner/work/tether/tether/crates/tether-clip)
+   Compiling cesu8 v1.1.0
+   Compiling fastrand v2.5.0
+   Compiling tempfile v3.27.0
+   Compiling jni v0.21.1
+   Compiling tether-sync v0.4.0 (/home/runner/work/tether/tether/crates/tether-sync)
+   Compiling tether-jni v0.4.0 (/home/runner/work/tether/tether/crates/tether-jni)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 52.91s
+
+> Task :app:bundleDebugClassesToCompileJar
+> Task :app:preDebugUnitTestBuild UP-TO-DATE
+
+> Task :app:compileDebugUnitTestKotlin
+w: file:///home/runner/work/tether/tether/android/app/src/test/kotlin/app/tether/phone/ClipScreenTest.kt:38:29 'fun createComposeRule(effectContext: CoroutineContext = ...): ComposeContentTestRule' is deprecated. Use `androidx.compose.ui.test.junit4.v2.createComposeRule` instead. The v2 APIs use StandardTestDispatcher instead of UnconfinedTestDispatcher, which aligns with standard coroutine behavior by queuing tasks rather than executing them immediately. Tests relying on immediate execution may require explicit synchronization. Please refer to the migration guide for more details.
+
+> Task :app:javaPreCompileDebugUnitTest FROM-CACHE
+> Task :app:compileDebugUnitTestJavaWithJavac NO-SOURCE
+> Task :app:compressDebugJavaRes
+> Task :app:compressDebugUnitTestJavaRes
+> Task :app:extractDebugUnitTestJavaRes
+> Task :app:generateDebugAssets UP-TO-DATE
+> Task :app:mergeDebugAssets
+> Task :app:packageDebugUnitTestForUnitTest
+
+> Task :app:mergeDebugUnitTestManifest
+/home/runner/work/tether/tether/android/app/src/debug/AndroidManifest.xml Warning:
+	permission#app.tether.phone.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION was tagged at AndroidManifest.xml:0 to remove other declarations but no other declaration present
+/home/runner/work/tether/tether/android/app/src/debug/AndroidManifest.xml Warning:
+	uses-permission#app.tether.phone.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION was tagged at AndroidManifest.xml:0 to remove other declarations but no other declaration present
+/home/runner/work/tether/tether/android/app/src/debug/AndroidManifest.xml Warning:
+	receiver#androidx.profileinstaller.ProfileInstallReceiver was tagged at AndroidManifest.xml:0 to remove other declarations but no other declaration present
+
+> Task :app:processDebugUnitTestManifest
+> Task :app:generateDebugUnitTestConfig
+> Task :app:testDebugUnitTest
+
+> Task :app:lintReportRelease
+Wrote HTML report to file:///home/runner/work/tether/tether/android/app/build/reports/lint-results-release.html
+Wrote SARIF report to file:///home/runner/work/tether/tether/android/app/build/reports/lint-results-release.sarif
+
+> Task :app:lintRelease
+
+[Incubating] Problems report is available at: file:///home/runner/work/tether/tether/android/build/reports/problems/problems-report.html
+
+BUILD SUCCESSFUL in 4m 59s
+49 actionable tasks: 42 executed, 7 from cache
+Consider enabling configuration cache to speed up this build: https://docs.gradle.org/9.9.4/userguide/configuration_cache_enabling.html
