@@ -180,6 +180,7 @@
     },
     popup_hide: () => null,
     popup_ready: () => null,
+    popup_enter: () => null,
     get_state: state,
     window_ready: () => null,
     list_phones: () => [{ id: "p1", name: "Galaxy S23 Ultra" }],

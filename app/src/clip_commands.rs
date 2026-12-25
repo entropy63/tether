@@ -272,8 +272,13 @@ pub fn popup_hide(handle: AppHandle) {
 }
 
 #[tauri::command]
-pub fn popup_ready(handle: AppHandle) {
-    popup::ready(&handle);
+pub fn popup_ready(handle: AppHandle, keyboard: bool) {
+    popup::ready(&handle, keyboard);
+}
+
+#[tauri::command]
+pub fn popup_enter(items: usize, busy: bool, repeat: bool, alt: bool, win: bool) {
+    popup::enter_seen(items, busy, repeat, alt, win);
 }
 
 #[tauri::command(async)]

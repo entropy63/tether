@@ -65,6 +65,16 @@ Press **Reconnect** (or Disconnect) while it is silent, then read the lines befo
 `phone source` is Windows' recording source for the phone (`A2DP SNK` in its name);
 whether its state really follows the sound is itself untested.
 
+## Pasting while another program reads the clipboard (0.7.1)
+
+- Ctrl+V now goes at least 150 ms after Tether's copy. The times it is built on are
+  137 copies measured on one laptop with one download manager. `ci/paste-test/run.sh`
+  repeats them in the emulator; only a real PC shows the real rate.
+- A program that opens the clipboard just as the target reads it, at any later time,
+  still costs that paste. The keys are never sent twice, so the person presses again.
+- "popup: shown, in front ..." and "popup: Enter reached the page ..." in the log are
+  there to explain an Enter that does nothing; the cause is not known yet.
+
 ## Phone sound controls (PC half of 0.7.0)
 
 - Never used with a real phone: that the buttons and slider do the right thing in the
