@@ -16,3 +16,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "Tether"
 include(":app")
+include(":probe")

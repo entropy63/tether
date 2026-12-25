@@ -1,0 +1,12 @@
+<resources>
+    <string name="app_name">Tether copy test</string>
+    <string name="service_description">Notices that something was copied, by the message Android shows. It does not see other apps, keeps no copied text and cannot send anything.</string>
+    <string name="intro">1. Turn on “Tether copy test” under Accessibility.\n2. Copy things in other apps: from the selection menu, with a Copy button, from the share sheet.\n3. Come back here. Every noticed copy is listed. Restart the phone and try again.</string>
+    <string name="open_settings">Open accessibility settings</string>
+    <string name="clear">Clear the list</string>
+    <string name="service_on">The service is on.</string>
+    <string name="service_off">The service is off.</string>
+    <string name="last_noticed">The last copy was noticed.</string>
+    <string name="last_missed">The last copy was NOT noticed.</string>
+    <string name="nothing_copied">The clipboard is empty.</string>
+</resources>
