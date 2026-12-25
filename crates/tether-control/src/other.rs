@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use tether_link::types::AudioOutput;
+use tether_link::types::{AudioOutput, Blocked, Key, MouseButton, Stats};
 use tether_link::{CommandError, Projection};
 
 use crate::machine::Machine;
@@ -62,6 +62,39 @@ impl Machine for SystemMachine {
     }
     fn open_lights_link(&self, _link: &str) -> Result<(), CommandError> {
         Err(CommandError::Unavailable)
+    }
+    fn has_input(&self) -> bool {
+        false
+    }
+    fn input_blocked(&self, _at_pointer: bool) -> Option<Blocked> {
+        None
+    }
+    fn buttons_swapped(&self) -> bool {
+        false
+    }
+    fn mouse_button(&self, _button: MouseButton, _down: bool) -> Result<(), CommandError> {
+        Err(CommandError::Unavailable)
+    }
+    fn mouse_click(&self, _button: MouseButton) -> Result<(), CommandError> {
+        Err(CommandError::Unavailable)
+    }
+    fn mouse_move(&self, _dx: i32, _dy: i32) -> Result<(), CommandError> {
+        Err(CommandError::Unavailable)
+    }
+    fn mouse_wheel(&self, _dy: i32) -> Result<(), CommandError> {
+        Err(CommandError::Unavailable)
+    }
+    fn key(&self, _key: Key) -> Result<(), CommandError> {
+        Err(CommandError::Unavailable)
+    }
+    fn type_text(&self, _text: &str) -> Result<(), CommandError> {
+        Err(CommandError::Unavailable)
+    }
+    fn has_stats(&self) -> bool {
+        false
+    }
+    fn stats(&self) -> Stats {
+        Stats::default()
     }
 }
 

@@ -34,3 +34,18 @@ fn reading_the_pc_works() {
         firewall::allows(&std::env::current_exe().unwrap()),
     );
 }
+
+#[test]
+fn one_reading_of_the_pc() {
+    let pc = SystemMachine;
+    let started = std::time::Instant::now();
+    let stats = pc.stats();
+    assert!(started.elapsed() < std::time::Duration::from_secs(10));
+    println!("{stats:?} in {:?}; in the way of input: {:?}", started.elapsed(), pc.input_blocked(true));
+    assert!(stats.cpu_percent.is_some_and(|p| p <= 100));
+    assert!(stats.memory.is_some_and(|m| m.used < m.total));
+    assert!(stats.disk.is_some_and(|d| d.used < d.total));
+    assert!(stats.disk_name.is_some_and(|n| n.len() == 2 && n.ends_with(':')));
+    assert!(stats.uptime_secs.is_some_and(|u| u > 0));
+    assert_eq!(stats.cpu_celsius, None);
+}

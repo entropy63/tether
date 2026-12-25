@@ -6,13 +6,16 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime};
 
 use serde_json::Value;
-use tether_link::types::TimerState;
+use tether_link::types::{Blocked, InputEvent, Stats, TimerState};
 use tether_link::{Command, CommandError, Fingerprint, Handler, Projection, State, TimerAction, WakeTarget};
 
+use crate::input::Input;
 use crate::lights::{self, LightsSetting};
 use crate::machine::Machine;
 use crate::net;
+use crate::ring::Calls;
 use crate::saved::{Saved, SavedFile};
+use crate::stats;
 use crate::timer::{Check, Timer};
 
 /// What only the app knows.
@@ -42,6 +45,12 @@ pub struct Options {
     pub too_late: Duration,
     /// The longest single wait of a running timer, so sleep is noticed.
     pub timer_step: Duration,
+    /// A held mouse button is let go when its phone says nothing for this long.
+    pub input_silence: Duration,
+    /// How long a call for a phone ("Find my phone") waits to be picked up.
+    pub ring_valid: Duration,
+    /// How long [`Controller::ring`] waits to hear that the phone picked up.
+    pub pickup_wait: Duration,
     pub clock: Arc<dyn Fn() -> SystemTime + Send + Sync>,
 }
 
@@ -51,6 +60,9 @@ impl Default for Options {
             power_delay: Duration::from_millis(800),
             too_late: Duration::from_secs(60),
             timer_step: Duration::from_secs(10),
+            input_silence: Duration::from_secs(3),
+            ring_valid: Duration::from_secs(60),
+            pickup_wait: Duration::from_secs(3),
             clock: Arc::new(SystemTime::now),
         }
     }
@@ -72,6 +84,11 @@ struct Inner<M> {
     saved: Mutex<Saved>,
     slot: Mutex<Slot>,
     slot_changed: Condvar,
+    /// Apart from `saved`, so input never waits for a reading of the state.
+    input: Input,
+    calls: Calls,
+    /// Held while the PC is read, so there is one reading at a time.
+    reading: Mutex<()>,
 }
 
 pub struct Controller<M: Machine> {
@@ -99,6 +116,9 @@ impl<M: Machine> Controller<M> {
             saved,
             slot: Mutex::default(),
             slot_changed: Condvar::new(),
+            input: Input::default(),
+            calls: Calls::default(),
+            reading: Mutex::default(),
         };
         Self { inner: Arc::new(inner) }
     }
@@ -127,6 +147,33 @@ impl<M: Machine> Controller<M> {
         slot.generation += 1;
         slot.timer = None;
         self.inner.slot_changed.notify_all();
+    }
+
+    /// Make a paired phone ring. Blocks for a few seconds at most: `true` when the
+    /// phone picked the call up in that time. The call stays for a minute, so a
+    /// phone that asks later still rings.
+    pub fn ring(&self, phone: Fingerprint) -> bool {
+        let id = self.inner.calls.call(phone, (self.inner.options.clock)());
+        self.inner.calls.picked_up(phone, id, self.inner.options.pickup_wait)
+    }
+
+    /// The phone was removed: nothing of it stays pressed or waiting.
+    pub fn forget_phone(&self, phone: Fingerprint) {
+        self.inner.input.release(&self.inner.machine, phone);
+        self.inner.calls.forget(phone);
+    }
+
+    /// Tether is ending: let go of every held button and wake whoever waits. No
+    /// input is taken after this.
+    pub fn stop(&self) {
+        self.inner.input.close(&self.inner.machine);
+        self.inner.calls.close();
+    }
+
+    /// Whether a thread is watching a held button (for tests).
+    #[doc(hidden)]
+    pub fn watching(&self) -> bool {
+        self.inner.input.watching()
     }
 
     fn start_timer(&self, minutes: u32, then: TimerAction) -> Result<(), CommandError> {
@@ -289,8 +336,53 @@ impl<M: Machine> Handler for Controller<M> {
             tv_mode: (projection.is_some() || saved.tv_mode).then_some(saved.tv_mode),
             timer: self.timer_state(),
             phone_audio_paused: self.inner.hooks.phone_audio_paused(),
-            ..State::default()
+            input: machine.has_input(),
+            stats: machine.has_stats(),
+            // The server fills this in for the phone that asked.
+            ring: None,
         }
+    }
+
+    fn input(&self, phone: Fingerprint, events: &[InputEvent]) -> Result<Option<Blocked>, CommandError> {
+        let inner = &self.inner;
+        if !inner.machine.has_input() {
+            return Err(CommandError::Unavailable);
+        }
+        let applied = inner.input.apply(&inner.machine, phone, events);
+        if applied.watch {
+            let watched = inner.clone();
+            let started = std::thread::Builder::new()
+                .name("control-held".into())
+                .spawn(move || watched.input.watch(&watched.machine, watched.options.input_silence));
+            if started.is_err() {
+                inner.input.unwatched(&inner.machine);
+                return Err(CommandError::Failed);
+            }
+        }
+        applied.result
+    }
+
+    fn input_ended(&self, phone: Fingerprint) {
+        self.inner.input.release(&self.inner.machine, phone);
+    }
+
+    fn stats(&self) -> Option<Stats> {
+        let machine = &self.inner.machine;
+        if !machine.has_stats() {
+            return None;
+        }
+        let _one = lock(&self.inner.reading);
+        Some(stats::tidy(machine.stats()))
+    }
+
+    fn ringing(&self, phone: Fingerprint) -> Option<u64> {
+        let options = &self.inner.options;
+        self.inner.calls.ringing(phone, (options.clock)(), options.ring_valid)
+    }
+
+    fn wait_ring(&self, phone: Fingerprint, seen: u64, timeout: Duration) -> Option<Option<u64>> {
+        let options = &self.inner.options;
+        Some(self.inner.calls.wait(phone, seen, timeout, &*options.clock, options.ring_valid))
     }
 
     fn run(&self, command: &Command) -> Result<(), CommandError> {
@@ -359,5 +451,6 @@ impl<M: Machine> Handler for Controller<M> {
 impl<M: Machine> Drop for Controller<M> {
     fn drop(&mut self) {
         self.cancel_timer();
+        self.stop();
     }
 }

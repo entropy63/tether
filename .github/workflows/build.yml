@@ -16,7 +16,7 @@ jobs:
   windows:
     if: ${{ !startsWith(github.ref, 'refs/heads/ci-results') }}
     runs-on: windows-latest
-    timeout-minutes: 55
+    timeout-minutes: 70
     steps:
       - uses: actions/checkout@v4
         with:
@@ -44,9 +44,19 @@ jobs:
         working-directory: app
         shell: bash
         run: npx --yes @tauri-apps/cli@2.13.1 build -- --locked 2>&1 | tee ../ci-out/4-installer.log
-      - name: Test helper
-        run: cargo build --release --locked -p tether-win --example ci-tool
+      - name: Test helpers
+        id: helpers
+        run: |
+          cargo build --release --locked -p tether-win --example ci-tool
+          cargo build --release --locked -p tether-control --example input-probe
+      # Before the app is installed: the phone's mouse and keyboard reach a real
+      # window through the link, and one real reading of the PC.
+      - name: Mouse, keyboard and PC readings on Windows
+        timeout-minutes: 8
+        shell: pwsh
+        run: ./ci/input.ps1 -Out ci-out
       - name: Run it on Windows and measure
+        if: ${{ !cancelled() && steps.helpers.outcome == 'success' }}
         shell: pwsh
         run: ./ci/smoke.ps1 -Out ci-out
       - name: Collect the installer
@@ -225,15 +235,15 @@ jobs:
         with:
           name: windows-results
           path: out
-      - name: Push to the ci-results-phone-sync branch
+      - name: Push to the ci-results-phone-keys branch
         working-directory: out
         env:
           TOKEN: ${{ github.token }}
         run: |
-          git init -q -b ci-results-phone-sync
+          git init -q -b ci-results-phone-keys
           git add -A
           git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "results for $GITHUB_SHA"
-          git push -qf "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY" ci-results-phone-sync
+          git push -qf "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY" ci-results-phone-keys
 
   publish-android:
     needs: android
@@ -246,12 +256,12 @@ jobs:
         with:
           name: android-results
           path: out
-      - name: Push to the ci-results-phone-sync-android branch
+      - name: Push to the ci-results-phone-keys-android branch
         working-directory: out
         env:
           TOKEN: ${{ github.token }}
         run: |
-          git init -q -b ci-results-phone-sync-android
+          git init -q -b ci-results-phone-keys-android
           git add -A
           git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "results for $GITHUB_SHA"
-          git push -qf "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY" ci-results-phone-sync-android
+          git push -qf "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY" ci-results-phone-keys-android

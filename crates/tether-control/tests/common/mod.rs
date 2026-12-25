@@ -1,0 +1,331 @@
+//! A pretend PC and a phone paired with the real controller over real sockets on
+//! this machine: nothing sleeps, shuts down, changes or is pressed.
+
+#![allow(dead_code)]
+
+use std::net::Ipv4Addr;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime};
+
+use tether_control::net::Adapter;
+use tether_control::{Controller, Hooks, Machine, Options};
+use tether_link::client::{self, LinkError, PcRecord};
+use tether_link::server::{Server, ServerOptions};
+use tether_link::types::{AudioOutput, Blocked, Key, MouseButton, Stats};
+use tether_link::{Command, CommandError, Fingerprint, Identity, PhoneStore, Projection, Session};
+
+pub struct Pc {
+    pub done: Vec<String>,
+    /// What the mouse and keyboard did.
+    pub input: Vec<String>,
+    pub can_input: bool,
+    pub can_stats: bool,
+    /// What is in the way of the window with the keyboard, and of the one under the
+    /// pointer.
+    pub front: Option<Blocked>,
+    pub under_pointer: Option<Blocked>,
+    pub swapped: bool,
+    /// Windows refuses every input.
+    pub refuses_input: bool,
+    pub stats: Stats,
+    /// Readings running now, and the most that ever ran together.
+    pub reading: (u32, u32),
+    /// While set, reading the volume does not return.
+    pub volume_stuck: bool,
+    pub volume: Option<(u8, bool)>,
+    pub projection: Option<Projection>,
+    pub output: &'static str,
+    pub signalrgb: bool,
+}
+
+impl Default for Pc {
+    fn default() -> Self {
+        Self {
+            done: Vec::new(),
+            input: Vec::new(),
+            can_input: true,
+            can_stats: true,
+            front: None,
+            under_pointer: None,
+            swapped: false,
+            refuses_input: false,
+            stats: Stats { cpu_percent: Some(12), disk_name: Some("C:".into()), ..Stats::default() },
+            reading: (0, 0),
+            volume_stuck: false,
+            volume: Some((40, false)),
+            projection: Some(Projection::Extend),
+            output: "speakers",
+            signalrgb: true,
+        }
+    }
+}
+
+#[derive(Clone, Default)]
+pub struct FakeMachine(Arc<Mutex<Pc>>);
+
+impl FakeMachine {
+    pub fn pc(&self) -> std::sync::MutexGuard<'_, Pc> {
+        self.0.lock().unwrap()
+    }
+    fn note(&self, what: impl Into<String>) -> Result<(), CommandError> {
+        self.pc().done.push(what.into());
+        Ok(())
+    }
+    pub fn done(&self) -> Vec<String> {
+        self.pc().done.clone()
+    }
+    /// What the mouse and keyboard did since the last look.
+    pub fn take_input(&self) -> Vec<String> {
+        std::mem::take(&mut self.pc().input)
+    }
+    pub fn input(&self) -> Vec<String> {
+        self.pc().input.clone()
+    }
+    fn press(&self, what: impl Into<String>) -> Result<(), CommandError> {
+        let mut pc = self.pc();
+        if pc.refuses_input {
+            return Err(CommandError::Failed);
+        }
+        pc.input.push(what.into());
+        Ok(())
+    }
+}
+
+impl Machine for FakeMachine {
+    fn pc_name(&self) -> String {
+        "Test-PC".into()
+    }
+    fn adapters(&self) -> Vec<Adapter> {
+        vec![Adapter {
+            mac: Some([0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff]),
+            ipv4: vec![(Ipv4Addr::new(192, 168, 1, 10), 24)],
+            up: true,
+            physical: true,
+            ethernet: true,
+        }]
+    }
+    fn sleep(&self) -> Result<(), CommandError> {
+        self.note("sleep")
+    }
+    fn restart(&self) -> Result<(), CommandError> {
+        self.note("restart")
+    }
+    fn shut_down(&self) -> Result<(), CommandError> {
+        self.note("shut down")
+    }
+    fn lock(&self) -> Result<(), CommandError> {
+        self.note("lock")
+    }
+    fn volume(&self) -> Option<(u8, bool)> {
+        while self.pc().volume_stuck {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        self.pc().volume
+    }
+    fn set_volume(&self, percent: u8) -> Result<(), CommandError> {
+        if let Some(v) = &mut self.pc().volume {
+            v.0 = percent;
+        }
+        Ok(())
+    }
+    fn set_muted(&self, muted: bool) -> Result<(), CommandError> {
+        if let Some(v) = &mut self.pc().volume {
+            v.1 = muted;
+        }
+        Ok(())
+    }
+    fn play_pause(&self) -> Result<(), CommandError> {
+        self.note("play/pause")
+    }
+    fn next_track(&self) -> Result<(), CommandError> {
+        self.note("next")
+    }
+    fn outputs(&self) -> Vec<AudioOutput> {
+        let current = self.pc().output;
+        ["speakers", "headphones"]
+            .map(|id| AudioOutput { id: id.into(), name: id.to_uppercase(), current: id == current })
+            .into()
+    }
+    fn set_output(&self, id: &str) -> Result<(), CommandError> {
+        self.pc().output = if id == "headphones" { "headphones" } else { "speakers" };
+        self.note(format!("output {id}"))
+    }
+    fn projection(&self) -> Option<Projection> {
+        self.pc().projection
+    }
+    fn set_projection(&self, mode: Projection) -> Result<(), CommandError> {
+        if self.pc().projection.is_none() {
+            return Err(CommandError::Failed);
+        }
+        self.pc().projection = Some(mode);
+        self.note(format!("screens {mode:?}"))
+    }
+    fn has_signalrgb(&self) -> bool {
+        self.pc().signalrgb
+    }
+    fn open_lights_link(&self, link: &str) -> Result<(), CommandError> {
+        self.note(link)
+    }
+    fn has_input(&self) -> bool {
+        self.pc().can_input
+    }
+    fn input_blocked(&self, at_pointer: bool) -> Option<Blocked> {
+        let pc = self.pc();
+        pc.front.or(pc.under_pointer.filter(|_| at_pointer))
+    }
+    fn buttons_swapped(&self) -> bool {
+        self.pc().swapped
+    }
+    fn mouse_button(&self, button: MouseButton, down: bool) -> Result<(), CommandError> {
+        self.press(format!("{button:?} {}", if down { "down" } else { "up" }))
+    }
+    fn mouse_click(&self, button: MouseButton) -> Result<(), CommandError> {
+        self.press(format!("{button:?} click"))
+    }
+    fn mouse_move(&self, dx: i32, dy: i32) -> Result<(), CommandError> {
+        self.press(format!("move {dx} {dy}"))
+    }
+    fn mouse_wheel(&self, dy: i32) -> Result<(), CommandError> {
+        self.press(format!("wheel {dy}"))
+    }
+    fn key(&self, key: Key) -> Result<(), CommandError> {
+        self.press(format!("key {key:?}"))
+    }
+    fn type_text(&self, text: &str) -> Result<(), CommandError> {
+        self.press(format!("text {text}"))
+    }
+    fn has_stats(&self) -> bool {
+        self.pc().can_stats
+    }
+    fn stats(&self) -> Stats {
+        {
+            let mut pc = self.pc();
+            pc.reading.0 += 1;
+            pc.reading.1 = pc.reading.1.max(pc.reading.0);
+        }
+        std::thread::sleep(Duration::from_millis(40));
+        let mut pc = self.pc();
+        pc.reading.0 -= 1;
+        pc.stats.clone()
+    }
+}
+
+#[derive(Clone, Default)]
+pub struct FakeApp {
+    pub paused: Arc<Mutex<Option<bool>>>,
+    pub changes: Arc<AtomicUsize>,
+    /// Names asked about; `decline` turns the answer to no.
+    pub asked: Arc<Mutex<Vec<String>>>,
+    pub decline: Arc<AtomicBool>,
+}
+
+impl Hooks for FakeApp {
+    fn phone_audio_paused(&self) -> Option<bool> {
+        *self.paused.lock().unwrap()
+    }
+    fn set_phone_audio_paused(&self, paused: bool) -> Result<(), CommandError> {
+        *self.paused.lock().unwrap() = Some(paused);
+        Ok(())
+    }
+    fn approve_pairing(&self, name: &str) -> bool {
+        self.asked.lock().unwrap().push(name.to_string());
+        !self.decline.load(Ordering::SeqCst)
+    }
+    fn phones_changed(&self) {
+        self.changes.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+pub const OFF: &str = "signalrgb://effect/apply/Solid%20Color?color=%23000000";
+pub const ON: &str = "signalrgb://effect/apply/Solid%20Color?color=%23F6000F";
+
+pub struct Rig {
+    _dir: tempfile::TempDir,
+    pub state_file: PathBuf,
+    pub pc: FakeMachine,
+    pub app: FakeApp,
+    pub now: Arc<Mutex<SystemTime>>,
+    pub controller: Arc<Controller<FakeMachine>>,
+    pub server: Server,
+    pub pc_key: Fingerprint,
+    pub phone: Identity,
+    pub record: PcRecord,
+    pub session: Session,
+}
+
+/// Real time is only waited where a test is about it; the silence that lets go of a
+/// button is long unless a test shortens it.
+pub fn options(now: &Arc<Mutex<SystemTime>>) -> Options {
+    let clock = now.clone();
+    Options {
+        power_delay: Duration::from_millis(400),
+        timer_step: Duration::from_millis(5),
+        input_silence: Duration::from_secs(30),
+        pickup_wait: Duration::from_secs(2),
+        clock: Arc::new(move || *clock.lock().unwrap()),
+        ..Options::default()
+    }
+}
+
+pub fn controller(
+    pc: &FakeMachine,
+    app: &FakeApp,
+    now: &Arc<Mutex<SystemTime>>,
+    state_file: &std::path::Path,
+) -> Arc<Controller<FakeMachine>> {
+    Arc::new(Controller::with_options(pc.clone(), app.clone(), state_file.to_path_buf(), options(now)))
+}
+
+pub fn rig_with(pc: FakeMachine) -> Rig {
+    rig_built(pc, |_| {})
+}
+
+pub fn rig_built(pc: FakeMachine, change: impl FnOnce(&mut Options)) -> Rig {
+    let dir = tempfile::tempdir().unwrap();
+    let state_file = dir.path().join("control.json");
+    let app = FakeApp::default();
+    let now = Arc::new(Mutex::new(SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000)));
+    let mut options = options(&now);
+    change(&mut options);
+    let controller = Arc::new(Controller::with_options(pc.clone(), app.clone(), state_file.clone(), options));
+    let store = Arc::new(Mutex::new(PhoneStore::load(dir.path().join("phones.json"))));
+    let identity = Identity::generate().unwrap();
+    let options = ServerOptions { port: 0, discovery_port: 0, loopback_only: true };
+    let server = Server::start(options, &identity, store, controller.clone()).unwrap();
+    let phone = Identity::generate().unwrap();
+    let code = server.open_pairing(vec![Ipv4Addr::LOCALHOST]).unwrap();
+    let record = client::pair(&phone, &code.to_text(), "Phone").unwrap();
+    let session = Session::open(&phone, &record).unwrap();
+    let pc_key = identity.fingerprint();
+    Rig { _dir: dir, state_file, pc, app, now, controller, server, pc_key, phone, record, session }
+}
+
+pub fn rig() -> Rig {
+    rig_with(FakeMachine::default())
+}
+
+impl Rig {
+    pub fn pass(&self, secs: u64) {
+        *self.now.lock().unwrap() += Duration::from_secs(secs);
+    }
+    /// Another connection of the same phone.
+    pub fn connect(&self) -> Session {
+        Session::open(&self.phone, &self.record).unwrap()
+    }
+    pub fn refused(&mut self, command: Command) -> CommandError {
+        match self.session.run(command).unwrap_err() {
+            LinkError::Command(e) => e,
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
+pub fn wait_until(what: impl Fn() -> bool) {
+    let start = Instant::now();
+    while !what() {
+        assert!(start.elapsed() < Duration::from_secs(5), "it did not happen");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}

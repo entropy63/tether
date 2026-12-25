@@ -6,11 +6,13 @@ mod audio;
 mod com;
 mod display;
 pub mod firewall;
+mod input;
 mod policy;
 mod power;
 mod shell;
+mod stats;
 
-use tether_link::types::AudioOutput;
+use tether_link::types::{AudioOutput, Blocked, Key, MouseButton, Stats};
 use tether_link::{CommandError, Projection};
 
 use crate::machine::Machine;
@@ -79,5 +81,38 @@ impl Machine for SystemMachine {
     }
     fn open_lights_link(&self, link: &str) -> Result<(), CommandError> {
         shell::open_lights_link(link)
+    }
+    fn has_input(&self) -> bool {
+        true
+    }
+    fn input_blocked(&self, at_pointer: bool) -> Option<Blocked> {
+        input::blocked(at_pointer)
+    }
+    fn buttons_swapped(&self) -> bool {
+        input::swapped()
+    }
+    fn mouse_button(&self, button: MouseButton, down: bool) -> Result<(), CommandError> {
+        input::button(button, down)
+    }
+    fn mouse_click(&self, button: MouseButton) -> Result<(), CommandError> {
+        input::click(button)
+    }
+    fn mouse_move(&self, dx: i32, dy: i32) -> Result<(), CommandError> {
+        input::move_by(dx, dy)
+    }
+    fn mouse_wheel(&self, dy: i32) -> Result<(), CommandError> {
+        input::wheel(dy)
+    }
+    fn key(&self, key: Key) -> Result<(), CommandError> {
+        input::key(key)
+    }
+    fn type_text(&self, text: &str) -> Result<(), CommandError> {
+        input::type_text(text)
+    }
+    fn has_stats(&self) -> bool {
+        true
+    }
+    fn stats(&self) -> Stats {
+        stats::read()
     }
 }

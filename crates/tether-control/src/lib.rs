@@ -6,16 +6,21 @@
 //! anything. The real Windows calls are in [`SystemMachine`].
 //!
 //! The phone can only ask for the fixed commands of `tether-link`. No text from the
-//! phone is ever run, opened or put into a link.
+//! phone is ever run, opened or put into a link. What it types with its keyboard is
+//! handed to Windows as characters, as a keyboard would, and is never logged.
 
 pub mod approval;
 mod controller;
+mod input;
 pub mod lights;
 mod machine;
 pub mod net;
+mod ring;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod rules;
 mod saved;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod stats;
 mod timer;
 
 pub use controller::{Controller, Hooks, Options};
