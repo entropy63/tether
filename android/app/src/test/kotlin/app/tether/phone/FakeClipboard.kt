@@ -6,11 +6,13 @@ import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Shader
 import app.tether.phone.clip.ClipAccess
+import app.tether.phone.clip.CopyCheck
 import app.tether.phone.clip.ClipContent
 import app.tether.phone.clip.ClipItem
 import app.tether.phone.clip.ClipKind
 import app.tether.phone.clip.ClipPage
 import app.tether.phone.clip.ClipTab
+import app.tether.phone.clip.Opening
 import app.tether.phone.clip.Clipboard
 import app.tether.phone.clip.SyncStatus
 import app.tether.phone.clip.Transfer
@@ -75,6 +77,7 @@ class FakeClipboard(
     override val status = MutableStateFlow(status)
     override val transfers = MutableStateFlow(transfers)
     override val access = MutableStateFlow(access)
+    override val copyCheck = MutableStateFlow(CopyCheck())
 
     private val tabs = mutableMapOf(ClipTab.History to history, ClipTab.Saved to saved)
 
@@ -132,6 +135,14 @@ class FakeClipboard(
         return true
     }
 
+    /** What [open] says, the first time asked and after. */
+    var opening = Opening.Opened
+
+    override suspend fun open(id: String, folder: Boolean): Opening {
+        calls += if (folder) "folder $id" else "open $id"
+        return if (folder && opening != Opening.Missing) Opening.Folder else opening
+    }
+
     override fun transfer(id: String) {
         calls += "transfer $id"
         transfers.value += id to Transfer(0, 0)
@@ -145,6 +156,16 @@ class FakeClipboard(
     override fun refreshAccess() {
         calls += "refresh"
     }
+
+    override fun allowLogs() {
+        calls += "allowLogs"
+    }
+
+    override fun tryOtherWays() {
+        calls += "tryOtherWays"
+    }
+
+    override fun focusLost() {}
 
     override fun appShown() {
         calls += "shown"

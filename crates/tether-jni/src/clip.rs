@@ -93,6 +93,9 @@ enum Call {
         handle: i64,
         id: String,
         folder: PathBuf,
+        /// Also for files that were here once and are gone.
+        #[serde(default)]
+        again: bool,
     },
     CancelDownload {
         id: String,
@@ -322,8 +325,15 @@ pub fn call(request: &str) -> String {
         Call::CancelUpload { handle, id } => api::with_session(handle, |session| {
             with(|c| synced(c.replica.cancel_upload(session, &id, &now).map(|()| Value::Null)))
         }),
-        Call::Download { handle, id, folder } => api::with_session(handle, |session| {
-            with(|c| synced(progress(c.replica.download_step(&mut c.store, session, &id, &folder, &now))))
+        Call::Download { handle, id, folder, again } => api::with_session(handle, |session| {
+            with(|c| {
+                let step = if again {
+                    c.replica.download_again_step(&mut c.store, session, &id, &folder, &now)
+                } else {
+                    c.replica.download_step(&mut c.store, session, &id, &folder, &now)
+                };
+                synced(progress(step))
+            })
         }),
         Call::CancelDownload { id, folder } => with(|c| {
             c.replica.cancel_download(&id, &folder);

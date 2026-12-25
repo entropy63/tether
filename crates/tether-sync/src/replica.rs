@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tether_clip::{content_hash, Arrived, Change, ChangeBody, Content, Limits, Policy, Store, Tab};
+use tether_clip::{content_hash, Arrived, Change, ChangeBody, Content, FileInfo, Limits, Policy, Store, Tab};
 use tether_link::{LinkError, Session};
 
 use crate::files;
@@ -517,6 +517,45 @@ impl Replica {
         now: Clock,
     ) -> Result<Progress, SyncError> {
         let Some(names) = store.away(id).filter(|_| wire::is_id(id)) else { return Ok(Progress::Done) };
+        self.fetch_step(store, link, id, folder, names, now)
+    }
+
+    /// As [`Self::download_step`], also for files that arrived once and were since moved
+    /// or deleted on this device: they are fetched again under their old names. The
+    /// history is not changed by that.
+    pub fn download_again_step(
+        &mut self,
+        store: &mut Store,
+        link: &mut dyn Channel,
+        id: &str,
+        folder: &Path,
+        now: Clock,
+    ) -> Result<Progress, SyncError> {
+        if !wire::is_id(id) || store.away(id).is_some() {
+            return self.download_step(store, link, id, folder, now);
+        }
+        let Ok(Content::Files { paths, bytes }) = store.content(id) else { return Ok(Progress::Done) };
+        // Only the size of all of them together is kept, which no single one exceeds.
+        let names = paths
+            .iter()
+            .filter_map(|path| Path::new(path).file_name()?.to_str().map(str::to_owned))
+            .map(|name| FileInfo { name, size: bytes })
+            .collect::<Vec<_>>();
+        if names.is_empty() || names.len() != paths.len() {
+            return Ok(Progress::Done);
+        }
+        self.fetch_step(store, link, id, folder, names, now)
+    }
+
+    fn fetch_step(
+        &mut self,
+        store: &mut Store,
+        link: &mut dyn Channel,
+        id: &str,
+        folder: &Path,
+        names: Vec<FileInfo>,
+        now: Clock,
+    ) -> Result<Progress, SyncError> {
         let item = store.item(id).ok_or(SyncError::Store(std::io::ErrorKind::NotFound))?;
         let mut moving = self.moving.remove(id).unwrap_or_default();
         let part = if names.is_empty() { Part::Image } else { Part::File(moving.file) };

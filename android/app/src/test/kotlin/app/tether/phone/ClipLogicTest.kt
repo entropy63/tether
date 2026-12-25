@@ -64,9 +64,9 @@ class ClipLogicTest {
         assertEquals("Picture", text("shot").title)
         assertEquals("Phone · 1 h ago · 1.2 MB", text("shot").meta)
         assertEquals("On PC · 1 h ago · 214 KB", text("invoice").meta)
-        assertEquals("PC · yesterday · 14 MB", text("video").meta)
+        assertEquals("PC · yesterday · 14 MB · in Download/Tether", text("video").meta)
         val several = clip("f", "a.txt, b.txt", ClipKind.File, bytes = 2048, files = 2)
-        assertEquals("PC · 2 min ago · 2 files · 2 KB", rowText(several, ClipTab.History, true, null, CLIP_NOW, utc).meta)
+        assertEquals("PC · 2 min ago · 2 files · 2 KB · in Download/Tether", rowText(several, ClipTab.History, true, null, CLIP_NOW, utc).meta)
         val picture = clip("p", "", ClipKind.Photo, width = 800, height = 600)
         assertEquals("PC · 2 min ago · 800 × 600", rowText(picture, ClipTab.History, true, null, CLIP_NOW, utc).meta)
     }

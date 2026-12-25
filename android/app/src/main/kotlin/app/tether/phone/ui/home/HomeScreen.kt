@@ -55,12 +55,14 @@ import app.tether.phone.link.Projection
 import app.tether.phone.link.TimerAction
 import app.tether.phone.link.TimerState
 import app.tether.phone.ui.Button
+import app.tether.phone.ui.BottomFade
 import app.tether.phone.ui.ButtonKind
 import app.tether.phone.ui.Choice
 import app.tether.phone.ui.ConfirmSheet
 import app.tether.phone.ui.Dot
 import app.tether.phone.ui.Glyph
 import app.tether.phone.ui.Label
+import app.tether.phone.ui.LocalBottomCover
 import app.tether.phone.ui.SwitchKnob
 import app.tether.phone.ui.TextUpTo
 import app.tether.phone.ui.Tile
@@ -107,12 +109,13 @@ fun HomeScreen(
         }
     }
 
+    val cover = LocalBottomCover.current
     Box(modifier.fillMaxSize()) {
         Column(
             Modifier
                 .fillMaxSize()
                 .verticalScroll(scroll)
-                .padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 16.dp),
+                .padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 20.dp + cover),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Header(ui, actions.settings)
@@ -164,11 +167,12 @@ fun HomeScreen(
         val compact by remember { derivedStateOf { scroll.value > headerGone } }
         if (compact) SmallHeader(ui)
 
+        BottomFade()
         if (notice != null) {
             Row(
                 Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(16.dp)
+                    .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 16.dp + cover)
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(14.dp))
                     .background(colors.text)
@@ -225,7 +229,7 @@ private fun Header(ui: HomeUi, settings: () -> Unit) {
                 .background(colors.raise)
                 .clickable(role = Role.Button, onClick = settings),
             contentAlignment = Alignment.Center,
-        ) { Glyph(R.drawable.ic_monitor, 22.dp, colors.icon, "Settings") }
+        ) { Glyph(R.drawable.ic_settings, 22.dp, colors.icon, "Settings") }
     }
 }
 

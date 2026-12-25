@@ -61,6 +61,8 @@ fun PermissionsScreen(
     allowCamera: () -> Unit,
     next: () -> Unit,
     modifier: Modifier = Modifier,
+    notifications: Permission = Permission.Allowed,
+    allowNotifications: () -> Unit = {},
 ) {
     val colors = LocalColors.current
     Column(modifier.fillMaxSize().padding(horizontal = 14.dp)) {
@@ -82,11 +84,16 @@ fun PermissionsScreen(
                 R.drawable.ic_camera, "Camera", "Only to scan the code on your PC, once.",
                 camera, allowCamera,
             )
+            PermissionRow(
+                R.drawable.ic_bell, "Notifications", "To say when clipboard sync needs a tap from you.",
+                notifications, allowNotifications,
+            )
         }
         Column(Modifier.padding(start = 4.dp, end = 4.dp, bottom = 24.dp, top = 8.dp)) {
             val missing = buildList {
                 if (localNetwork != Permission.Allowed) add("Without the local network, Tether cannot reach your PC.")
                 if (camera != Permission.Allowed) add("Without the camera, you cannot scan the code.")
+                if (notifications != Permission.Allowed) add("Without notifications, Tether cannot tell you when it needs you.")
             }
             Button(
                 next, Modifier.fillMaxWidth().height(56.dp),

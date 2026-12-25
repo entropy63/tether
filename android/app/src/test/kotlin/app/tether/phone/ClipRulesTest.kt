@@ -15,7 +15,6 @@ import app.tether.phone.clip.Conditions
 import app.tether.phone.clip.CopiedFiles
 import app.tether.phone.clip.Images
 import app.tether.phone.clip.LaunchGate
-import app.tether.phone.clip.LogWatcher
 import app.tether.phone.clip.pcAddresses
 import app.tether.phone.link.sameSubnet
 import app.tether.phone.clip.OWN_MARKER
@@ -93,34 +92,6 @@ class ClipRulesTest {
         // Without the id column nothing can be told.
         assertFalse(hasForeignLogLines(sequenceOf("12-25 10:00:01.000  1201  1290 D WifiService: scan"), 10321))
         assertFalse(hasForeignLogLines(emptySequence(), 10321))
-    }
-
-    @Test
-    fun one_watcher_only_and_it_hands_on_every_line() {
-        val out = PipedOutputStream()
-        val input = PipedInputStream(out)
-        var spawned = 0
-        val lines = java.util.concurrent.LinkedBlockingQueue<String>()
-        val watcher = LogWatcher({ lines.put(it) }) {
-            spawned++
-            object : Process() {
-                override fun getOutputStream() = ByteArrayOutputStream()
-                override fun getInputStream() = input
-                override fun getErrorStream() = ByteArrayInputStream(ByteArray(0))
-                override fun waitFor() = 0
-                override fun exitValue() = 0
-                override fun destroy() = out.close()
-            }
-        }
-        watcher.start()
-        watcher.start()
-        assertEquals(1, spawned)
-        out.write("one\ntwo\n".toByteArray())
-        out.flush()
-        assertEquals("one", lines.poll(5, java.util.concurrent.TimeUnit.SECONDS))
-        assertEquals("two", lines.poll(5, java.util.concurrent.TimeUnit.SECONDS))
-        watcher.stop()
-        assertFalse(watcher.running)
     }
 
     @Test

@@ -41,6 +41,9 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(dark) {
                 val bars = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { dark }
                 enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
+                // Three-button navigation would otherwise put a block of its own behind the
+                // buttons. The page's fade, or its plain background, is already there.
+                window.isNavigationBarContrastEnforced = false
             }
             TetherTheme(dark) { AppRoot(app) }
         }
@@ -64,7 +67,7 @@ class MainActivity : ComponentActivity() {
     // only then asks about log access. A clip already taken is not taken again.
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) app.clipboard.appShown()
+        if (hasFocus) app.clipboard.appShown() else app.clipboard.focusLost()
     }
 
     override fun onStop() {

@@ -17,6 +17,7 @@ import androidx.compose.ui.test.performTouchInput
 import app.tether.phone.clip.ClipAccess
 import app.tether.phone.clip.ClipKind
 import app.tether.phone.clip.ClipTab
+import app.tether.phone.clip.Opening
 import app.tether.phone.clip.SyncStatus
 import app.tether.phone.clip.Transfer
 import app.tether.phone.ui.clip.CheckResult
@@ -30,6 +31,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.shadows.ShadowToast
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
@@ -84,6 +86,48 @@ class ClipScreenTest {
         tap("link")
         assertEquals(listOf("copy link"), clipboard.calls)
         compose.onNodeWithText("Copied").assertExists()
+    }
+
+    @Test
+    fun a_tap_on_a_transferred_file_opens_it_and_copies_nothing() {
+        show()
+        compose.onNodeWithText("in Download/Tether", substring = true).assertExists()
+        tap("video")
+        assertEquals(listOf("open video"), clipboard.calls)
+        compose.onNodeWithText("Copied").assertDoesNotExist()
+    }
+
+    @Test
+    fun with_no_app_for_it_the_folder_is_shown() {
+        clipboard.opening = Opening.NoApp
+        show()
+        tap("video")
+        assertEquals(listOf("open video", "folder video"), clipboard.calls)
+        assertEquals("No app here opens it. It is in Download/Tether.", ShadowToast.getTextOfLatestToast())
+    }
+
+    @Test
+    fun a_file_that_is_gone_is_offered_again() {
+        clipboard.opening = Opening.Missing
+        show()
+        tap("video")
+        compose.onNodeWithText("This file was moved or deleted").assertExists()
+        click("Cancel")
+        assertEquals(listOf("open video"), clipboard.calls)
+        tap("video")
+        click("Transfer again")
+        assertEquals(listOf("open video", "open video", "transfer video"), clipboard.calls)
+    }
+
+    @Test
+    fun show_in_folder_is_offered_for_one_transferred_file_only() {
+        show()
+        hold("link")
+        compose.onNodeWithText("Show in folder").assertDoesNotExist()
+        tap("link")
+        tap("video")
+        click("Show in folder")
+        assertEquals(listOf("folder video"), clipboard.calls)
     }
 
     @Test
@@ -281,6 +325,38 @@ class ClipScreenTest {
         compose.onNodeWithText("Android needs you to allow log access again").assertExists()
         click("Allow")
         assertEquals(1, logAsked)
+    }
+
+    @Test
+    fun allow_always_says_what_it_came_to() {
+        val fake = FakeClipboard(access = Allowed.copy(logsFlowing = false, logChecking = true))
+        show(fake)
+        compose.onNodeWithText("Checking log access").assertExists()
+        // Still a button: pressing it again starts over.
+        click("Checking")
+        assertEquals(1, logAsked)
+
+        compose.runOnUiThread {
+            fake.access.value = Allowed.copy(logsFlowing = false, logRefused = true)
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Log access is not working").assertExists()
+        compose.onNodeWithText("said no without asking", substring = true).assertExists()
+        click("Try again")
+        assertEquals(2, logAsked)
+
+        compose.runOnUiThread {
+            fake.access.value = Allowed.copy(logsFlowing = false, logRefused = true, logTooSoon = true)
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Wait a minute", substring = true).assertExists()
+    }
+
+    @Test
+    fun a_missing_notification_permission_is_not_folded_away() {
+        show(FakeClipboard(access = Allowed.copy(notifications = false)))
+        compose.onNodeWithText("Allow notifications").assertExists()
+        compose.onNodeWithText("Sync setup").assertDoesNotExist()
     }
 
     @Test

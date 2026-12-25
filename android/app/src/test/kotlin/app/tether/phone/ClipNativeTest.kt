@@ -19,6 +19,7 @@ import android.provider.OpenableColumns
 import app.tether.phone.clip.ClipContent
 import app.tether.phone.clip.ClipKind
 import app.tether.phone.clip.ClipTab
+import app.tether.phone.clip.Opening
 import app.tether.phone.clip.ClipboardEngine
 import app.tether.phone.clip.OWN_MARKER
 import app.tether.phone.clip.SENSITIVE_MARKER
@@ -275,6 +276,45 @@ class ClipNativeTest {
             assertFalse(File(app.noBackupFilesDir, "clip/incoming/down.bin").exists())
             assertTrue(runBlocking { sync.copy(listOf(away.id)) })
             assertEquals(MediaStore.AUTHORITY, clipboard.primaryClip!!.getItemAt(0).uri.authority)
+
+            // A tap: the phone's app for it gets a content address it may read once.
+            val application = shadowOf(app as Application)
+            application.clearNextStartedActivities()
+            assertEquals(Opening.Opened, runBlocking { sync.open(away.id) })
+            val opened = application.nextStartedActivity
+            assertEquals(Intent.ACTION_VIEW, opened.action)
+            assertEquals(MediaStore.AUTHORITY, opened.data!!.authority)
+            assertTrue(opened.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
+
+            // Nothing on the phone takes it: that is said, and nothing is started.
+            application.checkActivities(true)
+            assertEquals(Opening.NoApp, runBlocking { sync.open(away.id) })
+            assertEquals(Opening.Failed, runBlocking { sync.open(away.id, folder = true) })
+            application.checkActivities(false)
+            assertEquals(Opening.Folder, runBlocking { sync.open(away.id, folder = true) })
+            assertEquals("vnd.android.document/directory", application.nextStartedActivity.type)
+
+            // Deleted since: said so, and fetched again under the same row.
+            assertTrue(arrived.delete())
+            assertEquals(Opening.Missing, runBlocking { sync.open(away.id) })
+            assertFalse(runBlocking { sync.copy(listOf(away.id)) })
+            sync.transfer(away.id)
+            until("fetched again") { arrived.length() == 200_000L && sync.transfers.value.isEmpty() }
+            assertEquals(Opening.Opened, runBlocking { sync.open(away.id) })
+            assertEquals(1, sync.history().count { it.preview == "down.bin" })
+
+            // An app file goes to the folder, from where Android lets it be installed.
+            val package_ = folder.newFile("some.apk").apply { writeBytes(ByteArray(10_000) { 9 }) }
+            tell("copy-file.txt", package_.path)
+            until("shown on the phone") { sync.history().any { it.preview == "some.apk" && it.away } }
+            val apk = sync.history().first { it.preview == "some.apk" }
+            sync.transfer(apk.id)
+            until("downloaded") {
+                sync.history().any { it.id == apk.id && !it.away } && sync.transfers.value.isEmpty()
+            }
+            application.clearNextStartedActivities()
+            assertEquals(Opening.Installer, runBlocking { sync.open(apk.id) })
+            assertNull(application.nextStartedActivity)
 
             // No room in Downloads: the file stays in the app, and moves at the next start.
             FakeProvider.full = true

@@ -43,6 +43,16 @@ class PublicFiles(private val context: Context, private val remembered: File) {
         return true
     }
 
+    /** Whether what was moved there is still there: deleting it, or moving it away, ends the address. */
+    fun readable(uri: String): Boolean = runCatching {
+        val address = Uri.parse(uri)
+        // A file in the bin can still be opened by its owner, but is gone for the person.
+        val binned = context.contentResolver
+            .query(address, arrayOf(MediaStore.MediaColumns.IS_TRASHED), null, null, null)
+            ?.use { it.moveToFirst() && it.getInt(0) == 1 } == true
+        !binned && context.contentResolver.openFileDescriptor(address, "r")?.use { true } == true
+    }.getOrDefault(false)
+
     fun toPictures(png: ByteArray, name: String): Boolean = store(
         MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
         "${Environment.DIRECTORY_PICTURES}/Tether",

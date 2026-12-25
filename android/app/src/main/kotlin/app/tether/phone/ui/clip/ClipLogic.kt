@@ -5,6 +5,8 @@ import app.tether.phone.clip.ClipItem
 import app.tether.phone.clip.ClipKind
 import app.tether.phone.clip.ClipTab
 import app.tether.phone.clip.SyncStatus
+import app.tether.phone.clip.TRANSFER_FOLDER
+import app.tether.phone.clip.transferred
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -100,7 +102,8 @@ fun rowText(
             item.width > 0 && item.height > 0 -> add("${item.width} × ${item.height}")
         }
     }
-    val meta = (listOf(source, ago(item.copied, now, zone, locale)) + size).joinToString(" · ")
+    val place = if (item.transferred) listOf("in $TRANSFER_FOLDER") else emptyList()
+    val meta = (listOf(source, ago(item.copied, now, zone, locale)) + size + place).joinToString(" · ")
     val tag = if (!item.private) null else if (item.kind == ClipKind.Text) "Password" else "Private"
     // A saved text with a name is known by its name; the text itself goes below.
     val name = item.title?.takeIf { tab == ClipTab.Saved && it.isNotBlank() }
@@ -108,7 +111,14 @@ fun rowText(
 }
 
 /** One ticked row, remembered even while a search hides it. */
-data class Tick(val id: String, val text: Boolean, val saved: Boolean, val away: Boolean)
+data class Tick(
+    val id: String,
+    val text: Boolean,
+    val saved: Boolean,
+    val away: Boolean,
+    /** A file that came over from the PC: it has a folder to be shown in. */
+    val file: Boolean = false,
+)
 
 /** The ticked rows, in the order they were ticked. */
 data class Selection(val ticks: List<Tick> = emptyList()) {
@@ -120,7 +130,7 @@ data class Selection(val ticks: List<Tick> = emptyList()) {
     fun toggle(item: ClipItem): Selection = if (has(item.id)) {
         Selection(ticks.filter { it.id != item.id })
     } else {
-        Selection(ticks + Tick(item.id, item.kind == ClipKind.Text, item.saved, item.away))
+        Selection(ticks + Tick(item.id, item.kind == ClipKind.Text, item.saved, item.away, item.transferred))
     }
 
     /** Where a ticked text lands when copied together; `null` for anything else. */
@@ -142,6 +152,9 @@ data class Selection(val ticks: List<Tick> = emptyList()) {
                 else -> "Copy $count texts together"
             }
         }
+
+    /** The one transferred file ticked, which "Show in folder" is about. */
+    val folderId: String? get() = ticks.singleOrNull()?.takeIf { it.file }?.id
 
     /** Texts not yet in Saved. */
     val keepIds: List<String> get() = ticks.filter { it.text && !it.saved }.map { it.id }

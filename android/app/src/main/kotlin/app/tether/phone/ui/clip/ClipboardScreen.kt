@@ -1,5 +1,6 @@
 package app.tether.phone.ui.clip
 
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -41,6 +42,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
@@ -54,13 +58,18 @@ import app.tether.phone.clip.ClipItem
 import app.tether.phone.clip.ClipPage
 import app.tether.phone.clip.ClipTab
 import app.tether.phone.clip.Clipboard
+import app.tether.phone.clip.Opening
 import app.tether.phone.clip.SyncStatus
+import app.tether.phone.clip.TRANSFER_FOLDER
+import app.tether.phone.clip.transferred
 import app.tether.phone.ui.Button
 import app.tether.phone.ui.ButtonKind
 import app.tether.phone.ui.ConfirmSheet
 import app.tether.phone.ui.Dot
 import app.tether.phone.ui.Glyph
 import app.tether.phone.ui.Label
+import app.tether.phone.ui.LocalBottomCover
+import app.tether.phone.ui.BottomFade
 import app.tether.phone.ui.Sheet
 import app.tether.phone.ui.theme.LocalColors
 import app.tether.phone.ui.theme.inter
@@ -107,6 +116,9 @@ fun ClipboardScreen(
     var revealed by remember { mutableStateOf<Revealed?>(null) }
     var saving by remember { mutableStateOf(emptySet<String>()) }
     var deleting by remember { mutableStateOf(false) }
+    /** A transferred file that turned out to be gone. */
+    var missing by remember { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
     var adding by rememberSaveable { mutableStateOf(false) }
     val list = rememberLazyListState()
     val thumbs = remember(clipboard) { Thumbs(clipboard, decodeOn) }
@@ -167,11 +179,38 @@ fun ClipboardScreen(
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { revealed = null }
     BackHandler(selecting) { stopSelecting() }
 
+    fun open(id: String, folder: Boolean = false) {
+        scope.launch {
+            when (val result = clipboard.open(id, folder)) {
+                Opening.Opened, Opening.Folder -> {}
+                Opening.NoApp, Opening.Installer -> {
+                    // Said while Tether is still in front: the folder comes over it.
+                    val why = if (result == Opening.NoApp) {
+                        "No app here opens it. It is in $TRANSFER_FOLDER."
+                    } else {
+                        "Tap it in $TRANSFER_FOLDER to install it."
+                    }
+                    Toast.makeText(context, why, Toast.LENGTH_LONG).show()
+                    if (clipboard.open(id, folder = true) != Opening.Folder) tell(why)
+                }
+                Opening.Missing ->
+                    if (canTransfer(status)) {
+                        missing = id
+                    } else {
+                        tell("The file was moved or deleted. It can be transferred again with the PC there.")
+                    }
+                Opening.Failed -> tell("Could not show it. It is in $TRANSFER_FOLDER.")
+            }
+        }
+    }
+
     fun tap(item: ClipItem) {
         if (selecting) {
             selection = selection.toggle(item)
         } else if (item.away) {
             tell(if (canTransfer(status)) "Still on the PC. Press Transfer first." else "Still on the PC.")
+        } else if (item.transferred) {
+            open(item.id)
         } else {
             scope.launch { tell(if (clipboard.copy(listOf(item.id))) "Copied" else "Could not copy") }
         }
@@ -187,6 +226,12 @@ fun ClipboardScreen(
         // With no screen lock there is nothing to ask for.
         if (check.available) check.ask("Show password") { if (it == CheckResult.Passed) reveal() } else reveal()
     }
+
+    // The row of actions floats above the bar, with the list running on beneath both.
+    val cover = LocalBottomCover.current
+    var rowPixels by remember { mutableIntStateOf(0) }
+    val acting = selecting && selection.size > 0
+    val row = if (acting) with(LocalDensity.current) { rowPixels.toDp() } else 0.dp
 
     Box(modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().padding(start = 14.dp, end = 14.dp, top = 6.dp)) {
@@ -234,7 +279,7 @@ fun ClipboardScreen(
             LazyColumn(
                 Modifier.weight(1f).fillMaxWidth(),
                 state = list,
-                contentPadding = PaddingValues(bottom = 10.dp),
+                contentPadding = PaddingValues(bottom = 20.dp + cover + row),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 if (unprotected) item(key = "unprotected") { Unprotected() }
@@ -280,45 +325,58 @@ fun ClipboardScreen(
                 }
                 if (current != null && items.isEmpty()) item(key = "empty") { Empty(tab, current.query) }
             }
-            if (selecting && selection.size > 0) {
-                SelectionBar(
-                    selection,
-                    delete = { deleting = true },
-                    keep = if (tab == ClipTab.History && selection.keepIds.isNotEmpty()) {
-                        {
-                            val ids = selection.keepIds
-                            stopSelecting()
-                            scope.launch {
-                                ids.forEach { clipboard.pin(it) }
-                                tell("Kept in Saved")
-                            }
-                        }
-                    } else {
-                        null
-                    },
-                    copy = {
-                        val ids = selection.copyIds
+        }
+
+        BottomFade(row)
+
+        if (acting) {
+            SelectionBar(
+                selection,
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(start = 14.dp, end = 14.dp, bottom = cover)
+                    .onSizeChanged { rowPixels = it.height },
+                delete = { deleting = true },
+                keep = if (tab == ClipTab.History && selection.keepIds.isNotEmpty()) {
+                    {
+                        val ids = selection.keepIds
                         stopSelecting()
                         scope.launch {
-                            val done = clipboard.copy(ids)
-                            tell(
-                                when {
-                                    !done -> "Could not copy"
-                                    ids.size > 1 -> "Copied ${ids.size} texts together"
-                                    else -> "Copied"
-                                },
-                            )
+                            ids.forEach { clipboard.pin(it) }
+                            tell("Kept in Saved")
                         }
-                    },
-                )
-            }
+                    }
+                } else {
+                    null
+                },
+                folder = selection.folderId?.let { id ->
+                    {
+                        stopSelecting()
+                        open(id, folder = true)
+                    }
+                },
+                copy = {
+                    val ids = selection.copyIds
+                    stopSelecting()
+                    scope.launch {
+                        val done = clipboard.copy(ids)
+                        tell(
+                            when {
+                                !done -> "Could not copy"
+                                ids.size > 1 -> "Copied ${ids.size} texts together"
+                                else -> "Copied"
+                            },
+                        )
+                    }
+                },
+            )
         }
 
         notice?.let { shown ->
             Row(
                 Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(start = 16.dp, end = 16.dp, bottom = if (selecting) 72.dp else 16.dp)
+                    .padding(start = 16.dp, end = 16.dp, bottom = cover + if (acting) row + 8.dp else 16.dp)
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(14.dp))
                     .background(colors.text)
@@ -346,6 +404,21 @@ fun ClipboardScreen(
                 stopSelecting()
                 scope.launch { ids.forEach { clipboard.remove(it, from) } }
             },
+        )
+    }
+
+    missing?.let { id ->
+        ConfirmSheet(
+            R.drawable.ic_file,
+            "This file was moved or deleted",
+            "It is no longer where Tether put it. Transfer it from the PC again?",
+            "Transfer again",
+            onCancel = { missing = null },
+            onConfirm = {
+                missing = null
+                clipboard.transfer(id)
+            },
+            danger = false,
         )
     }
 
@@ -451,10 +524,17 @@ private fun TextTap(text: String, icon: Int? = null, onClick: () -> Unit) {
 }
 
 @Composable
-private fun SelectionBar(selection: Selection, delete: () -> Unit, keep: (() -> Unit)?, copy: () -> Unit) {
+private fun SelectionBar(
+    selection: Selection,
+    modifier: Modifier,
+    delete: () -> Unit,
+    keep: (() -> Unit)?,
+    folder: (() -> Unit)?,
+    copy: () -> Unit,
+) {
     val colors = LocalColors.current
     FlowRow(
-        Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 8.dp),
+        modifier.fillMaxWidth().padding(top = 2.dp, bottom = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
         itemVerticalAlignment = Alignment.CenterVertically,
@@ -466,6 +546,11 @@ private fun SelectionBar(selection: Selection, delete: () -> Unit, keep: (() -> 
         if (keep != null) {
             Button(keep, Modifier.heightIn(min = 48.dp), radius = 12.dp, padding = padding) {
                 Label("Keep in Saved", inter(13f, 700))
+            }
+        }
+        if (folder != null) {
+            Button(folder, Modifier.heightIn(min = 48.dp), radius = 12.dp, padding = padding) {
+                Label("Show in folder", inter(13f, 700))
             }
         }
         val label = selection.copyLabel

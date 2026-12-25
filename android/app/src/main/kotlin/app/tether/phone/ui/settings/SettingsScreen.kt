@@ -31,8 +31,10 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import app.tether.phone.R
 import app.tether.phone.clip.ClipAccess
+import app.tether.phone.clip.CopyCheck
 import app.tether.phone.data.ThemeChoice
 import app.tether.phone.link.Phase
+import app.tether.phone.ui.BottomFade
 import app.tether.phone.ui.Button
 import app.tether.phone.ui.ButtonKind
 import app.tether.phone.ui.Choice
@@ -40,6 +42,7 @@ import app.tether.phone.ui.ConfirmSheet
 import app.tether.phone.ui.Dot
 import app.tether.phone.ui.Glyph
 import app.tether.phone.ui.Label
+import app.tether.phone.ui.LocalBottomCover
 import app.tether.phone.ui.SwitchKnob
 import app.tether.phone.ui.Tile
 import app.tether.phone.ui.TileTitle
@@ -68,6 +71,8 @@ data class SettingsUi(
     /** The phone has a screen lock, which the history lock needs. */
     val screenLock: Boolean = true,
     val access: ClipAccess,
+    val copy: CopyCheck = CopyCheck(),
+    val widgetsPlaced: Int = 0,
 )
 
 class SettingsActions(
@@ -80,137 +85,116 @@ class SettingsActions(
     val dots: (Boolean) -> Unit = {},
     val lockHistory: (Boolean) -> Unit = {},
     val setup: SetupActions = SetupActions(),
+    val checkCopies: () -> Unit = {},
+    val tryOtherWays: () -> Unit = {},
+    /** Asks for a widget on the home screen; `false` if Android would not. */
+    val addWidget: () -> Boolean = { false },
 )
 
 @Composable
 fun SettingsScreen(ui: SettingsUi, actions: SettingsActions, modifier: Modifier = Modifier) {
     val colors = LocalColors.current
     var removing by rememberSaveable { mutableStateOf(false) }
-    Column(
-        modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                Modifier
-                    .size(40.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .clickable(role = Role.Button, onClick = actions.back),
-                contentAlignment = Alignment.Center,
-            ) { Glyph(R.drawable.ic_back, 22.dp, description = "Back") }
-            Label("Settings", inter(22f, 750), Modifier.padding(start = 4.dp, top = 8.dp, bottom = 10.dp))
-        }
-
-        if (ui.localNetworkMissing) {
-            Tile(Modifier.fillMaxWidth()) {
-                Label("Local network access is off, so Tether cannot reach your PC.", inter(14f, 550))
-                Spacer(Modifier.height(12.dp))
-                Button(actions.allowLocalNetwork, kind = ButtonKind.Primary) { Label("Allow", inter(13f, 700)) }
+    Box(modifier.fillMaxSize()) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 20.dp + LocalBottomCover.current),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(role = Role.Button, onClick = actions.back),
+                    contentAlignment = Alignment.Center,
+                ) { Glyph(R.drawable.ic_back, 22.dp, description = "Back") }
+                Label("Settings", inter(22f, 750), Modifier.padding(start = 4.dp, top = 8.dp, bottom = 10.dp))
             }
-        }
 
-        Tile(Modifier.fillMaxWidth(), padding = PaddingValues(0.dp)) {
-            SwitchRow("Sync with PC", "Copies appear on both devices.", ui.sync, actions.sync)
-            Divider()
-            SwitchRow(
-                "Show passwords as dots",
-                if (ui.screenLock) "Fingerprint to show one." else "Press Show to see one.",
-                ui.dots, actions.dots,
-            )
-            Divider()
-            SwitchRow(
-                "Lock history with fingerprint",
-                if (ui.screenLock) "Asked when you open the clipboard." else "Set a screen lock on this phone first.",
-                ui.lockHistory, actions.lockHistory,
-            )
-        }
-
-        SyncSetup(ui.access, actions.setup, folding = false)
-
-        Tile(Modifier.fillMaxWidth()) {
-            TileTitle("Theme")
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                ThemeChoice.entries.forEach { choice ->
-                    Choice(
-                        selected = ui.theme == choice,
-                        onClick = { actions.theme(choice) },
-                        modifier = Modifier.weight(1f),
-                    ) { Label(choice.name, inter(13f, 600)) }
+            if (ui.localNetworkMissing) {
+                Tile(Modifier.fillMaxWidth()) {
+                    Label("Local network access is off, so Tether cannot reach your PC.", inter(14f, 550))
+                    Spacer(Modifier.height(12.dp))
+                    Button(actions.allowLocalNetwork, kind = ButtonKind.Primary) { Label("Allow", inter(13f, 700)) }
                 }
             }
-        }
 
-        Tile(Modifier.fillMaxWidth()) {
-            TileTitle("Paired PC")
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Box(
-                    Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)).background(colors.raise),
-                    contentAlignment = Alignment.Center,
-                ) { Glyph(R.drawable.ic_monitor, 22.dp, colors.icon) }
-                Column(Modifier.weight(1f)) {
-                    Label(ui.pcName, inter(14f, 650))
-                    Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Dot(if (ui.phase == Phase.Online) colors.ok else colors.muted)
-                        val now = if (ui.phase == Phase.Online) "Connected" else statusText(ui.phase)
-                        val since = ui.pairedAt?.let {
-                            " · paired " + DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(it))
-                        }.orEmpty()
-                        Label(now + since, inter(12f, 450), Modifier.padding(start = 6.dp), colors.muted)
+            Tile(Modifier.fillMaxWidth(), padding = PaddingValues(0.dp)) {
+                SwitchRow("Sync with PC", "Copies appear on both devices.", ui.sync, actions.sync)
+                Divider()
+                SwitchRow(
+                    "Show passwords as dots",
+                    if (ui.screenLock) "Fingerprint to show one." else "Press Show to see one.",
+                    ui.dots, actions.dots,
+                )
+                Divider()
+                SwitchRow(
+                    "Lock history with fingerprint",
+                    if (ui.screenLock) "Asked when you open the clipboard." else "Set a screen lock on this phone first.",
+                    ui.lockHistory, actions.lockHistory,
+                )
+            }
+
+            SyncSetup(ui.access, actions.setup, folding = false)
+
+            CopyCheckTile(ui.copy, actions.checkCopies, actions.tryOtherWays)
+
+            Tile(Modifier.fillMaxWidth()) {
+                TileTitle("Theme")
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ThemeChoice.entries.forEach { choice ->
+                        Choice(
+                            selected = ui.theme == choice,
+                            onClick = { actions.theme(choice) },
+                            modifier = Modifier.weight(1f),
+                        ) { Label(choice.name, inter(13f, 600)) }
                     }
                 }
             }
-            Button(
-                { removing = true },
-                Modifier.fillMaxWidth().padding(top = 12.dp),
-                kind = ButtonKind.Danger,
-                padding = PaddingValues(12.dp),
-            ) {
-                Glyph(R.drawable.ic_trash, 16.dp)
-                Label("Remove this PC", inter(13f, 700))
-            }
-        }
 
-        Tile(Modifier.fillMaxWidth()) {
-            TileTitle("Widget buttons · ${ui.widgetButtons.size} of ${WidgetButtons.MAX}")
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                WidgetButton.entries.chunked(2).forEach { pair ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        pair.forEach { button ->
-                            val chosen = button in ui.widgetButtons
-                            val possible = chosen || ui.widgetButtons.size < WidgetButtons.MAX
-                            Choice(
-                                selected = chosen,
-                                onClick = { actions.toggleWidgetButton(button) },
-                                enabled = possible,
-                                role = Role.Checkbox,
-                                modifier = Modifier.weight(1f).alpha(if (possible) 1f else 0.42f)
-                                    .testTag("widget ${button.name}"),
-                                padding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                            ) {
-                                Row(
-                                    Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(9.dp),
-                                ) {
-                                    Glyph(button.icon, 18.dp)
-                                    Label(button.label, inter(13f, 600), lines = 2)
-                                }
-                            }
+            Tile(Modifier.fillMaxWidth()) {
+                TileTitle("Paired PC")
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Box(
+                        Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)).background(colors.raise),
+                        contentAlignment = Alignment.Center,
+                    ) { Glyph(R.drawable.ic_monitor, 22.dp, colors.icon) }
+                    Column(Modifier.weight(1f)) {
+                        Label(ui.pcName, inter(14f, 650))
+                        Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Dot(if (ui.phase == Phase.Online) colors.ok else colors.muted)
+                            val now = if (ui.phase == Phase.Online) "Connected" else statusText(ui.phase)
+                            val since = ui.pairedAt?.let {
+                                " · paired " + DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(it))
+                            }.orEmpty()
+                            Label(now + since, inter(12f, 450), Modifier.padding(start = 6.dp), colors.muted)
                         }
                     }
                 }
+                Button(
+                    { removing = true },
+                    Modifier.fillMaxWidth().padding(top = 12.dp),
+                    kind = ButtonKind.Danger,
+                    padding = PaddingValues(12.dp),
+                ) {
+                    Glyph(R.drawable.ic_trash, 16.dp)
+                    Label("Remove this PC", inter(13f, 700))
+                }
             }
-        }
 
-        Tile(Modifier.fillMaxWidth()) {
-            Row {
-                Label("Version", inter(14f, 550), Modifier.weight(1f))
-                Label(ui.version, inter(14f, 450), color = colors.muted)
+            WidgetTile(ui.widgetButtons, ui.widgetsPlaced, actions.addWidget, actions.toggleWidgetButton)
+
+            Tile(Modifier.fillMaxWidth()) {
+                Row {
+                    Label("Version", inter(14f, 550), Modifier.weight(1f))
+                    Label(ui.version, inter(14f, 450), color = colors.muted)
+                }
             }
         }
+        BottomFade()
     }
 
     if (removing) {

@@ -177,6 +177,45 @@ fn pc_files_arrive_on_the_phone_after_transfer() {
 }
 
 #[test]
+fn a_file_moved_or_deleted_on_the_phone_can_be_fetched_again() {
+    let mut rig = rig();
+    let data = bytes(3 * MB, 9);
+    let a = write(&rig.dir.path().join("pc-files"), "again.bin", &data);
+    let id = rig.copy_pc(files(&[a]));
+    rig.sync();
+    let folder = rig.dir.path().join("incoming");
+    let mut link = rig.channel();
+    let mut run = |rig: &mut Rig, again: bool| loop {
+        let time = rig.time.clone();
+        let clock = move || time.now();
+        let step = if again {
+            rig.phone.replica.download_again_step(&mut rig.phone.store, &mut link, &id, &folder, &clock)
+        } else {
+            rig.phone.replica.download_step(&mut rig.phone.store, &mut link, &id, &folder, &clock)
+        };
+        if step.unwrap() == Progress::Done {
+            break;
+        }
+    };
+    run(&mut rig, false);
+    let arrived = paths_of(&rig.phone.store, &id);
+    assert_eq!(fs::read(&arrived[0]).unwrap(), data);
+    fs::remove_file(&arrived[0]).unwrap();
+
+    // An ordinary transfer has nothing left to do, so a late one fetches nothing.
+    run(&mut rig, false);
+    assert!(!arrived[0].exists());
+
+    let before = rig.phone.store.item(&id).unwrap().file_bytes;
+    run(&mut rig, true);
+    assert_eq!(fs::read(&arrived[0]).unwrap(), data, "under the same name");
+    assert_eq!(paths_of(&rig.phone.store, &id), arrived);
+    let after = rig.phone.store.item(&id).unwrap();
+    assert!(!after.away && after.file_bytes == before);
+    assert!(leftovers(&folder).is_empty());
+}
+
+#[test]
 fn cancelling_leaves_nothing_behind_and_can_be_asked_again() {
     let mut rig = rig();
     let a = write(&rig.dir.path().join("phone-files"), "movie.mkv", &bytes(MB, 1));

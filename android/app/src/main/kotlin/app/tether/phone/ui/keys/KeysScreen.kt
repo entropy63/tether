@@ -71,6 +71,7 @@ import app.tether.phone.ui.ButtonKind
 import app.tether.phone.ui.Dot
 import app.tether.phone.ui.Glyph
 import app.tether.phone.ui.Label
+import app.tether.phone.ui.LocalBottomCover
 import app.tether.phone.ui.Tile
 import app.tether.phone.ui.theme.LocalColors
 import app.tether.phone.ui.theme.inter
@@ -116,7 +117,9 @@ fun KeysScreen(ui: KeysUi, send: (List<InputEvent>) -> Unit, modifier: Modifier 
     // The keyboard does not outlive the screen it types from.
     DisposableEffect(field) { onDispose { field.hide() } }
 
-    Column(modifier.fillMaxSize().padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 8.dp)) {
+    // Nothing here scrolls, so the pad and the buttons stay clear of the bar.
+    val cover = LocalBottomCover.current
+    Column(modifier.fillMaxSize().padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 8.dp + cover)) {
         Header(ui)
         if (ui.needsUpdate) {
             Tile(Modifier.fillMaxWidth()) {
