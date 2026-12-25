@@ -3,6 +3,7 @@ package app.tether.phone.ui.keys
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Color
+import android.os.LocaleList
 import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
@@ -14,6 +15,7 @@ import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputConnectionWrapper
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
+import java.util.Locale
 import app.tether.phone.input.InputEvent
 import app.tether.phone.input.PcKey
 import app.tether.phone.input.Typing
@@ -35,8 +37,7 @@ class TypingField(context: Context) : EditText(context) {
     init {
         inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
             InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-        imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING or EditorInfo.IME_FLAG_NO_EXTRACT_UI or
-            EditorInfo.IME_FLAG_NO_FULLSCREEN
+        imeOptions = OPTIONS
         isSaveEnabled = false
         isSaveFromParentEnabled = false
         importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
@@ -75,6 +76,15 @@ class TypingField(context: Context) : EditText(context) {
         setText("")
         quiet = false
         told = ""
+        context.getSystemService(InputMethodManager::class.java).restartInput(this)
+    }
+
+    /** Ask the keyboard for English while a shortcut is being typed. Not every one listens. */
+    fun latin(on: Boolean) {
+        val options = if (on) OPTIONS or EditorInfo.IME_FLAG_FORCE_ASCII else OPTIONS
+        if (imeOptions == options) return
+        imeOptions = options
+        imeHintLocales = if (on) LocaleList(Locale.ENGLISH) else null
         context.getSystemService(InputMethodManager::class.java).restartInput(this)
     }
 
@@ -136,5 +146,7 @@ class TypingField(context: Context) : EditText(context) {
 
     private companion object {
         const val KEEP_AT_MOST = 2_000
+        const val OPTIONS = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING or EditorInfo.IME_FLAG_NO_EXTRACT_UI or
+            EditorInfo.IME_FLAG_NO_FULLSCREEN
     }
 }

@@ -50,15 +50,20 @@ class LinkInputPort(
     override fun close(handle: Long) = link.close(handle)
 }
 
-data class InputUi(val connected: Boolean = false, val blocked: Blocked? = null)
+data class InputUi(
+    val connected: Boolean = false,
+    val blocked: Blocked? = null,
+    /** The toggles that are on. */
+    val mods: Map<PcModifier, Latch> = emptyMap(),
+)
 
 /**
  * Sends mouse and keyboard to the PC for as long as the screen is up, then [close].
  *
  * One message is on its way at a time; what happens meanwhile goes into the next one.
  * A message that failed is never sent again, since it may have arrived: what waited
- * behind it is dropped too, and [lost] says so. Held buttons are let go on [close];
- * when the link drops the PC lets them go by itself.
+ * behind it is dropped too, and [lost] says so. Held buttons and keys are let go on
+ * [close]; when the link drops the PC lets them go by itself.
  */
 class InputSession(
     private val port: InputPort,
@@ -70,6 +75,7 @@ class InputSession(
     private val queue = InputQueue()
     /** Buttons that are down, as far as what was queued says. */
     private val held = LinkedHashSet<MouseButton>()
+    private val modifiers = Modifiers(clock)
     @Volatile private var closed = false
     private val signal = Channel<Unit>(Channel.CONFLATED)
 
@@ -94,11 +100,32 @@ class InputSession(
                     val changes = if (event.down) held.add(event.button) else held.remove(event.button)
                     if (!changes) return@forEach
                 }
-                queue.add(event)
+                modifiers.apply(event, held.isNotEmpty()).forEach(queue::add)
             }
+            showModifiers()
         }
         signal.trySend(Unit)
     }
+
+    /** A tap on the Ctrl, Win, Alt or Shift toggle. */
+    fun tap(modifier: PcModifier) = change { modifiers.tap(modifier) }
+
+    /** The fingers left the pad or the scroll strip. */
+    fun lifted() = change { modifiers.lifted(held.isNotEmpty()) }
+
+    /** Open the Start menu. */
+    fun start() = change { modifiers.start() }
+
+    private fun change(events: () -> List<InputEvent>) {
+        synchronized(lock) {
+            if (closed) return
+            events().forEach(queue::add)
+            showModifiers()
+        }
+        signal.trySend(Unit)
+    }
+
+    private fun showModifiers() = _ui.update { it.copy(mods = modifiers.shown()) }
 
     /** The app is no longer in front. */
     fun releaseAll() {
@@ -120,6 +147,8 @@ class InputSession(
     private fun release() {
         held.forEach { queue.add(InputEvent.Button(it, false)) }
         held.clear()
+        modifiers.release().forEach(queue::add)
+        showModifiers()
     }
 
     private suspend fun work() {
@@ -148,7 +177,7 @@ class InputSession(
             var holding = false
             var ending = false
             val batch = synchronized(lock) {
-                holding = held.isNotEmpty()
+                holding = held.isNotEmpty() || modifiers.holding
                 ending = closed
                 queue.take()
             }
@@ -174,7 +203,13 @@ class InputSession(
                         val anything = batch.isNotEmpty() || !queue.isEmpty
                         queue.clear()
                         // On a live session the PC still holds them; otherwise it has let go.
-                        if (gone) held.clear() else release()
+                        if (gone) {
+                            held.clear()
+                            modifiers.forget()
+                            showModifiers()
+                        } else {
+                            release()
+                        }
                         if (anything) _lost.tryEmit(Unit)
                     }
                     if (gone) {
@@ -195,6 +230,8 @@ class InputSession(
             val anything = !queue.isEmpty
             queue.clear()
             held.clear()
+            modifiers.forget()
+            showModifiers()
             if (anything) _lost.tryEmit(Unit)
         }
     }

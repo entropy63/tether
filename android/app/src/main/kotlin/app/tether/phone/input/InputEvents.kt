@@ -17,13 +17,55 @@ object Limits {
 
 enum class MouseButton(val wire: String) { Left("left"), Right("right") }
 
-/** The keys that are not typed as text. */
-enum class PcKey(val wire: String) {
-    Escape("escape"),
-    Tab("tab"),
-    Enter("enter"),
-    Delete("delete"),
-    Backspace("backspace"),
+/**
+ * A key the PC presses as a key. Only the ones named here can be asked for, by the name
+ * `Key` in tether-link gives them; the PC presses the key at that place whatever its
+ * keyboard language, so a shortcut works in Arabic as it does in English.
+ */
+@JvmInline
+value class PcKey private constructor(val wire: String) {
+    companion object {
+        val Escape = PcKey("escape")
+        val Tab = PcKey("tab")
+        val Enter = PcKey("enter")
+        val Delete = PcKey("delete")
+        val Backspace = PcKey("backspace")
+
+        private val names = mapOf(
+            ' ' to "space", '-' to "minus", '=' to "equals", '[' to "left_bracket", ']' to "right_bracket",
+            '\\' to "backslash", ';' to "semicolon", '\'' to "quote", ',' to "comma", '.' to "period",
+            '/' to "slash", '`' to "backtick",
+        )
+
+        /** What shares its key with another character on a US keyboard. */
+        private val shifted = "_+{}|:\"<>?~!@#\$%^&*()".zip("-=[]\\;',./`1234567890").toMap()
+
+        /** The letters of the Arabic (101) layout, by the key they are on. */
+        private val arabic = "ضصثقفغعهخحجدشسيبلاتنمكطئءؤرىةوزظذأإآ".zip("qwertyuiop[]asdfghjkl;'zxcvnm,./`hyn").toMap()
+
+        private fun name(c: Char): String? {
+            val plain = when (c) {
+                in 'a'..'z', in '0'..'9' -> return c.toString()
+                in 'A'..'Z' -> return c.lowercaseChar().toString()
+                // Arabic digits.
+                in '\u0660'..'\u0669' -> return (c - '\u0660').toString()
+                else -> shifted[c] ?: arabic[c] ?: c
+            }
+            return if (plain in 'a'..'z' || plain in '0'..'9') plain.toString() else names[plain]
+        }
+
+        /** The key for the one character [text], if there is one. */
+        fun of(text: String): PcKey? = if (text.isEmpty()) null else at(text, 0).takeIf { it.second == text.length }?.first
+
+        /** The key for what begins at [index] of [text], and how much of the text it is. */
+        internal fun at(text: String, index: Int): Pair<PcKey?, Int> {
+            val c = text[index]
+            // Lam-alef is one key, typed as the two letters or as the one that joins them.
+            if (c == 'ل' && text.getOrNull(index + 1) == 'ا') return PcKey("b") to 2
+            if (c == '\uFEFB') return PcKey("b") to 1
+            return name(c)?.let(::PcKey) to Character.charCount(text.codePointAt(index))
+        }
+    }
 }
 
 /** One thing the touchpad or keyboard did. */
@@ -33,7 +75,14 @@ sealed interface InputEvent {
     data class Scroll(val dy: Int) : InputEvent
     data class Button(val button: MouseButton, val down: Boolean) : InputEvent
     data class Click(val button: MouseButton) : InputEvent
-    data class Key(val key: PcKey) : InputEvent
+
+    /** Which key was pressed must never reach a log either. */
+    data class Key(val key: PcKey) : InputEvent {
+        override fun toString() = "Key"
+    }
+
+    /** Hold or let go of Ctrl, Win, Alt or Shift. */
+    data class Hold(val modifier: PcModifier, val down: Boolean) : InputEvent
 
     /** What was typed. It must never reach a log, so it does not print itself. */
     class Text(val text: String) : InputEvent {
@@ -66,6 +115,11 @@ private fun JsonObjectBuilder.event(event: InputEvent) {
         is InputEvent.Key -> {
             put("do", "key")
             put("key", event.key.wire)
+        }
+        is InputEvent.Hold -> {
+            put("do", "hold")
+            put("modifier", event.modifier.wire)
+            put("down", event.down)
         }
         is InputEvent.Text -> {
             put("do", "text")

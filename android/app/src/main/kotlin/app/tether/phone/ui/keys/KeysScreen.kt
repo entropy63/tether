@@ -55,12 +55,15 @@ import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import app.tether.phone.R
 import app.tether.phone.input.InputEvent
+import app.tether.phone.input.Latch
+import app.tether.phone.input.PcModifier
 import app.tether.phone.input.MouseButton
 import app.tether.phone.input.PcKey
 import app.tether.phone.input.Touchpad
@@ -72,6 +75,7 @@ import app.tether.phone.ui.Dot
 import app.tether.phone.ui.Glyph
 import app.tether.phone.ui.Label
 import app.tether.phone.ui.LocalBottomCover
+import app.tether.phone.ui.TextUpTo
 import app.tether.phone.ui.Tile
 import app.tether.phone.ui.theme.LocalColors
 import app.tether.phone.ui.theme.inter
@@ -89,6 +93,17 @@ data class KeysUi(
     val notice: String? = null,
     /** Goes up each time something did not reach the PC. */
     val lost: Int = 0,
+    /** The PC can hold Ctrl, Win, Alt and Shift. */
+    val modifiers: Boolean = false,
+    /** The toggles that are on. */
+    val mods: Map<PcModifier, Latch> = emptyMap(),
+)
+
+/** What the toggles and the Start key ask for, and when a finger left the pad. */
+class KeysActions(
+    val tap: (PcModifier) -> Unit = {},
+    val start: () -> Unit = {},
+    val lifted: () -> Unit = {},
 )
 
 fun blockedMessage(blocked: Blocked): String = when (blocked) {
@@ -100,12 +115,25 @@ private const val FADED = 0.42f
 
 /** "Keys & mouse": the phone as the PC's touchpad and keyboard. */
 @Composable
-fun KeysScreen(ui: KeysUi, send: (List<InputEvent>) -> Unit, modifier: Modifier = Modifier) {
+fun KeysScreen(
+    ui: KeysUi,
+    send: (List<InputEvent>) -> Unit,
+    modifier: Modifier = Modifier,
+    actions: KeysActions = KeysActions(),
+) {
     val colors = LocalColors.current
     val context = LocalContext.current
     val field = remember { TypingField(context) }
     val currentSend by rememberUpdatedState(send)
-    field.onTyped = { currentSend(it) }
+    val held by rememberUpdatedState(ui.mods.isNotEmpty())
+    field.onTyped = {
+        currentSend(it)
+        // What went as a shortcut is not text on the PC, so it is not kept here either.
+        if (held) field.post(field::clear)
+    }
+    val lifted by rememberUpdatedState(actions.lifted)
+    // The letters of a shortcut are easiest to find on an English keyboard.
+    LaunchedEffect(held) { field.latin(held) }
 
     // A click or a key may move the caret on the PC: the keyboard starts afresh.
     fun act(events: List<InputEvent>) {
@@ -139,8 +167,34 @@ fun KeysScreen(ui: KeysUi, send: (List<InputEvent>) -> Unit, modifier: Modifier 
                     HoldButton("Right click", MouseButton.Right, ui.enabled, ::act, Modifier.weight(1f))
                 }
             }
+            val toggles = @Composable {
+                if (ui.modifiers) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PcModifier.entries.forEach { each ->
+                            Toggle(each, ui.mods[each] ?: Latch.Off, ui.enabled, Modifier.weight(1f)) {
+                                actions.tap(each)
+                            }
+                        }
+                    }
+                } else {
+                    Box(Modifier.fillMaxWidth().height(TOGGLE_HEIGHT), Alignment.Center) {
+                        TextUpTo {
+                            Label(
+                                "Update Tether on the PC for Ctrl, Win, Alt and Shift.",
+                                inter(12f, 550, 1.3f), color = colors.muted, align = TextAlign.Center, lines = 2,
+                            )
+                        }
+                    }
+                }
+            }
             val keys = @Composable {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (ui.modifiers) {
+                        KeyButton("Start", ui.enabled, Modifier.weight(1f).semantics { contentDescription = "Start menu" }) {
+                            field.clear()
+                            actions.start()
+                        }
+                    }
                     listOf("Esc" to PcKey.Escape, "Tab" to PcKey.Tab, "Enter" to PcKey.Enter, "Delete" to PcKey.Delete)
                         .forEach { (label, key) ->
                             KeyButton(label, ui.enabled, Modifier.weight(1f)) { act(listOf(InputEvent.Key(key))) }
@@ -159,36 +213,43 @@ fun KeysScreen(ui: KeysUi, send: (List<InputEvent>) -> Unit, modifier: Modifier 
                     Label(if (typing) "Hide keyboard" else "Show keyboard", inter(15f, 800), lines = 1)
                 }
             }
+            val pad = @Composable { Pad(ui.enabled, ::act) { lifted() } }
             // The design's height; less when the keyboard is up or the screen is small.
-            val fixed = 10.dp + 56.dp + 10.dp + 46.dp + 10.dp + 56.dp
+            val fixed = 10.dp + 56.dp + 10.dp + TOGGLE_HEIGHT + 8.dp + 46.dp + 10.dp + 56.dp
             val room = maxHeight
             when {
                 room >= fixed + 96.dp -> Column {
-                    Box(Modifier.fillMaxWidth().height(minOf(330.dp, room - fixed))) { Pad(ui.enabled, ::act) }
+                    Box(Modifier.fillMaxWidth().height(minOf(330.dp, room - fixed))) { pad() }
                     Spacer(Modifier.height(10.dp))
                     clicks()
                     Spacer(Modifier.height(10.dp))
+                    toggles()
+                    Spacer(Modifier.height(8.dp))
                     keys()
                     Spacer(Modifier.height(10.dp))
                     keyboard()
                 }
                 // Landscape: the pad beside the buttons, the keyboard's button first.
                 maxWidth >= 480.dp -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Box(Modifier.weight(1f).fillMaxHeight()) { Pad(ui.enabled, ::act) }
+                    Box(Modifier.weight(1f).fillMaxHeight()) { pad() }
                     Column(
-                        Modifier.width(260.dp).fillMaxHeight().verticalScroll(rememberScrollState()),
+                        Modifier.width(280.dp).fillMaxHeight().verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         keyboard()
-                        clicks()
+                        toggles()
                         keys()
+                        clicks()
                     }
                 }
                 // Short and narrow (split screen): a tap on the pad clicks, so the click buttons go.
                 else -> {
-                    val keyRow = room >= 56.dp + 10.dp + 46.dp + 10.dp + 56.dp
+                    // The toggles stay the longest: a shortcut is typed with the keyboard up.
+                    val toggleRow = room >= 56.dp + 10.dp + TOGGLE_HEIGHT + 10.dp + 56.dp
+                    val keyRow = room >= 56.dp + 10.dp + TOGGLE_HEIGHT + 8.dp + 46.dp + 10.dp + 56.dp
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Box(Modifier.fillMaxWidth().weight(1f)) { Pad(ui.enabled, ::act) }
+                        Box(Modifier.fillMaxWidth().weight(1f)) { pad() }
+                        if (toggleRow) toggles()
                         if (keyRow) keys()
                         keyboard()
                     }
@@ -238,7 +299,7 @@ private fun Banner(message: String, warning: Boolean) {
 }
 
 /** The fingers on the pad, in dp, handed to [Touchpad]. */
-private suspend fun PointerInputScope.fingers(touchpad: Touchpad) {
+private suspend fun PointerInputScope.fingers(touchpad: Touchpad, lifted: () -> Unit) {
     try {
         awaitPointerEventScope {
             while (true) {
@@ -260,19 +321,22 @@ private suspend fun PointerInputScope.fingers(touchpad: Touchpad) {
                     }
                     change.consume()
                 }
+                if (event.changes.none { it.pressed }) lifted()
             }
         }
     } finally {
         touchpad.cancel()
+        lifted()
     }
 }
 
 @Composable
-private fun Pad(enabled: Boolean, act: (List<InputEvent>) -> Unit) {
+private fun Pad(enabled: Boolean, act: (List<InputEvent>) -> Unit, lifted: () -> Unit) {
     val colors = LocalColors.current
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
     val currentAct by rememberUpdatedState(act)
+    val currentLifted by rememberUpdatedState(lifted)
     val touchpad = remember {
         Touchpad(
             out = { currentAct(listOf(it)) },
@@ -311,7 +375,9 @@ private fun Pad(enabled: Boolean, act: (List<InputEvent>) -> Unit) {
                 .fillMaxSize()
                 .testTag("touchpad")
                 .semantics { contentDescription = "Touchpad" }
-                .then(if (enabled) Modifier.pointerInput(touchpad) { fingers(touchpad) } else Modifier),
+                .then(
+                    if (enabled) Modifier.pointerInput(touchpad) { fingers(touchpad) { currentLifted() } } else Modifier,
+                ),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
@@ -321,15 +387,21 @@ private fun Pad(enabled: Boolean, act: (List<InputEvent>) -> Unit) {
                 colors.muted, TextAlign.Center,
             )
         }
-        ScrollStrip(enabled, act, Modifier.align(Alignment.CenterEnd))
+        ScrollStrip(enabled, act, lifted, Modifier.align(Alignment.CenterEnd))
     }
 }
 
 /** Drag to scroll; a tap on an arrow is one notch. Drawn narrow, touched wider. */
 @Composable
-private fun ScrollStrip(enabled: Boolean, act: (List<InputEvent>) -> Unit, modifier: Modifier) {
+private fun ScrollStrip(
+    enabled: Boolean,
+    act: (List<InputEvent>) -> Unit,
+    lifted: () -> Unit,
+    modifier: Modifier,
+) {
     val colors = LocalColors.current
     val currentAct by rememberUpdatedState(act)
+    val currentLifted by rememberUpdatedState(lifted)
     val wheel = remember { Wheel() }
     Box(
         modifier
@@ -364,6 +436,7 @@ private fun ScrollStrip(enabled: Boolean, act: (List<InputEvent>) -> Unit, modif
                                     currentAct(listOf(InputEvent.Scroll(-Wheel.NOTCH)))
                                 }
                             }
+                            currentLifted()
                         }
                     }
                 },
@@ -462,5 +535,51 @@ private fun KeyButton(label: String, enabled: Boolean, modifier: Modifier, onCli
             .background(colors.card)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
-    ) { Label(label, inter(13.5f, 700), lines = 1) }
+    ) { TextUpTo { Label(label, inter(13.5f, 700), lines = 1) } }
+}
+
+private val TOGGLE_HEIGHT = 50.dp
+
+/**
+ * Ctrl, Win, Alt or Shift. On for one time: an outline and "once". Locked: filled, a
+ * lock and "locked". So the two are told apart without their colours.
+ */
+@Composable
+private fun Toggle(key: PcModifier, latch: Latch, enabled: Boolean, modifier: Modifier, onTap: () -> Unit) {
+    val colors = LocalColors.current
+    val haptic = LocalHapticFeedback.current
+    val shape = RoundedCornerShape(12.dp)
+    val locked = latch == Latch.Locked
+    val ink = if (locked) colors.onAccent else colors.text
+    LaunchedEffect(locked) { if (locked) haptic.performHapticFeedback(HapticFeedbackType.LongPress) }
+    Box(
+        modifier
+            .height(TOGGLE_HEIGHT)
+            .clip(shape)
+            .background(if (locked) colors.accent else colors.card)
+            .then(if (latch == Latch.Once) Modifier.border(2.dp, colors.accent, shape) else Modifier)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onTap)
+            .testTag("toggle-${key.wire}")
+            .semantics {
+                stateDescription = when (latch) {
+                    Latch.Off -> "Off"
+                    Latch.Once -> "On for the next key"
+                    Latch.Locked -> "Locked on"
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        TextUpTo {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Label(key.label, inter(13.5f, 700, 1.15f), color = ink, lines = 1)
+                if (latch == Latch.Once) Label("once", inter(10.5f, 650, 1.15f), color = colors.accent, lines = 1)
+                if (locked) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Glyph(R.drawable.ic_lock, 10.dp, ink)
+                        Label("locked", inter(10.5f, 650, 1.15f), color = ink, lines = 1)
+                    }
+                }
+            }
+        }
+    }
 }

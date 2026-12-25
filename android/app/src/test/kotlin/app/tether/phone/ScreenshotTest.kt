@@ -64,6 +64,11 @@ import kotlinx.coroutines.Dispatchers
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.runtime.CompositionLocalProvider
+import app.tether.phone.input.Latch
+import app.tether.phone.input.PcModifier
 import org.junit.runner.RunWith
 import org.robolectric.ParameterizedRobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
@@ -274,8 +279,41 @@ class ScreenshotTest(private val theme: String) {
 
     @Test
     fun keys() {
-        show { WithBar(Tab.Keys) { KeysScreen(KeysUi("Ali-PC", enabled = true), {}) } }
+        show { WithBar(Tab.Keys) { KeysScreen(KeysUi("Ali-PC", enabled = true, modifiers = true), {}) } }
         shot("keys")
+    }
+
+    @Test
+    fun keys_toggles() {
+        val mods = mapOf(PcModifier.Ctrl to Latch.Once, PcModifier.Alt to Latch.Locked)
+        show {
+            WithBar(Tab.Keys) { KeysScreen(KeysUi("Ali-PC", enabled = true, modifiers = true, mods = mods), {}) }
+        }
+        shot("keys-toggles")
+    }
+
+    private val toggled = KeysUi(
+        "Ali-PC", enabled = true, modifiers = true,
+        mods = mapOf(PcModifier.Ctrl to Latch.Once, PcModifier.Alt to Latch.Locked),
+    )
+
+    @Test
+    fun keys_toggles_with_large_text() {
+        show {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f)) {
+                WithBar(Tab.Keys) { KeysScreen(toggled, {}) }
+            }
+        }
+        shot("keys-toggles-large")
+    }
+
+    // About the room that is left above the phone's keyboard.
+    @Test
+    @Config(qualifiers = "w412dp-h560dp-xhdpi")
+    fun keys_while_typing() {
+        show { KeysScreen(toggled, {}) }
+        shot("keys-typing")
     }
 
     @Test

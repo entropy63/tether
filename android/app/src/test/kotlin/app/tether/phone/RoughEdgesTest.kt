@@ -96,9 +96,17 @@ class SmallWindowTest {
     fun stop_ringing_is_there_in_split_screen_at_large_font() = ringing(2f)
 
     private fun keys() {
-        show { KeysScreen(KeysUi("Ali-PC", enabled = true), {}) }
+        show { KeysScreen(KeysUi("Ali-PC", enabled = true, modifiers = true), {}) }
         pressable("Show keyboard")
         compose.onNodeWithText("Esc").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w384dp-h400dp-xhdpi")
+    fun the_toggles_stay_in_a_small_window() {
+        show { KeysScreen(KeysUi("Ali-PC", enabled = true, modifiers = true), {}) }
+        listOf("Ctrl", "Win", "Alt", "Shift").forEach { pressable(it) }
+        pressable("Show keyboard")
     }
 
     @Test

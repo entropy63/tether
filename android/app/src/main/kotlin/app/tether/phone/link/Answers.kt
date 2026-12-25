@@ -78,6 +78,8 @@ data class PcState(
     val ring: Long? = null,
     /** The PC can list each app's volume. */
     val mixer: Boolean = false,
+    /** The PC can hold Ctrl, Win, Alt and Shift, and press letters as keys. */
+    val modifiers: Boolean = false,
 ) {
     /** The same JSON the core sends, for remembering the last state. */
     fun toJson(): String = buildJsonObject {
@@ -107,6 +109,7 @@ data class PcState(
         put("stats", stats)
         put("ring", ring)
         put("mixer", mixer)
+        put("modifiers", modifiers)
     }.toString()
 }
 
@@ -254,6 +257,7 @@ object Answers {
         stats = o.flag("stats") == true,
         ring = o.number("ring"),
         mixer = o.flag("mixer") == true,
+        modifiers = o.flag("modifiers") == true,
     )
 
     private fun JsonObject.percent(key: String) = number(key)?.coerceIn(0, 100)?.toInt()

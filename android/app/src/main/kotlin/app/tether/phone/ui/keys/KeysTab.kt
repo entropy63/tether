@@ -75,8 +75,15 @@ fun KeysTab(
             blocked = input.blocked,
             notice = notice,
             lost = lost,
+            modifiers = state?.modifiers == true,
+            mods = input.mods,
         ),
         send = { session?.send(it) },
+        actions = KeysActions(
+            tap = { session?.tap(it) },
+            start = { session?.start() },
+            lifted = { session?.lifted() },
+        ),
         modifier = modifier,
     )
 }

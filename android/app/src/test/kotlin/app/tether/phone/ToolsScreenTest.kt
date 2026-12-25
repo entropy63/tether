@@ -39,6 +39,12 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import app.tether.phone.input.Latch
+import app.tether.phone.input.PcModifier
+import app.tether.phone.ui.keys.KeysActions
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -118,6 +124,54 @@ class KeysScreenTest {
             ),
             sent,
         )
+    }
+
+    @Test
+    fun the_toggles_the_start_key_and_the_lift_of_a_finger() {
+        val asked = mutableListOf<String>()
+        ui = ui.copy(modifiers = true)
+        compose.setContent {
+            TetherTheme(dark = true) {
+                KeysScreen(
+                    ui, { sent += it },
+                    actions = KeysActions({ asked += it.wire }, { asked += "start" }, { asked += "lifted" }),
+                )
+            }
+        }
+        listOf("Ctrl", "Win", "Alt", "Shift").forEach { compose.onNodeWithText(it).performClick() }
+        compose.onNodeWithText("Start").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("ctrl", "win", "alt", "shift", "start"), asked)
+        asked.clear()
+        compose.onNodeWithTag("scroll").performTouchInput {
+            down(Offset(centerX, 40f))
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(listOf<InputEvent>(Scroll(120)), sent)
+        assertEquals("lifted", asked.last())
+    }
+
+    @Test
+    fun once_and_locked_are_told_apart_by_words() {
+        ui = ui.copy(modifiers = true, mods = mapOf(PcModifier.Ctrl to Latch.Once, PcModifier.Alt to Latch.Locked))
+        show()
+        fun state(tag: String, said: String) = compose.onNodeWithTag(tag)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, said))
+        state("toggle-ctrl", "On for the next key")
+        state("toggle-alt", "Locked on")
+        state("toggle-win", "Off")
+        compose.onNodeWithText("once", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("locked", useUnmergedTree = true).assertExists()
+    }
+
+    @Test
+    fun an_older_pc_has_no_toggles_and_says_why() {
+        show()
+        compose.onNodeWithText("Ctrl").assertDoesNotExist()
+        compose.onNodeWithText("Start").assertDoesNotExist()
+        compose.onNodeWithText("Update Tether on the PC for Ctrl, Win, Alt and Shift.").assertExists()
+        compose.onNodeWithText("Esc").assertExists()
     }
 
     @Test
