@@ -6,6 +6,10 @@ use serde::{Deserialize, Serialize};
 use tether_clip::{Change, ChangeBody, Content};
 
 pub const VERSION: u32 = 1;
+/// How much bigger than announced a file may arrive: it may have grown since it was
+/// copied, but a few bytes announced must not turn into a full disk.
+pub const GROWTH: u64 = 16 * 1024 * 1024;
+
 /// Raw bytes in one piece of content. As base64 with its envelope it fits a frame.
 pub const CHUNK: usize = 45_000;
 /// Longer texts stay on their own device.
