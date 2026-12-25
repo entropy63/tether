@@ -16,7 +16,7 @@ jobs:
   windows:
     if: ${{ !startsWith(github.ref, 'refs/heads/ci-results') }}
     runs-on: windows-latest
-    timeout-minutes: 55
+    timeout-minutes: 70
     steps:
       - uses: actions/checkout@v4
         with:
@@ -44,9 +44,19 @@ jobs:
         working-directory: app
         shell: bash
         run: npx --yes @tauri-apps/cli@2.13.1 build -- --locked 2>&1 | tee ../ci-out/4-installer.log
-      - name: Test helper
-        run: cargo build --release --locked -p tether-win --example ci-tool
+      - name: Test helpers
+        id: helpers
+        run: |
+          cargo build --release --locked -p tether-win --example ci-tool
+          cargo build --release --locked -p tether-control --example input-probe
+      # Before the app is installed: the phone's mouse and keyboard reach a real
+      # window through the link, and one real reading of the PC.
+      - name: Mouse, keyboard and PC readings on Windows
+        timeout-minutes: 8
+        shell: pwsh
+        run: ./ci/input.ps1 -Out ci-out
       - name: Run it on Windows and measure
+        if: ${{ !cancelled() && steps.helpers.outcome == 'success' }}
         shell: pwsh
         run: ./ci/smoke.ps1 -Out ci-out
       - name: Collect the installer
@@ -65,7 +75,7 @@ jobs:
   android:
     if: ${{ !startsWith(github.ref, 'refs/heads/ci-results') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
@@ -107,6 +117,24 @@ jobs:
           mkdir -p ../ci-android
           cp app/build/outputs/apk/debug/app-debug.apk ../ci-android/
           cp app/build/outputs/apk/release/app-release-unsigned.apk ../ci-android/
+      # Built before the emulator starts: with it running, Gradle and R8 together took
+      # more memory than the machine has, and the runner was shut down.
+      - name: Build what the emulator will run
+        shell: bash
+        run: |
+          built=android/app/build/outputs/apk
+          cargo build -p tether-link --example fake-pc --locked
+          cargo build -p tether-jni --example fake-sync-pc --locked
+          (cd android && ./gradlew --no-daemon assembleRelease -PemulatorAbi=true)
+          cp $built/release/app-release-unsigned.apk "$RUNNER_TEMP/shipped-unsigned.apk"
+          (cd android && ./gradlew --no-daemon assembleRelease assembleReleaseAndroidTest -PemulatorAbi=true -PtestRelease=true)
+          cp $built/release/app-release.apk $built/androidTest/release/app-release-androidTest.apk "$RUNNER_TEMP/"
+          (cd android && ./gradlew --no-daemon assembleDebug assembleDebugAndroidTest -PemulatorAbi=true)
+          cp $built/debug/app-debug.apk $built/androidTest/debug/app-debug-androidTest.apk "$RUNNER_TEMP/"
+          # Where Gradle keeps the debug key differs between machines.
+          key=$(find "$HOME" -name debug.keystore | head -1)
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" sign --ks "$key" --ks-pass pass:android \
+            --out "$RUNNER_TEMP/shipped.apk" "$RUNNER_TEMP/shipped-unsigned.apk"
       - name: Start the emulator
         timeout-minutes: 12
         shell: bash
@@ -130,31 +158,35 @@ jobs:
             [ "$i" = 120 ] && { echo "the emulator did not start in time"; tail -30 ci-android/emulator.log; exit 1; }
             sleep 5
           done
+          # A loaded emulator puts "isn't responding" boxes over whatever is being tested.
+          $adb shell settings put global hide_error_dialogs 1
           $adb shell input keyevent 82
+          sleep 45
       - name: Pair and control the pretend PC on the emulator (debug and release)
         shell: bash
         run: |
           exec > >(tee ci-android/2-emulator.log) 2>&1
-          cargo build -p tether-link --example fake-pc --locked
-          (cd android && ./gradlew --no-daemon assembleDebugAndroidTest -PemulatorAbi=true)
-          (cd android && ./gradlew --no-daemon assembleReleaseAndroidTest -PemulatorAbi=true -PtestRelease=true)
-          target/debug/examples/fake-pc 10.0.2.2 "$RUNNER_TEMP/fake-pc" &
-          pc=$!
+          adb="$ANDROID_HOME/platform-tools/adb"
+          runner=app.tether.phone.test/androidx.test.runner.AndroidJUnitRunner
           status=0
-          for variant in Debug Release; do
-            extra=""; [ "$variant" = Release ] && extra="-PtestRelease=true"
-            rm -f "$RUNNER_TEMP/fake-pc/qr.txt" "$RUNNER_TEMP/fake-pc/commands.log"
-            kill $pc; wait $pc || true
+          # Run with adb and not with Gradle: a pairing code works for two minutes, and
+          # Gradle alone can take longer than that beside the emulator.
+          for variant in debug release; do
+            $adb uninstall app.tether.phone.test || true
+            $adb uninstall app.tether.phone || true
+            $adb install "$RUNNER_TEMP/app-$variant.apk"
+            $adb install "$RUNNER_TEMP/app-$variant-androidTest.apk"
+            rm -rf "$RUNNER_TEMP/fake-pc"
             target/debug/examples/fake-pc 10.0.2.2 "$RUNNER_TEMP/fake-pc" & pc=$!
             timeout 30 bash -c "until [ -s '$RUNNER_TEMP/fake-pc/qr.txt' ]; do sleep 1; done"
-            (cd android && ./gradlew --no-daemon connected${variant}AndroidTest -PemulatorAbi=true $extra \
-              -Pandroid.testInstrumentationRunnerArguments.qr="$(base64 -w0 "$RUNNER_TEMP/fake-pc/qr.txt")") || status=1
+            $adb logcat -c
+            $adb shell am instrument -w -e class app.tether.phone.LinkInstrumentedTest \
+              -e qr "$(base64 -w0 "$RUNNER_TEMP/fake-pc/qr.txt")" $runner | tee ci-android/instrument-$variant.log
+            grep -q "^OK (2 tests)" ci-android/instrument-$variant.log || status=1
+            $adb logcat -d > ci-android/logcat-$variant.txt
             cp "$RUNNER_TEMP/fake-pc/commands.log" "ci-android/commands-$variant.log" || true
-            mkdir -p "ci-android/tests-$variant"
-            cp -r android/app/build/outputs/androidTest-results/connected/. "ci-android/tests-$variant/" || true
-            rm -rf android/app/build/outputs/androidTest-results
+            kill $pc; wait $pc || true
           done
-          kill $pc || true
           exit $status
       # The release build exactly as it ships, signed with the throwaway debug key only
       # so that it installs here. The instrumented test above uses extra keep rules.
@@ -162,13 +194,8 @@ jobs:
         if: always()
         run: |
           adb="$ANDROID_HOME/platform-tools/adb"
-          (cd android && ./gradlew --no-daemon assembleRelease -PemulatorAbi=true)
-          # Where Gradle keeps the debug key differs between machines.
-          key=$(find "$HOME" -name debug.keystore | head -1)
-          "$ANDROID_HOME/build-tools/37.0.0/apksigner" sign --ks "$key" --ks-pass pass:android \
-            --out "$RUNNER_TEMP/release.apk" android/app/build/outputs/apk/release/app-release-unsigned.apk
           $adb uninstall app.tether.phone || true
-          $adb install "$RUNNER_TEMP/release.apk"
+          $adb install "$RUNNER_TEMP/shipped.apk"
           $adb logcat -b crash -c
           $adb shell am start -W -n app.tether.phone/.MainActivity
           sleep 8
@@ -176,6 +203,16 @@ jobs:
           $adb logcat -d -b crash > ci-android/crashes.txt
           cat ci-android/crashes.txt
           $adb shell pidof app.tether.phone
+      # The release build again, this time used: a copy each way, no network, the
+      # permissions from adb, the process killed and the phone restarted.
+      - name: Clipboard sync on the emulator, against the pretend PC
+        if: always()
+        timeout-minutes: 25
+        shell: bash
+        run: |
+          mkdir -p ci-android
+          python3 ci/clip-emulator.py --out ci-android --release "$RUNNER_TEMP/shipped.apk" \
+            --debug "$RUNNER_TEMP/app-debug.apk" --test "$RUNNER_TEMP/app-debug-androidTest.apk"
       - name: Note the run
         if: always()
         run: |
@@ -198,15 +235,15 @@ jobs:
         with:
           name: windows-results
           path: out
-      - name: Push to the ci-results-fixes branch
+      - name: Push to the ci-results-candidate branch
         working-directory: out
         env:
           TOKEN: ${{ github.token }}
         run: |
-          git init -q -b ci-results-fixes
+          git init -q -b ci-results-candidate
           git add -A
           git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "results for $GITHUB_SHA"
-          git push -qf "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY" ci-results-fixes
+          git push -qf "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY" ci-results-candidate
 
   publish-android:
     needs: android
@@ -219,12 +256,12 @@ jobs:
         with:
           name: android-results
           path: out
-      - name: Push to the ci-results-fixes-android branch
+      - name: Push to the ci-results-candidate-android branch
         working-directory: out
         env:
           TOKEN: ${{ github.token }}
         run: |
-          git init -q -b ci-results-fixes-android
+          git init -q -b ci-results-candidate-android
           git add -A
           git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "results for $GITHUB_SHA"
-          git push -qf "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY" ci-results-fixes-android
+          git push -qf "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY" ci-results-candidate-android

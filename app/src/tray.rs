@@ -5,25 +5,30 @@ use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Manager, Wry};
 use tether_core::Status;
 
-use crate::{commands, window, App};
+use crate::{commands, phones, window, App};
 
 const ID: &str = "tether";
+const FIND: &str = "Find my phone";
+/// Shown greyed: a phone hears a call only while it is connected.
+const FIND_NONE: &str = "Find my phone (no phone connected)";
 
 pub struct TrayItems {
     status: MenuItem<Wry>,
     pause: CheckMenuItem<Wry>,
     sync: CheckMenuItem<Wry>,
+    find: MenuItem<Wry>,
 }
 
 pub fn create(app: &AppHandle) -> tauri::Result<()> {
     let status = MenuItem::with_id(app, "status", "Phone audio", false, None::<&str>)?;
     let pause = CheckMenuItem::with_id(app, "pause", "Pause connection", true, false, None::<&str>)?;
     let sync = CheckMenuItem::with_id(app, "sync", "Clipboard sync", true, true, None::<&str>)?;
+    let find = MenuItem::with_id(app, "find", FIND_NONE, false, None::<&str>)?;
     let settings = MenuItem::with_id(app, "settings", "Settings", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
     let line1 = PredefinedMenuItem::separator(app)?;
     let line2 = PredefinedMenuItem::separator(app)?;
-    let menu = Menu::with_items(app, &[&status, &pause, &sync, &line1, &settings, &line2, &quit])?;
+    let menu = Menu::with_items(app, &[&status, &pause, &sync, &find, &line1, &settings, &line2, &quit])?;
 
     let mut tray = TrayIconBuilder::with_id(ID).tooltip("Tether").menu(&menu).on_menu_event(|app, event| {
         match event.id().as_ref() {
@@ -45,6 +50,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
                     commands::push_state(app);
                 }
             }
+            "find" => phones::find(app),
             "settings" => window::open(app),
             "quit" => app.exit(0),
             _ => {}
@@ -54,8 +60,16 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         tray = tray.icon(icon.clone());
     }
     tray.build(app)?;
-    app.manage(TrayItems { status, pause, sync });
+    app.manage(TrayItems { status, pause, sync, find });
     Ok(())
+}
+
+/// Offer "Find my phone" only while a phone is connected.
+pub fn set_find(app: &AppHandle, connected: bool) {
+    if let Some(items) = app.try_state::<TrayItems>() {
+        let _ = items.find.set_text(if connected { FIND } else { FIND_NONE });
+        let _ = items.find.set_enabled(connected);
+    }
 }
 
 /// The menu line. No countdown here: a menu is not redrawn every second.

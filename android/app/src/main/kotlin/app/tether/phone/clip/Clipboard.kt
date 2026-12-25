@@ -1,0 +1,45 @@
+package app.tether.phone.clip
+
+import kotlinx.coroutines.flow.StateFlow
+
+/**
+ * The clipboard as the screens use it. The real one is [ClipboardEngine]; tests use
+ * a stand-in. Every suspend call does its work off the main thread.
+ */
+interface Clipboard {
+    /** Goes up whenever the history may have changed: read the list again. */
+    val revision: StateFlow<Long>
+    val status: StateFlow<SyncStatus>
+    /** By item id. An item leaves the map when its transfer is finished. */
+    val transfers: StateFlow<Map<String, Transfer>>
+    val access: StateFlow<ClipAccess>
+
+    suspend fun list(tab: ClipTab, query: String, limit: Int): ClipPage
+    /** `null` if the content is not on this phone or the item is gone. */
+    suspend fun content(id: String): ClipContent?
+    /** Small PNG of a picture, or `null`. */
+    suspend fun thumb(id: String): ByteArray?
+    /** The full PNG of a picture, or `null`. */
+    suspend fun image(id: String): ByteArray?
+
+    /** Put items on the phone's clipboard; several texts are joined with newlines. */
+    suspend fun copy(ids: List<String>): Boolean
+    /** Keep a text in Saved. */
+    suspend fun pin(id: String)
+    suspend fun addSaved(title: String, text: String)
+    suspend fun remove(id: String, tab: ClipTab)
+    /** Save a picture to the phone's gallery (Pictures/Tether). */
+    suspend fun saveImage(id: String): Boolean
+    /** Fetch an item's content from the PC; files land in Download/Tether. */
+    fun transfer(id: String)
+    fun cancelTransfer(id: String)
+
+    /** Look at [access] again, for example after returning from Android's settings. */
+    fun refreshAccess()
+    /** The app is on screen: a good moment to read the clipboard and ask for log access. */
+    fun appShown()
+    /** The sync switch changed. */
+    fun setSync(on: Boolean)
+    /** The paired PC changed or was removed. */
+    fun pairingChanged()
+}

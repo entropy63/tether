@@ -4,6 +4,7 @@ import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -16,6 +17,16 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import app.tether.phone.data.ThemeChoice
+import app.tether.phone.find.RingScreen
+import app.tether.phone.link.Blocked
+import app.tether.phone.link.PcStats
+import app.tether.phone.link.Usage
+import app.tether.phone.ui.BottomBar
+import app.tether.phone.ui.Tab
+import app.tether.phone.ui.keys.KeysScreen
+import app.tether.phone.ui.keys.KeysUi
+import app.tether.phone.ui.stats.StatsScreen
+import app.tether.phone.ui.stats.StatsUi
 import app.tether.phone.link.LinkUi
 import app.tether.phone.link.PcState
 import app.tether.phone.link.Phase
@@ -222,11 +233,63 @@ class ScreenshotTest(private val theme: String) {
                     pairedAt = 1_798_070_400_000, // 24 Dec 2026
                     version = "0.1.0",
                     localNetworkMissing = false,
+                    access = Allowed,
                 ),
                 SettingsActions(),
             )
         }
         shot("settings")
+    }
+
+    /** A tab as it sits in the app, with the bar under it. */
+    @Composable
+    private fun WithBar(tab: Tab, content: @Composable () -> Unit) {
+        Column(Modifier.fillMaxSize()) {
+            Box(Modifier.weight(1f)) { content() }
+            BottomBar(tab, {})
+        }
+    }
+
+    @Test
+    fun keys() {
+        show { WithBar(Tab.Keys) { KeysScreen(KeysUi("Ali-PC", enabled = true), {}) } }
+        shot("keys")
+    }
+
+    @Test
+    fun keys_blocked() {
+        show {
+            WithBar(Tab.Keys) {
+                KeysScreen(KeysUi("Ali-PC", enabled = true, blocked = Blocked.AdminWindow), {})
+            }
+        }
+        shot("keys-blocked")
+    }
+
+    @Test
+    fun keys_old_pc() {
+        show { WithBar(Tab.Keys) { KeysScreen(KeysUi("Ali-PC", enabled = false, needsUpdate = true), {}) } }
+        shot("keys-update")
+    }
+
+    @Test
+    fun stats() {
+        val gb = 1L shl 30
+        val stats = PcStats(
+            cpuPercent = 12, cpuMhz = 3800, cpuCelsius = 54, memory = Usage(114 * gb / 10, 32 * gb),
+            gpuName = "RTX", gpuPercent = 41, gpuCelsius = 58, disk = Usage(305 * gb, 500 * gb), diskName = "C:",
+            netDown = 2_200_000, netUp = 300_000, uptimeSecs = 5 * 3600 + 12 * 60,
+        )
+        // Read at 14:05 UTC.
+        val ui = StatsUi(stats = stats, readAt = 14 * 3_600_000L + 5 * 60_000L)
+        show { WithBar(Tab.Stats) { StatsScreen(ui, online = true, needsUpdate = false, readAgain = {}) } }
+        shot("stats")
+    }
+
+    @Test
+    fun find() {
+        show { RingScreen("Ali-PC", {}) }
+        shot("find")
     }
 
     @Test

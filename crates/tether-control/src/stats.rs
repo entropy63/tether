@@ -1,0 +1,146 @@
+//! The arithmetic behind the PC's readings, kept apart from the Windows calls so it
+//! is tested on any system.
+
+use std::time::Duration;
+
+use tether_link::types::{Stats, Usage};
+
+/// Longest name of a graphics card that is shown.
+const MAX_NAME_CHARS: usize = 80;
+
+/// Leave out what cannot be right.
+pub fn tidy(stats: Stats) -> Stats {
+    let percent = |p: Option<u8>| p.map(|p| p.min(100));
+    let celsius = |t: Option<i16>| t.filter(|t| (1..=150).contains(t));
+    let usage = |u: Option<Usage>| u.filter(|u| u.total > 0 && u.used <= u.total);
+    Stats {
+        cpu_percent: percent(stats.cpu_percent),
+        cpu_mhz: stats.cpu_mhz.filter(|m| (100..=10_000).contains(m)),
+        cpu_celsius: celsius(stats.cpu_celsius),
+        memory: usage(stats.memory),
+        gpu_name: stats
+            .gpu_name
+            .map(|n| n.chars().filter(|c| !c.is_control()).take(MAX_NAME_CHARS).collect::<String>())
+            .map(|n| n.trim().to_string())
+            .filter(|n| !n.is_empty()),
+        gpu_percent: percent(stats.gpu_percent),
+        gpu_celsius: celsius(stats.gpu_celsius),
+        disk: usage(stats.disk),
+        disk_name: stats.disk_name,
+        net_down: stats.net_down,
+        net_up: stats.net_up,
+        uptime_secs: stats.uptime_secs,
+    }
+}
+
+/// Processor use between two readings of Windows' counters, where the time in the
+/// kernel includes the idle time.
+pub fn busy_percent(idle: u64, kernel: u64, user: u64) -> Option<u8> {
+    let all = kernel.checked_add(user).filter(|all| *all > 0)?;
+    let busy = all.saturating_sub(idle);
+    Some((busy as f64 * 100.0 / all as f64).round() as u8)
+}
+
+/// Use of one graphics card, as Task Manager shows it: each engine is the sum over
+/// all programs, and the card is as busy as its busiest engine.
+///
+/// `items` are Windows' "GPU Engine" counters, named such as
+/// `pid_4_luid_0x00000000_0x0000C2A3_phys_0_eng_3_engtype_3D`; `luid` is the card's
+/// (high, low) id.
+pub fn gpu_percent<'a>(items: impl IntoIterator<Item = (&'a str, f64)>, luid: (u32, u32)) -> Option<u8> {
+    let card = format!("_luid_0x{:08x}_0x{:08x}_", luid.0, luid.1);
+    let mut engines = std::collections::HashMap::<String, f64>::new();
+    for (name, value) in items {
+        let name = name.to_ascii_lowercase();
+        let Some(at) = name.find(&card) else { continue };
+        if value.is_finite() && value >= 0.0 {
+            *engines.entry(name[at + card.len()..].to_string()).or_default() += value;
+        }
+    }
+    engines.values().copied().reduce(f64::max).map(|busiest| busiest.min(100.0).round() as u8)
+}
+
+/// Bytes moved by one network card since it started.
+#[derive(Clone, Copy)]
+pub struct Traffic {
+    pub card: u64,
+    pub received: u64,
+    pub sent: u64,
+}
+
+/// Bytes a second (down, up) over all cards present in both readings.
+pub fn net_rate(before: &[Traffic], after: &[Traffic], between: Duration) -> Option<(u64, u64)> {
+    let secs = between.as_secs_f64();
+    if secs <= 0.0 {
+        return None;
+    }
+    let mut total = None;
+    for now in after {
+        let Some(then) = before.iter().find(|t| t.card == now.card) else { continue };
+        let (down, up) = total.unwrap_or((0u64, 0u64));
+        // A counter that went back was reset: that card counts as nothing.
+        total = Some((
+            down.saturating_add(now.received.saturating_sub(then.received)),
+            up.saturating_add(now.sent.saturating_sub(then.sent)),
+        ));
+    }
+    total.map(|(down, up)| ((down as f64 / secs).round() as u64, (up as f64 / secs).round() as u64))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nonsense_is_left_out() {
+        let odd = Stats {
+            cpu_percent: Some(140),
+            cpu_mhz: Some(0),
+            cpu_celsius: Some(-273),
+            memory: Some(Usage { used: 9, total: 8 }),
+            gpu_name: Some("  \u{0}  ".into()),
+            gpu_percent: Some(255),
+            gpu_celsius: Some(900),
+            disk: Some(Usage { used: 0, total: 0 }),
+            ..Stats::default()
+        };
+        let tidied = tidy(odd);
+        assert_eq!((tidied.cpu_percent, tidied.gpu_percent), (Some(100), Some(100)));
+        assert_eq!((tidied.cpu_mhz, tidied.cpu_celsius, tidied.gpu_celsius), (None, None, None));
+        assert_eq!((tidied.memory, tidied.disk, tidied.gpu_name), (None, None, None));
+        let long = Stats { gpu_name: Some("x".repeat(500)), ..Stats::default() };
+        assert_eq!(tidy(long).gpu_name.unwrap().len(), MAX_NAME_CHARS);
+    }
+
+    #[test]
+    fn processor_use() {
+        assert_eq!(busy_percent(750, 800, 200), Some(25));
+        assert_eq!(busy_percent(1000, 1000, 0), Some(0));
+        assert_eq!(busy_percent(0, 0, 0), None);
+    }
+
+    #[test]
+    fn the_busiest_engine_of_the_chosen_card() {
+        let items = [
+            ("pid_1_luid_0x00000000_0x0000C2A3_phys_0_eng_0_engtype_3D", 30.0),
+            ("pid_2_luid_0x00000000_0x0000C2A3_phys_0_eng_0_engtype_3D", 11.4),
+            ("pid_2_luid_0x00000000_0x0000C2A3_phys_0_eng_1_engtype_Copy", 35.0),
+            ("pid_9_luid_0x00000000_0x0000FFFF_phys_0_eng_0_engtype_3D", 99.0),
+            ("nonsense", 70.0),
+        ];
+        assert_eq!(gpu_percent(items, (0, 0xC2A3)), Some(41));
+        assert_eq!(gpu_percent(items, (0, 0xFFFF)), Some(99));
+        assert_eq!(gpu_percent(items, (0, 1)), None, "no counter for the card");
+        assert_eq!(gpu_percent([(items[0].0, 80.0), (items[1].0, 80.0)], (0, 0xC2A3)), Some(100));
+    }
+
+    #[test]
+    fn network_rates() {
+        let card = |card, received, sent| Traffic { card, received, sent };
+        let before = [card(1, 1_000, 500), card(2, 9_000, 9_000)];
+        let after = [card(1, 2_000, 600), card(2, 100, 9_100), card(3, 1 << 40, 1 << 40)];
+        assert_eq!(net_rate(&before, &after, Duration::from_millis(500)), Some((2_000, 400)));
+        assert_eq!(net_rate(&[], &after, Duration::from_millis(500)), None);
+        assert_eq!(net_rate(&before, &after, Duration::ZERO), None);
+    }
+}

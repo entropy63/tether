@@ -435,7 +435,14 @@ Start-Process $exe
 # The window shows itself once its page takes clicks: wait for that, not for a time.
 foreach ($i in 1..60) { if ([Win]::IsWindowVisible((SettingsWindow))) { break }; Start-Sleep -Milliseconds 500 }
 Check 'the settings window is shown before it is clicked' ([Win]::IsWindowVisible((SettingsWindow)))
-Start-Sleep 2
+# The web view builds its accessibility tree when it is first asked, and a click sent
+# into the half-built tree is lost. So ask once without clicking.
+try {
+  Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+  $page = [System.Windows.Automation.AutomationElement]::FromHandle((SettingsWindow))
+  [void]$page.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+} catch { }
+Start-Sleep 3
 if (Invoke-Ui 'Phones') {
   foreach ($i in 1..2) {
     if (Select-String -Path $log -Pattern 'phones: page shown' -Quiet) { break }

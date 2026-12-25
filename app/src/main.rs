@@ -200,6 +200,8 @@ fn main() {
             phones::phones_pair,
             phones::phones_allow,
             phones::phones_cancel,
+            phones::phones_ring,
+            phones::ring_notice,
             phones::phones_remove,
             phones::phones_remove_rule,
             phones::phones_set_lights,
@@ -208,10 +210,14 @@ fn main() {
         .build(tauri::generate_context!());
 
     match result {
-        Ok(app) => app.run(|_app, event| match event {
+        Ok(app) => app.run(|app, event| match event {
             // Closing the settings window must not end the app.
             RunEvent::ExitRequested { code: None, api, .. } => api.prevent_exit(),
             RunEvent::Exit => {
+                // A mouse button a phone holds would stay down.
+                if let Some(phones) = app.try_state::<phones::Phones>() {
+                    phones.stop();
+                }
                 // Windows closes the Bluetooth connection when the process ends.
                 log::info!("quitting");
                 log::logger().flush();

@@ -16,6 +16,7 @@
   let seconds = 0;
   let ticker = null;
   let listShown = "";
+  const ringing = new Set(); // the ids of phones being called right now
 
   async function call(command, args, button) {
     const mine = ++sent;
@@ -52,6 +53,33 @@
 
   const PHONE = "M9.5 3h5A2.5 2.5 0 0 1 17 5.5v13a2.5 2.5 0 0 1-2.5 2.5h-5A2.5 2.5 0 0 1 7 18.5v-13A2.5 2.5 0 0 1 9.5 3zM11 17.5h2";
   const TRASH = "M5 7h14M10 7V5h4v2M7 7l1 13h8l1-13";
+  const RING = "M9 5h6a1.5 1.5 0 0 1 1.5 1.5v11A1.5 1.5 0 0 1 15 19H9a1.5 1.5 0 0 1-1.5-1.5v-11A1.5 1.5 0 0 1 9 5zM4 9v6M20 9v6";
+  const UNREACHABLE = "A phone can be rung only while its clipboard sync is on or Tether is open on it.";
+
+  // What became of a call.
+  function say(text) {
+    $("ph-ring").textContent = text;
+    $("ph-ring").hidden = !text;
+  }
+
+  async function ring(phone, button) {
+    ringing.add(phone.id);
+    button.disabled = true;
+    $("ph-error").hidden = true;
+    say("Calling " + phone.name + "\u2026");
+    try {
+      const pickedUp = await invoke("phones_ring", { id: phone.id });
+      say(pickedUp ? phone.name + " is ringing." : phone.name + " did not answer. " + UNREACHABLE);
+    } catch (e) {
+      say("");
+      $("ph-error").textContent = String(e);
+      $("ph-error").hidden = false;
+    } finally {
+      ringing.delete(phone.id);
+      listShown = "";
+      renderList();
+    }
+  }
 
   const day = (secs) =>
     new Date(secs * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
@@ -72,13 +100,21 @@
     who.append(name, about);
     const right = document.createElement("div");
     right.className = "r";
+    const ringer = document.createElement("button");
+    ringer.type = "button";
+    ringer.className = "bt ph-ring";
+    ringer.setAttribute("aria-label", "Ring " + phone.name);
+    ringer.append(icon(RING), "Ring");
+    ringer.disabled = !phone.connected || ringing.has(phone.id);
+    if (!phone.connected) ringer.title = "Not connected. " + UNREACHABLE;
+    ringer.addEventListener("click", () => ring(phone, ringer));
     const remove = document.createElement("button");
     remove.type = "button";
     remove.className = "bt ph-remove";
     remove.setAttribute("aria-label", "Remove " + phone.name);
     remove.append(icon(TRASH), "Remove");
     remove.addEventListener("click", () => call("phones_remove", { id: phone.id }, remove));
-    right.append(remove);
+    right.append(ringer, remove);
     item.append(tile, who, right);
     return item;
   }
@@ -90,6 +126,7 @@
     $("ph-list").replaceChildren(...view.phones.map(row));
     $("ph-list").hidden = !view.phones.length;
     $("ph-none").hidden = view.phones.length > 0;
+    $("ph-away").hidden = view.phones.every((p) => p.connected);
   }
 
   function countdown() {
@@ -159,6 +196,7 @@
     onPage = false;
     explaining = false;
     stopTicker();
+    say("");
     $("ph-ask").hidden = true;
     asked = null;
     call("phones_leave", {});
@@ -233,4 +271,14 @@
   listen("phones", () => {
     if (onPage) refresh(false);
   });
+
+  // "Find my phone" in the tray rang nothing: show this page and say why.
+  async function showNotice() {
+    const text = await invoke("ring_notice");
+    if (!text) return;
+    $("nav-phones").click();
+    say(text);
+  }
+  listen("ring-notice", showNotice);
+  showNotice();
 })();

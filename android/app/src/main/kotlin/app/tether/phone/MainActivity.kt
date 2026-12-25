@@ -40,8 +40,26 @@ class MainActivity : ComponentActivity() {
         app.repository.setVisible(true)
     }
 
+    override fun onResume() {
+        super.onResume()
+        // A permission may have been given or taken in Android's settings meanwhile.
+        app.clipboard.refreshAccess()
+        // The alarm volume, if it could not be put back after ringing.
+        app.ringer.restore()
+    }
+
+    // With focus, not before: Android only lets the focused app read the clipboard, and
+    // only then asks about log access. A clip already taken is not taken again.
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) app.clipboard.appShown()
+    }
+
     override fun onStop() {
         super.onStop()
-        if (!isChangingConfigurations) app.repository.setVisible(false)
+        if (!isChangingConfigurations) {
+            app.repository.setVisible(false)
+            app.historyLock.leftForeground()
+        }
     }
 }

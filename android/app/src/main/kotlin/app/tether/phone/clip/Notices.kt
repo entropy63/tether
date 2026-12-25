@@ -1,0 +1,80 @@
+package app.tether.phone.clip
+
+import android.annotation.SuppressLint
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import app.tether.phone.MainActivity
+import app.tether.phone.R
+
+/** The quiet notifications. They never carry anything that was copied. */
+class Notices(private val context: Context) {
+    private val manager = context.getSystemService(NotificationManager::class.java)
+
+    private fun builder(): Notification.Builder {
+        manager.createNotificationChannel(
+            NotificationChannel(
+                CHANNEL,
+                context.getString(R.string.clip_channel),
+                NotificationManager.IMPORTANCE_LOW,
+            ).apply { setShowBadge(false) },
+        )
+        return Notification.Builder(context, CHANNEL)
+            .setSmallIcon(R.drawable.ic_duplicate)
+            .setContentIntent(
+                PendingIntent.getActivity(
+                    context,
+                    0,
+                    Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    PendingIntent.FLAG_IMMUTABLE,
+                ),
+            )
+    }
+
+    fun service(status: SyncStatus): Notification = builder()
+        .setContentTitle(context.getString(R.string.clip_channel))
+        .setContentText(context.getString(line(status)))
+        .setOngoing(true)
+        .setOnlyAlertOnce(true)
+        .build()
+
+    fun update(status: SyncStatus) = post(SERVICE_ID, service(status))
+
+    /** After a restart Android asks again before it shows the app the logs, and only in front. */
+    fun resume() = post(
+        RESUME_ID,
+        builder()
+            .setContentTitle(context.getString(R.string.clip_resume))
+            .setAutoCancel(true)
+            .setOnlyAlertOnce(true)
+            .build(),
+    )
+
+    fun cancelResume() = manager.cancel(RESUME_ID)
+
+    // Checked just above the call, which lint does not see through.
+    @SuppressLint("MissingPermission", "NotificationPermission")
+    private fun post(id: Int, notification: Notification) {
+        if (manager.areNotificationsEnabled()) manager.notify(id, notification)
+    }
+
+    private fun line(status: SyncStatus) = when (status) {
+        SyncStatus.Off -> R.string.clip_status_off
+        SyncStatus.NotPaired -> R.string.clip_status_not_paired
+        SyncStatus.Waiting -> R.string.clip_status_waiting
+        SyncStatus.Connecting -> R.string.clip_status_connecting
+        SyncStatus.Synced -> R.string.clip_status_synced
+        SyncStatus.OffOnPc -> R.string.clip_status_off_on_pc
+        SyncStatus.Mismatch -> R.string.clip_status_mismatch
+        SyncStatus.Locked -> R.string.clip_status_locked
+    }
+
+    companion object {
+        private const val CHANNEL = "clipboard"
+        const val SERVICE_ID = 41
+        private const val RESUME_ID = 42
+    }
+}

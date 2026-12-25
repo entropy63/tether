@@ -24,6 +24,9 @@ interface Network {
     /** Is there a Wi-Fi network to use now? Also points the app's sockets at it. */
     fun useWifi(): Boolean
 
+    /** Is one of these IPv4 addresses on the Wi-Fi's own subnet? */
+    fun near(addresses: List<String>): Boolean = true
+
     /** Call [onChange] when Wi-Fi comes or goes, until [stopWatching]. */
     fun watch(onChange: () -> Unit)
 
@@ -80,6 +83,8 @@ class PcRepository(
     private val scope: CoroutineScope,
     private val io: CoroutineDispatcher,
     private val clock: () -> Long,
+    /** The state seen while the app is visible says the PC is looking for this phone. */
+    private val onRing: (Long) -> Unit = {},
     private val localNetworkAllowed: () -> Boolean,
 ) {
     private val mutex = Mutex()
@@ -89,6 +94,8 @@ class PcRepository(
 
     @Volatile private var visible = false
     private var wakingUntil: Long? = null
+    /** The last call the PC was told this phone rang for. */
+    private var answered: Long? = null
     private var forgotten = store.forgotten
     /** Goes up with every pairing started or cancelled; only the newest may be kept. */
     @Volatile private var pairing = 0
@@ -162,7 +169,10 @@ class PcRepository(
         val open = handle
         if (open != null) {
             when (val answer = onIo { Answers.state(link.state(open)) }) {
-                is Answer.Ok -> online(answer.value)
+                is Answer.Ok -> {
+                    online(answer.value)
+                    answerCall(open, answer.value)
+                }
                 is Answer.Error -> {
                     drop()
                     // One new try before calling it off: the PC may have just closed an idle session.
@@ -188,7 +198,10 @@ class PcRepository(
                 remember(opened.value.record)
                 if (!visible) return
                 when (val answer = onIo { Answers.state(link.state(opened.value.handle)) }) {
-                    is Answer.Ok -> online(answer.value)
+                    is Answer.Ok -> {
+                        online(answer.value)
+                        answerCall(opened.value.handle, answer.value)
+                    }
                     is Answer.Error -> {
                         drop()
                         failed(answer.code)
@@ -209,6 +222,19 @@ class PcRepository(
         store.saveLastState(state)
         _ui.update { it.copy(phase = Phase.Online, state = state, lastState = state, stateAt = clock()) }
         store.saveStatus(Phase.Online)
+    }
+
+    /**
+     * Ring if the state seen while the app is visible says the PC is looking for this
+     * phone, and tell the PC that it rang: a wait of no seconds naming the number.
+     */
+    private suspend fun answerCall(session: Long, state: PcState) {
+        val call = state.ring ?: return
+        if (!visible) return
+        onRing(call)
+        if (call == answered) return
+        answered = call
+        onIo { link.waitRing(session, 0, call) }
     }
 
     private fun failed(code: LinkCode) {
@@ -260,6 +286,20 @@ class PcRepository(
                     }
                     else -> Unit
                 }
+            }
+            answer
+        }
+    }
+
+    /** Read the PC once, on the open session. */
+    suspend fun stats(): Answer<PcStats> = mutex.withLock {
+        withContext(NonCancellable) {
+            val open = handle ?: return@withContext Answer.Error(LinkCode.Unreachable)
+            val answer = onIo { Answers.stats(link.stats(open)) }
+            if (answer is Answer.Error && answer.code in LOST) {
+                drop()
+                failed(answer.code)
+                refresh()
             }
             answer
         }
@@ -425,5 +465,7 @@ class PcRepository(
         const val POLL_MS = 3_000L
         const val WAKE_RETRY_MS = 2_000L
         const val WAKE_FOR_MS = 90_000L
+        /** After these the core has dropped the session. */
+        private val LOST = setOf(LinkCode.Unreachable, LinkCode.NotPaired, LinkCode.Protocol)
     }
 }

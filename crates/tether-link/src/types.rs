@@ -45,6 +45,145 @@ pub enum Command {
     },
 }
 
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum MouseButton {
+    Left,
+    Right,
+}
+
+/// The keys that are not typed as text.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Key {
+    Escape,
+    Tab,
+    Enter,
+    Delete,
+    Backspace,
+}
+
+/// One thing the phone's touchpad or keyboard did. A fixed list, like [`Command`].
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
+#[serde(tag = "do", rename_all = "snake_case")]
+pub enum InputEvent {
+    /// Move the pointer by this much.
+    Move {
+        dx: i32,
+        dy: i32,
+    },
+    /// Turn the wheel: 120 is one notch, positive is away from the person (up).
+    Scroll {
+        dy: i32,
+    },
+    /// Hold or let go of a mouse button, for dragging. A held button is let go by
+    /// the PC when the phone falls silent or the connection ends.
+    Button {
+        button: MouseButton,
+        down: bool,
+    },
+    Click {
+        button: MouseButton,
+    },
+    /// One press and release.
+    Key {
+        key: Key,
+    },
+    /// Typed into whatever has the keyboard on the PC. Never run and never logged.
+    Text {
+        text: String,
+    },
+}
+
+/// Most events in one message.
+pub const MAX_INPUT_EVENTS: usize = 128;
+/// Most typed characters in one message.
+pub const MAX_INPUT_TEXT: usize = 512;
+/// Farthest one pointer move goes, on each axis.
+pub const MAX_MOVE: i32 = 5_000;
+/// Most wheel travel in one event (20 notches).
+pub const MAX_SCROLL: i32 = 2_400;
+
+impl InputEvent {
+    pub fn is_valid(&self) -> bool {
+        match self {
+            InputEvent::Move { dx, dy } => dx.unsigned_abs() <= MAX_MOVE as u32 && dy.unsigned_abs() <= MAX_MOVE as u32,
+            InputEvent::Scroll { dy } => dy.unsigned_abs() <= MAX_SCROLL as u32,
+            // New lines and tabs are keys; no other control character is typed.
+            InputEvent::Text { text } => !text.is_empty() && !text.chars().any(char::is_control),
+            _ => true,
+        }
+    }
+
+    /// Whether a whole message is within bounds.
+    pub fn batch_is_valid(events: &[InputEvent]) -> bool {
+        let typed: usize = events
+            .iter()
+            .map(|e| match e {
+                InputEvent::Text { text } => text.chars().count(),
+                _ => 0,
+            })
+            .sum();
+        events.len() <= MAX_INPUT_EVENTS && typed <= MAX_INPUT_TEXT && events.iter().all(InputEvent::is_valid)
+    }
+}
+
+/// Never print what was typed, nor which keys.
+impl std::fmt::Debug for InputEvent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            InputEvent::Move { .. } => "Move",
+            InputEvent::Scroll { .. } => "Scroll",
+            InputEvent::Button { .. } => "Button",
+            InputEvent::Click { .. } => "Click",
+            InputEvent::Key { .. } => "Key",
+            InputEvent::Text { .. } => "Text",
+        })
+    }
+}
+
+/// Why Windows will not take input from Tether right now.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Blocked {
+    /// A window with administrator rights is in front.
+    AdminWindow,
+    /// The lock screen or a Windows permission question.
+    LockScreen,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Usage {
+    /// Bytes.
+    pub used: u64,
+    pub total: u64,
+}
+
+/// One reading of the PC, made only when the phone asks. `None` means the PC
+/// cannot tell.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct Stats {
+    pub cpu_percent: Option<u8>,
+    pub cpu_mhz: Option<u32>,
+    pub cpu_celsius: Option<i16>,
+    pub memory: Option<Usage>,
+    pub gpu_name: Option<String>,
+    pub gpu_percent: Option<u8>,
+    pub gpu_celsius: Option<i16>,
+    /// The drive Windows is on.
+    pub disk: Option<Usage>,
+    /// Such as `C:`.
+    pub disk_name: Option<String>,
+    /// Bytes a second.
+    pub net_down: Option<u64>,
+    pub net_up: Option<u64>,
+    pub uptime_secs: Option<u64>,
+}
+
+/// Longest a phone may ask the PC to hold a [`Request::Wait`], in seconds.
+pub const MAX_WAIT_SECS: u32 = 120;
+
 /// Longest timer, one day.
 pub const MAX_TIMER_MINUTES: u32 = 24 * 60;
 
@@ -103,6 +242,13 @@ pub struct State {
     pub tv_mode: Option<bool>,
     pub timer: Option<TimerState>,
     pub phone_audio_paused: Option<bool>,
+    /// The PC takes mouse and keyboard input ([`Request::Input`]).
+    pub input: bool,
+    /// The PC can be asked for [`Stats`].
+    pub stats: bool,
+    /// The person at the PC is looking for this phone: a number for this one call,
+    /// so it rings once.
+    pub ring: Option<u64>,
 }
 
 /// How to wake the PC: read by the PC itself and stored on the phone.
@@ -168,6 +314,18 @@ pub enum Request {
     Sync {
         body: serde_json::Value,
     },
+    /// Mouse and keyboard.
+    Input {
+        events: Vec<InputEvent>,
+    },
+    /// Read the PC once.
+    Stats,
+    /// Answered when the PC wants this phone to ring, or after `secs` seconds.
+    /// `seen` is the last call the phone already rang for.
+    Wait {
+        secs: u32,
+        seen: u64,
+    },
 }
 
 /// Never print the secret or what is being synced.
@@ -179,6 +337,9 @@ impl std::fmt::Debug for Request {
             Request::GetState => f.write_str("GetState"),
             Request::Run { command } => write!(f, "Run {command:?}"),
             Request::Sync { .. } => f.write_str("Sync"),
+            Request::Input { .. } => f.write_str("Input"),
+            Request::Stats => f.write_str("Stats"),
+            Request::Wait { .. } => f.write_str("Wait"),
         }
     }
 }
@@ -190,6 +351,9 @@ pub enum Response {
     State { state: State },
     Refused { why: Refusal },
     Sync { body: serde_json::Value },
+    Input { blocked: Option<Blocked> },
+    Stats { stats: Stats },
+    Wait { ring: Option<u64> },
 }
 
 /// Never print what is being synced.
@@ -200,6 +364,9 @@ impl std::fmt::Debug for Response {
             Response::State { state } => write!(f, "State {state:?}"),
             Response::Refused { why } => write!(f, "Refused {why:?}"),
             Response::Sync { .. } => f.write_str("Sync"),
+            Response::Input { blocked } => write!(f, "Input {blocked:?}"),
+            Response::Stats { .. } => f.write_str("Stats"),
+            Response::Wait { ring } => write!(f, "Wait {ring:?}"),
         }
     }
 }

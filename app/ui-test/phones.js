@@ -94,6 +94,56 @@ test("removing the last phone offers to remove the rule",
     assert.ok(!(await shows(page, "ph-rule")));
   });
 
+test("Ring calls the phone and says that it rings", { rule: true, phones: [{}] }, async (page) => {
+  await go(page);
+  assert.ok(!(await shows(page, "ph-ring")));
+  assert.ok(!(await shows(page, "ph-away")));
+  assert.equal(await page.getAttribute(".ph-ring", "aria-label"), "Ring Galaxy S23 Ultra");
+  await click(page, ".ph-ring");
+  assert.deepEqual(await calls(page, "phones_ring"), [{ id: "ab".repeat(32) }]);
+  assert.equal(await page.textContent("#ph-ring"), "Galaxy S23 Ultra is ringing.");
+  assert.ok(await page.isEnabled(".ph-ring"), "it can be rung again");
+  await click(page, '[data-page="general"]');
+  await go(page);
+  assert.ok(!(await shows(page, "ph-ring")), "an old answer does not stay");
+});
+
+test("a phone that does not pick up is said plainly", { rule: true, phones: [{}], picksUp: false }, async (page) => {
+  await go(page);
+  await click(page, ".ph-ring");
+  assert.match(await page.textContent("#ph-ring"), /^Galaxy S23 Ultra did not answer\. .*clipboard sync is on/);
+  assert.ok(await page.isEnabled(".ph-ring"));
+});
+
+test("a phone that is not connected cannot be rung", { rule: true, phones: [{}] }, async (page) => {
+  await go(page);
+  await page.evaluate(() => window.__phones.disconnect());
+  await settle(page);
+  assert.ok(await page.isDisabled(".ph-ring"));
+  assert.match(await page.getAttribute(".ph-ring", "title"), /^Not connected\./);
+  assert.ok(await shows(page, "ph-away"));
+  assert.match(await page.textContent("#ph-away"), /only while its clipboard sync is on or Tether is open on it/);
+  assert.ok(await page.isEnabled(".ph-remove"));
+  assert.deepEqual(await calls(page, "phones_ring"), []);
+});
+
+test("an unanswered call from the tray opens this page and says why",
+  { rule: true, phones: [{ connected: false }] }, async (page) => {
+    assert.ok(!(await shows(page, "page-phones")));
+    await page.evaluate(() => window.__phones.unanswered("No phone is connected."));
+    await settle(page);
+    assert.ok(await shows(page, "page-phones"));
+    assert.equal(await page.textContent("#ph-ring"), "No phone is connected.");
+    assert.deepEqual(await calls(page, "phones_state"), [{ opened: true }]);
+  });
+
+test("a window opened for an unanswered call starts on this page",
+  { rule: true, phones: [{}], notice: "Galaxy S23 Ultra did not answer." }, async (page) => {
+    await settle(page);
+    assert.ok(await shows(page, "page-phones"));
+    assert.equal(await page.textContent("#ph-ring"), "Galaxy S23 Ultra did not answer.");
+  });
+
 test("warnings show only when true", { keyLost: true, publicNetwork: true, rule: true }, async (page) => {
   await go(page);
   for (const id of ["ph-key", "ph-public"]) assert.ok(await shows(page, id), id);

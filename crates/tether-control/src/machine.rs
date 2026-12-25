@@ -1,4 +1,4 @@
-use tether_link::types::AudioOutput;
+use tether_link::types::{AudioOutput, Blocked, Key, MouseButton, Stats};
 use tether_link::{CommandError, Projection};
 
 use crate::net::Adapter;
@@ -34,4 +34,29 @@ pub trait Machine: Send + Sync + 'static {
     fn has_signalrgb(&self) -> bool;
     /// Hand a link made by [`crate::lights`] to Windows.
     fn open_lights_link(&self, link: &str) -> Result<(), CommandError>;
+
+    /// Whether this PC takes mouse and keyboard from a phone.
+    fn has_input(&self) -> bool;
+    /// Why Windows will not take input now. `at_pointer` also looks at the window
+    /// under the pointer, which is where a click or the wheel goes.
+    fn input_blocked(&self, at_pointer: bool) -> Option<Blocked>;
+    /// Whether the person has swapped the mouse buttons.
+    fn buttons_swapped(&self) -> bool;
+    /// Press or let go of a button of the mouse as it is built: with swapped
+    /// buttons the right one is the primary one.
+    fn mouse_button(&self, button: MouseButton, down: bool) -> Result<(), CommandError>;
+    /// Press and let go, in one call.
+    fn mouse_click(&self, button: MouseButton) -> Result<(), CommandError>;
+    fn mouse_move(&self, dx: i32, dy: i32) -> Result<(), CommandError>;
+    /// 120 is one notch, positive is up.
+    fn mouse_wheel(&self, dy: i32) -> Result<(), CommandError>;
+    /// Press and let go, in one call: a key is never left down.
+    fn key(&self, key: Key) -> Result<(), CommandError>;
+    /// Type the characters into whatever has the keyboard. Never logged.
+    fn type_text(&self, text: &str) -> Result<(), CommandError>;
+
+    /// Whether this PC can be asked for [`Stats`].
+    fn has_stats(&self) -> bool;
+    /// Read the PC once; what cannot be read is `None`. May take about a second.
+    fn stats(&self) -> Stats;
 }

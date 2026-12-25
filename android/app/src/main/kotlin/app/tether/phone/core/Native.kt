@@ -20,7 +20,29 @@ object Native {
 
     external fun run(handle: Long, command: String): String
 
+    /** `events` is a JSON list; empty only says "still here". What is typed is never logged. */
+    external fun input(handle: Long, events: String): String
+
+    external fun stats(handle: Long): String
+
+    /** Blocks up to `secs` seconds, until the PC calls this phone with a number other than `seen`. */
+    external fun waitRing(handle: Long, secs: Int, seen: Long): String
+
     external fun close(handle: Long)
 
     external fun wake(record: String): String
+
+    // The clipboard history and its sync (crates/tether-jni/src/clip.rs).
+
+    external fun clipOpen(dir: String, key: ByteArray, stateFile: String): String
+
+    external fun clipSetAside(dir: String): String
+
+    external fun clipCall(request: String): String
+
+    external fun clipAddImage(png: ByteArray, thumb: ByteArray, private: Boolean, at: Long): String
+
+    external fun clipImage(id: String): ByteArray
+
+    external fun clipThumb(id: String): ByteArray
 }

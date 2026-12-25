@@ -8,6 +8,7 @@ import app.tether.phone.link.Link
 import app.tether.phone.link.LinkCode
 import app.tether.phone.link.Network
 import app.tether.phone.link.OnceResult
+import app.tether.phone.link.PcStats
 import app.tether.phone.link.PcRepository
 import app.tether.phone.link.Phase
 import app.tether.phone.widget.WidgetButton
@@ -77,6 +78,17 @@ private class FakeLink : Link {
         commands += command
         return answer { state.toJson() }
     }
+    override fun input(handle: Long, events: String) = answer { """{"blocked":null}""" }
+    var statsReads = 0
+    override fun stats(handle: Long): String {
+        statsReads++
+        return answer { """{"cpu_percent":5}""" }
+    }
+    val waits = mutableListOf<Pair<Int, Long>>()
+    override fun waitRing(handle: Long, secs: Int, seen: Long): String {
+        waits += secs to seen
+        return answer { """{"ring":null}""" }
+    }
     override fun close(handle: Long) {
         open -= handle
     }
@@ -106,6 +118,7 @@ class RepositoryTest {
     private val link = FakeLink()
     private val network = FakeNetwork()
     private var allowed = true
+    private val rung = mutableListOf<Long>()
 
     private fun test(block: suspend TestScope.(PcRepository, PcStore) -> Unit) {
         val dispatcher = StandardTestDispatcher()
@@ -113,7 +126,7 @@ class RepositoryTest {
             val store = PcStore(folder.newFolder(), FlipBox(), clock = { 1234 })
             val repository = PcRepository(
                 link, store, network, backgroundScope, dispatcher,
-                clock = { testScheduler.currentTime }, localNetworkAllowed = { allowed },
+                clock = { testScheduler.currentTime }, onRing = { rung += it }, localNetworkAllowed = { allowed },
             )
             block(repository, store)
         }
@@ -134,6 +147,33 @@ class RepositoryTest {
         assertEquals(listOf<Byte>(1, 2, 3), store.identity()?.toList())
         assertEquals(Phase.Online, repository.ui.value.phase)
         assertEquals("Ali-PC", repository.ui.value.pcName)
+    }
+
+    @Test
+    fun a_ring_seen_by_the_poll_is_passed_on_and_the_pc_told_once() = test { repository, store ->
+        link.state = SampleState.copy(ring = 1001)
+        paired(repository)
+        advanceTimeBy(PcRepository.POLL_MS * 2 + 1)
+        runCurrent()
+        // The ringer is what rings once; the PC hears of the number once.
+        assertEquals(setOf(1001L), rung.toSet())
+        assertEquals(listOf(0 to 1001L), link.waits)
+        assertNull(store.lastState()?.ring)
+        repository.setVisible(false)
+        rung.clear()
+        repository.once { Command.Lock }
+        assertEquals(emptyList<Long>(), rung)
+    }
+
+    @Test
+    fun stats_are_read_on_the_open_session_only() = test { repository, _ ->
+        assertEquals(Answer.Error(LinkCode.Unreachable), repository.stats())
+        paired(repository)
+        advanceTimeBy(PcRepository.POLL_MS * 5)
+        runCurrent()
+        assertEquals("nothing polls them", 0, link.statsReads)
+        assertEquals(Answer.Ok(PcStats(cpuPercent = 5)), repository.stats())
+        assertEquals(1, link.statsReads)
     }
 
     @Test

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -29,6 +30,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import app.tether.phone.R
+import app.tether.phone.clip.ClipAccess
 import app.tether.phone.data.ThemeChoice
 import app.tether.phone.link.Phase
 import app.tether.phone.ui.Button
@@ -38,8 +40,11 @@ import app.tether.phone.ui.ConfirmSheet
 import app.tether.phone.ui.Dot
 import app.tether.phone.ui.Glyph
 import app.tether.phone.ui.Label
+import app.tether.phone.ui.SwitchKnob
 import app.tether.phone.ui.Tile
 import app.tether.phone.ui.TileTitle
+import app.tether.phone.ui.clip.SetupActions
+import app.tether.phone.ui.clip.SyncSetup
 import app.tether.phone.ui.home.statusText
 import app.tether.phone.ui.theme.LocalColors
 import app.tether.phone.ui.theme.inter
@@ -57,6 +62,12 @@ data class SettingsUi(
     val pairedAt: Long?,
     val version: String,
     val localNetworkMissing: Boolean,
+    val sync: Boolean = true,
+    val dots: Boolean = true,
+    val lockHistory: Boolean = true,
+    /** The phone has a screen lock, which the history lock needs. */
+    val screenLock: Boolean = true,
+    val access: ClipAccess,
 )
 
 class SettingsActions(
@@ -65,6 +76,10 @@ class SettingsActions(
     val toggleWidgetButton: (WidgetButton) -> Unit = {},
     val removePc: () -> Unit = {},
     val allowLocalNetwork: () -> Unit = {},
+    val sync: (Boolean) -> Unit = {},
+    val dots: (Boolean) -> Unit = {},
+    val lockHistory: (Boolean) -> Unit = {},
+    val setup: SetupActions = SetupActions(),
 )
 
 @Composable
@@ -96,6 +111,24 @@ fun SettingsScreen(ui: SettingsUi, actions: SettingsActions, modifier: Modifier 
                 Button(actions.allowLocalNetwork, kind = ButtonKind.Primary) { Label("Allow", inter(13f, 700)) }
             }
         }
+
+        Tile(Modifier.fillMaxWidth(), padding = PaddingValues(0.dp)) {
+            SwitchRow("Sync with PC", "Copies appear on both devices.", ui.sync, actions.sync)
+            Divider()
+            SwitchRow(
+                "Show passwords as dots",
+                if (ui.screenLock) "Fingerprint to show one." else "Press Show to see one.",
+                ui.dots, actions.dots,
+            )
+            Divider()
+            SwitchRow(
+                "Lock history with fingerprint",
+                if (ui.screenLock) "Asked when you open the clipboard." else "Set a screen lock on this phone first.",
+                ui.lockHistory, actions.lockHistory,
+            )
+        }
+
+        SyncSetup(ui.access, actions.setup, folding = false)
 
         Tile(Modifier.fillMaxWidth()) {
             TileTitle("Theme")
@@ -193,4 +226,28 @@ fun SettingsScreen(ui: SettingsUi, actions: SettingsActions, modifier: Modifier 
             },
         )
     }
+}
+
+@Composable
+private fun SwitchRow(title: String, why: String, on: Boolean, change: (Boolean) -> Unit) {
+    val colors = LocalColors.current
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .toggleable(value = on, role = Role.Switch, onValueChange = change)
+            .padding(horizontal = 16.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Column(Modifier.weight(1f)) {
+            Label(title, inter(14f, 650))
+            Label(why, inter(12f, 450), Modifier.padding(top = 2.dp), colors.muted)
+        }
+        SwitchKnob(on)
+    }
+}
+
+@Composable
+private fun Divider() {
+    Box(Modifier.padding(horizontal = 16.dp).fillMaxWidth().height(1.dp).background(LocalColors.current.line))
 }

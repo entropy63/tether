@@ -7,7 +7,10 @@ import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -18,14 +21,24 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.tether.phone.BuildConfig
 import app.tether.phone.TetherApp
+import app.tether.phone.clip.Clipboard
 import app.tether.phone.link.LinkCode
 import app.tether.phone.link.Phase
+import app.tether.phone.ui.clip.CheckResult
+import app.tether.phone.ui.clip.ClipboardTab
+import app.tether.phone.ui.clip.PhoneCheck
+import app.tether.phone.ui.clip.rememberPhoneCheck
+import app.tether.phone.ui.clip.rememberSetupActions
 import app.tether.phone.ui.home.HomeActions
 import app.tether.phone.ui.home.HomeScreen
 import app.tether.phone.ui.home.homeUi
+import app.tether.phone.ui.keys.KeysTab
+import app.tether.phone.ui.stats.StatsTab
 import app.tether.phone.ui.settings.SettingsActions
 import app.tether.phone.ui.settings.SettingsScreen
 import app.tether.phone.ui.settings.SettingsUi
@@ -38,23 +51,28 @@ import app.tether.phone.ui.theme.LocalColors
 import app.tether.phone.widget.TetherWidget
 import app.tether.phone.widget.WidgetButtons
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
 /** What the person calls this phone, for the PC's list of paired phones. */
 fun phoneName(context: Context): String =
     Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME)
         ?.takeIf { it.isNotBlank() } ?: Build.MODEL
 
-private enum class Screen { Home, Settings, PairAgain }
+private enum class Screen { Home, Clipboard, Keys, Stats, Settings, PairAgain }
 
 @Composable
-fun AppRoot(app: TetherApp) {
+fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCheck = rememberPhoneCheck()) {
     val repository = app.repository
     val prefs by app.settings.prefs.collectAsStateWithLifecycle()
     val link by repository.ui.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val localNetwork = rememberLocalNetwork(onChange = repository::refresh)
     val camera = rememberCamera()
+    var screenLock by remember { mutableStateOf(check.available) }
+    // It may have been set up or taken away in Android's settings.
+    LifecycleResumeEffect(check) {
+        screenLock = check.available
+        onPauseOrDispose {}
+    }
     var screen by rememberSaveable { mutableStateOf(Screen.Home) }
 
     // Here and not on the pairing screen: the first pairing takes that screen away.
@@ -105,49 +123,119 @@ fun AppRoot(app: TetherApp) {
                 },
             )
 
-            screen == Screen.Settings -> {
-                BackHandler { screen = Screen.Home }
-                SettingsScreen(
-                    SettingsUi(
-                        theme = prefs.theme,
-                        widgetButtons = prefs.widgetButtons,
-                        pcName = link.pcName,
-                        phase = link.phase,
-                        pairedAt = app.store.pairedAt(),
-                        version = BuildConfig.VERSION_NAME,
-                        localNetworkMissing = localNetwork.state != Permission.Allowed,
-                    ),
-                    SettingsActions(
-                        back = { screen = Screen.Home },
-                        theme = app::setTheme,
-                        toggleWidgetButton = {
-                            app.settings.setWidgetButtons(WidgetButtons.toggle(prefs.widgetButtons, it))
-                            TetherWidget.update(app)
-                        },
-                        removePc = {
-                            screen = Screen.Home
-                            app.pairing.reset()
-                            // Not the screen's scope: removing the PC takes this screen away.
-                            app.scope.launch { repository.forget() }
-                        },
-                        allowLocalNetwork = localNetwork.allow,
-                    ),
-                )
-            }
+            else -> Column(Modifier.fillMaxSize()) {
+                BackHandler(screen != Screen.Home) { screen = Screen.Home }
+                val access by clipboard.access.collectAsStateWithLifecycle()
+                val setup = rememberSetupActions(logAgain = clipboard::appShown, changed = clipboard::refreshAccess)
+                // Turning a protection off asks first, or the lock could simply be switched away.
+                fun unlessOff(title: String, on: Boolean, apply: (Boolean) -> Unit) {
+                    if (on || !check.available) {
+                        apply(on)
+                    } else {
+                        check.ask(title) { if (it == CheckResult.Passed) apply(false) }
+                    }
+                }
+                // Whoever only holds the phone must not get the history sent to a PC of
+                // theirs, so with the lock on, another pairing starts with the lock.
+                fun ownerFirst(title: String, action: () -> Unit) {
+                    if (!prefs.lockHistory || !check.available) {
+                        action()
+                    } else {
+                        check.ask(title) { if (it == CheckResult.Passed) action() }
+                    }
+                }
+                fun setSync(on: Boolean) {
+                    app.settings.setSync(on)
+                    clipboard.setSync(on)
+                }
 
-            else -> HomeScreen(
-                ui = homeUi(link),
-                actions = HomeActions(
-                    wake = repository::wake,
-                    run = repository::send,
-                    settings = { screen = Screen.Settings },
-                    pairAgain = { screen = Screen.PairAgain },
-                    allowLocalNetwork = localNetwork.allow,
-                ),
-                clock = SystemClock::elapsedRealtime,
-                phoneName = remember { phoneName(context) },
-                notice = notice,
-            )
+                Box(Modifier.weight(1f)) {
+                    when (screen) {
+                        Screen.Settings -> SettingsScreen(
+                            SettingsUi(
+                                theme = prefs.theme,
+                                widgetButtons = prefs.widgetButtons,
+                                pcName = link.pcName,
+                                phase = link.phase,
+                                pairedAt = app.store.pairedAt(),
+                                version = BuildConfig.VERSION_NAME,
+                                localNetworkMissing = localNetwork.state != Permission.Allowed,
+                                sync = prefs.sync,
+                                dots = prefs.dots,
+                                lockHistory = prefs.lockHistory,
+                                screenLock = screenLock,
+                                access = access,
+                            ),
+                            SettingsActions(
+                                back = { screen = Screen.Home },
+                                theme = app::setTheme,
+                                toggleWidgetButton = {
+                                    app.settings.setWidgetButtons(WidgetButtons.toggle(prefs.widgetButtons, it))
+                                    TetherWidget.update(app)
+                                },
+                                removePc = {
+                                    ownerFirst("Remove this PC") {
+                                        screen = Screen.Home
+                                        app.pairing.reset()
+                                        app.removePc()
+                                    }
+                                },
+                                allowLocalNetwork = localNetwork.allow,
+                                sync = ::setSync,
+                                dots = { on -> unlessOff("Show passwords", on, app.settings::setDots) },
+                                lockHistory = { on -> unlessOff("Turn off the lock", on, app.settings::setLockHistory) },
+                                setup = setup,
+                            ),
+                        )
+
+                        Screen.Clipboard -> ClipboardTab(
+                            clipboard, app.historyLock, check,
+                            lockHistory = prefs.lockHistory,
+                            dots = prefs.dots,
+                            turnSyncOn = { setSync(true) },
+                            setup = setup,
+                        )
+
+                        Screen.Keys -> KeysTab(link, app::inputSession, lostLink = repository::refresh)
+
+                        Screen.Stats -> StatsTab(link, repository::stats)
+
+                        else -> HomeScreen(
+                            ui = homeUi(link),
+                            actions = HomeActions(
+                                wake = repository::wake,
+                                run = repository::send,
+                                settings = { screen = Screen.Settings },
+                                pairAgain = { ownerFirst("Pair again") { screen = Screen.PairAgain } },
+                                allowLocalNetwork = localNetwork.allow,
+                            ),
+                            clock = SystemClock::elapsedRealtime,
+                            phoneName = remember { phoneName(context) },
+                            notice = notice,
+                        )
+                    }
+                }
+                // The keyboard needs the room.
+                if (WindowInsets.ime.getBottom(LocalDensity.current) == 0) {
+                    BottomBar(
+                        selected = when (screen) {
+                            Screen.Home -> Tab.Home
+                            Screen.Clipboard -> Tab.Clipboard
+                            Screen.Keys -> Tab.Keys
+                            Screen.Stats -> Tab.Stats
+                            else -> null
+                        },
+                        onSelect = {
+                            screen = when (it) {
+                                Tab.Home -> Screen.Home
+                                Tab.Clipboard -> Screen.Clipboard
+                                Tab.Keys -> Screen.Keys
+                                Tab.Stats -> Screen.Stats
+                            }
+                        },
+                    )
+                }
+            }
         }
     }
 }

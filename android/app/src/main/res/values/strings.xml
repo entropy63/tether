@@ -10,4 +10,24 @@
     <string name="preview_tv">TV mode</string>
     <string name="preview_lights">Lights</string>
     <string name="preview_mute">Mute</string>
+    <!-- The clipboard. None of these ever holds anything that was copied. -->
+    <string name="clip_channel">Clipboard sync</string>
+    <string name="clip_resume">Tap to resume clipboard sync</string>
+    <string name="clip_tile">Send clipboard</string>
+    <string name="clip_status_off">Off</string>
+    <string name="clip_status_not_paired">No PC paired. Copies stay on this phone.</string>
+    <string name="clip_status_waiting">Waiting for the PC</string>
+    <string name="clip_status_connecting">Looking for the PC</string>
+    <string name="clip_status_synced">Synced with the PC</string>
+    <string name="clip_status_off_on_pc">Sync is off on the PC</string>
+    <string name="clip_status_mismatch">Update Tether on the PC or the phone</string>
+    <string name="clip_status_locked">The clipboard history cannot be opened</string>
+    <string name="clip_added">Added to Tether</string>
+    <string name="clip_too_big">Too big for Tether</string>
+    <string name="clip_unreadable">Tether could not read that</string>
+    <string name="clip_nothing">Nothing new to send</string>
+    <string name="find_channel">Find my phone</string>
+    <string name="find_title">Your PC is looking for this phone</string>
+    <string name="find_text">Ringing at full volume</string>
+    <string name="find_stop">Stop ringing</string>
 </resources>
