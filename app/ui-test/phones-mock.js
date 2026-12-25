@@ -41,6 +41,7 @@
     screen: !!config.screen,
     key_lost: !!config.keyLost,
     public_network: !!config.publicNetwork,
+    away_missing: !!config.awayMissing,
     question: null,
     refuse: !!config.refuse,
     // "Find my phone": whether a rung phone picks up, and what the tray left to say.
@@ -59,6 +60,7 @@
     rule_missing: state.phones.length > 0 && !state.rule,
     rule_left: !state.phones.length && !state.code && state.rule,
     public_network: state.public_network,
+    away_missing: !!state.away_missing,
     question: state.question,
   });
 
@@ -78,6 +80,10 @@
       if (state.refuse) throw "Windows did not get permission to add the rule, so no code is shown.";
       state.rule = true;
       show();
+      return view();
+    },
+    phones_allow_away() {
+      state.away_missing = false;
       return view();
     },
     phones_cancel() {

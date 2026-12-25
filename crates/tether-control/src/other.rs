@@ -124,6 +124,9 @@ pub mod firewall {
     pub fn allows(_exe: &Path) -> bool {
         false
     }
+    pub fn allows_away(_exe: &Path) -> bool {
+        false
+    }
     pub fn add(_exe: &Path) -> Result<(), Error> {
         Err(Error::Failed)
     }

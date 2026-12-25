@@ -1,5 +1,6 @@
 //! The rules behind every command.
 
+use std::collections::HashMap;
 use std::net::Ipv4Addr;
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
@@ -7,7 +8,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::Value;
 use tether_link::screen::{ScreenAsk, ScreenNo, ScreenSource};
-use tether_link::types::{Blocked, InputEvent, MediaAction, Mixer, PhoneMedia, Stats, TimerState, TvScreen};
+use tether_link::types::{Battery, Blocked, InputEvent, MediaAction, Mixer, PhoneMedia, Stats, TimerState, TvScreen};
 use tether_link::{Command, CommandError, Fingerprint, Handler, Projection, State, TimerAction, WakeTarget};
 
 use crate::input::Input;
@@ -123,6 +124,8 @@ struct Inner<M> {
     input: Input,
     calls: Calls,
     media: Media,
+    /// Each phone's battery as last reported, while Tether runs.
+    batteries: Mutex<HashMap<Fingerprint, Battery>>,
     /// Phones whose media can be shown; a copy of the saved list, so that asking
     /// never waits for a reading of the PC.
     able: Mutex<Vec<Fingerprint>>,
@@ -160,6 +163,7 @@ impl<M: Machine> Controller<M> {
             input: Input::default(),
             calls: Calls::default(),
             media: Media::default(),
+            batteries: Mutex::default(),
             able,
             reading: Mutex::default(),
         };
@@ -529,6 +533,23 @@ impl<M: Machine> Handler for Controller<M> {
 
     fn phones_changed(&self) {
         self.inner.hooks.phones_changed();
+    }
+
+    fn battery(&self, phone: Fingerprint, battery: Option<Battery>) {
+        let changed = {
+            let mut all = lock(&self.inner.batteries);
+            match battery {
+                Some(b) => all.insert(phone, b) != Some(b),
+                None => all.remove(&phone).is_some(),
+            }
+        };
+        if changed {
+            self.inner.hooks.phone_sound_changed();
+        }
+    }
+
+    fn away_addresses(&self) -> Vec<String> {
+        net::away_address(&self.inner.machine.adapters()).map(|ip| ip.to_string()).into_iter().collect()
     }
 
     fn media_report(&self, phone: Fingerprint, media: PhoneMedia) -> bool {

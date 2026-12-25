@@ -73,6 +73,9 @@ unsafe fn walk(mut next: *const IP_ADAPTER_ADDRESSES_LH) -> Vec<Card> {
             // The first flag bit is "this is real hardware".
             let physical = GetIfEntry2(&mut row) == ERROR_SUCCESS && row.InterfaceAndOperStatusFlags._bitfield & 1 != 0;
             let id = a.AdapterName.to_string().ok().and_then(|s| GUID::try_from(s.trim_matches(['{', '}'])).ok());
+            let named = |text: windows::core::PWSTR| {
+                !text.is_null() && text.to_string().is_ok_and(|s| s.starts_with("Tailscale"))
+            };
             out.push(Card {
                 adapter: Adapter {
                     mac,
@@ -80,6 +83,7 @@ unsafe fn walk(mut next: *const IP_ADAPTER_ADDRESSES_LH) -> Vec<Card> {
                     up: a.OperStatus == IfOperStatusUp,
                     physical,
                     ethernet: a.IfType == IF_TYPE_ETHERNET_CSMACD,
+                    tailscale: named(a.Description) || named(a.FriendlyName),
                 },
                 id,
             });

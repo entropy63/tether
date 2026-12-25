@@ -237,6 +237,7 @@ fn main() {
             phones::phones_answer,
             phones::phones_pair,
             phones::phones_allow,
+            phones::phones_allow_away,
             phones::phones_cancel,
             phones::phones_ring,
             phones::ring_notice,
