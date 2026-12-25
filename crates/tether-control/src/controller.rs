@@ -289,6 +289,7 @@ impl<M: Machine> Handler for Controller<M> {
             tv_mode: (projection.is_some() || saved.tv_mode).then_some(saved.tv_mode),
             timer: self.timer_state(),
             phone_audio_paused: self.inner.hooks.phone_audio_paused(),
+            ..State::default()
         }
     }
 

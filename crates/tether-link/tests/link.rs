@@ -9,13 +9,16 @@ use std::time::Duration;
 use serde_json::{json, Value};
 use tether_link::client::{self, LinkError};
 use tether_link::server::{Handler, Server, ServerOptions};
-use tether_link::types::{Request, Response};
+use tether_link::types::{Blocked, InputEvent, Key, MouseButton, Request, Response, Stats, MAX_INPUT_EVENTS};
 use tether_link::{Command, CommandError, Fingerprint, Identity, PairCode, PhoneStore, Session, State, WakeTarget};
 
 #[derive(Default)]
 struct FakePc {
     ran: Mutex<Vec<Command>>,
     synced: Mutex<Vec<Fingerprint>>,
+    inputs: Mutex<Vec<InputEvent>>,
+    input_ended: Mutex<Vec<Fingerprint>>,
+    ring: Mutex<Option<u64>>,
 }
 
 impl Handler for FakePc {
@@ -46,6 +49,29 @@ impl Handler for FakePc {
         }
         self.synced.lock().unwrap().push(phone);
         Some(json!({ "echo": body }))
+    }
+    fn input(&self, _phone: Fingerprint, events: &[InputEvent]) -> Result<Option<Blocked>, CommandError> {
+        self.inputs.lock().unwrap().extend_from_slice(events);
+        Ok(events.iter().any(|e| matches!(e, InputEvent::Key { key: Key::Escape })).then_some(Blocked::LockScreen))
+    }
+    fn input_ended(&self, phone: Fingerprint) {
+        self.input_ended.lock().unwrap().push(phone);
+    }
+    fn stats(&self) -> Option<Stats> {
+        Some(Stats { cpu_percent: Some(12), disk_name: Some("C:".into()), ..Stats::default() })
+    }
+    fn ringing(&self, _phone: Fingerprint) -> Option<u64> {
+        *self.ring.lock().unwrap()
+    }
+    fn wait_ring(&self, _phone: Fingerprint, seen: u64, timeout: Duration) -> Option<Option<u64>> {
+        let until = std::time::Instant::now() + timeout;
+        loop {
+            let ring = self.ring.lock().unwrap().filter(|id| *id != seen);
+            if ring.is_some() || std::time::Instant::now() >= until {
+                return Some(ring);
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
     }
     fn pc_name(&self) -> String {
         "Test-PC".into()
@@ -307,4 +333,120 @@ fn dropping_the_server_stops_listening() {
     drop(rig.server);
     let after = TcpStream::connect_timeout(&address, Duration::from_millis(500));
     assert!(after.is_err());
+}
+
+fn paired(rig: &Rig) -> (Identity, client::PcRecord) {
+    let phone = Identity::generate().unwrap();
+    let record = client::pair(&phone, &rig.code().to_text(), "phone").unwrap();
+    (phone, record)
+}
+
+fn until(what: impl Fn() -> bool) -> bool {
+    (0..100).any(|_| {
+        what() || {
+            std::thread::sleep(Duration::from_millis(50));
+            false
+        }
+    })
+}
+
+#[test]
+fn input_reaches_the_pc_and_ends_with_the_connection() {
+    let rig = rig();
+    let (phone, record) = paired(&rig);
+    let mut other = Session::open(&phone, &record).unwrap();
+    other.info().unwrap();
+    let mut session = Session::open(&phone, &record).unwrap();
+    let events = vec![
+        InputEvent::Move { dx: 4, dy: -2 },
+        InputEvent::Button { button: MouseButton::Left, down: true },
+        InputEvent::Text { text: "Sample ١٢ مرحبا 👋".into() },
+    ];
+    assert_eq!(session.input(events.clone()).unwrap(), None);
+    assert_eq!(session.input(Vec::new()).unwrap(), None);
+    assert_eq!(session.input(vec![InputEvent::Key { key: Key::Escape }]).unwrap(), Some(Blocked::LockScreen));
+    assert_eq!(rig.pc.inputs.lock().unwrap()[..3], events[..]);
+    // A connection that never sent input ends without a word about it.
+    drop(other);
+    assert!(rig.pc.input_ended.lock().unwrap().is_empty());
+    drop(session);
+    assert!(until(|| *rig.pc.input_ended.lock().unwrap() == [phone.fingerprint()]));
+}
+
+#[test]
+fn removing_a_phone_ends_its_input() {
+    let rig = rig();
+    let (phone, record) = paired(&rig);
+    let mut session = Session::open(&phone, &record).unwrap();
+    session.input(vec![InputEvent::Button { button: MouseButton::Left, down: true }]).unwrap();
+    rig.server.remove_phone(phone.fingerprint()).unwrap();
+    assert!(until(|| *rig.pc.input_ended.lock().unwrap() == [phone.fingerprint()]));
+    assert_eq!(session.input(Vec::new()).unwrap_err(), LinkError::Unreachable);
+}
+
+#[test]
+fn bad_replayed_and_unpaired_input_is_refused() {
+    let rig = rig();
+    let (phone, record) = paired(&rig);
+    let mut session = Session::open(&phone, &record).unwrap();
+    for bad in [
+        vec![InputEvent::Move { dx: 100_000, dy: 0 }],
+        vec![InputEvent::Move { dx: i32::MIN, dy: 0 }],
+        vec![InputEvent::Scroll { dy: -100_000 }],
+        vec![InputEvent::Text { text: "a\nb".into() }],
+        vec![InputEvent::Text { text: "\u{1b}[2J".into() }],
+        vec![InputEvent::Text { text: String::new() }],
+        vec![InputEvent::Text { text: "x".repeat(600) }],
+        vec![InputEvent::Text { text: "x".repeat(300) }, InputEvent::Text { text: "y".repeat(300) }],
+        vec![InputEvent::Move { dx: 1, dy: 1 }; MAX_INPUT_EVENTS + 1],
+    ] {
+        assert_eq!(session.input(bad).unwrap_err(), LinkError::Command(CommandError::Invalid));
+    }
+    assert!(rig.pc.inputs.lock().unwrap().is_empty());
+
+    session.input(vec![InputEvent::Click { button: MouseButton::Left }]).unwrap();
+    session.repeat_last_number();
+    let again = session.input(vec![InputEvent::Click { button: MouseButton::Left }]);
+    assert_eq!(again.unwrap_err(), LinkError::Protocol);
+    assert_eq!(rig.pc.inputs.lock().unwrap().len(), 1);
+
+    let stranger = Identity::generate().unwrap();
+    let mut session = Session::connect(&stranger, rig.identity.fingerprint(), rig.address()).unwrap();
+    let typed = session.input(vec![InputEvent::Text { text: "no".into() }]);
+    assert_eq!(typed.unwrap_err(), LinkError::NotPaired);
+    assert_eq!(rig.pc.inputs.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn stats_are_read_when_asked() {
+    let rig = rig();
+    let (phone, record) = paired(&rig);
+    let mut session = Session::open(&phone, &record).unwrap();
+    assert_eq!(session.stats().unwrap().cpu_percent, Some(12));
+}
+
+#[test]
+fn a_call_reaches_a_waiting_phone_once() {
+    let rig = rig();
+    let (phone, record) = paired(&rig);
+    let mut session = Session::open(&phone, &record).unwrap();
+    assert_eq!(session.wait(0, 0).unwrap(), None);
+    assert_eq!(session.state().unwrap().ring, None);
+    let pc = rig.pc.clone();
+    let later = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        *pc.ring.lock().unwrap() = Some(7);
+    });
+    assert_eq!(session.wait(30, 0).unwrap(), Some(7));
+    later.join().unwrap();
+    assert_eq!(session.state().unwrap().ring, Some(7));
+    // Already rung for this one.
+    assert_eq!(session.wait(0, 7).unwrap(), None);
+}
+
+#[test]
+fn what_was_typed_is_never_printed() {
+    let event = InputEvent::Text { text: "hunter2".into() };
+    let request = Request::Input { events: vec![event.clone()] };
+    assert!(!format!("{event:?} {request:?}").contains("hunter2"));
 }

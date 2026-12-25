@@ -5,7 +5,7 @@ pub mod api;
 pub mod clip;
 
 use jni::objects::{JByteArray, JClass, JString};
-use jni::sys::{jboolean, jbyteArray, jlong, jstring};
+use jni::sys::{jboolean, jbyteArray, jint, jlong, jstring};
 use jni::JNIEnv;
 
 fn text(env: &mut JNIEnv, s: &JString) -> String {
@@ -74,6 +74,40 @@ pub extern "system" fn Java_app_tether_phone_core_Native_run(
 ) -> jstring {
     let command = text(&mut env, &command);
     let result = api::run(handle, &command);
+    out(&mut env, result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_app_tether_phone_core_Native_input(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    events: JString,
+) -> jstring {
+    let events = zeroize::Zeroizing::new(text(&mut env, &events));
+    let result = api::input(handle, &events);
+    out(&mut env, result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_app_tether_phone_core_Native_stats(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) -> jstring {
+    let result = api::stats(handle);
+    out(&mut env, result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_app_tether_phone_core_Native_waitRing(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    secs: jint,
+    seen: jlong,
+) -> jstring {
+    let result = api::wait(handle, secs.max(0) as u32, seen.max(0) as u64);
     out(&mut env, result)
 }
 

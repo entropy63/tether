@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use serde::Serialize;
 use serde_json::json;
 use tether_link::client::{self, LinkError, PcRecord};
+use tether_link::types::InputEvent;
 use tether_link::{wol, Command, Identity, Session};
 
 type Sessions = Mutex<HashMap<i64, Arc<Mutex<Session>>>>;
@@ -109,6 +110,24 @@ pub fn state(handle: i64) -> String {
 pub fn run(handle: i64, command: &str) -> String {
     let Ok(command) = serde_json::from_str::<Command>(command) else { return error("invalid") };
     with(handle, |s| s.run(command))
+}
+
+/// `events` is such as `[{"do":"move","dx":3,"dy":-1}]`; empty only says "still
+/// here". `ok` is `{"blocked": null | "admin_window" | "lock_screen"}`.
+pub fn input(handle: i64, events: &str) -> String {
+    // The parse error could quote what was typed, so it is dropped.
+    let Ok(events) = serde_json::from_str::<Vec<InputEvent>>(events) else { return error("invalid") };
+    with(handle, |s| s.input(events).map(|blocked| json!({ "blocked": blocked })))
+}
+
+/// `ok` is one reading of the PC.
+pub fn stats(handle: i64) -> String {
+    with(handle, Session::stats)
+}
+
+/// Blocks up to `secs` seconds. `ok` is `{"ring": null | number}`.
+pub fn wait(handle: i64, secs: u32, seen: u64) -> String {
+    with(handle, |s| s.wait(secs, seen).map(|ring| json!({ "ring": ring })))
 }
 
 pub fn close(handle: i64) {

@@ -9,18 +9,23 @@
 //! It writes the pairing code to `<folder>/qr.txt` and its history to
 //! `<folder>/history.json`, and acts on files put into the folder:
 //! `copy.txt` (a text copied on the PC), `copy-file.txt` (the path of a file copied
-//! on the PC), `want.txt` (Transfer pressed for this item id) and `off` (the "Sync
-//! with phone" switch is off while it exists).
+//! on the PC), `want.txt` (Transfer pressed for this item id), `off` (the "Sync
+//! with phone" switch is off while it exists) and `ring` (a number: "Find my phone"
+//! was pressed, once for each new number).
+//! Mouse and keyboard from the phone are written to `<folder>/input.log`, one JSON
+//! line for each event and `ended` when its connection closes. Test data only.
 
+use std::io::Write;
 use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use serde_json::{json, Value};
 use tether_clip::{Capture, Content, Device, KeyProtector, Limits, Store, Tab};
 use tether_link::server::{Handler, Server, ServerOptions};
+use tether_link::types::{Blocked, InputEvent, Stats, Usage};
 use tether_link::{Command, CommandError, Fingerprint, Identity, PhoneStore, State, WakeTarget};
 use tether_sync::{Hub, Library};
 
@@ -48,7 +53,46 @@ fn now() -> u64 {
 
 impl Handler for Pc {
     fn state(&self) -> State {
-        State::default()
+        State { input: true, stats: true, ..State::default() }
+    }
+    fn input(&self, _phone: Fingerprint, events: &[InputEvent]) -> Result<Option<Blocked>, CommandError> {
+        for event in events {
+            self.note(&serde_json::to_string(event).map_err(|_| CommandError::Failed)?);
+        }
+        Ok(self.folder.join("locked").exists().then_some(Blocked::LockScreen))
+    }
+    fn input_ended(&self, _phone: Fingerprint) {
+        self.note("ended");
+    }
+    fn stats(&self) -> Option<Stats> {
+        const GB: u64 = 1024 * 1024 * 1024;
+        Some(Stats {
+            cpu_percent: Some(12),
+            cpu_mhz: Some(3_800),
+            cpu_celsius: None,
+            memory: Some(Usage { used: 114 * GB / 10, total: 32 * GB }),
+            gpu_name: Some("RTX".into()),
+            gpu_percent: Some(41),
+            gpu_celsius: Some(58),
+            disk: Some(Usage { used: 305 * GB, total: 500 * GB }),
+            disk_name: Some("C:".into()),
+            net_down: Some(2_200_000),
+            net_up: Some(300_000),
+            uptime_secs: Some(5 * 3600 + 12 * 60),
+        })
+    }
+    fn ringing(&self, _phone: Fingerprint) -> Option<u64> {
+        std::fs::read_to_string(self.folder.join("ring")).ok()?.trim().parse().ok()
+    }
+    fn wait_ring(&self, phone: Fingerprint, seen: u64, timeout: Duration) -> Option<Option<u64>> {
+        let until = Instant::now() + timeout;
+        loop {
+            let ring = self.ringing(phone).filter(|id| *id != seen);
+            if ring.is_some() || Instant::now() >= until {
+                return Some(ring);
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
     }
     fn run(&self, _command: &Command) -> Result<(), CommandError> {
         Err(CommandError::Unavailable)
@@ -66,6 +110,15 @@ impl Handler for Pc {
         let asked = self.requests.fetch_add(1, Ordering::Relaxed) + 1;
         put(&self.folder, "requests.txt", &asked.to_string());
         Some(self.hub.handle(body, now).0)
+    }
+}
+
+impl Pc {
+    fn note(&self, line: &str) {
+        let file = std::fs::OpenOptions::new().create(true).append(true).open(self.folder.join("input.log"));
+        if let Ok(mut file) = file {
+            let _ = writeln!(file, "{line}");
+        }
     }
 }
 

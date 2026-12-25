@@ -12,7 +12,7 @@ use serde_json::Value;
 use crate::identity::{Fingerprint, Identity};
 use crate::pairing::PairCode;
 use crate::timed::Timed;
-use crate::types::{Envelope, PcInfo, Refusal, Request, Response, State, WakeTarget};
+use crate::types::{Blocked, Envelope, InputEvent, PcInfo, Refusal, Request, Response, State, Stats, WakeTarget};
 use crate::{discovery, frame, tls, Command, DISCOVERY_PORT, PROTOCOL};
 
 /// How long one address gets before the next is tried.
@@ -193,6 +193,29 @@ impl Session {
     pub fn sync(&mut self, body: Value, wait: Duration) -> Result<Value, LinkError> {
         match self.request_within(Request::Sync { body }, REPLY_TIMEOUT + wait)? {
             Response::Sync { body } => Ok(body),
+            _ => Err(LinkError::Protocol),
+        }
+    }
+
+    pub fn input(&mut self, events: Vec<InputEvent>) -> Result<Option<Blocked>, LinkError> {
+        match self.request(Request::Input { events })? {
+            Response::Input { blocked } => Ok(blocked),
+            _ => Err(LinkError::Protocol),
+        }
+    }
+
+    pub fn stats(&mut self) -> Result<Stats, LinkError> {
+        match self.request(Request::Stats)? {
+            Response::Stats { stats } => Ok(stats),
+            _ => Err(LinkError::Protocol),
+        }
+    }
+
+    /// Wait up to `secs` seconds for the PC to call this phone.
+    pub fn wait(&mut self, secs: u32, seen: u64) -> Result<Option<u64>, LinkError> {
+        let limit = REPLY_TIMEOUT + Duration::from_secs(u64::from(secs));
+        match self.request_within(Request::Wait { secs, seen }, limit)? {
+            Response::Wait { ring } => Ok(ring),
             _ => Err(LinkError::Protocol),
         }
     }
