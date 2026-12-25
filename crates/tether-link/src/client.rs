@@ -235,8 +235,24 @@ impl Session {
     /// Wait up to `secs` seconds for the PC to call this phone.
     pub fn wait(&mut self, secs: u32, seen: u64) -> Result<Option<u64>, LinkError> {
         let limit = REPLY_TIMEOUT + Duration::from_secs(u64::from(secs));
-        match self.request_within(Request::Wait { secs, seen }, limit)? {
-            Response::Wait { ring } => Ok(ring),
+        match self.request_within(Request::Wait { secs, seen, paused: None }, limit)? {
+            Response::Wait { ring, .. } => Ok(ring),
+            _ => Err(LinkError::Protocol),
+        }
+    }
+
+    /// As [`Session::wait`], answered also when the PC's phone audio pause is not
+    /// `paused`. Returns the call and how the pause is now. Only when its state says
+    /// `audio_watch`.
+    pub fn wait_watching(
+        &mut self,
+        secs: u32,
+        seen: u64,
+        paused: bool,
+    ) -> Result<(Option<u64>, Option<bool>), LinkError> {
+        let limit = REPLY_TIMEOUT + Duration::from_secs(u64::from(secs));
+        match self.request_within(Request::Wait { secs, seen, paused: Some(paused) }, limit)? {
+            Response::Wait { ring, paused } => Ok((ring, paused)),
             _ => Err(LinkError::Protocol),
         }
     }

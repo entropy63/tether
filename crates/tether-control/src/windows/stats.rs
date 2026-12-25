@@ -297,5 +297,7 @@ pub fn read() -> Stats {
         net_up: rates.map(|r| r.1),
         // SAFETY: reads the time since Windows started.
         uptime_secs: Some(unsafe { GetTickCount64() } / 1000),
+        gpus: Vec::new(),
+        disks: Vec::new(),
     }
 }

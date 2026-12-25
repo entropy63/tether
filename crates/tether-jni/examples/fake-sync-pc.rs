@@ -84,6 +84,7 @@ impl Handler for Pc {
             net_down: Some(2_200_000),
             net_up: Some(300_000),
             uptime_secs: Some(5 * 3600 + 12 * 60),
+            ..Stats::default()
         })
     }
     fn ringing(&self, _phone: Fingerprint) -> Option<u64> {

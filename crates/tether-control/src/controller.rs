@@ -402,6 +402,9 @@ impl<M: Machine> Handler for Controller<M> {
             phone_sound: true,
             mixer: machine.has_mixer(),
             modifiers: input,
+            tv_settings: None,
+            tv_note: None,
+            audio_watch: false,
         }
     }
 
@@ -494,6 +497,7 @@ impl<M: Machine> Handler for Controller<M> {
                 Ok(())
             }
             Command::SetLights { on } => self.lights(&mut saved, *on),
+            Command::SetTvSettings { .. } => Err(CommandError::Unavailable),
             Command::SetTvMode { on } => self.tv_mode(&mut saved, *on),
             Command::SetPhoneAudioPaused { paused } => {
                 self.inner.hooks.phone_audio_paused().ok_or(CommandError::Unavailable)?;

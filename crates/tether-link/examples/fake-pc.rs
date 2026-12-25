@@ -16,7 +16,9 @@ use std::time::Duration;
 
 use tether_link::server::{Handler, Server, ServerOptions};
 use tether_link::types::AudioOutput;
-use tether_link::types::{MediaAction, Mixer, MixerApp, PhoneMedia};
+use tether_link::types::{
+    DiskStats, GpuStats, MediaAction, Mixer, MixerApp, PhoneMedia, Stats, TvSettings, TvSound, Usage,
+};
 use tether_link::Fingerprint;
 use tether_link::{Command, CommandError, Identity, PhoneStore, Projection, State, WakeTarget};
 
@@ -54,6 +56,34 @@ impl Fake {
 }
 
 impl Handler for Fake {
+    /// Two cards and two drives, one value of each missing.
+    fn stats(&self) -> Option<Stats> {
+        const GB: u64 = 1 << 30;
+        let usage = |used, total| Some(Usage { used: used * GB, total: total * GB });
+        let card = |name: &str, percent, celsius, memory| GpuStats { name: name.into(), percent, celsius, memory };
+        let disk = |name: &str, space, busy| DiskStats {
+            name: name.into(),
+            space,
+            active_percent: Some(busy),
+            read: Some(2 << 20),
+            write: Some(1 << 19),
+        };
+        Some(Stats {
+            cpu_percent: Some(23),
+            cpu_mhz: Some(4200),
+            memory: usage(12, 32),
+            gpus: vec![
+                card("NVIDIA GeForce RTX 3070", Some(41), Some(58), usage(3, 8)),
+                card("Intel UHD Graphics 770", Some(2), None, None),
+            ],
+            disks: vec![disk("C:", usage(420, 931), 7), disk("D:", usage(1500, 1863), 0)],
+            net_down: Some(3 << 20),
+            net_up: Some(1 << 18),
+            uptime_secs: Some(93_784),
+            ..Stats::default()
+        })
+    }
+
     fn state(&self) -> State {
         self.state.lock().unwrap().clone()
     }
@@ -75,6 +105,14 @@ impl Handler for Fake {
             }
             Command::SetProjection { mode } => s.projection = Some(*mode),
             Command::SetLights { on } => s.lights = Some(*on),
+            Command::SetTvSettings { screen, lights, sound } => {
+                let name = |id: &str| s.outputs.iter().find(|o| o.id == id).map(|o| o.name.clone());
+                let sound = match sound {
+                    Some(id) => Some(TvSound { name: name(id).ok_or(CommandError::Invalid)?, id: id.clone() }),
+                    None => None,
+                };
+                s.tv_settings = Some(TvSettings { screen: *screen, lights: *lights, sound });
+            }
             Command::SetTvMode { on } => {
                 s.tv_mode = Some(*on);
                 s.lights = Some(!*on);
@@ -177,6 +215,9 @@ fn main() {
         phone_sound: true,
         mixer: true,
         modifiers: true,
+        tv_settings: Some(TvSettings::default()),
+        tv_note: None,
+        audio_watch: false,
     };
     let handler = Arc::new(Fake {
         state: Mutex::new(state),
