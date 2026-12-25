@@ -1,6 +1,7 @@
 name: build
+# Started by hand only: GitHub's build machines are not paid for. Checks run locally
+# (ci/local/README.md).
 on:
-  push:
   workflow_dispatch:
 
 # Jobs that build run other people's code (crates, npm, Gradle plugins), so they get a
