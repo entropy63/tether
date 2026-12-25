@@ -8,7 +8,9 @@ use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::Value;
 use tether_link::screen::{ScreenAsk, ScreenNo, ScreenSource};
-use tether_link::types::{Battery, Blocked, InputEvent, MediaAction, Mixer, PhoneMedia, Stats, TimerState, TvScreen};
+use tether_link::types::{
+    Battery, Blocked, InputEvent, MediaAction, Mixer, PhoneMedia, ScaleUndo, ScreenScale, Stats, TimerState, TvScreen,
+};
 use tether_link::{Command, CommandError, Fingerprint, Handler, Projection, State, TimerAction, WakeTarget};
 
 use crate::input::Input;
@@ -82,6 +84,8 @@ pub struct Options {
     pub tv_sound_step: Duration,
     /// How often the mixer is read while a phone waits for it to change.
     pub mixer_look: Duration,
+    /// A display scale set from a phone goes back after this unless it is kept.
+    pub scale_keep: Duration,
     pub clock: Arc<dyn Fn() -> SystemTime + Send + Sync>,
 }
 
@@ -98,6 +102,7 @@ impl Default for Options {
             action_valid: Duration::from_secs(5),
             tv_sound_wait: Duration::from_secs(10),
             tv_sound_step: Duration::from_millis(500),
+            scale_keep: Duration::from_secs(15),
             mixer_look: Duration::from_millis(500),
             clock: Arc::new(SystemTime::now),
         }
@@ -111,6 +116,13 @@ struct Slot {
     timer: Option<Timer>,
 }
 
+/// A display scale that is not kept yet.
+struct Undo {
+    /// What it was before the phone touched it.
+    percent: u16,
+    until: Instant,
+}
+
 struct Inner<M> {
     machine: M,
     hooks: Box<dyn Hooks>,
@@ -120,6 +132,8 @@ struct Inner<M> {
     saved: Mutex<Saved>,
     slot: Mutex<Slot>,
     slot_changed: Condvar,
+    /// By the screen's corner.
+    scales: Mutex<HashMap<(i32, i32), Undo>>,
     /// Apart from `saved`, so input never waits for a reading of the state.
     input: Input,
     calls: Calls,
@@ -160,6 +174,7 @@ impl<M: Machine> Controller<M> {
             saved,
             slot: Mutex::default(),
             slot_changed: Condvar::new(),
+            scales: Mutex::default(),
             input: Input::default(),
             calls: Calls::default(),
             media: Media::default(),
@@ -233,8 +248,78 @@ impl<M: Machine> Controller<M> {
     /// input is taken after this.
     pub fn stop(&self) {
         self.inner.input.close(&self.inner.machine);
+        // Nobody would be left to take it back.
+        for ((x, y), undo) in lock(&self.inner.scales).drain() {
+            let _ = self.inner.machine.set_scale(x, y, undo.percent);
+        }
         self.inner.calls.close();
         self.inner.media.close();
+    }
+
+    /// It changes what the person at the PC sees, so it goes with the mouse and keyboard.
+    fn may_scale(&self) -> Result<(), CommandError> {
+        (self.inner.machine.has_input() && self.inner.hooks.input_allowed())
+            .then_some(())
+            .ok_or(CommandError::Unavailable)
+    }
+
+    fn scales(&self) -> Vec<ScreenScale> {
+        let now = self.inner.machine.scales();
+        let undo = lock(&self.inner.scales);
+        now.into_iter()
+            .map(|s| ScreenScale {
+                undo: undo.get(&(s.x, s.y)).map(|u| ScaleUndo {
+                    percent: u.percent,
+                    secs: u.until.saturating_duration_since(Instant::now()).as_secs_f32().ceil() as u8,
+                }),
+                x: s.x,
+                y: s.y,
+                percent: s.percent,
+                recommended: s.recommended,
+                choices: s.choices,
+            })
+            .collect()
+    }
+
+    fn set_scale(&self, at: (i32, i32), percent: u16) -> Result<(), CommandError> {
+        self.may_scale()?;
+        let inner = &self.inner;
+        let now = inner.machine.scales();
+        let screen = now.iter().find(|s| (s.x, s.y) == at).ok_or(CommandError::Invalid)?;
+        if !screen.choices.contains(&percent) {
+            return Err(CommandError::Invalid);
+        }
+        if screen.percent == percent {
+            return Ok(());
+        }
+        let mut pending = lock(&inner.scales);
+        // What it goes back to is what it was before the first of several changes.
+        let before = pending.get(&at).map_or(screen.percent, |u| u.percent);
+        inner.machine.set_scale(at.0, at.1, percent)?;
+        if percent == before {
+            pending.remove(&at);
+            return Ok(());
+        }
+        let until = Instant::now() + inner.options.scale_keep;
+        pending.insert(at, Undo { percent: before, until });
+        drop(pending);
+        let waiting = inner.clone();
+        let started = std::thread::Builder::new().name("control-scale".into()).spawn(move || {
+            std::thread::sleep(until.saturating_duration_since(Instant::now()));
+            let mut pending = lock(&waiting.scales);
+            // A later change has its own wait.
+            if pending.get(&at).is_some_and(|u| u.until == until) {
+                pending.remove(&at);
+                let _ = waiting.machine.set_scale(at.0, at.1, before);
+            }
+        });
+        if started.is_err() {
+            // Nothing would take it back: take it back now.
+            lock(&inner.scales).remove(&at);
+            let _ = inner.machine.set_scale(at.0, at.1, before);
+            return Err(CommandError::Failed);
+        }
+        Ok(())
     }
 
     /// Whether a thread is watching a held button (for tests).
@@ -394,6 +479,7 @@ impl<M: Machine> Handler for Controller<M> {
             tv_note: saved.tv_note.filter(|_| saved.tv_mode),
             audio_watch: true,
             screen: self.inner.hooks.screen_allowed(),
+            scales: if input { self.scales() } else { Vec::new() },
         }
     }
 
@@ -509,6 +595,12 @@ impl<M: Machine> Handler for Controller<M> {
                 self.tv_choose(&mut saved, *screen, *lights, sound.as_deref())
             }
             Command::SetTvMode { on } => self.tv_mode(&mut saved, *on),
+            Command::SetScale { x, y, percent } => self.set_scale((*x, *y), *percent),
+            Command::KeepScale => {
+                self.may_scale()?;
+                lock(&self.inner.scales).clear();
+                Ok(())
+            }
             Command::SetPhoneAudioPaused { paused } => {
                 self.inner.hooks.phone_audio_paused().ok_or(CommandError::Unavailable)?;
                 self.inner.hooks.set_phone_audio_paused(*paused)

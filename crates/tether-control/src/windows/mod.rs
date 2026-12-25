@@ -7,6 +7,7 @@ mod com;
 mod display;
 pub mod firewall;
 mod input;
+mod scale;
 mod mixer;
 mod policy;
 mod power;
@@ -19,7 +20,7 @@ pub use stats::report as stats_report;
 use tether_link::types::{AudioOutput, Blocked, Key, Modifier, MouseButton, Stats};
 use tether_link::{CommandError, Projection};
 
-use crate::machine::{Contact, Machine, SoundSession};
+use crate::machine::{Contact, Machine, Scale, SoundSession};
 use crate::net::Adapter;
 
 pub use adapters::public_network;
@@ -101,6 +102,12 @@ impl Machine for SystemMachine {
     }
     fn modifier(&self, modifier: Modifier, down: bool) -> Result<(), CommandError> {
         input::modifier(modifier, down)
+    }
+    fn scales(&self) -> Vec<Scale> {
+        scale::all()
+    }
+    fn set_scale(&self, x: i32, y: i32, percent: u16) -> Result<(), CommandError> {
+        scale::set(x, y, percent)
     }
     fn touch(&self, contacts: &[Contact]) -> Result<(), CommandError> {
         input::touch(contacts)

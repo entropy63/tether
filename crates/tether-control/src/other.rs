@@ -5,7 +5,7 @@ use std::path::Path;
 use tether_link::types::{AudioOutput, Blocked, Key, Modifier, MouseButton, Stats};
 use tether_link::{CommandError, Projection};
 
-use crate::machine::{Contact, Machine};
+use crate::machine::{Contact, Machine, Scale};
 use crate::net::Adapter;
 
 #[derive(Default)]
@@ -76,6 +76,12 @@ impl Machine for SystemMachine {
         Err(CommandError::Unavailable)
     }
     fn modifier(&self, _modifier: Modifier, _down: bool) -> Result<(), CommandError> {
+        Err(CommandError::Unavailable)
+    }
+    fn scales(&self) -> Vec<Scale> {
+        Vec::new()
+    }
+    fn set_scale(&self, _x: i32, _y: i32, _percent: u16) -> Result<(), CommandError> {
         Err(CommandError::Unavailable)
     }
     fn touch(&self, _contacts: &[Contact]) -> Result<(), CommandError> {

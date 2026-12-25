@@ -219,6 +219,14 @@ fn main() {
         tv_note: None,
         audio_watch: false,
         screen: None,
+        scales: vec![tether_link::types::ScreenScale {
+            x: 0,
+            y: 0,
+            percent: 150,
+            recommended: 150,
+            choices: vec![100, 125, 150, 175],
+            undo: None,
+        }],
     };
     let handler = Arc::new(Fake {
         state: Mutex::new(state),

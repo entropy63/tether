@@ -36,6 +36,15 @@ pub enum Command {
     SetLights {
         on: bool,
     },
+    /// Change the display scale of the screen at `x`, `y` to one of its
+    /// [`ScreenScale::choices`]. It goes back unless [`Command::KeepScale`] follows.
+    SetScale {
+        x: i32,
+        y: i32,
+        percent: u16,
+    },
+    /// The scale just set is good.
+    KeepScale,
     SetTvMode {
         on: bool,
     },
@@ -418,6 +427,9 @@ impl Command {
             Command::SetTvSettings { sound: Some(id), .. } => !id.is_empty() && id.len() <= 512,
             Command::SetAppVolume { id, percent } => !id.is_empty() && id.len() <= MAX_APP_ID && *percent <= 100,
             Command::SetAppMuted { id, .. } => !id.is_empty() && id.len() <= MAX_APP_ID,
+            Command::SetScale { x, y, percent } => {
+                x.unsigned_abs() <= MAX_DESKTOP && y.unsigned_abs() <= MAX_DESKTOP && (100..=500).contains(percent)
+            }
             _ => true,
         }
     }
@@ -502,6 +514,29 @@ pub struct TimerState {
     pub remaining_secs: u32,
 }
 
+/// The Windows display scale of one screen, by its corner on the desktop as in
+/// [`crate::screen::Screen`].
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct ScreenScale {
+    pub x: i32,
+    pub y: i32,
+    /// In use now.
+    pub percent: u16,
+    /// What Windows suggests for this screen.
+    pub recommended: u16,
+    /// What it lists for it; only these can be set.
+    pub choices: Vec<u16>,
+    /// Set from a phone and not yet kept.
+    pub undo: Option<ScaleUndo>,
+}
+
+/// The scale goes back to `percent` in `secs` seconds unless it is kept.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ScaleUndo {
+    pub percent: u16,
+    pub secs: u8,
+}
+
 /// What the PC is like now. `None` means "this PC cannot do or tell that", and the
 /// phone then hides the control instead of showing a dead one.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
@@ -537,6 +572,9 @@ pub struct State {
     /// Whether the phone may watch this PC's screen ([`Request::Screen`]): `None`
     /// when it cannot at all, `Some(false)` while the switch on the PC is off.
     pub screen: Option<bool>,
+    /// Only for a phone that may use the mouse and keyboard; empty when Windows
+    /// does not tell.
+    pub scales: Vec<ScreenScale>,
 }
 
 /// How to wake the PC: read by the PC itself and stored on the phone.

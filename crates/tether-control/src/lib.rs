@@ -29,7 +29,7 @@ mod window_guard;
 
 pub use controller::{Controller, Hooks, Options};
 pub use lights::LightsSetting;
-pub use machine::{Contact, Machine, SoundSession};
+pub use machine::{Contact, Machine, Scale, SoundSession};
 pub use phone_media::PhoneSound;
 
 #[cfg(windows)]

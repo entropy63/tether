@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use tether_control::net::Adapter;
-use tether_control::{Contact, Controller, Hooks, Machine, Options, SoundSession};
+use tether_control::{Contact, Controller, Hooks, Machine, Options, Scale, SoundSession};
 use tether_link::client::{self, LinkError, PcRecord};
 use tether_link::server::{Server, ServerOptions};
 use tether_link::types::{AudioOutput, Blocked, Key, Modifier, MouseButton, Stats};
@@ -43,11 +43,13 @@ pub struct Pc {
     /// The sound sessions of the mixer; `None`: this PC has no mixer.
     pub sessions: Option<Vec<SoundSession>>,
     pub sound_reads: u32,
+    pub scales: Vec<Scale>,
 }
 
 impl Default for Pc {
     fn default() -> Self {
         Self {
+            scales: vec![Scale { x: 0, y: 0, percent: 150, recommended: 150, choices: vec![100, 125, 150, 175] }],
             done: Vec::new(),
             input: Vec::new(),
             can_input: true,
@@ -226,6 +228,16 @@ impl Machine for FakeMachine {
     }
     fn modifier(&self, modifier: Modifier, down: bool) -> Result<(), CommandError> {
         self.press(format!("{modifier:?} {}", if down { "down" } else { "up" }))
+    }
+    fn scales(&self) -> Vec<Scale> {
+        self.pc().scales.clone()
+    }
+    fn set_scale(&self, x: i32, y: i32, percent: u16) -> Result<(), CommandError> {
+        self.press(format!("scale {x} {y} {percent}"))?;
+        for s in self.pc().scales.iter_mut().filter(|s| (s.x, s.y) == (x, y)) {
+            s.percent = percent;
+        }
+        Ok(())
     }
     fn touch(&self, contacts: &[Contact]) -> Result<(), CommandError> {
         let each = |c: &Contact| format!("{} {:?} {} {}", c.slot, c.phase, c.x, c.y);

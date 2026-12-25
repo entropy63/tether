@@ -3,6 +3,16 @@ use tether_link::{CommandError, Projection};
 
 use crate::net::Adapter;
 
+/// The display scale of one screen, by its corner on the desktop.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Scale {
+    pub x: i32,
+    pub y: i32,
+    pub percent: u16,
+    pub recommended: u16,
+    pub choices: Vec<u16>,
+}
+
 /// One finger in a frame of [`Machine::touch`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Contact {
@@ -68,6 +78,10 @@ pub trait Machine: Send + Sync + 'static {
     fn buttons_swapped(&self) -> bool;
     /// Press or let go of one of the keys that are held.
     fn modifier(&self, modifier: Modifier, down: bool) -> Result<(), CommandError>;
+    /// The display scale of each screen in use; empty when Windows does not tell.
+    fn scales(&self) -> Vec<Scale>;
+    /// `percent` is one of that screen's choices.
+    fn set_scale(&self, x: i32, y: i32, percent: u16) -> Result<(), CommandError>;
     /// One frame of the touch screen: every finger that is down or has just been
     /// lifted, in desktop pixels.
     fn touch(&self, contacts: &[Contact]) -> Result<(), CommandError>;

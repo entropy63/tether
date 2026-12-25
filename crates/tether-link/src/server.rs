@@ -614,6 +614,8 @@ fn name_of(command: &Command) -> &'static str {
         Command::SetOutput { .. } => "sound output",
         Command::SetProjection { .. } => "projection",
         Command::SetLights { .. } => "lights",
+        Command::SetScale { .. } => "display scale",
+        Command::KeepScale => "keep display scale",
         Command::SetTvMode { .. } => "TV mode",
         Command::SetTvSettings { .. } => "TV mode settings",
         Command::SetPhoneAudioPaused { .. } => "phone audio",
