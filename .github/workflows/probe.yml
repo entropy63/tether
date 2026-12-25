@@ -9,14 +9,16 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
-      - shell: powershell
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Fetch the delivered installer
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          "--- text readers Windows can add:"
-          Get-WindowsCapability -Online -Name 'Language.OCR*' | ForEach-Object { "$($_.Name)  $($_.State)" }
-          "--- adding Arabic:"
-          $ar = Get-WindowsCapability -Online -Name 'Language.OCR*ar-*'
-          if ($ar) {
-            try { $ar | ForEach-Object { Add-WindowsCapability -Online -Name $_.Name } } catch { "could not add: $_" }
-          } else { "no Arabic text reader is listed" }
-          $null = [Windows.Media.Ocr.OcrEngine,Windows.Foundation,ContentType=WindowsRuntime]
-          "languages now: " + (([Windows.Media.Ocr.OcrEngine]::AvailableRecognizerLanguages | % LanguageTag) -join ', ')
+          gh api "repos/$GITHUB_REPOSITORY/contents/Tether_0.5.0_x64-setup.exe?ref=ci-results-sync" -H "Accept: application/vnd.github.raw" > "$RUNNER_TEMP/setup.exe"
+      - shell: pwsh
+        run: |
+          Start-Process "$env:RUNNER_TEMP\setup.exe" -ArgumentList '/S' -Wait
+          ./ci-arabic.ps1 -Exe "$env:LOCALAPPDATA\Tether\tether.exe"
