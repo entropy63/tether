@@ -55,7 +55,9 @@ fun BottomBar(selected: Tab?, onSelect: (Tab) -> Unit, modifier: Modifier = Modi
                 verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
             ) {
                 Glyph(tab.icon, 22.dp, if (on) colors.accent else colors.muted)
-                Label(tab.label, inter(10.5f, 600), color = if (on) colors.text else colors.muted, lines = 1)
+                TextUpTo(1.15f) {
+                    Label(tab.label, inter(10.5f, 600), color = if (on) colors.text else colors.muted, lines = 1)
+                }
             }
         }
     }

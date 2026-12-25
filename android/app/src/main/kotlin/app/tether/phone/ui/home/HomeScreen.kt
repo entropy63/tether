@@ -394,7 +394,7 @@ private fun Outputs(ui: HomeUi, run: (Command) -> Unit, modifier: Modifier) {
                         horizontalArrangement = Arrangement.spacedBy(9.dp),
                     ) {
                         Glyph(outputIcon(output.name), 18.dp)
-                        Label(output.name, inter(13f, 600), lines = 2)
+                        TextUpTo(1.15f) { Label(output.name, inter(13f, 600), lines = 2) }
                     }
                 }
             }
