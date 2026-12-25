@@ -36,8 +36,9 @@ data class WidgetModel(
 
 fun widgetStatus(phase: Phase?): String = when (phase) {
     Phase.Online -> "On"
-    Phase.Off -> "Off or asleep"
-    Phase.NoWifi -> "Not on Wi-Fi"
+    Phase.Off -> "Can't reach PC"
+    Phase.NoNetwork -> "No network"
+    Phase.NoAway -> "Not at home"
     Phase.NoPermission -> "Open Tether"
     Phase.Waking -> "Wake sent"
     Phase.Forgotten -> "Pair again"

@@ -32,6 +32,7 @@ import app.tether.phone.BuildConfig
 import app.tether.phone.TetherApp
 import app.tether.phone.clip.Clipboard
 import app.tether.phone.link.LinkCode
+import app.tether.phone.link.awayAddresses
 import app.tether.phone.link.Phase
 import app.tether.phone.quick.addTile
 import app.tether.phone.ui.clip.CheckResult
@@ -104,9 +105,15 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
     }
 
     var notice by remember { mutableStateOf<String?>(null) }
+    var awayByHand by remember { mutableStateOf(app.store.awayByHand()) }
     LaunchedEffect(repository) {
         repository.problems.collect {
-            notice = if (it == LinkCode.Unreachable) "Cannot reach the PC." else "The PC could not do that."
+            notice = when (it) {
+                LinkCode.Unreachable -> "Cannot reach the PC."
+                LinkCode.NotHome -> "Wake only works on your home Wi-Fi. A sleeping PC can't be woken from outside."
+                LinkCode.NoNetwork -> "No network."
+                else -> "The PC could not do that."
+            }
         }
     }
     LaunchedEffect(notice) {
@@ -206,6 +213,8 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
                     when (screen) {
                         Screen.Settings -> SettingsScreen(
                             SettingsUi(
+                                awayFromPc = app.store.record()?.let(::awayAddresses).orEmpty(),
+                                awayByHand = awayByHand,
                                 theme = prefs.theme,
                                 widgetButtons = prefs.widgetButtons,
                                 pcName = link.pcName,
@@ -252,6 +261,12 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
                                 lockHistory = { on -> unlessOff("Turn off the lock", on, app.settings::setLockHistory) },
                                 setup = setup,
                                 addTile = { tile -> addTile(context, tile) { tileSaid = it } },
+                                saveAway = { address ->
+                                    app.store.saveAwayByHand(address)
+                                    awayByHand = address
+                                    repository.refresh()
+                                    clipboard.networkChanged()
+                                },
                             ),
                         )
 

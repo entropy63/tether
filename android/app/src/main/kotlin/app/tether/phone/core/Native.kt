@@ -14,7 +14,8 @@ object Native {
 
     external fun pair(identity: ByteArray, qr: String, phoneName: String): String
 
-    external fun open(identity: ByteArray, record: String): String
+    /** `home` and `away` say which of the PC's addresses may be tried; `typed` is one entered by hand. */
+    external fun open(identity: ByteArray, record: String, home: Boolean, away: Boolean, typed: String): String
 
     external fun state(handle: Long): String
 

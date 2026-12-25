@@ -2,6 +2,7 @@ package app.tether.phone.clip
 
 import android.util.AtomicFile
 import app.tether.phone.core.Native
+import app.tether.phone.link.Link
 import app.tether.phone.data.SecretBox
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -34,8 +35,8 @@ interface ClipNative {
     fun clipThumb(id: String): ByteArray
 }
 
-object RealClipNative : ClipNative {
-    override fun open(identity: ByteArray, record: String) = Native.open(identity, record)
+open class CoreClipNative : ClipNative {
+    override fun open(identity: ByteArray, record: String) = Native.open(identity, record, true, false, "")
     override fun close(handle: Long) = Native.close(handle)
     override fun clipOpen(dir: String, key: ByteArray, stateFile: String) = Native.clipOpen(dir, key, stateFile)
     override fun clipCall(request: String) = Native.clipCall(request)
@@ -43,6 +44,13 @@ object RealClipNative : ClipNative {
         Native.clipAddImage(png, thumb, private, at)
     override fun clipImage(id: String) = Native.clipImage(id)
     override fun clipThumb(id: String) = Native.clipThumb(id)
+}
+
+object RealClipNative : CoreClipNative()
+
+/** The core, with connections made through [link], which picks the way to the PC. */
+class DialledClipNative(private val link: Link) : CoreClipNative() {
+    override fun open(identity: ByteArray, record: String) = link.open(identity, record)
 }
 
 /** An answer of the core. */

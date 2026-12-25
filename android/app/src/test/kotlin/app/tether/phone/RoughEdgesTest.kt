@@ -220,7 +220,7 @@ class RoughEdgesTest {
     @Test
     fun taken_away_network_access_is_not_shown_as_waiting() {
         val now = Conditions(
-            sync = true, historyOpen = true, paired = true, localNetwork = false, wifi = true, interactive = true,
+            sync = true, historyOpen = true, paired = true, localNetwork = false, online = true, interactive = true,
         )
         assertEquals(SyncStatus.NoLocalNetwork, idleStatus(now, transferring = false))
     }

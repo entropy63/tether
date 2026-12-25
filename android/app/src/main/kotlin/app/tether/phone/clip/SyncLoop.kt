@@ -15,6 +15,9 @@ class Pairing(val identity: ByteArray, val record: String, val stamp: String) {
 interface SyncHost {
     fun conditions(): Conditions
 
+    /** On mobile data, or another network where data counts. */
+    fun metered(): Boolean = false
+
     /** `null` when no PC is paired. A new pairing also makes the history forget the old PC. */
     fun pairing(): Pairing?
 
@@ -55,6 +58,8 @@ class SyncLoop(
         data object Changed : Event
         /** The screen, network, permissions or pairing may be different now. */
         data object Poke : Event
+        /** Another network: the connections may be on one that is gone. */
+        data object Moved : Event
         data object Stop : Event
         class Want(val id: String) : Event
         class Cancel(val id: String) : Event
@@ -101,6 +106,10 @@ class SyncLoop(
 
     fun poke() {
         if (running()) send(Event.Poke)
+    }
+
+    fun moved() {
+        if (running()) send(Event.Moved)
     }
 
     fun want(id: String) = send(Event.Want(id))
@@ -217,6 +226,11 @@ class SyncLoop(
                     restart()
                     needSync = true
                 }
+                Event.Moved -> {
+                    disconnect()
+                    restart()
+                    needSync = true
+                }
                 Event.Stop -> Unit
                 is Event.Want -> {
                     downloads[event.id] = 0
@@ -281,7 +295,8 @@ class SyncLoop(
                 check = true
             }
             show(statusFor(code))
-            retryAt = if (atOnce) 0 else clock() + backoff.next()
+            // Away from home, and unreachable for a while: ask far less often.
+            retryAt = if (atOnce) 0 else clock() + backoff.next() * if (host.metered()) METERED_SLOWDOWN else 1
             // The PC asks again for what it still wants.
             uploads.clear()
             downloads.keys.toList().forEach { id ->
@@ -431,6 +446,7 @@ class SyncLoop(
 
     private companion object {
         const val WAIT_SECONDS = 55
+        const val METERED_SLOWDOWN = 5
         const val PAUSE_MS = 2_000L
         const val TRANSFER_TRIES = 3
         const val RESEND_AFTER_MS = 10_000L

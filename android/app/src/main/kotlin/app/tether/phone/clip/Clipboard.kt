@@ -56,4 +56,7 @@ interface Clipboard {
     fun setPcSound(on: Boolean)
     /** The paired PC changed or was removed. */
     fun pairingChanged()
+
+    /** The network or the way to the PC changed: connect afresh. */
+    fun networkChanged() {}
 }

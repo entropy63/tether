@@ -38,7 +38,7 @@ class LinkInputPort(
         val record = store.record()
         val identity = store.identity()
         if (record == null || identity == null || store.forgotten) return Answer.Error(LinkCode.NotPaired)
-        if (!localNetworkAllowed() || !network.useWifi()) return Answer.Error(LinkCode.Unreachable)
+        if (!localNetworkAllowed() || !network.online()) return Answer.Error(LinkCode.Unreachable)
         return when (val opened = Answers.open(link.open(identity, record))) {
             is Answer.Ok -> Answer.Ok(opened.value.handle)
             is Answer.Error -> opened

@@ -2,7 +2,7 @@
 
 use crate::screen::{self, Packet, ScreenAsk, ScreenInfo, ScreenNo};
 use std::io::{self, Write};
-use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpStream};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4, TcpStream, ToSocketAddrs};
 use std::time::Duration;
 
 use rustls::pki_types::ServerName;
@@ -16,7 +16,7 @@ use crate::store::{clean_name, clean_text};
 use crate::timed::Timed;
 use crate::types::{
     Battery, Blocked, Envelope, InputEvent, MediaAction, Mixer, PcInfo, PhoneMedia, Refusal, Request, Response, State,
-    Stats, WakeTarget, MAX_APP_ID, MAX_MIXER_APPS,
+    Stats, WakeTarget, MAX_APP_ID, MAX_AWAY, MAX_MIXER_APPS,
 };
 use crate::{discovery, frame, tls, Command, DISCOVERY_PORT, PROTOCOL};
 
@@ -80,9 +80,64 @@ pub struct PcRecord {
     pub port: u16,
     pub addresses: Vec<Ipv4Addr>,
     pub wake: Vec<WakeTarget>,
+    /// Where it can be reached away from home, as the PC last said ([`PcInfo::away`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub away: Vec<String>,
     /// Where it was reached last, tried first.
     #[serde(default)]
     pub last: Option<SocketAddr>,
+}
+
+/// Which of the PC's addresses a connection may try. The caller knows the phone's
+/// networks: home addresses only make sense on a Wi-Fi.
+#[derive(Clone, Copy, Debug)]
+pub struct Ways<'a> {
+    /// The home network: last address, known ones, then asking around.
+    pub home: bool,
+    /// Through Tailscale: what the PC said, and `typed`.
+    pub away: bool,
+    /// An address the person entered: a Tailscale IPv4 or MagicDNS name.
+    pub typed: &'a str,
+}
+
+impl Ways<'_> {
+    pub const HOME: Ways<'static> = Ways { home: true, away: false, typed: "" };
+}
+
+/// An address the person may enter, or the PC may name: an IPv4 in Tailscale's
+/// range, or a host name. A name is only used if it resolves into that range.
+pub fn is_away_address(text: &str) -> bool {
+    if let Ok(ip) = text.parse::<Ipv4Addr>() {
+        return discovery::is_tailscale(ip) || ip.is_loopback();
+    }
+    let labels = text.strip_suffix('.').unwrap_or(text);
+    text.len() <= 253
+        && labels.split('.').all(|l| {
+            !l.is_empty()
+                && l.len() <= 63
+                && l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                && !l.starts_with('-')
+                && !l.ends_with('-')
+        })
+        // All digits and dots is a mistyped number, not a name.
+        && text.bytes().any(|b| b.is_ascii_alphabetic())
+}
+
+/// The addresses one entry stands for. Never outside Tailscale's range (or this
+/// machine), whatever a name resolves to.
+fn away_targets(text: &str, port: u16) -> Vec<SocketAddr> {
+    if !is_away_address(text) {
+        return Vec::new();
+    }
+    let resolved: Vec<SocketAddr> = match text.parse::<Ipv4Addr>() {
+        Ok(ip) => vec![SocketAddr::V4(SocketAddrV4::new(ip, port))],
+        Err(_) => (text, port).to_socket_addrs().map(Iterator::collect).unwrap_or_default(),
+    };
+    resolved.into_iter().filter(|a| is_away_ip(a.ip())).take(2).collect()
+}
+
+fn is_away_ip(ip: IpAddr) -> bool {
+    matches!(ip, IpAddr::V4(v4) if discovery::is_tailscale(v4) || v4.is_loopback())
 }
 
 pub struct Session {
@@ -146,38 +201,68 @@ impl Session {
 
     /// Try the last address, then the known ones, then ask the network.
     pub fn open(identity: &Identity, record: &PcRecord) -> Result<Self, LinkError> {
-        Self::open_via(identity, record, &broadcast_targets(record), DISCOVERY_PORT)
+        Self::open_ways(identity, record, Ways::HOME)
+    }
+
+    /// As [`Session::open`], over the ways given: home first, then away.
+    pub fn open_ways(identity: &Identity, record: &PcRecord, ways: Ways) -> Result<Self, LinkError> {
+        Self::open_via(identity, record, ways, &broadcast_targets(record), DISCOVERY_PORT)
     }
 
     pub fn open_via(
         identity: &Identity,
         record: &PcRecord,
+        ways: Ways,
         ask: &[Ipv4Addr],
         discovery_port: u16,
     ) -> Result<Self, LinkError> {
-        let mut known: Vec<SocketAddr> = record.last.into_iter().collect();
-        for ip in &record.addresses {
-            let address = SocketAddr::V4(SocketAddrV4::new(*ip, record.port));
-            if !known.contains(&address) {
-                known.push(address);
-            }
-        }
         let mut worst = LinkError::Unreachable;
-        for address in &known {
-            if !discovery::is_local(address.ip()) {
-                continue;
+        let mut tried: Vec<SocketAddr> = Vec::new();
+        // `Some`: connected. A failure is kept: another machine may have taken the
+        // PC's old address, so the next one is tried.
+        let mut attempt = |address: SocketAddr, worst: &mut LinkError| {
+            if tried.contains(&address) {
+                return None;
             }
-            match Self::connect(identity, record.pc, *address) {
-                Ok(s) => return Ok(s),
-                // Another machine may have taken the PC's old address: go on.
-                Err(e) => worst = e,
+            tried.push(address);
+            Self::connect(identity, record.pc, address).map_err(|e| *worst = e).ok()
+        };
+        if ways.home {
+            let known = record.addresses.iter().map(|ip| SocketAddr::V4(SocketAddrV4::new(*ip, record.port)));
+            for address in record.last.into_iter().chain(known) {
+                if discovery::is_local(address.ip()) {
+                    if let Some(session) = attempt(address, &mut worst) {
+                        return Ok(session);
+                    }
+                }
+            }
+            // Try every answer: a false one must not hide the real PC behind it.
+            let found = discovery::find(record.pc, ask, discovery_port, DISCOVERY_WAIT, |address| {
+                Self::connect(identity, record.pc, address).ok()
+            });
+            if let Some(session) = found.ok().flatten() {
+                return Ok(session);
             }
         }
-        // Try every answer: a false one must not hide the real PC behind it.
-        let found = discovery::find(record.pc, ask, discovery_port, DISCOVERY_WAIT, |address| {
-            Self::connect(identity, record.pc, address).ok()
-        });
-        found.ok().flatten().ok_or(worst)
+        if ways.away {
+            if let Some(last) = record.last.filter(|a| is_away_ip(a.ip())) {
+                if let Some(session) = attempt(last, &mut worst) {
+                    return Ok(session);
+                }
+            }
+            // Numbers before names: looking a name up can take a while.
+            let mut entries: Vec<&str> = record.away.iter().map(String::as_str).collect();
+            entries.push(ways.typed.trim());
+            entries.sort_by_key(|e| e.parse::<Ipv4Addr>().is_err());
+            for entry in entries {
+                for address in away_targets(entry, record.port) {
+                    if let Some(session) = attempt(address, &mut worst) {
+                        return Ok(session);
+                    }
+                }
+            }
+        }
+        Err(worst)
     }
 
     /// A handle that ends this session from another thread, even while it waits
@@ -227,7 +312,9 @@ impl Session {
 
     pub fn info(&mut self) -> Result<PcInfo, LinkError> {
         match self.request(Request::Hello)? {
-            Response::Info { info } if info.protocol == PROTOCOL => {
+            Response::Info { mut info } if info.protocol == PROTOCOL => {
+                info.away.retain(|a| is_away_address(a));
+                info.away.truncate(MAX_AWAY);
                 Ok(PcInfo { pc_name: pc_name(&info.pc_name), ..info })
             }
             _ => Err(LinkError::Protocol),
@@ -385,6 +472,7 @@ pub fn pair(identity: &Identity, qr_text: &str, phone_name: &str) -> Result<PcRe
         port: code.port,
         addresses: code.addresses.clone(),
         wake: Vec::new(),
+        away: Vec::new(),
         last: None,
     };
     let mut session = Session::open(identity, &record)?;
@@ -393,6 +481,7 @@ pub fn pair(identity: &Identity, qr_text: &str, phone_name: &str) -> Result<PcRe
         Response::Info { info } if info.protocol == PROTOCOL => {
             record.name = pc_name(&info.pc_name);
             record.wake = info.wake;
+            record.away = info.away.into_iter().filter(|a| is_away_address(a)).take(MAX_AWAY).collect();
             record.last = Some(session.address);
             Ok(record)
         }

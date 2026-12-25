@@ -8,11 +8,11 @@ publish.workspace = true
 [dependencies]
 tether-clip = { path = "../tether-clip" }
 tether-core = { path = "../tether-core" }
-tether-link = { path = "../tether-link" }
 log = "0.4"
 png = "0.18"
 
 [target.'cfg(windows)'.dependencies]
+tether-link = { path = "../tether-link" }
 windows-registry = "0.6"
 windows = { version = "0.101", features = [
   "Foundation",
@@ -57,4 +57,5 @@ windows = { version = "0.101", features = [
 
 # Only for examples/ci-tool.rs, the pretend phone of the Windows test run.
 [dev-dependencies]
+tether-link = { path = "../tether-link" }
 tether-sync = { path = "../tether-sync" }

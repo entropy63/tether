@@ -7,6 +7,7 @@ pub mod clip;
 use jni::objects::{JByteArray, JClass, JString};
 use jni::sys::{jboolean, jbyteArray, jint, jlong, jstring};
 use jni::JNIEnv;
+use tether_link::client::Ways;
 
 fn text(env: &mut JNIEnv, s: &JString) -> String {
     env.get_string(s).map(Into::into).unwrap_or_default()
@@ -48,10 +49,14 @@ pub extern "system" fn Java_app_tether_phone_core_Native_open(
     _class: JClass,
     identity: JByteArray,
     record: JString,
+    home: jboolean,
+    away: jboolean,
+    typed: JString,
 ) -> jstring {
     let identity = bytes(&mut env, &identity);
-    let record = text(&mut env, &record);
-    let result = api::open(&identity, &record);
+    let (record, typed) = (text(&mut env, &record), text(&mut env, &typed));
+    let ways = Ways { home: home != 0, away: away != 0, typed: &typed };
+    let result = api::open_ways(&identity, &record, ways);
     out(&mut env, result)
 }
 

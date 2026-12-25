@@ -55,9 +55,10 @@ fun shortLabel(button: WidgetButton, on: Boolean): String = when (button) {
 
 /** Why the PC cannot be told anything now, in a word or two; `null` while it can. */
 fun shortStatus(phase: Phase?): String? = when (phase) {
-    Phase.Off -> "PC off"
+    Phase.Off -> "Can't reach"
     Phase.Waking -> "Waking"
-    Phase.NoWifi -> "No Wi-Fi"
+    Phase.NoNetwork -> "No network"
+    Phase.NoAway -> "Not home"
     Phase.Forgotten -> "Pair again"
     Phase.NoPermission, Phase.WrongPc, Phase.Mismatch -> "Open app"
     Phase.Online, Phase.Connecting, Phase.NotPaired, null -> null

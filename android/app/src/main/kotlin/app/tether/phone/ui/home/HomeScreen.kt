@@ -128,6 +128,11 @@ fun HomeScreen(
             if (ui.offerLocalNetwork) {
                 Notice("Tether needs local network access to reach your PC.", "Allow", actions.allowLocalNetwork)
             }
+            if (ui.offerAway) {
+                Tile(Modifier.fillMaxWidth()) {
+                    Label("To reach your PC from here, add its Tailscale address in Settings, under Away from home.", inter(14f, 550))
+                }
+            }
             Power(ui, actions.wake, ::ask)
             val dim = if (ui.enabled) 1f else FADED
             Row(Modifier.height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(10.dp)) {

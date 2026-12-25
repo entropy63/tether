@@ -98,7 +98,7 @@ class SmallWidgetTest {
     @Test
     fun every_action_can_be_pressed_on_both_sizes_whatever_the_pc_does() {
         WidgetButton.entries.forEach { button ->
-            listOf(Phase.Online, Phase.Off, Phase.NoWifi).forEach { phase ->
+            listOf(Phase.Online, Phase.Off, Phase.NoNetwork).forEach { phase ->
                 val one = drawn(SmallKind.One, phase, button)
                 assertTrue("$button $phase", one.findViewById<View>(R.id.button0).hasOnClickListeners())
                 val two = drawn(SmallKind.Two, phase, WidgetButton.Wake, button)
@@ -124,11 +124,11 @@ class SmallWidgetTest {
     @Test
     fun a_pc_out_of_reach_is_said_and_wake_stays_wake() {
         assertEquals(listOf("Lock"), texts(drawn(SmallKind.One, Phase.Online, WidgetButton.Lock)))
-        assertEquals(listOf("PC off"), texts(drawn(SmallKind.One, Phase.Off, WidgetButton.Lock)))
+        assertEquals(listOf("Can't reach"), texts(drawn(SmallKind.One, Phase.Off, WidgetButton.Lock)))
         assertEquals(listOf("Wake"), texts(drawn(SmallKind.One, Phase.Off, WidgetButton.Wake)))
-        assertEquals(listOf("No Wi-Fi"), texts(drawn(SmallKind.One, Phase.NoWifi, WidgetButton.Wake)))
+        assertEquals(listOf("No network"), texts(drawn(SmallKind.One, Phase.NoNetwork, WidgetButton.Wake)))
         assertEquals(
-            listOf("PC off", "Wake", "Sleep"),
+            listOf("Can't reach", "Wake", "Sleep"),
             texts(drawn(SmallKind.Two, Phase.Off, WidgetButton.Wake, WidgetButton.Sleep)),
         )
         assertEquals(

@@ -233,7 +233,7 @@ class RepositoryTest {
         network.wifi = false
         network.changed()
         runCurrent()
-        assertEquals(Phase.NoWifi, repository.ui.value.phase)
+        assertEquals(Phase.NoNetwork, repository.ui.value.phase)
         assertTrue(link.open.isEmpty())
         network.wifi = true
         network.changed()

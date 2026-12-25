@@ -7,6 +7,11 @@ interface Link {
     fun newIdentity(): ByteArray
     fun pair(identity: ByteArray, qr: String, phoneName: String): String
     fun open(identity: ByteArray, record: String): String
+
+    /** As [open], over the ways given. Only [Dialer] calls this. */
+    fun dial(identity: ByteArray, record: String, home: Boolean, away: Boolean, typed: String): String =
+        open(identity, record)
+
     fun state(handle: Long): String
     fun run(handle: Long, command: String): String
     fun input(handle: Long, events: String): String
@@ -27,7 +32,9 @@ interface Link {
 class NativeLink : Link {
     override fun newIdentity(): ByteArray = Native.newIdentity()
     override fun pair(identity: ByteArray, qr: String, phoneName: String) = Native.pair(identity, qr, phoneName)
-    override fun open(identity: ByteArray, record: String) = Native.open(identity, record)
+    override fun open(identity: ByteArray, record: String) = dial(identity, record, true, false, "")
+    override fun dial(identity: ByteArray, record: String, home: Boolean, away: Boolean, typed: String) =
+        Native.open(identity, record, home, away, typed)
     override fun state(handle: Long) = Native.state(handle)
     override fun run(handle: Long, command: String) = Native.run(handle, command)
     override fun input(handle: Long, events: String) = Native.input(handle, events)

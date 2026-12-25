@@ -1,5 +1,6 @@
 package app.tether.phone
 
+import android.app.ActivityManager
 import android.app.Application
 import android.app.UiModeManager
 import android.os.SystemClock
@@ -17,6 +18,7 @@ import app.tether.phone.data.ThemeChoice
 import app.tether.phone.link.LinkMixerPort
 import app.tether.phone.link.MixerFeed
 import app.tether.phone.link.AndroidNetwork
+import app.tether.phone.link.Dialer
 import app.tether.phone.link.Answer
 import app.tether.phone.link.NativeLink
 import app.tether.phone.link.PcRepository
@@ -44,9 +46,13 @@ class TetherApp : Application() {
             onStatusChanged = { TetherWidget.update(this@TetherApp) }
         }
     }
+    /** Every connection to the PC is made here. */
+    val link by lazy {
+        Dialer(NativeLink(), AndroidNetwork(this), typed = { store.awayByHand() }, inFront = ::isInFront)
+    }
     val repository by lazy {
         PcRepository(
-            link = NativeLink(),
+            link = link,
             store = store,
             network = AndroidNetwork(this),
             scope = scope,
@@ -62,12 +68,12 @@ class TetherApp : Application() {
 
     /** For one opening of the PC's volume mixer. */
     fun mixerFeed() = MixerFeed(
-        LinkMixerPort(NativeLink(), store, AndroidNetwork(this)) { hasLocalNetwork(this) },
+        LinkMixerPort(link, store, AndroidNetwork(this)) { hasLocalNetwork(this) },
     )
 
     /** For one visit to "Keys & mouse": input has a session of its own. */
     fun inputSession() = InputSession(
-        LinkInputPort(NativeLink(), store, AndroidNetwork(this)) { hasLocalNetwork(this) },
+        LinkInputPort(link, store, AndroidNetwork(this)) { hasLocalNetwork(this) },
         scope,
         Dispatchers.IO,
         SystemClock::elapsedRealtime,
@@ -129,4 +135,11 @@ class TetherApp : Application() {
         )
         TetherWidget.update(this)
     }
+}
+
+/** Whether a screen of Tether is in front. */
+private fun isInFront(): Boolean {
+    val process = ActivityManager.RunningAppProcessInfo()
+    ActivityManager.getMyMemoryState(process)
+    return process.importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
 }

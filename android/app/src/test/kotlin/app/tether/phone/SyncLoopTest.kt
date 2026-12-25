@@ -69,7 +69,7 @@ private class FakeNative : ClipNative {
 
 private class FakeHost : SyncHost {
     @Volatile var now = Conditions(
-        sync = true, historyOpen = true, paired = true, localNetwork = true, wifi = true, interactive = true,
+        sync = true, historyOpen = true, paired = true, localNetwork = true, online = true, interactive = true,
     )
     @Volatile var stamp = "pc 1"
     val statuses = CopyOnWriteArrayList<SyncStatus>()
