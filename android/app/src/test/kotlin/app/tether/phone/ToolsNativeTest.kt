@@ -8,6 +8,7 @@ import app.tether.phone.input.InputEvent
 import app.tether.phone.input.LinkInputPort
 import app.tether.phone.input.MouseButton
 import app.tether.phone.input.PcKey
+import app.tether.phone.input.PcModifier
 import app.tether.phone.input.toJson
 import app.tether.phone.link.Answer
 import app.tether.phone.link.Answers
@@ -15,6 +16,7 @@ import app.tether.phone.link.Blocked
 import app.tether.phone.link.NativeLink
 import app.tether.phone.link.Network
 import app.tether.phone.link.Usage
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assume.assumeNotNull
@@ -86,6 +88,15 @@ class ToolsNativeTest {
             assertEquals("مرحبا 👨‍👩‍👧 \"q\" \\", lines.last().getString("text"))
             File(pcFolder, "locked").createNewFile()
             assertEquals(Answer.Ok(Blocked.LockScreen), port.send(session, "[]"))
+            File(pcFolder, "locked").delete()
+
+            // Held keys, and every key name the phone can send, are ones the core knows.
+            val keys = "abcdefghijklmnopqrstuvwxyz0123456789 -=[]\\;',./`".map { InputEvent.Key(PcKey.of("$it")!!) }
+            val shortcuts = PcModifier.entries.map { InputEvent.Hold(it, true) } + keys +
+                PcModifier.entries.map { InputEvent.Hold(it, false) }
+            assertEquals(Answer.Ok(null), port.send(session, shortcuts.toJson()))
+            val sent = log.readLines().takeLast(shortcuts.size).map(::JSONObject)
+            assertEquals(shortcuts.toJson(), JSONArray(sent).toString())
 
             val stats = (Answers.stats(link.stats(session)) as Answer.Ok).value
             assertEquals(12, stats.cpuPercent)
@@ -94,6 +105,7 @@ class ToolsNativeTest {
             assertEquals(Usage(305L shl 30, 500L shl 30), stats.disk)
             val state = (Answers.state(link.state(session)) as Answer.Ok).value
             assertEquals(true to true, state.input to state.stats)
+            assertEquals(true, state.modifiers)
             port.close(session)
             until("the PC heard the end") { log.readLines().last() == "ended" }
 
