@@ -58,6 +58,8 @@ mod host;
 mod keys;
 mod pictures;
 #[cfg_attr(not(windows), allow(dead_code))]
+mod settle;
+#[cfg_attr(not(windows), allow(dead_code))]
 mod winv_rules;
 pub use host::{place, HostEvent, Rect, Target};
 pub use pictures::{Reader, Reading};

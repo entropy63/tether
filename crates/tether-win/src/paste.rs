@@ -1,6 +1,6 @@
 //! Bringing the earlier window back and pressing Ctrl+V in it.
 
-use crate::keys;
+use crate::{clip_io, keys};
 use std::ffi::c_void;
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{CloseHandle, E_ACCESSDENIED, HANDLE, HWND};
@@ -21,11 +21,14 @@ use windows::Win32::UI::WindowsAndMessaging::{
     IsWindowVisible, PeekMessageW, SetForegroundWindow, ShowWindowAsync, GA_ROOTOWNER, MSG, PM_NOREMOVE, SW_RESTORE,
 };
 
-/// Bring `window` back to the front and send Ctrl+V. Releases modifier keys that are
-/// still held. Put the content on the clipboard first: on an error it stays there.
+/// Bring `window` back to the front and send Ctrl+V, once. Releases modifier keys that
+/// are still held. Put the content on the clipboard first: on an error it stays there.
+/// `again` puts it there once more, in case something else was copied meanwhile.
 ///
-/// Returns once the keys are sent; the program reads the clipboard a moment later.
-pub fn paste_into(window: isize) -> Result<(), String> {
+/// The keys are only sent when no other program is busy with the clipboard, because
+/// the program typed into could not read it then. Returns once they are sent; that
+/// program reads the clipboard a moment later.
+pub fn paste_into(window: isize, again: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
     let window = HWND(window as *mut c_void);
     // SAFETY: questions about a window handle that may be stale.
     let there =
@@ -40,8 +43,12 @@ pub fn paste_into(window: isize) -> Result<(), String> {
     if !front {
         return Err("Windows would not switch to that window. Press Ctrl+V there.".into());
     }
-    // Give the program a moment to put the keyboard focus back.
-    std::thread::sleep(Duration::from_millis(40));
+    // This also gives the program the moment it needs to put the keyboard focus back.
+    clip_io::wait_until_free()?;
+    if !clip_io::still_ours() {
+        again()?;
+        clip_io::wait_until_free()?;
+    }
     send_paste()
 }
 
