@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "start_with_windows": false,
+  "audio": {
+    "phone": {
+      "id": "Bluetooth#Bluetooth00:11:22:33:44:55-aa:bb:cc:dd:ee:ff",
+      "name": "Galaxy S23 Ultra"
+    },
+    "auto_connect": false,
+    "paused": true
+  }
+}
