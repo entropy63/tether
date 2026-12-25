@@ -145,6 +145,12 @@ pub fn media_wait(handle: i64, secs: u32) -> String {
     with(handle, |s| s.media_wait(secs))
 }
 
+/// Blocks up to `secs` seconds. `ok` is the PC's volume mixer once it differs from
+/// the list `seen`, or `null` when nothing changed. Needs PC 0.8.0.
+pub fn mixer_wait(handle: i64, secs: u32, seen: u64) -> String {
+    with(handle, |s| s.mixer_wait(secs, seen))
+}
+
 pub fn close(handle: i64) {
     lock(sessions()).remove(&handle);
     lock(closers()).remove(&handle);

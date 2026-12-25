@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.PersistableBundle
+import app.tether.phone.clip.MissedCopy
 import app.tether.phone.clip.Backoff
 import app.tether.phone.clip.BootReceiver
 import app.tether.phone.clip.CaptureLimits
@@ -293,6 +294,20 @@ class ClipRulesTest {
         assertEquals(0L, gate.ask(5_000))
         assertNull("a runaway repeat is cut off", gate.ask(6_000))
         assertEquals(0L, gate.ask(20_000))
+    }
+
+    @Test
+    fun a_copy_the_small_window_missed_is_looked_for_once() {
+        val missed = MissedCopy(keptMs = 1_000)
+        assertFalse("nothing was missed", missed.due(0))
+        missed.missed(100)
+        assertTrue(missed.due(600))
+        assertFalse("once", missed.due(601))
+        missed.missed(700)
+        missed.seen()
+        assertFalse("a later window read it", missed.due(800))
+        missed.missed(900)
+        assertFalse("too long after", missed.due(2_000))
     }
 
     @Test

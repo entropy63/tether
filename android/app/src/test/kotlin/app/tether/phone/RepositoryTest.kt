@@ -78,6 +78,7 @@ private class FakeLink : Link {
     override fun mediaReport(handle: Long, media: String) = answer { "null" }
     override fun mediaWait(handle: Long, secs: Int) = answer { "[]" }
     override fun cut(handle: Long) = close(handle)
+    override fun mixerWait(handle: Long, secs: Int, seen: Long) = answer { "null" }
     override fun run(handle: Long, command: String): String {
         commands += command
         return answer { state.toJson() }

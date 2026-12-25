@@ -38,6 +38,7 @@ import app.tether.phone.ui.clip.ClipboardTab
 import app.tether.phone.ui.clip.PhoneCheck
 import app.tether.phone.ui.clip.rememberPhoneCheck
 import app.tether.phone.ui.clip.rememberSetupActions
+import app.tether.phone.ui.home.MixerMenu
 import app.tether.phone.ui.home.HomeActions
 import app.tether.phone.ui.home.HomeScreen
 import app.tether.phone.ui.home.homeUi
@@ -85,6 +86,7 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
         onPauseOrDispose {}
     }
     var screen by rememberSaveable { mutableStateOf(Screen.Home) }
+    var mixerOpen by rememberSaveable { mutableStateOf(false) }
 
     // Here and not on the pairing screen: the first pairing takes that screen away.
     val pairState by app.pairing.state.collectAsStateWithLifecycle()
@@ -260,6 +262,7 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
                                 settings = { screen = Screen.Settings },
                                 pairAgain = { ownerFirst("Pair again") { screen = Screen.PairAgain } },
                                 allowLocalNetwork = localNetwork.allow,
+                                mixer = { mixerOpen = true },
                             ),
                             clock = SystemClock::elapsedRealtime,
                             phoneName = remember { phoneName(context) },
@@ -268,6 +271,14 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
                     }
                 }
             }
+        }
+    }
+    if (mixerOpen) {
+        // Out of reach, the menu says so itself; it goes only with the pairing or a PC without one.
+        if (screen != Screen.Home || link.phase == Phase.NotPaired || link.state?.mixer == false) {
+            LaunchedEffect(Unit) { mixerOpen = false }
+        } else {
+            MixerMenu(link.pcName, app::mixerFeed, repository::sendQuietly) { mixerOpen = false }
         }
     }
 }

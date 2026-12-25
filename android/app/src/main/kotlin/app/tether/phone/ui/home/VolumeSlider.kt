@@ -42,14 +42,21 @@ import kotlin.math.roundToInt
  * when the finger lifts. Without a volume (PC out of reach) only the track shows.
  */
 @Composable
-fun VolumeSlider(volume: Int?, enabled: Boolean, onSet: (Int) -> Unit) {
+fun VolumeSlider(
+    volume: Int?,
+    enabled: Boolean,
+    description: String = "Volume",
+    /** A new value means the PC has spoken again, even if [volume] is the same. */
+    heard: Any? = null,
+    onSet: (Int) -> Unit,
+) {
     val colors = LocalColors.current
     val live = enabled && volume != null
     val send by rememberUpdatedState(onSet)
     var moved by remember { mutableStateOf(false) }
     var held by remember { mutableFloatStateOf(0f) }
     // Keep showing where the finger left it until the PC says otherwise.
-    LaunchedEffect(volume) { moved = false }
+    LaunchedEffect(volume, heard) { moved = false }
     val fraction = if (moved) held else (volume ?: 0) / 100f
 
     fun set(to: Float) {
@@ -66,7 +73,7 @@ fun VolumeSlider(volume: Int?, enabled: Boolean, onSet: (Int) -> Unit) {
             .fillMaxWidth()
             .height(36.dp)
             .semantics {
-                contentDescription = "Volume"
+                contentDescription = description
                 if (live) {
                     progressBarRangeInfo = ProgressBarRangeInfo(fraction * 100, 0f..100f)
                     setProgress { target ->

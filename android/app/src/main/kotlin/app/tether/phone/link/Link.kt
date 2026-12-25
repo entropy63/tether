@@ -14,6 +14,7 @@ interface Link {
     fun waitRing(handle: Long, secs: Int, seen: Long): String
     fun mediaReport(handle: Long, media: String): String
     fun mediaWait(handle: Long, secs: Int): String
+    fun mixerWait(handle: Long, secs: Int, seen: Long): String
     fun close(handle: Long)
     /** [close], even while another thread waits on this connection. */
     fun cut(handle: Long)
@@ -31,6 +32,7 @@ class NativeLink : Link {
     override fun waitRing(handle: Long, secs: Int, seen: Long) = Native.waitRing(handle, secs, seen)
     override fun mediaReport(handle: Long, media: String) = Native.mediaReport(handle, media)
     override fun mediaWait(handle: Long, secs: Int) = Native.mediaWait(handle, secs)
+    override fun mixerWait(handle: Long, secs: Int, seen: Long) = Native.mixerWait(handle, secs, seen)
     override fun close(handle: Long) = Native.close(handle)
     override fun cut(handle: Long) = Native.cut(handle)
     override fun wake(record: String) = Native.wake(record)

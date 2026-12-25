@@ -1,5 +1,6 @@
 package app.tether.phone.clip
 
+import android.app.KeyguardManager
 import android.app.ActivityManager
 import android.app.ActivityManager.RunningAppProcessInfo
 import android.app.NotificationManager
@@ -189,8 +190,15 @@ class ClipboardEngine(
         readClipboard(explicit = false)
     }
 
+    private val missedCopy = MissedCopy()
+
     private val screen = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
+            // Only an unlocked screen can give the small window the focus.
+            val locked = app.getSystemService(KeyguardManager::class.java).isKeyguardLocked
+            if (intent.action != Intent.ACTION_SCREEN_OFF && !locked && missedCopy.due(SystemClock.elapsedRealtime())) {
+                main.post(::openReader)
+            }
             loop.poke()
             rings.poke()
             // The service may run for weeks without the app being opened.
@@ -551,9 +559,13 @@ class ClipboardEngine(
 
     /** The small window has the focus: it can read the clipboard now. */
     fun windowOpened() {
+        missedCopy.seen()
         lastWindow = System.currentTimeMillis()
         refreshAccess()
     }
+
+    /** The small window closed without ever having the focus. */
+    fun windowMissed() = missedCopy.missed(SystemClock.elapsedRealtime())
 
     // The service: sync and background capture live exactly as long as it does.
 

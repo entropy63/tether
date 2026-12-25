@@ -14,6 +14,8 @@ import app.tether.phone.input.LinkInputPort
 import app.tether.phone.data.PcStore
 import app.tether.phone.data.Settings
 import app.tether.phone.data.ThemeChoice
+import app.tether.phone.link.LinkMixerPort
+import app.tether.phone.link.MixerFeed
 import app.tether.phone.link.AndroidNetwork
 import app.tether.phone.link.Answer
 import app.tether.phone.link.NativeLink
@@ -56,6 +58,11 @@ class TetherApp : Application() {
 
     /** "Find my phone". */
     val ringer by lazy { Ringer(AndroidRingDevice(this), PrefsRingMemory(this)) }
+
+    /** For one opening of the PC's volume mixer. */
+    fun mixerFeed() = MixerFeed(
+        LinkMixerPort(NativeLink(), store, AndroidNetwork(this)) { hasLocalNetwork(this) },
+    )
 
     /** For one visit to "Keys & mouse": input has a session of its own. */
     fun inputSession() = InputSession(

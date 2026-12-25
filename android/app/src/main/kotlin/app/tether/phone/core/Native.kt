@@ -34,6 +34,9 @@ object Native {
     /** Blocks. What the PC asks the phone's media to do. */
     external fun mediaWait(handle: Long, secs: Int): String
 
+    /** Blocks. The PC's volume mixer once it differs from the list `seen`. */
+    external fun mixerWait(handle: Long, secs: Int, seen: Long): String
+
     external fun close(handle: Long)
 
     /** [close], even while another thread waits on this connection. */

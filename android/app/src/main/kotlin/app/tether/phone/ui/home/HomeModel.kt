@@ -46,6 +46,8 @@ data class HomeUi(
     val timerAt: Long,
     val offerPairAgain: Boolean,
     val offerLocalNetwork: Boolean,
+    /** The PC lists each app's volume, and can be asked now. */
+    val mixerShown: Boolean = false,
 )
 
 /** Shown before the PC has ever answered: assume it can do everything. */
@@ -104,6 +106,7 @@ fun homeUi(link: LinkUi): HomeUi {
         volume = live?.volume,
         muteShown = shape.muted != null,
         muted = live?.muted,
+        mixerShown = live?.mixer == true,
         outputs = live?.outputs ?: shape.outputs.map { it.copy(current = false) },
         projectionShown = shape.projection != null,
         projection = live?.projection,

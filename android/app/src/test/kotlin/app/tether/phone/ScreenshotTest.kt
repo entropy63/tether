@@ -28,6 +28,10 @@ import app.tether.phone.ui.keys.KeysUi
 import app.tether.phone.ui.stats.StatsScreen
 import app.tether.phone.ui.stats.StatsUi
 import app.tether.phone.link.LinkUi
+import app.tether.phone.link.MixerApp
+import app.tether.phone.link.MixerUi
+import app.tether.phone.ui.Sheet
+import app.tether.phone.ui.home.MixerContent
 import app.tether.phone.link.PcState
 import app.tether.phone.link.Phase
 import app.tether.phone.link.Projection
@@ -245,6 +249,27 @@ class ScreenshotTest(private val theme: String) {
     @Composable
     private fun WithBar(tab: Tab, content: @Composable () -> Unit) {
         WithBottomBar(tab, {}, content = content)
+    }
+
+    @Test
+    fun home_mixer() {
+        show { Home(Phase.Online, SampleState.copy(mixer = true)) }
+        shot("home-mixer")
+    }
+
+    @Test
+    fun mixer_menu() {
+        val apps = listOf(
+            MixerApp("a1", "Spotify", 80, playing = true),
+            MixerApp("a2", "Google Chrome", 55),
+            MixerApp("a3", "Discord", 100, muted = true),
+            MixerApp("s", "System sounds", 40),
+        )
+        show {
+            Home(Phase.Online, SampleState.copy(mixer = true))
+            Sheet({}) { MixerContent("Ali-PC", MixerUi(apps, 1), {}) }
+        }
+        shot("mixer-menu")
     }
 
     @Test

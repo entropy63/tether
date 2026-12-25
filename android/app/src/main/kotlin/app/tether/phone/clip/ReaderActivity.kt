@@ -19,6 +19,7 @@ class ReaderActivity : Activity() {
     private val engine get() = (application as TetherApp).clipboard as? ClipboardEngine
     private var tries = 0
     private var reading = false
+    private var focused = false
     private val again = Runnable(::read)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -38,6 +39,7 @@ class ReaderActivity : Activity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) focused = true
         if (hasFocus && !intent.getBooleanExtra(EXPLICIT, false)) engine?.windowOpened()
         if (hasFocus && !reading) read()
     }
@@ -67,6 +69,7 @@ class ReaderActivity : Activity() {
 
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
+        if (!focused && !intent.getBooleanExtra(EXPLICIT, false)) engine?.windowMissed()
         super.onDestroy()
     }
 

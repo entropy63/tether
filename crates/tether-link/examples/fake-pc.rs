@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use tether_link::server::{Handler, Server, ServerOptions};
 use tether_link::types::AudioOutput;
-use tether_link::types::{MediaAction, PhoneMedia};
+use tether_link::types::{MediaAction, Mixer, MixerApp, PhoneMedia};
 use tether_link::Fingerprint;
 use tether_link::{Command, CommandError, Identity, PhoneStore, Projection, State, WakeTarget};
 
@@ -24,6 +24,33 @@ struct Fake {
     state: Mutex<State>,
     log: PathBuf,
     asked: AtomicBool,
+    mixer: Mutex<Mixer>,
+}
+
+/// Two apps to show in the mixer. The list's number is past what Java's `long` counts
+/// up to, as the real PC's may be.
+fn apps() -> Mixer {
+    let app = |id: &str, name: &str, volume: u8, playing: bool, system: bool| MixerApp {
+        id: id.into(),
+        name: name.into(),
+        volume,
+        muted: false,
+        playing,
+        system,
+    };
+    Mixer {
+        rev: u64::MAX - 10,
+        apps: vec![app("a1", "Spotify", 80, true, false), app("s", "System sounds", 100, false, true)],
+    }
+}
+
+impl Fake {
+    fn change_app(&self, id: &str, change: impl FnOnce(&mut MixerApp)) -> Result<(), CommandError> {
+        let mut mixer = self.mixer.lock().unwrap();
+        change(mixer.apps.iter_mut().find(|a| a.id == id).ok_or(CommandError::Invalid)?);
+        mixer.rev += 1;
+        Ok(())
+    }
 }
 
 impl Handler for Fake {
@@ -59,9 +86,31 @@ impl Handler for Fake {
             }
             Command::CancelTimer => s.timer = None,
             Command::SetPhoneAudioPaused { paused } => s.phone_audio_paused = Some(*paused),
+            Command::SetAppVolume { id, percent } => self.change_app(id, |a| a.volume = *percent)?,
+            Command::SetAppMuted { id, muted } => self.change_app(id, |a| a.muted = *muted)?,
             _ => {}
         }
         Ok(())
+    }
+
+    fn mixer_wait(
+        &self,
+        _phone: Fingerprint,
+        seen: u64,
+        timeout: Duration,
+        gone: &dyn Fn() -> bool,
+    ) -> Option<Option<Mixer>> {
+        let end = std::time::Instant::now() + timeout;
+        loop {
+            let now = self.mixer.lock().unwrap().clone();
+            if now.rev != seen {
+                return Some(Some(now));
+            }
+            if gone() || std::time::Instant::now() >= end {
+                return Some(None);
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
     }
 
     fn media_report(&self, _phone: Fingerprint, media: PhoneMedia) -> bool {
@@ -126,10 +175,14 @@ fn main() {
         stats: true,
         ring: None,
         phone_sound: true,
-        mixer: false,
+        mixer: true,
     };
-    let handler =
-        Arc::new(Fake { state: Mutex::new(state), log: folder.join("commands.log"), asked: AtomicBool::new(false) });
+    let handler = Arc::new(Fake {
+        state: Mutex::new(state),
+        log: folder.join("commands.log"),
+        asked: AtomicBool::new(false),
+        mixer: Mutex::new(apps()),
+    });
     let store = Arc::new(Mutex::new(PhoneStore::load(folder.join("phones.json"))));
     let identity = Identity::generate().expect("identity");
     let server = Server::start(ServerOptions::default(), &identity, store, handler).expect("server");

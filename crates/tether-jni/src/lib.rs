@@ -135,6 +135,19 @@ pub extern "system" fn Java_app_tether_phone_core_Native_mediaWait(
 }
 
 #[no_mangle]
+pub extern "system" fn Java_app_tether_phone_core_Native_mixerWait(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    secs: jint,
+    seen: jlong,
+) -> jstring {
+    // The PC's number for a list is any 64 bits; Java only holds them.
+    let result = api::mixer_wait(handle, secs.max(0) as u32, seen as u64);
+    out(&mut env, result)
+}
+
+#[no_mangle]
 pub extern "system" fn Java_app_tether_phone_core_Native_cut(_env: JNIEnv, _class: JClass, handle: jlong) {
     api::cut(handle);
 }

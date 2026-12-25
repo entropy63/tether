@@ -4,6 +4,8 @@ import app.tether.phone.data.PcStore
 import app.tether.phone.link.Answer
 import app.tether.phone.link.Command
 import app.tether.phone.link.LinkCode
+import app.tether.phone.link.LinkMixerPort
+import app.tether.phone.link.MixerFeed
 import app.tether.phone.link.NativeLink
 import app.tether.phone.link.Network
 import app.tether.phone.link.OnceResult
@@ -91,6 +93,24 @@ class NativeCoreTest {
                     .forEach { run(it) }
                 assertEquals(Answer.Error(LinkCode.Invalid), repository.run(Command.SetOutput("nope")))
 
+                // The mixer, on a connection of its own, as while its menu is open.
+                val feed = MixerFeed(LinkMixerPort(NativeLink(), store, wifi) { true }, gapMs = 10)
+                feed.start()
+                try {
+                    val first = withTimeout(10_000) { feed.ui.first { it.apps != null } }
+                    assertEquals(listOf("Spotify", "System sounds"), first.apps?.map { it.name })
+                    assertEquals(true, repository.ui.value.state?.mixer)
+                    run(Command.SetAppVolume("a1", 40))
+                    run(Command.SetAppMuted("a1", true))
+                    val after = withTimeout(10_000) {
+                        feed.ui.first { ui -> ui.apps?.first()?.let { it.volume == 40 && it.muted } == true }
+                    }
+                    assertEquals(first.rev + 2, after.rev)
+                    assertEquals(Answer.Error(LinkCode.Invalid), repository.run(Command.SetAppMuted("gone", true)))
+                } finally {
+                    feed.stop()
+                }
+
                 repository.setVisible(false)
                 assertEquals(OnceResult.Done, repository.once { WidgetButtons.command(WidgetButton.TvMode, it) })
                 repository.forget()
@@ -101,7 +121,7 @@ class NativeCoreTest {
             listOf(
                 "set_volume", "set_muted", "set_output", "set_projection", "set_lights", "set_tv_mode",
                 "set_phone_audio_paused", "start_timer", "cancel_timer", "play_pause", "next_track",
-                "lock", "sleep", "restart", "shut_down",
+                "lock", "sleep", "restart", "shut_down", "set_app_volume", "set_app_muted",
             ).forEach { check("\"do\":\"$it\"" in log) { "$it missing from the PC's log" } }
         } finally {
             scope.cancel()

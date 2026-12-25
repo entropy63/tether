@@ -80,6 +80,8 @@ class HomeActions(
     val settings: () -> Unit = {},
     val pairAgain: () -> Unit = {},
     val allowLocalNetwork: () -> Unit = {},
+    /** The menu with each PC app's volume. */
+    val mixer: () -> Unit = {},
 )
 
 /** Opacity of anything that cannot be used now. */
@@ -128,7 +130,7 @@ fun HomeScreen(
             Power(ui, actions.wake, ::ask)
             val dim = if (ui.enabled) 1f else FADED
             Row(Modifier.height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Sound(ui, actions.run, Modifier.weight(1f).fillMaxHeight().alpha(dim))
+                Sound(ui, actions.run, actions.mixer, Modifier.weight(1f).fillMaxHeight().alpha(dim))
                 if (ui.outputs.isNotEmpty()) {
                     Outputs(ui, actions.run, Modifier.weight(1f).fillMaxHeight().alpha(dim))
                 }
@@ -313,10 +315,21 @@ private fun PowerButton(
 }
 
 @Composable
-private fun Sound(ui: HomeUi, run: (Command) -> Unit, modifier: Modifier) {
+private fun Sound(ui: HomeUi, run: (Command) -> Unit, mixer: () -> Unit, modifier: Modifier) {
     val colors = LocalColors.current
     Tile(modifier) {
-        Label("Sound", inter(12.5f, 650), color = colors.muted)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Label("Sound", inter(12.5f, 650), Modifier.weight(1f), colors.muted)
+            if (ui.mixerShown) {
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(enabled = ui.enabled, role = Role.Button, onClickLabel = "App volume", onClick = mixer)
+                        .padding(horizontal = 6.dp)
+                        .testTag("mixer"),
+                ) { Label("Apps ›", inter(12.5f, 700), color = colors.accent) }
+            }
+        }
         if (ui.volumeShown) {
             VolumeSlider(ui.volume, ui.enabled) { run(Command.SetVolume(it)) }
         } else {

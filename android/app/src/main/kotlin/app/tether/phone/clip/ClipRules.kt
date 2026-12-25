@@ -189,3 +189,24 @@ internal fun pcAddresses(record: String): List<String> = runCatching {
     pc["addresses"]?.jsonArray.orEmpty().map { it.jsonPrimitive.content } +
         listOfNotNull((pc["last"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.substringBeforeLast(':'))
 }.getOrDefault(emptyList())
+
+/**
+ * A copy whose small window closed without ever having the focus, as happens when the
+ * screen goes off right after. It is still on the clipboard: take it once the phone is
+ * next in use, unless that is too long after to be the same one.
+ */
+class MissedCopy(private val keptMs: Long = 10 * 60_000L) {
+    private var at: Long? = null
+
+    fun missed(now: Long) {
+        at = now
+    }
+
+    /** A window got the focus, so whatever was waiting has been read. */
+    fun seen() {
+        at = null
+    }
+
+    /** Whether to look again now. Says yes once at most for each miss. */
+    fun due(now: Long): Boolean = at?.let { now - it <= keptMs }.also { at = null } == true
+}

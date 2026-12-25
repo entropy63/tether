@@ -47,6 +47,19 @@ data class AudioOutput(val id: String, val name: String, val current: Boolean)
 
 data class TimerState(val then: TimerAction, val totalSecs: Long, val remainingSecs: Long)
 
+/** One app in the PC's volume mixer. [id] is opaque. */
+data class MixerApp(
+    val id: String,
+    val name: String,
+    val volume: Int,
+    val muted: Boolean = false,
+    /** It is making sound now. */
+    val playing: Boolean = false,
+)
+
+/** The PC's volume mixer. [rev] only says which list this is. */
+data class Mixer(val rev: Long, val apps: List<MixerApp>)
+
 /** What the PC is like now. `null` means the PC cannot do or tell that. */
 data class PcState(
     val volume: Int? = null,
@@ -63,6 +76,8 @@ data class PcState(
     val stats: Boolean = false,
     /** The person at the PC is looking for this phone: a number for that one call. */
     val ring: Long? = null,
+    /** The PC can list each app's volume. */
+    val mixer: Boolean = false,
 ) {
     /** The same JSON the core sends, for remembering the last state. */
     fun toJson(): String = buildJsonObject {
@@ -91,6 +106,7 @@ data class PcState(
         put("input", input)
         put("stats", stats)
         put("ring", ring)
+        put("mixer", mixer)
     }.toString()
 }
 
@@ -162,6 +178,26 @@ object Answers {
         else -> null
     }
 
+    /** The volume mixer, or `null` when it has not changed. */
+    fun mixer(text: String): Answer<Mixer?> = read(text) { ok ->
+        if (ok is JsonNull) return@read null
+        val o = ok as JsonObject
+        Mixer(
+            // All 64 bits of it: it is only ever handed back.
+            rev = o.primitive("rev")!!.content.toULong().toLong(),
+            apps = (o.getValue("apps") as JsonArray).map {
+                val app = it as JsonObject
+                MixerApp(
+                    id = app.text("id")!!,
+                    name = app.text("name")!!,
+                    volume = app.number("volume")!!.toInt().coerceIn(0, 100),
+                    muted = app.flag("muted") == true,
+                    playing = app.flag("playing") == true,
+                )
+            }.distinctBy { it.id },
+        )
+    }
+
     fun stats(text: String): Answer<PcStats> = read(text) { statsOf(it as JsonObject) }
 
     /** The record to store. */
@@ -217,6 +253,7 @@ object Answers {
         input = o.flag("input") == true,
         stats = o.flag("stats") == true,
         ring = o.number("ring"),
+        mixer = o.flag("mixer") == true,
     )
 
     private fun JsonObject.percent(key: String) = number(key)?.coerceIn(0, 100)?.toInt()

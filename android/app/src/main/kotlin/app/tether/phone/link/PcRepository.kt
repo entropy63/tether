@@ -314,6 +314,14 @@ class PcRepository(
         }
     }
 
+    /**
+     * As [send], without a word when the PC says no: a mixer row can name an app that
+     * has just closed, and the next list says so by itself.
+     */
+    fun sendQuietly(command: Command) {
+        scope.launch { run(command) }
+    }
+
     /** Send the magic packet, then look for the PC every 2 s for up to 90 s. */
     fun wake() {
         scope.launch {
