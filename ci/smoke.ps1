@@ -296,7 +296,9 @@ Press 'Enter'; Start-Sleep 2
 Check 'copied files go back on the clipboard' ((Clip 'get-files') -eq "$f1|$f2")
 
 # Search inside pictures. The words are only in the picture, never typed or copied as text.
-Copy-Item-Text 'set-words' 'Invoice from the orchard 4821'
+# The number is what the disk check below looks for: a plain word can be in the web view's
+# own block lists.
+Copy-Item-Text 'set-words' 'Invoice from the orchard 72649183'
 Copy-Item-Text 'clear' ''
 Start-Sleep 20
 Check 'the process that reads pictures has ended' (@(Get-Process tether -ErrorAction SilentlyContinue).Count -eq 1)
@@ -327,7 +329,7 @@ Theme $false
 Stop-Tether
 Stop-Process -Id $target.Id -Force
 Remove-Item $targetFile -ErrorAction SilentlyContinue
-$needles = @($alpha, $beta, $secret, 'report-secretname', 'orchard', 'Orchard')
+$needles = @($alpha, $beta, $secret, 'report-secretname', '72649183')
 $files = @(Get-ChildItem (Join-Path $env:LOCALAPPDATA 'app.tether.pc'), (Join-Path $env:APPDATA 'app.tether.pc') -Recurse -File -Force)
 $files += @(Get-ChildItem $env:TEMP -Recurse -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -notin 'report-secretname.pdf', 'clip-0412.mp4' })
 $found = @()
