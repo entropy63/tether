@@ -1,8 +1,10 @@
 package app.tether.phone.ui.keys
 
+import android.content.res.Configuration
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
@@ -16,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -42,6 +45,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
@@ -97,6 +101,8 @@ data class KeysUi(
     val modifiers: Boolean = false,
     /** The toggles that are on. */
     val mods: Map<PcModifier, Latch> = emptyMap(),
+    /** The screen preview is on; `null` when this PC cannot show its screen. */
+    val screen: Boolean? = null,
 )
 
 /** What the toggles and the Start key ask for, and when a finger left the pad. */
@@ -104,6 +110,7 @@ class KeysActions(
     val tap: (PcModifier) -> Unit = {},
     val start: () -> Unit = {},
     val lifted: () -> Unit = {},
+    val screen: () -> Unit = {},
 )
 
 fun blockedMessage(blocked: Blocked): String = when (blocked) {
@@ -120,6 +127,8 @@ fun KeysScreen(
     send: (List<InputEvent>) -> Unit,
     modifier: Modifier = Modifier,
     actions: KeysActions = KeysActions(),
+    /** The picture of the PC, above the pad while [KeysUi.screen] is on. */
+    preview: (@Composable () -> Unit)? = null,
 ) {
     val colors = LocalColors.current
     val context = LocalContext.current
@@ -148,7 +157,7 @@ fun KeysScreen(
     // Nothing here scrolls, so the pad and the buttons stay clear of the bar.
     val cover = LocalBottomCover.current
     Column(modifier.fillMaxSize().padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 8.dp + cover)) {
-        Header(ui)
+        Header(ui, actions.screen)
         if (ui.needsUpdate) {
             Tile(Modifier.fillMaxWidth()) {
                 Label(
@@ -160,7 +169,10 @@ fun KeysScreen(
         }
         val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
         val message = ui.blocked?.let(::blockedMessage) ?: ui.notice
-        BoxWithConstraints(Modifier.weight(1f).alpha(if (ui.enabled) 1f else FADED)) {
+        // Upright only: lying down, the pad would be left no room.
+        val upright = LocalConfiguration.current.orientation != Configuration.ORIENTATION_LANDSCAPE
+        WithPreview(preview.takeIf { ui.screen == true && upright }, Modifier.weight(1f)) { inner ->
+        BoxWithConstraints(inner.alpha(if (ui.enabled) 1f else FADED)) {
             val clicks = @Composable {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     HoldButton("Left click", MouseButton.Left, ui.enabled, ::act, Modifier.weight(1f))
@@ -215,7 +227,7 @@ fun KeysScreen(
             }
             val pad = @Composable { Pad(ui.enabled, ::act) { lifted() } }
             // The design's height; less when the keyboard is up or the screen is small.
-            val fixed = 10.dp + 56.dp + 10.dp + TOGGLE_HEIGHT + 8.dp + 46.dp + 10.dp + 56.dp
+            val fixed = UNDER_THE_PAD
             val room = maxHeight
             when {
                 room >= fixed + 96.dp -> Column {
@@ -257,14 +269,45 @@ fun KeysScreen(
             }
             if (message != null) Banner(message, ui.blocked != null)
         }
+        }
         // There, but not seen: the keyboard writes into it.
         AndroidView({ field }, Modifier.size(1.dp).graphicsLayer { alpha = 0f })
     }
     LaunchedEffect(ui.enabled) { if (!ui.enabled) field.hide() }
 }
 
+/** Everything under the pad at the design's sizes. */
+private val UNDER_THE_PAD get() = 10.dp + 56.dp + 10.dp + TOGGLE_HEIGHT + 8.dp + 46.dp + 10.dp + 56.dp
+
+/** The picture gets no less than this, even with the phone's keyboard up. */
+private val SMALLEST_PREVIEW = 110.dp
+
+/** [content] with [preview] above it. The pad and the rows under it come first: the picture gets what is left. */
 @Composable
-private fun Header(ui: KeysUi) {
+private fun WithPreview(
+    preview: (@Composable () -> Unit)?,
+    modifier: Modifier,
+    content: @Composable (Modifier) -> Unit,
+) {
+    if (preview == null) return content(modifier)
+    BoxWithConstraints(modifier) {
+        val most = (maxHeight - UNDER_THE_PAD - 96.dp - 10.dp).coerceAtLeast(SMALLEST_PREVIEW)
+        Column {
+            Box(Modifier.heightIn(max = most)) { preview() }
+            Spacer(Modifier.height(10.dp))
+            content(Modifier.weight(1f))
+        }
+    }
+}
+
+@Composable
+private fun Header(ui: KeysUi, toggleScreen: () -> Unit) {
+    // With the screen's switch beside it, very large text would cut the title off.
+    if (ui.screen == null) HeaderRow(ui, toggleScreen) else TextUpTo { HeaderRow(ui, toggleScreen) }
+}
+
+@Composable
+private fun HeaderRow(ui: KeysUi, toggleScreen: () -> Unit) {
     val colors = LocalColors.current
     Row(
         Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 12.dp),
@@ -279,6 +322,17 @@ private fun Header(ui: KeysUi) {
         ) {
             Dot(if (ui.enabled || ui.needsUpdate) colors.ok else colors.muted)
             Label(ui.pcName, inter(12.5f, 650), color = colors.muted, lines = 1)
+        }
+        ui.screen?.let { on ->
+            Box(
+                Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(if (on) colors.accent else colors.card)
+                    .toggleable(value = on, role = Role.Switch) { toggleScreen() }
+                    .semantics { contentDescription = "Show the PC's screen" },
+                Alignment.Center,
+            ) { Glyph(R.drawable.ic_monitor, 20.dp, if (on) colors.onAccent else colors.text) }
         }
     }
 }

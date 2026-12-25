@@ -26,7 +26,7 @@ fn ok(value: impl Serialize) -> String {
     json!({ "ok": value }).to_string()
 }
 
-fn error(code: &str) -> String {
+pub(crate) fn error(code: &str) -> String {
     json!({ "error": code }).to_string()
 }
 
@@ -171,6 +171,14 @@ pub fn mixer_wait(handle: i64, secs: u32, seen: u64) -> String {
 pub fn close(handle: i64) {
     lock(sessions()).remove(&handle);
     lock(closers()).remove(&handle);
+    crate::screen::forget(handle);
+}
+
+/// The session itself, when nothing else is using it, to make something else of. Its
+/// closer stays, so that `cut` still ends it.
+pub(crate) fn take(handle: i64) -> Option<Session> {
+    let session = lock(sessions()).remove(&handle)?;
+    Arc::try_unwrap(session).ok().map(|s| s.into_inner().unwrap_or_else(|p| p.into_inner()))
 }
 
 /// As [`close`], but also from under a call that is still waiting for the PC: the

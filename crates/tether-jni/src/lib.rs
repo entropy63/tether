@@ -3,6 +3,7 @@
 
 pub mod api;
 pub mod clip;
+pub mod screen;
 
 use jni::objects::{JByteArray, JClass, JString};
 use jni::sys::{jboolean, jbyteArray, jint, jlong, jstring};
@@ -256,4 +257,31 @@ pub extern "system" fn Java_app_tether_phone_core_Native_clipThumb(
     let id = text(&mut env, &id);
     let data = clip::thumb(&id);
     env.byte_array_from_slice(&data).map(|a| a.into_raw()).unwrap_or(std::ptr::null_mut())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_app_tether_phone_core_Native_screenStart(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    ask: JString,
+) -> jstring {
+    let ask = text(&mut env, &ask);
+    let result = screen::start(handle, &ask);
+    out(&mut env, result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_app_tether_phone_core_Native_screenNext(
+    env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) -> jbyteArray {
+    let packet = screen::next(handle);
+    env.byte_array_from_slice(&packet).map(|a| a.into_raw()).unwrap_or(std::ptr::null_mut())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_app_tether_phone_core_Native_screenKey(_env: JNIEnv, _class: JClass, handle: jlong) {
+    screen::want_key(handle);
 }

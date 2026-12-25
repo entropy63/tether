@@ -39,6 +39,18 @@ object Native {
     /** Blocks. The PC's volume mixer once it differs from the list `seen`. */
     external fun mixerWait(handle: Long, secs: Int, seen: Long): String
 
+    /**
+     * Turns the connection into the PC's screen. [ask] is `{"screen":null,"height":720,"fps":30}`.
+     * After this the handle takes only [screenNext], [screenKey] and [cut].
+     */
+    external fun screenStart(handle: Long, ask: String): String
+
+    /** Blocks. One byte of kind and the body; empty once it is over (crates/tether-jni/src/screen.rs). */
+    external fun screenNext(handle: Long): ByteArray?
+
+    /** The video decoder needs a picture it can start from. */
+    external fun screenKey(handle: Long)
+
     external fun close(handle: Long)
 
     /** [close], even while another thread waits on this connection. */

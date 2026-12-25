@@ -278,7 +278,9 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
                             setup = setup,
                         )
 
-                        Screen.Keys -> KeysTab(link, app::inputSession, lostLink = repository::refresh)
+                        Screen.Keys -> KeysTab(
+                            link, app::inputSession, lostLink = repository::refresh, screen = app.screenTools,
+                        )
 
                         Screen.Stats -> StatsTab(link, repository::stats)
 

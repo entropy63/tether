@@ -291,6 +291,16 @@ test("TV mode offers no lights without SignalRGB", { noLights: true, tv: { light
   assert.ok(!(await shows(page, "ph-tv-color-row")));
 });
 
+test("the phone may see the screen only once it is switched on", {}, async (page) => {
+  await go(page);
+  const on = () => page.getAttribute("#ph-screen", "aria-checked");
+  assert.equal(await on(), "false");
+  await click(page, "#ph-screen");
+  await page.waitForFunction(() => document.getElementById("ph-screen").getAttribute("aria-checked") === "true");
+  await click(page, "#ph-screen");
+  await page.waitForFunction(() => document.getElementById("ph-screen").getAttribute("aria-checked") === "false");
+});
+
 test("other pages still switch", {}, async (page) => {
   await go(page);
   await click(page, '[data-page="general"]');

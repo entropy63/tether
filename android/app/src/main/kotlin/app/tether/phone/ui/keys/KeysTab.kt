@@ -18,6 +18,8 @@ import app.tether.phone.input.InputSession
 import app.tether.phone.input.InputUi
 import app.tether.phone.link.LinkUi
 import app.tether.phone.link.Phase
+import app.tether.phone.ui.screen.ScreenPreview
+import app.tether.phone.ui.screen.ScreenTools
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 
@@ -32,6 +34,7 @@ fun KeysTab(
     /** Something was lost on the way: the link had better look at the PC again. */
     lostLink: () -> Unit,
     modifier: Modifier = Modifier,
+    screen: ScreenTools? = null,
 ) {
     val state = link.state.takeIf { link.phase == Phase.Online }
     val online = state?.input == true
@@ -67,6 +70,9 @@ fun KeysTab(
         }
     }
 
+    val canShow = state?.screen != null
+    var showScreen by remember { mutableStateOf(screen?.prefs?.on == true) }
+
     KeysScreen(
         KeysUi(
             pcName = link.pcName,
@@ -77,14 +83,20 @@ fun KeysTab(
             lost = lost,
             modifiers = state?.modifiers == true,
             mods = input.mods,
+            screen = showScreen.takeIf { screen != null && canShow },
         ),
         send = { session?.send(it) },
         actions = KeysActions(
             tap = { session?.tap(it) },
             start = { session?.start() },
             lifted = { session?.lifted() },
+            screen = {
+                showScreen = !showScreen
+                screen?.prefs?.on = showScreen
+            },
         ),
         modifier = modifier,
+        preview = screen?.let { tools -> { ScreenPreview(tools, allowed = state?.screen == true) } },
     )
 }
 

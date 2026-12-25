@@ -23,6 +23,9 @@ interface Link {
     fun mediaReport(handle: Long, media: String): String
     fun mediaWait(handle: Long, secs: Int): String
     fun mixerWait(handle: Long, secs: Int, seen: Long): String
+    fun screenStart(handle: Long, ask: String): String = """{"error":"protocol"}"""
+    fun screenNext(handle: Long): ByteArray = ByteArray(0)
+    fun screenKey(handle: Long) {}
     fun close(handle: Long)
     /** [close], even while another thread waits on this connection. */
     fun cut(handle: Long)
@@ -45,6 +48,9 @@ class NativeLink : Link {
     override fun mediaReport(handle: Long, media: String) = Native.mediaReport(handle, media)
     override fun mediaWait(handle: Long, secs: Int) = Native.mediaWait(handle, secs)
     override fun mixerWait(handle: Long, secs: Int, seen: Long) = Native.mixerWait(handle, secs, seen)
+    override fun screenStart(handle: Long, ask: String) = Native.screenStart(handle, ask)
+    override fun screenNext(handle: Long) = Native.screenNext(handle) ?: ByteArray(0)
+    override fun screenKey(handle: Long) = Native.screenKey(handle)
     override fun close(handle: Long) = Native.close(handle)
     override fun cut(handle: Long) = Native.cut(handle)
     override fun wake(record: String) = Native.wake(record)

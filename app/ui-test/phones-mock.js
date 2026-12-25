@@ -129,6 +129,10 @@
       state.tv.color = { effect: effect.trim(), color };
       return view();
     },
+    phones_set_screen({ on }) {
+      state.screen = on;
+      return view();
+    },
     phones_set_lights({ effect, color }) {
       if (!effect.trim()) throw "Type the name of an effect.";
       state.lights = { effect: effect.trim(), color };

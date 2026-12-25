@@ -12,6 +12,10 @@ import app.tether.phone.find.PrefsRingMemory
 import app.tether.phone.find.Ringer
 import app.tether.phone.input.InputSession
 import app.tether.phone.input.LinkInputPort
+import app.tether.phone.screen.LinkScreenPort
+import app.tether.phone.screen.ScreenPrefs
+import app.tether.phone.screen.ScreenSession
+import app.tether.phone.ui.screen.ScreenTools
 import app.tether.phone.data.PcStore
 import app.tether.phone.data.Settings
 import app.tether.phone.data.ThemeChoice
@@ -70,6 +74,15 @@ class TetherApp : Application() {
     fun mixerFeed() = MixerFeed(
         LinkMixerPort(link, store, AndroidNetwork(this)) { hasLocalNetwork(this) },
     )
+
+    /** The preview of the PC's screen in "Keys & mouse": the video has a connection of its own. */
+    val screenTools by lazy {
+        val network = AndroidNetwork(this)
+        val port = LinkScreenPort(link, store, network) { hasLocalNetwork(this) }
+        ScreenTools(ScreenPrefs(this), network::metered) { decoder, ask ->
+            ScreenSession(port, decoder, ask, scope, Dispatchers.IO)
+        }
+    }
 
     /** For one visit to "Keys & mouse": input has a session of its own. */
     fun inputSession() = InputSession(

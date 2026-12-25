@@ -92,6 +92,8 @@ data class PcState(
     val tvSoundMissing: Boolean = false,
     /** A wait can also tell when the phone-audio pause changes on the PC. */
     val audioWatch: Boolean = false,
+    /** Whether the screen may be watched; `null` when this PC cannot show it. */
+    val screen: Boolean? = null,
 ) {
     /** The same JSON the core sends, for remembering the last state. */
     fun toJson(): String = buildJsonObject {
@@ -131,6 +133,7 @@ data class PcState(
         }
         put("tv_note", if (tvSoundMissing) "sound_missing" else null)
         put("audio_watch", audioWatch)
+        put("screen", screen)
     }.toString()
 }
 
@@ -336,6 +339,7 @@ object Answers {
         },
         tvSoundMissing = o.text("tv_note") == "sound_missing",
         audioWatch = o.flag("audio_watch") == true,
+        screen = o.flag("screen"),
     )
 
     private fun JsonObject.percent(key: String) = number(key)?.coerceIn(0, 100)?.toInt()

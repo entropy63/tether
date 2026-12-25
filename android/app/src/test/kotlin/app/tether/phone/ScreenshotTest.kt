@@ -1,5 +1,13 @@
 package app.tether.phone
 
+import app.tether.phone.screen.PcScreen
+import app.tether.phone.screen.Quality
+import app.tether.phone.screen.ScreenInfo
+import app.tether.phone.screen.ScreenPhase
+import app.tether.phone.screen.ScreenUi
+import app.tether.phone.ui.screen.PaneUi
+import app.tether.phone.ui.screen.PreviewSettings
+import app.tether.phone.ui.screen.ScreenPane
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.padding
@@ -384,6 +392,52 @@ class ScreenshotTest(private val theme: String) {
     fun keys() {
         show { WithBar(Tab.Keys) { KeysScreen(KeysUi("Ali-PC", enabled = true, modifiers = true), {}) } }
         shot("keys")
+    }
+
+    private val pane: @Composable () -> Unit = {
+        val info = ScreenInfo(listOf(PcScreen(0, "Screen 1", true), PcScreen(1, "Screen 2", false)), 0, 1280, 720)
+        ScreenPane(PaneUi(ScreenUi(ScreenPhase.Showing, info, 0.5f to 0.5f), Quality.WIFI), {}, {}, {})
+    }
+
+    private val previewing = KeysUi("Ali-PC", enabled = true, modifiers = true, screen = true)
+
+    @Test
+    fun keys_preview() {
+        show { WithBar(Tab.Keys) { KeysScreen(previewing, {}, preview = pane) } }
+        shot("keys-preview")
+    }
+
+    @Test
+    fun keys_preview_with_large_text() {
+        show { large { WithBar(Tab.Keys) { KeysScreen(previewing, {}, preview = pane) } }() }
+        shot("keys-preview-large")
+    }
+
+    // About the room that is left above the phone's keyboard.
+    @Test
+    @Config(qualifiers = "w412dp-h560dp-xhdpi")
+    fun keys_preview_while_typing() {
+        show { KeysScreen(previewing, {}, preview = pane) }
+        shot("keys-preview-typing")
+    }
+
+    @Test
+    fun preview_switched_off() {
+        show {
+            WithBar(Tab.Keys) {
+                KeysScreen(previewing, {}, preview = {
+                    ScreenPane(PaneUi(ScreenUi(ScreenPhase.SwitchedOff), Quality.METERED), {}, {}, {})
+                })
+            }
+        }
+        shot("keys-preview-off")
+    }
+
+    @Test
+    fun preview_settings() {
+        val screens = listOf(PcScreen(0, "Screen 1", true), PcScreen(1, "Screen 2", false))
+        show { Column(Modifier.padding(18.dp)) { PreviewSettings(Quality.WIFI, false, screens, 0, {}, {}) } }
+        shot("preview-settings")
     }
 
     @Test
