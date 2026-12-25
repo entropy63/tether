@@ -7,12 +7,18 @@
 .search input::placeholder{color:var(--mu);font-weight:400}
 
 .tabs{display:flex;gap:6px;margin:12px 0 10px;align-items:center;flex:none}
+.tablist{display:flex;gap:6px}
+.sync{margin-left:auto;display:flex;gap:6px;align-items:center;font-size:12px;color:var(--mu);white-space:nowrap}
 .tabs button{padding:6px 14px;min-height:28px;border-radius:999px;font-size:13px;font-weight:600;color:var(--mu)}
 .tabs button:hover{background:var(--raise)}
 .tabs button[aria-selected="true"]{background:var(--acc);color:var(--onacc)}
 
 .note{font-size:12px;color:var(--mu);margin:0 2px 8px;flex:none}
 .banner{background:var(--warnbg);color:var(--warn);border-radius:12px;padding:10px 12px;margin-bottom:8px;font-size:13px;font-weight:600;flex:none}
+.banner.syncoff{display:flex;gap:10px;align-items:center}
+.syncoff span{flex:1;min-width:0}
+.syncoff .btn{background:var(--card)}
+.syncoff .btn:hover{background:var(--sel)}
 
 /* The scroll bar sits in the padding, so rows keep the full width. */
 .list{flex:1;min-height:0;overflow-y:auto;overflow-anchor:none;margin-right:-10px;padding-right:4px;scrollbar-gutter:stable}
@@ -37,10 +43,14 @@
 .row:hover .ic,.row.focus .ic{background:var(--raise)}
 .thumb{object-fit:cover;border-radius:9px;background:var(--raise)}
 
-.row .b{min-width:0;flex:1}
+.row .b{min-width:0;flex:1;position:relative}
 .row .t{display:flex;align-items:center;font-size:14px;font-weight:550;white-space:nowrap}
 .row .tt{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:pre}
 .row .m{font-size:12px;color:var(--mu);margin-top:3px;white-space:pre;overflow:hidden;text-overflow:ellipsis}
+.row .m.bad{color:var(--bad)}
+/* Under the second line, in the row's padding, so the row keeps its height. */
+.prog{position:absolute;left:0;right:0;bottom:-7px;height:3px;border-radius:3px;background:var(--line);overflow:hidden}
+.prog i{display:block;height:100%;background:var(--acc)}
 .row mark{background:none;color:var(--acc);font-weight:800;text-decoration:underline}
 .tag{flex:none;font-size:11px;font-weight:700;background:var(--raise);color:var(--seltx);border-radius:6px;padding:1px 6px;margin-left:6px}
 .row:hover .tag,.row.focus .tag,.row.sel .tag{background:var(--card)}

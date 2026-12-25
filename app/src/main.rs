@@ -6,6 +6,7 @@ mod commands;
 mod history;
 mod phones;
 mod popup;
+mod sync;
 mod tray;
 mod window;
 
@@ -50,6 +51,9 @@ impl App {
         };
         if old.audio != new.audio {
             self.audio.apply_settings(new.audio.clone());
+        }
+        if old.clipboard.sync != new.clipboard.sync {
+            sync::set_on(app, new.clipboard.sync);
         }
         if old.start_with_windows != new.start_with_windows {
             apply_autostart(new.start_with_windows, true);
@@ -129,6 +133,9 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     tray::refresh(&handle);
     popup::create(&handle);
     history::start(&handle, &clipboard_settings);
+    // Without a Downloads folder, next to the history.
+    let downloads = app.path().download_dir().or_else(|_| app.path().app_local_data_dir())?;
+    sync::start(&handle, downloads.join("Tether"), clipboard_settings.sync);
     phones::start(&handle, &app.path().app_data_dir()?, &app.path().app_local_data_dir()?);
 
     // Started by hand with no phone chosen yet: show where to pick one.
@@ -178,6 +185,8 @@ fn main() {
             clip_commands::set_shortcut,
             clip_commands::set_win_v,
             clip_commands::restart_explorer,
+            clip_commands::clip_transfer,
+            clip_commands::clip_cancel_transfer,
             phones::phones_state,
             phones::phones_leave,
             phones::phones_answer,

@@ -20,6 +20,7 @@ tether-clip = { path = "../crates/tether-clip" }
 tether-control = { path = "../crates/tether-control" }
 tether-core = { path = "../crates/tether-core" }
 tether-link = { path = "../crates/tether-link" }
+tether-sync = { path = "../crates/tether-sync" }
 tether-win = { path = "../crates/tether-win" }
 
 [target.'cfg(windows)'.dependencies]

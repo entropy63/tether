@@ -5,8 +5,9 @@ use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime};
 
+use serde_json::Value;
 use tether_link::types::TimerState;
-use tether_link::{Command, CommandError, Handler, Projection, State, TimerAction, WakeTarget};
+use tether_link::{Command, CommandError, Fingerprint, Handler, Projection, State, TimerAction, WakeTarget};
 
 use crate::lights::{self, LightsSetting};
 use crate::machine::Machine;
@@ -23,6 +24,11 @@ pub trait Hooks: Send + Sync + 'static {
     /// Ask the person at the PC whether this phone may pair; blocks until answered.
     /// `name` is the phone's own word for itself. No default: silence is "no".
     fn approve_pairing(&self, name: &str) -> bool;
+    /// Answer a clipboard sync message from a paired phone (see `tether-sync`).
+    /// `None`: this app does not sync.
+    fn sync(&self, _body: Value) -> Option<Value> {
+        None
+    }
     /// A phone paired, connected or left.
     fn phones_changed(&self) {}
 }
@@ -258,6 +264,10 @@ fn wait_for_timer<M: Machine>(inner: &Inner<M>, generation: u64) {
 }
 
 impl<M: Machine> Handler for Controller<M> {
+    fn sync(&self, _phone: Fingerprint, body: Value) -> Option<Value> {
+        self.inner.hooks.sync(body)
+    }
+
     fn state(&self) -> State {
         let machine = &self.inner.machine;
         let mut saved = lock(&self.inner.saved);

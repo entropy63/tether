@@ -8,11 +8,13 @@
 
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use base64::Engine;
 use serde::Serialize;
+use serde_json::Value;
 use tauri::{AppHandle, Emitter, Manager, State, Window, WindowEvent};
 use tether_clip::Protector;
 use tether_control::approval::{Approval, ANSWER_TIME};
@@ -20,7 +22,7 @@ use tether_control::{firewall, net, public_network, Controller, Hooks, LightsSet
 use tether_link::{CommandError, Fingerprint, Identity, PhoneStore, Server, ServerOptions};
 use tether_win::Dpapi;
 
-use crate::{commands, window, App};
+use crate::{commands, popup, window, App};
 
 /// Tells the settings page to look again.
 const EVENT: &str = "phones";
@@ -43,6 +45,10 @@ impl Hooks for AppHooks {
         Ok(())
     }
 
+    fn sync(&self, body: Value) -> Option<Value> {
+        crate::sync::handle(&self.0, body)
+    }
+
     fn approve_pairing(&self, name: &str) -> bool {
         let Some(phones) = self.0.try_state::<Phones>() else { return false };
         let allowed = phones.approval.ask(name, ANSWER_TIME, || changed(&self.0));
@@ -57,6 +63,8 @@ impl Hooks for AppHooks {
             if let Some(phones) = app.try_state::<Phones>() {
                 phones.settle(&mut phones.link());
                 changed(&app);
+                // "Phone connected" in the popup.
+                popup::history_changed(&app);
             }
         });
     }
@@ -90,6 +98,9 @@ pub struct Phones {
     key_path: PathBuf,
     link: Mutex<Link>,
     approval: Approval,
+    /// What `links` last saw.
+    seen_paired: AtomicBool,
+    seen_connected: AtomicBool,
 }
 
 #[derive(Serialize)]
@@ -187,6 +198,22 @@ fn firewall_message(e: firewall::Error, refused: &str) -> String {
 impl Phones {
     fn link(&self) -> MutexGuard<'_, Link> {
         self.link.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Whether a phone is paired, and whether one is connected now. The popup asks
+    /// while opening, so it never waits: while the link is being changed (the
+    /// firewall is slow to answer), the last answer stands.
+    pub fn links(&self) -> (bool, bool) {
+        let Ok(link) = self.link.try_lock() else {
+            return (self.seen_paired.load(Ordering::SeqCst), self.seen_connected.load(Ordering::SeqCst));
+        };
+        let store = self.store();
+        let paired = !store.phones().is_empty();
+        let server = link.server.as_ref();
+        let connected = store.phones().iter().any(|p| server.is_some_and(|s| s.is_connected(p.fingerprint)));
+        self.seen_paired.store(paired, Ordering::SeqCst);
+        self.seen_connected.store(connected, Ordering::SeqCst);
+        (paired, connected)
     }
 
     fn store(&self) -> MutexGuard<'_, PhoneStore> {
@@ -401,6 +428,8 @@ pub fn start(app: &AppHandle, data: &Path, local: &Path) {
         key_path,
         link: Mutex::new(link),
         approval: Approval::default(),
+        seen_paired: AtomicBool::new(false),
+        seen_connected: AtomicBool::new(false),
     });
     // Reading the firewall can take a moment and must not hold up the start.
     settle_aside(app);

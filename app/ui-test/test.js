@@ -415,7 +415,370 @@ test("failed: says so", "popup.html", {}, async (page) => {
   assert.equal(await page.textContent("#empty-title"), "The history cannot be opened");
 });
 
+/* ---------- popup: sync with the phone ---------- */
+
+const MIN = 60000;
+const linked = { on: true, paired: true, connected: true };
+const phoneRows = () => [
+  { text: "From this PC", copied_ms: Date.now() - 2 * MIN },
+  { text: "From the phone", from_phone: true, copied_ms: Date.now() - 2 * MIN },
+  { kind: "file", text: "invoice-december.pdf", file_count: 1, file_bytes: 219136, from_phone: true, away: true,
+    copied_ms: Date.now() - 2 * MIN },
+  { kind: "photo", width: 800, height: 600, size: 1258291, from_phone: true, away: true,
+    thumb: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+    copied_ms: Date.now() - 2 * MIN },
+];
+const synced = { config: { sync: linked, history: phoneRows() } };
+const metas = (page) => page.$$eval(".row .m", (r) => r.map((x) => x.textContent));
+// Change what the phone has told the PC about one item, then say so.
+async function change(page, n, patch) {
+  const id = (await ids(page))[n];
+  await page.evaluate(([i, p]) => Object.assign(window.__mock.find(i), p), [id, patch]);
+  await emit(page, "history-changed");
+  return id;
+}
+
+test("connected: the chip, and where each row came from", "popup.html", synced, async (page) => {
+  assert.ok(await visible(page, "#chip"));
+  assert.equal(await page.textContent("#chip"), "Phone connected");
+  assert.equal(await page.getAttribute("#chip-dot", "class"), "dot ok");
+  assert.ok(!(await visible(page, "#syncoff")));
+  assert.deepEqual(await metas(page), ["PC \u00b7 2 min ago", "Phone \u00b7 2 min ago",
+    "On phone \u00b7 214 KB \u00b7 2 min ago", "On phone \u00b7 1.2 MB \u00b7 2 min ago"]);
+  await press(page, "Tab");
+  assert.equal(await page.textContent("#chip"), "Phone connected");
+  assert.equal((await metas(page))[0], "Flat 12, Al Olaya Street, Riyadh", "a named text shows the text");
+  await page.click("#tab-history");
+  await settle(page);
+  assert.equal((await ids(page)).length, 4, "the chip is not a tab");
+});
+
+test("paired but away, or nothing paired: no chip and no banner", "popup.html", synced, async (page) => {
+  await page.evaluate(() => { window.__mock.phone.connected = false; });
+  await emit(page, "history-changed");
+  assert.ok(!(await visible(page, "#chip")));
+  assert.ok(!(await visible(page, "#syncoff")));
+  assert.equal((await metas(page))[0], "PC \u00b7 2 min ago");
+  await page.evaluate(() => { window.__mock.phone.paired = false; });
+  await emit(page, "history-changed");
+  assert.ok(!(await visible(page, "#chip")));
+  assert.ok(!(await visible(page, "#syncoff")));
+  assert.deepEqual((await metas(page)).slice(0, 2), ["2 min ago", "Phone \u00b7 2 min ago"],
+    "without a phone only rows that came from one name it");
+  await page.evaluate(() => Object.assign(window.__mock.phone, { paired: true, connected: true }));
+  await emit(page, "history-changed");
+  assert.equal(await page.textContent("#chip"), "Phone connected", "the phone came back");
+});
+
+test("sync off: chip, banner and Turn on", "popup.html",
+  { config: { sync: { on: false, paired: true, connected: false }, history: phoneRows() } }, async (page) => {
+    assert.equal(await page.textContent("#chip"), "Sync off");
+    assert.equal(await page.getAttribute("#chip-dot", "class"), "dot warn");
+    assert.ok(await visible(page, "#syncoff"));
+    assert.equal(await page.textContent("#syncoff span"), "Sync is off. Copies stay on this PC.");
+    await page.evaluate(() => { window.__mock.fail.set_clipboard_option = "Could not save the setting."; });
+    await page.click("#sync-on");
+    await settle(page);
+    assert.equal(await page.textContent("#toast"), "Could not save the setting.");
+    assert.ok(await visible(page, "#syncoff"));
+    await page.evaluate(() => { delete window.__mock.fail.set_clipboard_option; });
+    await clear(page);
+    await page.click("#sync-on");
+    await settle(page);
+    assert.deepEqual(await calls(page, "set_clipboard_option"), [{ name: "sync", value: true }]);
+    assert.equal(await count(page, "clip_list"), 1);
+    assert.equal(await count(page, "clip_paste"), 0);
+    assert.ok(!(await visible(page, "#syncoff")));
+    assert.ok(!(await visible(page, "#chip")), "on, and not connected yet");
+    assert.equal(await page.evaluate(() => document.activeElement.id), "q");
+  });
+
+test("sync off stays out of the way of the form and the locked state", "popup.html",
+  { config: { sync: { on: false }, scenario: "locked" } }, async (page) => {
+    assert.ok(!(await visible(page, "#syncoff")));
+    assert.ok(!(await visible(page, "#chip")));
+    await page.click("#fresh");
+    await settle(page);
+    assert.ok(await visible(page, "#syncoff"), "an empty history still says it");
+    await press(page, "Tab");
+    await page.click("#add-open");
+    assert.ok(!(await visible(page, "#syncoff")));
+  });
+
+test("an item on the phone: Transfer, and nothing that needs the content", "popup.html",
+  { config: { sync: linked, history: [
+    ...phoneRows(),
+    { text: "K7#mQ2-vLp9x", private: true, away: true, from_phone: true },
+    { text: "A long note", away: true, from_phone: true, size: 2048 },
+    { kind: "file", text: "a.pdf, b.pdf", file_count: 2, file_bytes: 3072, away: true, from_phone: true },
+  ] } }, async (page) => {
+    assert.equal(await row(page, 2).locator(".btn").textContent(), "Transfer");
+    assert.equal(await row(page, 3).locator(".thumb").count(), 1, "a picture keeps its thumbnail");
+    for (const n of [2, 3, 4, 5, 6]) {
+      assert.equal(await row(page, n).locator(".btn").count(), 1);
+      assert.equal(await row(page, n).locator(".get").count(), 1);
+    }
+    assert.match((await metas(page))[5], /^On phone \u00b7 2 KB \u00b7 /);
+    assert.match((await metas(page))[6], /^On phone \u00b7 2 files \u00b7 3 KB \u00b7 /);
+    await row(page, 5).hover();
+    assert.ok(!(await row(page, 5).locator(".pin").count()), "cannot keep a text that is not here");
+  });
+
+test("Enter, a click and Transfer start the transfer instead of pasting", "popup.html", synced, async (page) => {
+  const all = await ids(page);
+  await row(page, 2).locator(".get").click();
+  await settle(page);
+  assert.deepEqual(await calls(page, "clip_transfer"), [{ id: all[2] }]);
+  assert.equal((await metas(page))[2], "Waiting for phone\u2026");
+  await row(page, 2).click();
+  await press(page, "ArrowDown", "ArrowDown", "ArrowDown", "Enter");
+  assert.equal(await count(page, "clip_transfer"), 1, "already on its way");
+  await row(page, 3).click();
+  await settle(page);
+  assert.deepEqual(await last(page, "clip_transfer"), { id: all[3] });
+  await change(page, 3, { transfer: null });
+  await clear(page);
+  await press(page, "ArrowDown", "Enter");
+  assert.deepEqual(await focused(page), [all[3]]);
+  assert.deepEqual(await calls(page, "clip_transfer"), [{ id: all[3] }]);
+  await change(page, 3, { transfer: null });
+  await press(page, "Shift+Enter");
+  assert.equal(await count(page, "clip_transfer"), 2);
+  assert.equal(await count(page, "clip_paste"), 0);
+  await change(page, 3, { away: false, transfer: null });
+  await press(page, "Enter");
+  assert.deepEqual(await last(page, "clip_paste"), { ids: [all[3]], plain: false }, "pastes once it is here");
+});
+
+test("waiting, moving, failed: the words, the bar, Cancel and Try again", "popup.html", synced, async (page) => {
+  const line = () => row(page, 2).locator(".m").textContent();
+  const id = await change(page, 2, { transfer: { state: "waiting", done: 0, total: 219136 } });
+  assert.equal(await line(), "Waiting for phone\u2026");
+  assert.equal(await row(page, 2).locator(".btn").textContent(), "Cancel");
+  assert.ok(!(await row(page, 2).locator(".prog").isVisible()));
+  const cancel = await row(page, 2).locator(".cancel").elementHandle();
+  const height = () => row(page, 2).evaluate((r) => r.getBoundingClientRect().height);
+  const h = await height();
+
+  await change(page, 2, { transfer: { state: "moving", done: 87655, total: 219136 } });
+  assert.equal(await line(), "Transferring 40%");
+  assert.ok(await row(page, 2).locator(".prog").isVisible());
+  assert.equal(await row(page, 2).locator(".prog i").evaluate((i) => i.style.width), "40%");
+  assert.ok(await cancel.evaluate((b) => b.isConnected), "the button under the mouse stays the same one");
+  assert.equal(await height(), h, "the bar takes no room");
+  await change(page, 2, { transfer: { state: "moving", done: 219136, total: 219136 } });
+  assert.equal(await line(), "Transferring 100%");
+  await change(page, 2, { transfer: { state: "moving", done: 0, total: 0 } });
+  assert.equal(await line(), "Transferring 0%");
+
+  await cancel.click();
+  await settle(page);
+  assert.deepEqual(await calls(page, "clip_cancel_transfer"), [{ id }]);
+  assert.equal(await row(page, 2).locator(".btn").textContent(), "Transfer");
+  assert.equal(await line(), "On phone \u00b7 214 KB \u00b7 2 min ago");
+
+  await change(page, 2, { transfer: { state: "failed", done: 5, total: 219136 } });
+  assert.equal(await line(), "Transfer failed");
+  assert.equal(await row(page, 2).locator(".btn").textContent(), "Try again");
+  assert.equal(await row(page, 2).locator(".prog").count(), 0);
+  await row(page, 2).locator(".retry").click();
+  await settle(page);
+  assert.deepEqual(await last(page, "clip_transfer"), { id });
+  assert.equal(await line(), "Waiting for phone\u2026");
+  await change(page, 2, { transfer: { state: "failed", done: 0, total: 1 } });
+  await row(page, 2).click();
+  await settle(page);
+  assert.equal(await count(page, "clip_transfer"), 2, "a click tries again too");
+
+  await change(page, 2, { away: false, transfer: null });
+  assert.equal(await line(), "Phone \u00b7 2 min ago \u00b7 214 KB \u00b7 6 days left");
+  assert.equal(await row(page, 2).locator(".btn").count(), 0);
+  assert.equal(await count(page, "clip_paste"), 0);
+});
+
+test("a double click on Transfer does not cancel it", "popup.html", synced, async (page) => {
+  await row(page, 2).locator(".get").dblclick();
+  await settle(page);
+  assert.equal(await count(page, "clip_transfer"), 1);
+  assert.equal(await count(page, "clip_cancel_transfer"), 0);
+  assert.equal(await count(page, "clip_paste"), 0);
+});
+
+test("a refused transfer says why, and can be tried again", "popup.html", synced, async (page) => {
+  await page.evaluate(() => { window.__mock.fail.clip_transfer = "The phone is not connected."; });
+  await row(page, 2).locator(".get").click();
+  await settle(page);
+  assert.equal(await page.textContent("#toast"), "The phone is not connected.");
+  assert.ok(await visible(page, "#toast.err"));
+  assert.equal(await row(page, 2).locator(".btn").textContent(), "Transfer");
+  await row(page, 2).locator(".get").click();
+  await settle(page);
+  assert.equal(await count(page, "clip_transfer"), 2);
+});
+
+test("pasting ticked items with one still on the phone asks for Transfer first", "popup.html", synced,
+  async (page) => {
+    const all = await ids(page);
+    const toastText = () => page.textContent("#toast");
+    await press(page, "Space", "ArrowDown", "ArrowDown", "Space"); // rows 1 and 3
+    for (const go of [() => press(page, "Enter"), () => press(page, "Shift+Enter"),
+      () => page.click("#paste"), () => page.click("#plain")]) {
+      await page.evaluate(() => { document.getElementById("toast").textContent = ""; });
+      await go();
+      await settle(page);
+      assert.equal(await toastText(), "Some items are still on the phone. Press Transfer first.");
+    }
+    assert.equal(await count(page, "clip_paste"), 0);
+    assert.equal(await count(page, "clip_transfer"), 0);
+    assert.deepEqual(await badges(page), ["1", "", "2", ""], "the ticks stay");
+
+    await type(page, "From this"); // the away one is out of sight
+    await press(page, "Enter");
+    assert.equal(await count(page, "clip_paste"), 0);
+    // It arrives while still out of sight.
+    await page.evaluate((id) => { window.__mock.find(id).away = false; }, all[2]);
+    await emit(page, "history-changed");
+    await press(page, "Enter");
+    assert.deepEqual(await last(page, "clip_paste"), { ids: [all[0], all[2]], plain: false });
+  });
+
+test("changes keep the ticks, the focus, the search, the scroll and the form", "popup.html",
+  { config: { sync: linked, history: [
+    ...phoneRows(), ...Array.from({ length: 30 }, (_, i) => ({ text: "Item " + i + " from a list" })),
+  ] } }, async (page) => {
+    await change(page, 2, { transfer: { state: "waiting", done: 0, total: 100 } });
+    await press(page, "Space");
+    for (let i = 0; i < 9; i++) await page.keyboard.press("ArrowDown");
+    await settle(page);
+    const before = { focus: await focused(page), scroll: await page.$eval("#list", (l) => l.scrollTop),
+      badges: await badges(page) };
+    assert.ok(before.scroll > 0);
+    const node = await row(page, 5).elementHandle();
+    for (let done = 10; done <= 60; done += 10) {
+      await change(page, 2, { transfer: { state: "moving", done, total: 100 } });
+    }
+    assert.equal((await metas(page))[2], "Transferring 60%");
+    assert.deepEqual(await focused(page), before.focus);
+    assert.equal(await page.$eval("#list", (l) => l.scrollTop), before.scroll);
+    assert.deepEqual(await badges(page), before.badges);
+    assert.ok(await node.evaluate((n) => n.isConnected), "rows that did not change are not built again");
+
+    await type(page, "from a list");
+    const found = await ids(page);
+    await emit(page, "history-changed");
+    assert.equal(await page.inputValue("#q"), "from a list");
+    assert.deepEqual(await ids(page), found);
+    assert.equal(await page.textContent(".row mark"), "from a list");
+
+    await page.click("#tab-saved");
+    await page.click("#add-open");
+    await page.fill("#add-text", "half typed");
+    await emit(page, "history-changed");
+    assert.equal(await page.inputValue("#add-text"), "half typed");
+    assert.ok(await visible(page, "#add"));
+    assert.equal(await page.evaluate(() => document.activeElement.id), "add-text");
+  });
+
+test("a change adds, removes and moves rows to match the list", "popup.html", synced, async (page) => {
+  const all = await ids(page);
+  const added = await page.evaluate(() => {
+    window.__mock.history.splice(1, 1); // one went
+    window.__mock.history.push(window.__mock.history.shift()); // the first moved to the end
+    return window.__mock.add({ text: "New from the phone", from_phone: true });
+  });
+  await emit(page, "history-changed");
+  assert.deepEqual(await ids(page), [added, all[2], all[3], all[0]]);
+  assert.equal(await page.$$eval("#list > *", (x) => x.length), 4);
+  await press(page, "ArrowDown", "Enter");
+  assert.deepEqual(await last(page, "clip_paste"), { ids: [added], plain: false });
+  await page.evaluate(() => { window.__mock.history.length = 0; });
+  await emit(page, "history-changed");
+  assert.equal(await page.$$eval("#list > *", (x) => x.length), 0);
+  assert.equal(await page.textContent("#empty-title"), "Nothing copied yet");
+});
+
+test("many changes at once: one reload at a time, and none is lost", "popup.html", synced, async (page) => {
+  await clear(page);
+  await page.evaluate(async () => {
+    const item = window.__mock.history[2];
+    window.__mock.delay = 80;
+    for (let done = 1; done <= 10; done++) {
+      item.transfer = { state: "moving", done, total: 10 };
+      window.__mock.emit("history-changed", {});
+      await new Promise((r) => setTimeout(r, 10));
+    }
+  });
+  await page.waitForFunction(() => document.querySelector(".row:nth-child(3) .m").textContent === "Transferring 100%",
+    null, { timeout: 2000 });
+  assert.ok((await count(page, "clip_list")) <= 3, "reloads are not piled up");
+});
+
+test("more rows still load while changes keep coming", "popup.html", { config: { scenario: "big" } },
+  async (page) => {
+    await page.evaluate(() => {
+      window.__mock.delay = 40;
+      window.__busy = setInterval(() => window.__mock.emit("history-changed", {}), 15);
+    });
+    await page.$eval("#list", (l) => { l.scrollTop = l.scrollHeight; });
+    await page.waitForFunction(() => document.querySelectorAll(".row").length === 80, null, { timeout: 3000 });
+    await page.evaluate(() => clearInterval(window.__busy));
+    await page.waitForTimeout(200);
+    assert.equal((await ids(page)).length, 80);
+    assert.equal(new Set(await ids(page)).size, 80);
+  });
+
+test("names and messages from the phone are never read as HTML", "popup.html",
+  { config: { sync: linked, history: [
+    { kind: "file", text: "<img src=x onerror=alert(1)>.pdf", file_count: 1, file_bytes: 10, away: true,
+      from_phone: true, thumb: "javascript:alert(1)" },
+    { text: "</div><script>alert(2)</script><b>x</b>", away: true, from_phone: true },
+    { kind: "photo", text: "\"><iframe src=x>", away: true, from_phone: true, thumb: "https://example.com/x.png" },
+  ] } }, async (page) => {
+    const injected = () => page.$$eval("#list img, #list b, #list script, #list iframe, #toast *", (x) => x.length);
+    assert.deepEqual(await titles(page), ["<img src=x onerror=alert(1)>.pdf",
+      "</div><script>alert(2)</script><b>x</b>", "\"><iframe src=x>"]);
+    assert.equal(await injected(), 0);
+    await change(page, 0, { transfer: { state: "moving", done: 1, total: 2 } });
+    await page.evaluate(() => { window.__mock.fail.clip_transfer = "<img src=x onerror=alert(3)>"; });
+    await row(page, 1).locator(".get").click();
+    await settle(page);
+    assert.equal(await page.textContent("#toast"), "<img src=x onerror=alert(3)>");
+    await type(page, "script");
+    assert.equal(await injected(), 0);
+  });
+
 /* ---------- settings ---------- */
+
+test("the two sync switches; the second waits for the first", "index.html", {}, async (page) => {
+  const on = (id) => page.getAttribute(id, "aria-checked");
+  assert.equal(await on("#sync"), "true");
+  assert.equal(await on("#phone-clip"), "true");
+  assert.ok(!(await page.isDisabled("#phone-clip")));
+  assert.match(await page.textContent("#l-sync"), /Copies appear on both devices\./);
+  assert.match(await page.textContent("#l-phone-clip"),
+    /What you copy on the phone can be pasted here with Ctrl\+V\./);
+  await page.click("#phone-clip");
+  assert.deepEqual(await last(page, "set_clipboard_option"), { name: "phone_clipboard", value: false });
+  assert.equal(await on("#phone-clip"), "false");
+  await page.click("#sync");
+  assert.deepEqual(await last(page, "set_clipboard_option"), { name: "sync", value: false });
+  assert.equal(await on("#sync"), "false");
+  assert.ok(await page.isDisabled("#phone-clip"));
+  assert.equal(await on("#phone-clip"), "false", "it keeps its choice");
+  await clear(page);
+  await page.click("#phone-clip", { force: true });
+  assert.equal(await count(page, "set_clipboard_option"), 0);
+  await page.click("#sync");
+  assert.ok(!(await page.isDisabled("#phone-clip")));
+  await page.evaluate(() => {
+    const state = window.__mock.state();
+    state.settings.clipboard.sync = false; // turned off somewhere else
+    window.__mock.emit("state", state);
+  });
+  assert.equal(await on("#sync"), "false");
+  assert.ok(await page.isDisabled("#phone-clip"));
+});
+
 
 test("Clipboard is the first and default page", "index.html", {}, async (page) => {
   assert.deepEqual(await page.$$eval(".side button", (b) => b.map((x) => x.textContent.trim())),
@@ -426,7 +789,9 @@ test("Clipboard is the first and default page", "index.html", {}, async (page) =
   assert.equal(await page.inputValue("#unit"), "gb");
   assert.equal(await page.inputValue("#text-days"), "30");
   assert.equal(await page.textContent("#usage"), "128 items, 45 MB now.");
-  assert.equal(await page.$$eval("text=Sync", (x) => x.length), 0);
+  assert.deepEqual(await page.$$eval("#page-clipboard .set:first-of-type .fr > span", (x) =>
+    x.map((y) => y.firstChild.textContent)),
+  ["Sync with phone", "Phone copies go to the clipboard", "Show passwords as dots"]);
 });
 
 test("clipboard options are sent by name", "index.html", {}, async (page) => {
@@ -614,6 +979,32 @@ async function speed(browser) {
   return { median: times[5], worst: times[9] };
 }
 
+// One step of a transfer with ten pages of rows loaded.
+async function step(browser) {
+  const page = await open(browser, "popup.html", { config: { scenario: "big" } });
+  for (let n = 80; n <= 400; n += 40) {
+    await page.$eval("#list", (l) => { l.scrollTop = l.scrollHeight; });
+    await page.waitForFunction((want) => document.querySelectorAll(".row").length === want, n);
+  }
+  await page.$eval("#list", (l) => { l.scrollTop = 0; });
+  const times = [];
+  for (let i = 1; i <= 10; i++) {
+    times.push(await page.evaluate(async (done) => {
+      const item = window.__mock.history[2];
+      Object.assign(item, { away: true, transfer: { state: "moving", done, total: 10 } });
+      const line = () => document.querySelector(".row:nth-child(3) .m").textContent;
+      const start = performance.now();
+      window.__mock.emit("history-changed", {});
+      while (line() !== "Transferring " + done * 10 + "%") await new Promise((r) => setTimeout(r, 1));
+      document.body.getBoundingClientRect(); // count the layout too
+      return performance.now() - start;
+    }, i));
+  }
+  await page.context().close();
+  times.sort((a, b) => a - b);
+  return { median: times[5], worst: times[9] };
+}
+
 (async () => {
   const browser = await launch();
   let failed = 0;
@@ -637,7 +1028,11 @@ async function speed(browser) {
   if (!fast) failed += 1;
   console.log((fast ? "ok    " : "FAIL  ") + "5,000 items: popup-open to popup_ready, median " + median.toFixed(0) +
     " ms, worst " + worst.toFixed(0) + " ms (limit 150, the mock's list time not counted)");
+  const moved = await step(browser);
+  if (moved.worst >= 150) failed += 1;
+  console.log((moved.worst < 150 ? "ok    " : "FAIL  ") + "400 rows: one transfer step, median " +
+    moved.median.toFixed(0) + " ms, worst " + moved.worst.toFixed(0) + " ms (limit 150)");
   await browser.close();
-  console.log(failed ? failed + " failed" : "all " + (tests.length + 1) + " passed");
+  console.log(failed ? failed + " failed" : "all " + (tests.length + 2) + " passed");
   process.exit(failed ? 1 : 0);
 })();
