@@ -15,6 +15,7 @@ mod input;
 pub mod lights;
 mod machine;
 pub mod net;
+mod phone_media;
 mod ring;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod rules;
@@ -28,6 +29,7 @@ mod window_guard;
 pub use controller::{Controller, Hooks, Options};
 pub use lights::LightsSetting;
 pub use machine::Machine;
+pub use phone_media::PhoneSound;
 
 #[cfg(windows)]
 mod windows;

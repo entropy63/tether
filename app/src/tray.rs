@@ -1,9 +1,12 @@
 //! Icon near the clock and its menu.
 
-use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Manager, Wry};
 use tether_core::Status;
+use tether_link::types::MediaAction;
 
 use crate::{commands, phones, window, App};
 
@@ -17,7 +20,16 @@ pub struct TrayItems {
     pause: CheckMenuItem<Wry>,
     sync: CheckMenuItem<Wry>,
     find: MenuItem<Wry>,
+    menu: Menu<Wry>,
+    sound: Submenu<Wry>,
+    sound_mute: MenuItem<Wry>,
+    sound_keys: [MenuItem<Wry>; 3],
+    /// Whether `sound` is in the menu: only for a phone that can be controlled.
+    sound_shown: AtomicBool,
 }
+
+/// Where "Phone sound" goes: after "Find my phone".
+const SOUND_AT: usize = 4;
 
 pub fn create(app: &AppHandle) -> tauri::Result<()> {
     let status = MenuItem::with_id(app, "status", "Phone audio", false, None::<&str>)?;
@@ -29,6 +41,14 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     let line1 = PredefinedMenuItem::separator(app)?;
     let line2 = PredefinedMenuItem::separator(app)?;
     let menu = Menu::with_items(app, &[&status, &pause, &sync, &find, &line1, &settings, &line2, &quit])?;
+    let sound_keys = [
+        MenuItem::with_id(app, "sound-play", "Play or pause", true, None::<&str>)?,
+        MenuItem::with_id(app, "sound-next", "Next", true, None::<&str>)?,
+        MenuItem::with_id(app, "sound-previous", "Previous", true, None::<&str>)?,
+    ];
+    let sound_mute = MenuItem::with_id(app, "sound-mute", "Mute", true, None::<&str>)?;
+    let [play, next, previous] = &sound_keys;
+    let sound = Submenu::with_items(app, "Phone sound", true, &[play, next, previous, &sound_mute])?;
 
     let mut tray = TrayIconBuilder::with_id(ID).tooltip("Tether").menu(&menu).on_menu_event(|app, event| {
         match event.id().as_ref() {
@@ -51,6 +71,10 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
                 }
             }
             "find" => phones::find(app),
+            "sound-play" => phones::sound_from_tray(app, Some(MediaAction::PlayPause)),
+            "sound-next" => phones::sound_from_tray(app, Some(MediaAction::Next)),
+            "sound-previous" => phones::sound_from_tray(app, Some(MediaAction::Previous)),
+            "sound-mute" => phones::sound_from_tray(app, None),
             "settings" => window::open(app),
             "quit" => app.exit(0),
             _ => {}
@@ -60,7 +84,8 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         tray = tray.icon(icon.clone());
     }
     tray.build(app)?;
-    app.manage(TrayItems { status, pause, sync, find });
+    let sound_shown = AtomicBool::new(false);
+    app.manage(TrayItems { status, pause, sync, find, menu, sound, sound_mute, sound_keys, sound_shown });
     Ok(())
 }
 
@@ -69,6 +94,26 @@ pub fn set_find(app: &AppHandle, connected: bool) {
     if let Some(items) = app.try_state::<TrayItems>() {
         let _ = items.find.set_text(if connected { FIND } else { FIND_NONE });
         let _ = items.find.set_enabled(connected);
+    }
+}
+
+/// The "Phone sound" menu: `None` takes it away; otherwise whether the phone is
+/// there to take a press, and whether it is muted.
+pub fn set_sound(app: &AppHandle, phone: Option<(bool, bool)>) {
+    let Some(items) = app.try_state::<TrayItems>() else { return };
+    let shown = phone.is_some();
+    if items.sound_shown.swap(shown, Ordering::SeqCst) != shown {
+        let done = if shown { items.menu.insert(&items.sound, SOUND_AT) } else { items.menu.remove(&items.sound) };
+        if done.is_err() {
+            items.sound_shown.store(!shown, Ordering::SeqCst);
+        }
+    }
+    if let Some((connected, muted)) = phone {
+        let _ = items.sound.set_text(if connected { "Phone sound" } else { "Phone sound (not connected)" });
+        let _ = items.sound_mute.set_text(if muted { "Unmute" } else { "Mute" });
+        for item in items.sound_keys.iter().chain([&items.sound_mute]) {
+            let _ = item.set_enabled(connected);
+        }
     }
 }
 

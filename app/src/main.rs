@@ -202,6 +202,8 @@ fn main() {
             phones::phones_cancel,
             phones::phones_ring,
             phones::ring_notice,
+            phones::phone_sound,
+            phones::phone_sound_do,
             phones::phones_remove,
             phones::phones_remove_rule,
             phones::phones_set_lights,

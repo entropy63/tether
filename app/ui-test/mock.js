@@ -89,6 +89,9 @@
   });
 
   const listeners = {};
+  // The phone's media sound; `null` for a phone that cannot be controlled.
+  let sound = config.sound ? { name: "Galaxy S23 Ultra", connected: true, volume: 40, muted: false, playing: true,
+    ...config.sound } : null;
   const mock = {
     calls: [],
     fail: {}, // command -> message to throw
@@ -106,6 +109,10 @@
     },
     state,
     named: (cmd) => mock.calls.filter((c) => c.cmd === cmd),
+    // What the phone reports next.
+    setSound(next) {
+      sound = next && { ...sound, ...next };
+    },
   };
   window.__mock = mock;
 
@@ -129,6 +136,8 @@
   const sizeOf = (it) => (it.file_count ? it.file_bytes : it.size);
 
   const commands = {
+    phone_sound: () => copy(sound),
+    phone_sound_do: () => !!(sound && sound.connected),
     clip_list({ tab, query, offset, limit }) {
       const needle = query.toLowerCase();
       const all = (tab === "saved" ? saved : history).filter((x) =>

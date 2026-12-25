@@ -24,6 +24,8 @@ struct FakePc {
     connections: Mutex<Vec<u64>>,
     ring: Mutex<Option<u64>>,
     media: Mutex<Vec<PhoneMedia>>,
+    /// Set when a held media wait sees that its phone has closed.
+    left: std::sync::atomic::AtomicBool,
 }
 
 impl Handler for FakePc {
@@ -89,14 +91,29 @@ impl Handler for FakePc {
         self.media.lock().unwrap().push(media);
         true
     }
-    fn media_wait(&self, _phone: Fingerprint, _timeout: Duration) -> Option<Vec<MediaAction>> {
+    fn media_wait(&self, _phone: Fingerprint, timeout: Duration, gone: &dyn Fn() -> bool) -> Option<Vec<MediaAction>> {
+        // A long wait is held until the phone closes.
+        if timeout > Duration::from_secs(60) {
+            let until = std::time::Instant::now() + Duration::from_secs(10);
+            while std::time::Instant::now() < until && !gone() {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            self.left.store(gone(), std::sync::atomic::Ordering::SeqCst);
+            return Some(Vec::new());
+        }
         Some(vec![
             MediaAction::PlayPause,
             MediaAction::SetVolume { percent: 35 },
             MediaAction::SetMuted { muted: true },
         ])
     }
-    fn mixer_wait(&self, _phone: Fingerprint, seen: u64, _timeout: Duration) -> Option<Option<Mixer>> {
+    fn mixer_wait(
+        &self,
+        _phone: Fingerprint,
+        seen: u64,
+        _timeout: Duration,
+        _gone: &dyn Fn() -> bool,
+    ) -> Option<Option<Mixer>> {
         let app = |name: &str| MixerApp { id: "a1".into(), name: name.into(), volume: 80, ..MixerApp::default() };
         Some((seen != 7).then(|| Mixer { rev: 7, apps: vec![app("Spotify\n\u{202e}")] }))
     }
@@ -539,4 +556,21 @@ fn old_and_new_understand_each_other() {
     let newer: Response =
         serde_json::from_str(r#"{"type":"media","actions":[{"do":"seek","secs":5},{"do":"next"}]}"#).unwrap();
     assert_eq!(newer, Response::Media { actions: vec![MediaAction::Unknown, MediaAction::Next] });
+}
+
+#[test]
+fn a_held_wait_notices_that_the_phone_closed() {
+    let rig = rig();
+    let mut session = connected(&rig);
+    let closer = session.closer().unwrap();
+    let waiting = std::thread::spawn(move || session.media_wait(120));
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!rig.pc.left.load(std::sync::atomic::Ordering::SeqCst), "still there");
+    let started = std::time::Instant::now();
+    closer.close();
+    assert!(waiting.join().unwrap().is_err(), "the phone's own wait ends too");
+    while !rig.pc.left.load(std::sync::atomic::Ordering::SeqCst) {
+        assert!(started.elapsed() < Duration::from_secs(3), "the PC did not notice");
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }

@@ -5,7 +5,7 @@ use std::io::Write;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
-use tether_link::Projection;
+use tether_link::{Fingerprint, Projection};
 
 use crate::lights::LightsSetting;
 
@@ -19,6 +19,9 @@ pub struct Saved {
     pub lights_on: Option<bool>,
     /// The person's choice for "lights on"; `None` keeps the default.
     pub lights: Option<LightsSetting>,
+    /// Phones that have reported their media sound, so the controls stay shown
+    /// while they are away.
+    pub phone_sound: Vec<Fingerprint>,
 }
 
 impl Saved {

@@ -20,6 +20,19 @@ impl Timed {
         self.until = Some(Instant::now() + limit);
     }
 
+    /// The other side has closed the connection. Looks without reading or waiting.
+    pub fn gone(&self) -> bool {
+        if self.sock.set_nonblocking(true).is_err() {
+            return true;
+        }
+        let seen = self.sock.peek(&mut [0]);
+        let _ = self.sock.set_nonblocking(false);
+        match seen {
+            Ok(n) => n == 0,
+            Err(e) => !matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted),
+        }
+    }
+
     /// No overall deadline any more; each read may wait `idle`.
     pub fn relax(&mut self, idle: Duration) -> io::Result<()> {
         self.until = None;

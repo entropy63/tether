@@ -31,6 +31,71 @@
     }
   }
 
+  /* ---------- Phone sound ---------- */
+
+  // Only what the phone reported, or what was just asked of it; `null` hides the row.
+  let sound = null;
+  let sliding = false;
+  const WAVES = "M16.5 9a4 4 0 0 1 0 6M19 6.5a7.5 7.5 0 0 1 0 11";
+  const CROSS = "M17 9.5l5 5M22 9.5l-5 5";
+
+  async function loadSound() {
+    try {
+      sound = await invoke("phone_sound");
+    } catch {
+      sound = null;
+    }
+    renderSound();
+  }
+
+  function renderSound() {
+    $("sound").hidden = !sound;
+    if (!sound) return;
+    const on = sound.connected;
+    $("snd-dot").className = on ? "dot ok" : "dot";
+    const doing = sound.playing === null ? "Connected" : sound.playing ? "Playing" : "Paused";
+    $("snd-text").textContent = on ? doing : "Phone not connected";
+    $("snd-name").textContent = sound.name;
+    $("snd-play-icon").setAttribute("d", on && sound.playing ? "M8 5v14M16 5v14" : "M8 5l11 7-11 7z");
+    $("snd-mute-icon").setAttribute("d", sound.muted ? CROSS : WAVES);
+    $("snd-mute").setAttribute("aria-pressed", String(sound.muted === true));
+    $("snd-mute").setAttribute("aria-label", sound.muted ? "Unmute" : "Mute");
+    for (const id of ["snd-prev", "snd-play", "snd-next", "snd-mute", "snd-vol"]) $(id).disabled = !on;
+    if (!sliding) {
+      $("snd-vol").value = String(sound.volume ?? 0);
+      $("snd-pct").textContent = sound.volume === null ? "" : sound.volume + "%";
+    }
+  }
+
+  async function soundDo(action) {
+    try {
+      // Not there after all: look again, so the row says so.
+      if (!(await invoke("phone_sound_do", { action }))) await loadSound();
+    } catch (e) {
+      showError(e);
+    }
+  }
+
+  $("snd-prev").addEventListener("click", () => soundDo({ do: "previous" }));
+  $("snd-play").addEventListener("click", () => soundDo({ do: "play_pause" }));
+  $("snd-next").addEventListener("click", () => soundDo({ do: "next" }));
+  $("snd-mute").addEventListener("click", () => {
+    const muted = !sound.muted;
+    sound.muted = muted;
+    renderSound();
+    soundDo({ do: "set_muted", muted });
+  });
+  $("snd-vol").addEventListener("input", () => {
+    sliding = true;
+    $("snd-pct").textContent = $("snd-vol").value + "%";
+  });
+  $("snd-vol").addEventListener("change", () => {
+    sliding = false;
+    sound.volume = Number($("snd-vol").value);
+    renderSound();
+    soundDo({ do: "set_volume", percent: sound.volume });
+  });
+
   /* ---------- Clipboard page ---------- */
 
   const DAYS = [1, 3, 7, 14, 30, 90, 180, 365, 0];
@@ -382,7 +447,14 @@
       await new Promise((done) => document.addEventListener("DOMContentLoaded", done, { once: true }));
     }
     await invoke("window_ready");
+    await listen("phone-sound", loadSound);
+    await loadSound();
     await loadPhones();
+    // A phone that drops off the network says nothing, so look again now and then
+    // while the row is on screen.
+    setInterval(() => {
+      if (!document.hidden && sound && !$("page-audio").hidden) loadSound();
+    }, 5000);
     // The retry countdown only needs refreshing while this window is visible.
     setInterval(async () => {
       if (!document.hidden && state && state.status.kind === "waiting") apply(await invoke("get_state"));

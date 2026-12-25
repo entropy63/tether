@@ -959,6 +959,56 @@ test("Audio and General still work", "index.html", {}, async (page) => {
   assert.equal(await page.textContent("#version"), "0.2.0");
 });
 
+/* ---------- phone sound ---------- */
+
+const audioPage = (page) => page.click('[data-page="audio"]');
+const sent = async (page) => (await calls(page, "phone_sound_do")).map((c) => c.action);
+
+test("no phone that can be controlled: no Phone sound row", "index.html", {}, async (page) => {
+  await audioPage(page);
+  assert.ok(!(await visible(page, "#sound")));
+});
+
+test("Phone sound buttons and slider send what was pressed", "index.html", { config: { sound: {} } }, async (page) => {
+  await audioPage(page);
+  assert.ok(await visible(page, "#sound"));
+  assert.equal(await page.textContent("#snd-text"), "Playing");
+  assert.equal(await page.textContent("#snd-name"), "Galaxy S23 Ultra");
+  assert.equal(await page.inputValue("#snd-vol"), "40");
+  for (const b of ["#snd-prev", "#snd-play", "#snd-next", "#snd-mute"]) await page.click(b);
+  await page.fill("#snd-vol", "65");
+  await settle(page);
+  assert.deepEqual(await sent(page), [
+    { do: "previous" }, { do: "play_pause" }, { do: "next" }, { do: "set_muted", muted: true },
+    { do: "set_volume", percent: 65 },
+  ]);
+  // Shown at once, before the phone has said so.
+  assert.equal(await page.getAttribute("#snd-mute", "aria-pressed"), "true");
+  assert.equal(await page.textContent("#snd-pct"), "65%");
+});
+
+test("what the phone reports is shown, and a phone that is away is quiet", "index.html",
+  { config: { sound: {} } }, async (page) => {
+    await audioPage(page);
+    await page.evaluate(() => window.__mock.setSound({ playing: false, volume: 15, muted: true }));
+    await emit(page, "phone-sound");
+    assert.equal(await page.textContent("#snd-text"), "Paused");
+    assert.equal(await page.inputValue("#snd-vol"), "15");
+    assert.equal(await page.getAttribute("#snd-mute", "aria-label"), "Unmute");
+
+    await page.evaluate(() => window.__mock.setSound({ connected: false, playing: null, volume: null, muted: null }));
+    await emit(page, "phone-sound");
+    assert.equal(await page.textContent("#snd-text"), "Phone not connected");
+    for (const b of ["#snd-prev", "#snd-play", "#snd-next", "#snd-mute", "#snd-vol"]) {
+      assert.ok(await page.isDisabled(b), b);
+    }
+    assert.equal(await page.textContent("#snd-pct"), "");
+
+    await page.evaluate(() => window.__mock.setSound(null));
+    await emit(page, "phone-sound");
+    assert.ok(!(await visible(page, "#sound")));
+  });
+
 /* ---------- speed ---------- */
 
 async function speed(browser) {
