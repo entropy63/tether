@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::{json, Value};
-use tether_link::client::{self, LinkError};
+use tether_link::client::{self, is_away_address, LinkError, Ways};
 use tether_link::server::{Handler, Server, ServerOptions};
 use tether_link::types::{
     Blocked, InputEvent, Key, MediaAction, Mixer, MixerApp, MouseButton, PhoneMedia, Request, Response, Stats,
@@ -320,7 +320,7 @@ fn discovery_finds_a_pc_that_moved() {
     // The stored address and port are now wrong.
     record.port = 1;
     record.last = Some(SocketAddr::from((Ipv4Addr::LOCALHOST, 1)));
-    let mut session = Session::open_via(&phone, &record, &[Ipv4Addr::LOCALHOST], discovery_port).unwrap();
+    let mut session = Session::open_via(&phone, &record, Ways::HOME, &[Ipv4Addr::LOCALHOST], discovery_port).unwrap();
     assert_eq!(session.address.port(), server.port());
     session.state().unwrap();
 }
@@ -572,5 +572,123 @@ fn a_held_wait_notices_that_the_phone_closed() {
     while !rig.pc.left.load(std::sync::atomic::Ordering::SeqCst) {
         assert!(started.elapsed() < Duration::from_secs(3), "the PC did not notice");
         std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// The same pretend PC at a second address, which can be taken away: it passes
+/// bytes on to the real one.
+struct SecondAddress {
+    stop: Arc<std::sync::atomic::AtomicBool>,
+    open: Arc<Mutex<Vec<TcpStream>>>,
+}
+
+impl SecondAddress {
+    const IP: Ipv4Addr = Ipv4Addr::new(127, 0, 0, 2);
+
+    fn up(port: u16) -> Self {
+        let listener = std::net::TcpListener::bind((Self::IP, port)).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let open: Arc<Mutex<Vec<TcpStream>>> = Arc::default();
+        let (stopped, held) = (stop.clone(), open.clone());
+        std::thread::spawn(move || {
+            while !stopped.load(std::sync::atomic::Ordering::SeqCst) {
+                let Ok((near, _)) = listener.accept() else {
+                    std::thread::sleep(Duration::from_millis(10));
+                    continue;
+                };
+                near.set_nonblocking(false).unwrap();
+                let far = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+                for (mut from, mut to) in [
+                    (near.try_clone().unwrap(), far.try_clone().unwrap()),
+                    (far.try_clone().unwrap(), near.try_clone().unwrap()),
+                ] {
+                    std::thread::spawn(move || {
+                        let _ = std::io::copy(&mut from, &mut to);
+                        let _ = to.shutdown(std::net::Shutdown::Both);
+                    });
+                }
+                held.lock().unwrap().extend([near, far]);
+            }
+        });
+        Self { stop, open }
+    }
+
+    /// The network goes: nothing answers, and what was open is cut.
+    fn down(self) {
+        self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        for s in self.open.lock().unwrap().iter() {
+            let _ = s.shutdown(std::net::Shutdown::Both);
+        }
+        // Let the listener close.
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+#[test]
+fn the_away_address_is_used_when_home_does_not_answer_and_left_when_it_does() {
+    let rig = rig();
+    let phone = Identity::generate().unwrap();
+    let mut record = client::pair(&phone, &rig.code().to_text(), "p").unwrap();
+    let port = record.port;
+    let second = SecondAddress::up(port);
+    // No discovery in these: the ask list is empty.
+    let open = |record: &tether_link::client::PcRecord, home, away, typed: &str| {
+        Session::open_via(&phone, record, Ways { home, away, typed }, &[], 1)
+    };
+
+    // Both answer: home comes first.
+    record.away = vec![SecondAddress::IP.to_string()];
+    let session = open(&record, true, true, "").unwrap();
+    assert_eq!(session.address.ip(), Ipv4Addr::LOCALHOST);
+
+    // Away from home the home address is not tried at all. (Loopback passes for
+    // both kinds here, so what was reached last is forgotten first.)
+    record.last = None;
+    let session = open(&record, false, true, "").unwrap();
+    assert_eq!(session.address.ip(), SecondAddress::IP);
+
+    // The home address has gone dead: the away one takes over.
+    record.addresses = vec![Ipv4Addr::new(127, 0, 0, 3)];
+    record.last = None;
+    let mut session = open(&record, true, true, "").unwrap();
+    assert_eq!(session.address.ip(), SecondAddress::IP);
+    session.state().unwrap();
+    assert_eq!(open(&record, true, false, "").err(), Some(LinkError::Unreachable));
+
+    // An address entered by hand works like one the PC named.
+    record.away = Vec::new();
+    assert_eq!(open(&record, false, true, "").err(), Some(LinkError::Unreachable));
+    let session_typed = open(&record, false, true, " 127.0.0.2 ").unwrap();
+    assert_eq!(session_typed.address.ip(), SecondAddress::IP);
+
+    // That network vanishes under an open connection, and then comes back.
+    second.down();
+    assert_eq!(session.state().unwrap_err(), LinkError::Unreachable);
+    assert_eq!(open(&record, false, true, "127.0.0.2").err(), Some(LinkError::Unreachable));
+    let _second = SecondAddress::up(port);
+    open(&record, false, true, "127.0.0.2").unwrap().state().unwrap();
+}
+
+#[test]
+fn another_pc_at_the_away_address_is_refused() {
+    let (mine, other) = (rig(), rig());
+    let phone = Identity::generate().unwrap();
+    let mut record = client::pair(&phone, &mine.code().to_text(), "p").unwrap();
+    record.port = other.address().port();
+    record.last = None;
+    let ways = Ways { home: false, away: true, typed: "127.0.0.1" };
+    assert_eq!(Session::open_via(&phone, &record, ways, &[], 1).err(), Some(LinkError::WrongPc));
+}
+
+#[test]
+fn only_tailscale_addresses_and_host_names_are_taken() {
+    for ok in ["100.64.0.1", "100.101.102.103", "my-pc", "my-pc.tail1234.ts.net", "my-pc.tail1234.ts.net."] {
+        assert!(is_away_address(ok), "{ok}");
+    }
+    for bad in
+        ["", "192.168.1.2", "8.8.8.8", "100.200.0.1", "100.64.0", "12345", "a b", "pc:80", "http://pc", "-pc", "a..b"]
+    {
+        assert!(!is_away_address(bad), "{bad}");
     }
 }

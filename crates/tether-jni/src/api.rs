@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use serde::Serialize;
 use serde_json::json;
-use tether_link::client::{self, Closer, LinkError, PcRecord};
+use tether_link::client::{self, Closer, LinkError, PcRecord, Ways};
 use tether_link::types::{InputEvent, PhoneMedia};
 use tether_link::{wol, Command, Identity, Session};
 
@@ -51,16 +51,25 @@ pub fn pair(identity: &[u8], qr: &str, phone_name: &str) -> String {
 /// Connect. `ok` is `{handle, record}`: store the record again, it may have a new
 /// address, name or network card.
 pub fn open(identity: &[u8], record: &str) -> String {
+    open_ways(identity, record, Ways::HOME)
+}
+
+/// As [`open`], over the ways the phone's networks allow.
+pub fn open_ways(identity: &[u8], record: &str, ways: Ways) -> String {
     let (Some(identity), Ok(mut record)) = (Identity::from_bytes(identity), serde_json::from_str::<PcRecord>(record))
     else {
         return error("protocol");
     };
     let connect = || -> Result<(Session, PcRecord), LinkError> {
-        let mut session = Session::open(&identity, &record)?;
+        let mut session = Session::open_ways(&identity, &record, ways)?;
         let info = session.info()?;
         record.name = info.pc_name;
         if !info.wake.is_empty() {
             record.wake = info.wake;
+        }
+        // An empty list may only mean Tailscale is off for now: the last one is kept.
+        if !info.away.is_empty() {
+            record.away = info.away;
         }
         record.last = Some(session.address);
         Ok((session, record))
