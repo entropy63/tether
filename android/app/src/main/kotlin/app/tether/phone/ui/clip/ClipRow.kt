@@ -42,6 +42,7 @@ import app.tether.phone.clip.ClipKind
 import app.tether.phone.clip.ClipTab
 import app.tether.phone.clip.Clipboard
 import app.tether.phone.clip.Transfer
+import app.tether.phone.clip.transferred
 import app.tether.phone.ui.Glyph
 import app.tether.phone.ui.Label
 import app.tether.phone.ui.theme.LocalColors
@@ -118,7 +119,11 @@ fun ClipRow(
             .border(1.5.dp, if (ticked) colors.accent else Color.Transparent, shape)
             .combinedClickable(
                 role = if (selecting) Role.Checkbox else Role.Button,
-                onClickLabel = if (selecting) "Tick" else "Copy",
+                onClickLabel = when {
+                    selecting -> "Tick"
+                    item.transferred -> "Open"
+                    else -> "Copy"
+                },
                 onLongClickLabel = "Select",
                 onLongClick = actions.hold,
                 onClick = actions.tap,
@@ -166,6 +171,9 @@ fun ClipRow(
                     actions.transfer, icon = R.drawable.ic_transfer, fill = fill,
                 )
             item.away -> {}
+            // Being fetched again.
+            transfer != null && !transfer.failed && item.transferred ->
+                SmallButton("Cancel", actions.cancel, fill = fill)
             // Here, but not yet in Download/Tether: moving it needs no PC.
             transfer?.failed == true ->
                 SmallButton("Try again", actions.transfer, icon = R.drawable.ic_transfer, fill = fill)

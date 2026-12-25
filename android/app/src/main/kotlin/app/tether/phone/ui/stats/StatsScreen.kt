@@ -21,9 +21,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import app.tether.phone.R
 import app.tether.phone.link.PcStats
+import app.tether.phone.ui.BottomFade
 import app.tether.phone.ui.Button
 import app.tether.phone.ui.Glyph
 import app.tether.phone.ui.Label
+import app.tether.phone.ui.LocalBottomCover
 import app.tether.phone.ui.Tile
 import app.tether.phone.ui.theme.LocalColors
 import app.tether.phone.ui.theme.inter
@@ -42,57 +44,60 @@ fun StatsScreen(
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalColors.current
-    Column(
-        modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Row(
-            Modifier.padding(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
+    Box(modifier.fillMaxSize()) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 20.dp + LocalBottomCover.current),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Label("Stats", inter(22f, 750), Modifier.weight(1f), lines = 1)
-            ui.readAt?.let { at ->
-                val time = DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(at))
-                Box(
-                    Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(colors.card)
-                        .padding(horizontal = 12.dp, vertical = 7.dp),
-                ) { Label("Read at $time", inter(12.5f, 650), color = colors.muted) }
+            Row(
+                Modifier.padding(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Label("Stats", inter(22f, 750), Modifier.weight(1f), lines = 1)
+                ui.readAt?.let { at ->
+                    val time = DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(at))
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(colors.card)
+                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                    ) { Label("Read at $time", inter(12.5f, 650), color = colors.muted) }
+                }
             }
-        }
-        if (needsUpdate) {
-            Tile(Modifier.fillMaxWidth()) {
-                Label("Update Tether on the PC to see its stats here.", inter(14f, 550, 1.4f))
+            if (needsUpdate) {
+                Tile(Modifier.fillMaxWidth()) {
+                    Label("Update Tether on the PC to see its stats here.", inter(14f, 550, 1.4f))
+                }
+                return@Column
             }
-            return@Column
+            ui.stats?.let { Reading(it) }
+            val word = when {
+                ui.reading -> "Reading\u2026"
+                !online -> "The PC cannot be reached."
+                ui.failed -> "Could not read the PC."
+                else -> null
+            }
+            if (word != null) {
+                Label(word, inter(13f, 550), Modifier.fillMaxWidth(), colors.muted, TextAlign.Center)
+            }
+            Button(
+                readAgain,
+                Modifier.fillMaxWidth().height(56.dp),
+                enabled = online && !ui.reading,
+                radius = 16.dp,
+            ) {
+                Glyph(R.drawable.ic_restart, 20.dp)
+                Label("Read again", inter(15f, 800))
+            }
+            Label(
+                "Stats are read only while this screen is open.", inter(12f, 450), Modifier.fillMaxWidth(),
+                colors.muted, TextAlign.Center,
+            )
         }
-        ui.stats?.let { Reading(it) }
-        val word = when {
-            ui.reading -> "Reading\u2026"
-            !online -> "The PC cannot be reached."
-            ui.failed -> "Could not read the PC."
-            else -> null
-        }
-        if (word != null) {
-            Label(word, inter(13f, 550), Modifier.fillMaxWidth(), colors.muted, TextAlign.Center)
-        }
-        Button(
-            readAgain,
-            Modifier.fillMaxWidth().height(56.dp),
-            enabled = online && !ui.reading,
-            radius = 16.dp,
-        ) {
-            Glyph(R.drawable.ic_restart, 20.dp)
-            Label("Read again", inter(15f, 800))
-        }
-        Label(
-            "Stats are read only while this screen is open.", inter(12f, 450), Modifier.fillMaxWidth(),
-            colors.muted, TextAlign.Center,
-        )
+        BottomFade()
     }
 }
 

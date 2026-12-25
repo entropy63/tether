@@ -1,12 +1,15 @@
 package app.tether.phone
 
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import app.tether.phone.clip.SyncStatus
 import app.tether.phone.ui.AppRoot
 import app.tether.phone.ui.clip.CheckResult
@@ -81,6 +84,9 @@ class AppRootTest {
         compose.onNodeWithContentDescription("Settings").performClick()
         compose.waitForIdle()
         compose.onNodeWithText("Remove this PC").performScrollTo()
+        // That stops where the row is just inside the list, which runs on under the bottom bar.
+        compose.onNode(hasScrollAction()).performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 400f) }
+        compose.waitForIdle()
         click("Remove this PC")
         click("Remove")
         assertEquals(listOf("Remove this PC"), check.asked)

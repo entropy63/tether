@@ -29,6 +29,9 @@ data class ClipItem(
     val hasThumb: Boolean,
 )
 
+/** A file that came over from the PC and is on the phone now: a tap opens it. */
+val ClipItem.transferred: Boolean get() = !away && !fromPhone && fileCount > 0
+
 data class ClipPage(val items: List<ClipItem>, val total: Int)
 
 sealed interface ClipContent {
@@ -78,4 +81,32 @@ data class ClipAccess(
     val batteryExempt: Boolean,
     /** Notifications, so the service's quiet notice and the resume notice can show. */
     val notifications: Boolean,
+    /** Android has been asked for the log and has not answered. */
+    val logChecking: Boolean = false,
+    /** The last ask brought nothing. */
+    val logRefused: Boolean = false,
+    /** ...because it came within a minute of an earlier no. */
+    val logTooSoon: Boolean = false,
+    /** A window of the system came up after the last ask. */
+    val logBoxSeen: Boolean = false,
+    /** Android neither showed its question nor said no. */
+    val logNoAnswer: Boolean = false,
+    /** Waiting for a while now, and no box has come up. */
+    val logQuiet: Boolean = false,
+)
+
+/** Each link between a copy in another app and the PC, for the "Copy check" in Settings. */
+data class CopyCheck(
+    /** READ_LOGS. */
+    val permission: Boolean = false,
+    /** The process has the group that goes with it; `null` if it could not be seen. */
+    val logGroup: Boolean? = null,
+    val overlay: Boolean = false,
+    val log: LogState = LogState(),
+    /** When the small window last had the clipboard in reach. */
+    val lastWindow: Long? = null,
+    /** When a copy made on the phone last reached the PC. */
+    val lastSent: Long? = null,
+    /** ...and one that came the whole way: log line, small window, PC. */
+    val lastWindowSent: Long? = null,
 )

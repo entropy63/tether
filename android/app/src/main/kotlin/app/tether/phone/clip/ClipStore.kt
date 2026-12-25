@@ -21,6 +21,7 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import java.io.File
 import java.security.SecureRandom
+import java.util.concurrent.ConcurrentHashMap
 
 /** The calls of the shared core that the clipboard uses, so that tests can stand in for it. */
 interface ClipNative {
@@ -295,13 +296,26 @@ class ClipStore(
         put("id", id)
     }
 
-    fun download(handle: Long, id: String, into: File): Reply<Step> = call("download", ::step) {
-        put("handle", handle)
-        put("id", id)
-        put("folder", into.path)
+    /** Items to be fetched although they were here once: their files are gone. */
+    private val again = ConcurrentHashMap.newKeySet<String>()
+
+    fun fetchAgain(id: String) {
+        again += id
+    }
+
+    fun download(handle: Long, id: String, into: File): Reply<Step> {
+        val answer = call("download", ::step) {
+            put("handle", handle)
+            put("id", id)
+            put("folder", into.path)
+            put("again", id in again)
+        }
+        if (answer is Reply.Ok && answer.value.state != "going") again -= id
+        return answer
     }
 
     fun cancelDownload(id: String, into: File) {
+        again -= id
         done("cancel_download") {
             put("id", id)
             put("folder", into.path)

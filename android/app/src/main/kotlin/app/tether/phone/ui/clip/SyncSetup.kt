@@ -121,15 +121,20 @@ fun SyncSetup(access: ClipAccess, actions: SetupActions, folding: Boolean, modif
         }
         return
     }
-    // This one comes back after every restart, so it is never folded away.
-    val urgent = SetupItem.LogAgain in missing
-    val rest = missing - SetupItem.LogAgain
+    // These two are never folded away: log access comes back after every restart, and
+    // without notifications nothing can say so.
+    val askLog = SetupItem.LogAgain in missing
+    val askNotices = SetupItem.Notifications in missing
+    val urgent = askLog || askNotices
+    val rest = missing - SetupItem.LogAgain - SetupItem.Notifications
     val shown = !folding || open
     Tile(modifier.fillMaxWidth()) {
-        if (urgent) {
+        if (askLog) LogStep(access, actions.logAgain)
+        if (askNotices) {
             Step(
-                R.drawable.ic_clipboard, "Android needs you to allow log access again",
-                "It asks again after a restart.", "Allow", actions.logAgain,
+                R.drawable.ic_bell, "Allow notifications",
+                "To say when sync needs a tap from you, and to show Stop when the PC rings.",
+                "Allow", actions.notifications,
             )
         }
         if (rest.isNotEmpty()) {
@@ -170,12 +175,7 @@ fun SyncSetup(access: ClipAccess, actions: SetupActions, folding: Boolean, modif
                             R.drawable.ic_battery, "Run in the background",
                             "So sync keeps working when Tether is closed.", "Allow", actions.battery,
                         )
-                        SetupItem.Notifications -> Step(
-                            R.drawable.ic_bell, "Notifications",
-                            "For the quiet notice while sync runs, and Stop when the PC rings.",
-                            "Allow", actions.notifications,
-                        )
-                        SetupItem.LogAgain -> {}
+                        SetupItem.LogAgain, SetupItem.Notifications -> {}
                     }
                 }
             }
@@ -185,6 +185,36 @@ fun SyncSetup(access: ClipAccess, actions: SetupActions, folding: Boolean, modif
             inter(12f, 450, 1.4f), Modifier.padding(top = 8.dp), colors.muted,
         )
     }
+}
+
+/** Says what the last press of Allow came to, and what to do about it. */
+@Composable
+private fun LogStep(access: ClipAccess, allow: () -> Unit) {
+    val (title, why) = when {
+        access.logChecking && access.logQuiet ->
+            "Checking log access" to "No box yet. If none comes, restart the phone and press Allow."
+        access.logChecking ->
+            "Checking log access" to "If Android asks, choose “Allow one-time access”."
+        access.logRefused && access.logNoAnswer ->
+            "Log access is not working" to "Android has not answered. Restart the phone, then press Allow."
+        access.logRefused && access.logTooSoon ->
+            "Log access is not working" to
+                "Android repeats its last no for a minute. Wait a minute, then press Try again."
+        access.logRefused && access.logBoxSeen ->
+            "Log access is not working" to
+                "Wait a minute, press Try again and choose “Allow one-time access”."
+        access.logRefused ->
+            "Log access is not working" to
+                "Android said no without asking. Wait a minute and try again. " +
+                "If it stays like this, open Copy check in Settings."
+        else -> "Android needs you to allow log access again" to "It asks again after a restart."
+    }
+    val button = when {
+        access.logChecking -> "Checking"
+        access.logRefused -> "Try again"
+        else -> "Allow"
+    }
+    Step(R.drawable.ic_clipboard, title, why, button, allow)
 }
 
 @Composable

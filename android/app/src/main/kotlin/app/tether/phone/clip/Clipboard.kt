@@ -13,6 +13,7 @@ interface Clipboard {
     /** By item id. An item leaves the map when its transfer is finished. */
     val transfers: StateFlow<Map<String, Transfer>>
     val access: StateFlow<ClipAccess>
+    val copyCheck: StateFlow<CopyCheck>
 
     suspend fun list(tab: ClipTab, query: String, limit: Int): ClipPage
     /** `null` if the content is not on this phone or the item is gone. */
@@ -30,6 +31,9 @@ interface Clipboard {
     suspend fun remove(id: String, tab: ClipTab)
     /** Save a picture to the phone's gallery (Pictures/Tether). */
     suspend fun saveImage(id: String): Boolean
+    /** Open a transferred file, or with [folder] show the folder it is in. */
+    suspend fun open(id: String, folder: Boolean = false): Opening
+
     /** Fetch an item's content from the PC; files land in Download/Tether. */
     fun transfer(id: String)
     fun cancelTransfer(id: String)
@@ -38,6 +42,12 @@ interface Clipboard {
     fun refreshAccess()
     /** The app is on screen: a good moment to read the clipboard and ask for log access. */
     fun appShown()
+    /** The person asks for log access: a new reader and a new question, at once. */
+    fun allowLogs()
+    /** Ask in each other way in turn. */
+    fun tryOtherWays()
+    /** A window came over the app, which Android's question about the log would. */
+    fun focusLost()
     /** The sync switch changed. */
     fun setSync(on: Boolean)
     /** The paired PC changed or was removed. */

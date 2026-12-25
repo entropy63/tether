@@ -1,36 +1,46 @@
 package app.tether.phone
 
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
 import app.tether.phone.clip.ClipAccess
+import app.tether.phone.clip.CopyCheck
+import app.tether.phone.clip.LogAnswer
+import app.tether.phone.clip.LogState
 import app.tether.phone.clip.SyncStatus
 import app.tether.phone.clip.Transfer
 import app.tether.phone.data.ThemeChoice
 import app.tether.phone.link.LinkUi
 import app.tether.phone.link.Phase
-import app.tether.phone.ui.BottomBar
 import app.tether.phone.ui.Tab
+import app.tether.phone.ui.WithBottomBar
 import app.tether.phone.ui.clip.ClipboardTab
 import app.tether.phone.ui.clip.HistoryLock
 import app.tether.phone.ui.clip.SetupActions
 import app.tether.phone.ui.home.HomeActions
 import app.tether.phone.ui.home.HomeScreen
 import app.tether.phone.ui.home.homeUi
+import app.tether.phone.ui.settings.CopyCheckTile
 import app.tether.phone.ui.settings.SettingsActions
 import app.tether.phone.ui.settings.SettingsScreen
 import app.tether.phone.ui.settings.SettingsUi
@@ -39,6 +49,8 @@ import app.tether.phone.ui.theme.TetherTheme
 import app.tether.phone.widget.WidgetButtons
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureScreenRoboImage
+import java.util.Locale
+import java.util.TimeZone
 import kotlinx.coroutines.Dispatchers
 import org.junit.Before
 import org.junit.Rule
@@ -47,8 +59,6 @@ import org.junit.runner.RunWith
 import org.robolectric.ParameterizedRobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import java.util.Locale
-import java.util.TimeZone
 
 /** The clipboard screens with the bottom bar, with made-up data, dark and light. */
 @OptIn(ExperimentalRoborazziApi::class)
@@ -76,9 +86,8 @@ class ClipScreenshotTest(private val theme: String) {
         scene = content
         compose.setContent {
             TetherTheme(theme == "dark") {
-                Column(Modifier.fillMaxSize().background(LocalColors.current.window)) {
-                    Box(Modifier.weight(1f)) { scene() }
-                    BottomBar(tab, {})
+                Box(Modifier.fillMaxSize().background(LocalColors.current.window)) {
+                    WithBottomBar(tab, {}) { scene() }
                 }
             }
         }
@@ -189,6 +198,35 @@ class ClipScreenshotTest(private val theme: String) {
     }
 
     @Test
+    fun log_access_refused() {
+        clipboard(
+            FakeClipboard(
+                access = Allowed.copy(logsFlowing = false, logRefused = true, notifications = false),
+            ),
+        )
+        shot("clip-log-refused")
+    }
+
+    @Test
+    fun copy_check() {
+        show(null) {
+            Column(Modifier.padding(14.dp)) {
+                CopyCheckTile(
+                    CopyCheck(
+                        permission = true, logGroup = true, overlay = true,
+                        log = LogState(
+                            refused = true, askedInFront = true, windowSeen = false,
+                            answer = LogAnswer(LogAnswer.Kind.NO, 1),
+                        ),
+                    ),
+                    {}, {},
+                )
+            }
+        }
+        shot("settings-copy-check")
+    }
+
+    @Test
     fun locked() {
         clipboard(locked = true)
         shot("clip-lock")
@@ -245,4 +283,57 @@ class ClipScreenshotTest(private val theme: String) {
         }
         shot("home-nav")
     }
+
+    private fun home(scrolledTo: Int) = show(Tab.Home) {
+        HomeScreen(
+            homeUi(LinkUi(Phase.Online, "Ali-PC", SampleState, SampleState)),
+            HomeActions(),
+            phoneName = "Galaxy S23 Ultra",
+            scroll = ScrollState(scrolledTo),
+        )
+    }
+
+    private val manyClips = SampleClips + (1..6).map { clip("more$it", "Meeting notes, part $it", ago = 3_000L + it) }
+
+    /** As on the S23 Ultra: 24 dp under gesture navigation, 48 dp under three buttons. */
+    private fun underBar(name: String, navigation: Int, content: () -> Unit) {
+        content()
+        compose.insets(compose.activity, navigation)
+        shot(name)
+    }
+
+    @Test
+    @Config(qualifiers = "w384dp-h824dp-xhdpi")
+    fun under_the_bar_home() = underBar("fade-home", 24) { home(scrolledTo = 0) }
+
+    @Test
+    @Config(qualifiers = "w384dp-h824dp-xhdpi")
+    fun under_the_bar_home_three_buttons() = underBar("fade-home-3b", 48) { home(scrolledTo = 0) }
+
+    @Test
+    @Config(qualifiers = "w384dp-h824dp-xhdpi")
+    fun under_the_bar_home_end() {
+        home(scrolledTo = 0)
+        compose.insets(compose.activity, 24)
+        // Scrolled once the insets are in, so that it stops at the real end of the page.
+        compose.onNode(hasScrollAction()).performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 100_000f) }
+        shot("fade-home-end")
+    }
+
+    @Test
+    @Config(qualifiers = "w384dp-h824dp-xhdpi")
+    fun under_the_bar_clipboard() = underBar("fade-clip", 24) { clipboard(FakeClipboard(history = manyClips)) }
+
+    @Test
+    @Config(qualifiers = "w384dp-h824dp-xhdpi")
+    fun under_the_bar_clipboard_three_buttons() =
+        underBar("fade-clip-3b", 48) { clipboard(FakeClipboard(history = manyClips)) }
+
+    @Test
+    @Config(qualifiers = "w384dp-h824dp-xhdpi")
+    fun under_the_bar_clipboard_ticked() = underBar("fade-clip-ticked", 24) {
+        clipboard(FakeClipboard(history = manyClips))
+        tick("link", "meeting")
+    }
+
 }

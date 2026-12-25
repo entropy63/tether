@@ -29,6 +29,9 @@ interface SyncHost {
     /** Something just copied on the PC: it becomes the phone's clipboard. */
     fun newest(id: String)
 
+    /** What changed on the phone has reached the PC. */
+    fun sent() {}
+
     /** `null` takes the item off the list of transfers. */
     fun transfer(id: String, transfer: Transfer?)
 
@@ -116,6 +119,8 @@ class SyncLoop(
 
         private var check = true
         private var needSync = false
+        /** A change made on the phone waits for the next sync. */
+        private var toSend = false
         /** This connection has carried a sync, so losing it is worth one try at once. */
         private var proven = false
         private var retryAt = 0L
@@ -204,7 +209,10 @@ class SyncLoop(
 
         private fun take(event: Event) {
             when (event) {
-                Event.Changed -> needSync = true
+                Event.Changed -> {
+                    needSync = true
+                    toSend = true
+                }
                 Event.Poke -> {
                     restart()
                     needSync = true
@@ -306,6 +314,10 @@ class SyncLoop(
             when (val answer = store.sync(handle)) {
                 is Reply.Ok -> {
                     proven = true
+                    if (toSend) {
+                        toSend = false
+                        host.sent()
+                    }
                     backoff.reset()
                     show(SyncStatus.Synced)
                     if (answer.value.changed > 0) host.changed()

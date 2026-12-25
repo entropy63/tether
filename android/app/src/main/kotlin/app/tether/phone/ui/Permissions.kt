@@ -3,6 +3,7 @@ package app.tether.phone.ui
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -36,6 +37,14 @@ class PermissionControl(val state: Permission, val allow: () -> Unit)
 @Composable
 fun rememberCamera(): PermissionControl =
     rememberPermission(Manifest.permission.CAMERA) { granted(it, Manifest.permission.CAMERA) }
+
+// The name is only a string; below API 33 notifications are on unless turned off by hand.
+@SuppressLint("InlinedApi")
+@Composable
+fun rememberNotifications(): PermissionControl =
+    rememberPermission(Manifest.permission.POST_NOTIFICATIONS) {
+        it.getSystemService(NotificationManager::class.java).areNotificationsEnabled()
+    }
 
 // The name is only a string; below API 37 it is never asked for.
 @SuppressLint("InlinedApi")

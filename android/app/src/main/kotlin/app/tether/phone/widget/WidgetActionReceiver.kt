@@ -17,18 +17,26 @@ import java.util.concurrent.atomic.AtomicBoolean
 class WidgetActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val button = buttonOf(intent) ?: return
-        if (lockedOut(context)) return
         val app = context.applicationContext as TetherApp
+        // Android hides a closed app's messages when its notifications are off, so
+        // everything a tap comes to is also written on the widget itself.
+        if (lockedOut(context)) return TetherWidget.update(app, "Unlock the phone first")
+        TetherWidget.update(app, "Sending…")
         val pending = goAsync()
         finishWithin(app.scope, BROADCAST_MS, pending::finish) {
             val name = app.store.record()?.let(Answers::pcName) ?: "the PC"
-            val result = if (button == WidgetButton.Wake) {
-                app.repository.wakeOnce()
-            } else {
-                app.repository.once { WidgetButtons.command(button, it) }
+            var note: String? = "That did not work"
+            try {
+                val result = if (button == WidgetButton.Wake) {
+                    app.repository.wakeOnce()
+                } else {
+                    app.repository.once { WidgetButtons.command(button, it) }
+                }
+                widgetMessage(button, result, name)?.let { Toast.makeText(app, it, Toast.LENGTH_SHORT).show() }
+                note = widgetNote(button, result)
+            } finally {
+                TetherWidget.update(app, note)
             }
-            widgetMessage(button, result, name)?.let { Toast.makeText(app, it, Toast.LENGTH_SHORT).show() }
-            TetherWidget.update(app)
         }
     }
 
@@ -78,4 +86,15 @@ fun widgetMessage(button: WidgetButton, result: OnceResult, pc: String): String?
     OnceResult.Forgotten -> "$pc no longer knows this phone"
     OnceResult.CannotDo -> "$pc can't do that"
     OnceResult.Unreachable -> "Can't reach $pc"
+}
+
+/** The same in the few words the widget has room for; nothing when its status says it. */
+fun widgetNote(button: WidgetButton, result: OnceResult): String? = when (result) {
+    OnceResult.Done -> if (button == WidgetButton.Wake) "Wake sent" else null
+    OnceResult.NotPaired -> "Open Tether to pair"
+    OnceResult.NoWifi -> "Not on Wi-Fi"
+    OnceResult.NoPermission -> "Open Tether"
+    OnceResult.Forgotten -> "Pair again"
+    OnceResult.CannotDo -> "PC can't do that"
+    OnceResult.Unreachable -> "Can't reach PC"
 }

@@ -28,6 +28,8 @@ data class WidgetModel(
     val state: PcState?,
     val buttons: List<WidgetButton>,
     val theme: ThemeChoice,
+    /** What the last tap came to, shown in place of the PC's status until that changes. */
+    val note: String? = null,
 )
 
 fun widgetStatus(phase: Phase?): String = when (phase) {
@@ -62,7 +64,8 @@ fun widgetViews(context: Context, model: WidgetModel): RemoteViews {
     views.setTextViewText(R.id.pc_name, if (model.paired) model.pcName else context.getString(R.string.app_name))
     views.setTextViewText(
         R.id.status,
-        if (model.paired) widgetStatus(model.phase) else context.getString(R.string.widget_not_paired),
+        model.note
+            ?: if (model.paired) widgetStatus(model.phase) else context.getString(R.string.widget_not_paired),
     )
     val open = PendingIntent.getActivity(
         context, 0, Intent(context, MainActivity::class.java),
@@ -146,10 +149,10 @@ class TetherWidget : AppWidgetProvider() {
             )
         }
 
-        fun update(app: TetherApp) {
+        fun update(app: TetherApp, note: String? = null) {
             val manager = app.getSystemService(AppWidgetManager::class.java) ?: return
             val ids = manager.getAppWidgetIds(ComponentName(app, TetherWidget::class.java))
-            if (ids.isNotEmpty()) manager.updateAppWidget(ids, widgetViews(app, model(app)))
+            if (ids.isNotEmpty()) manager.updateAppWidget(ids, widgetViews(app, model(app).copy(note = note)))
         }
     }
 }

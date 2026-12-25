@@ -38,6 +38,7 @@ class ReaderActivity : Activity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && !intent.getBooleanExtra(EXPLICIT, false)) engine?.windowOpened()
         if (hasFocus && !reading) read()
     }
 
@@ -48,7 +49,7 @@ class ReaderActivity : Activity() {
         val explicit = intent.getBooleanExtra(EXPLICIT, false)
         // The person pressed "Send clipboard": the service may as well run.
         if (explicit) engine.ensureService()
-        when (engine.readClipboard(explicit, release = ::finish)) {
+        when (engine.readClipboard(explicit, byWindow = !explicit, release = ::finish)) {
             Read.Taken -> reading = true
             // Right after a copy the clip is sometimes not there to read yet.
             Read.Unreadable -> if (tries < RETRIES_MS.size) {

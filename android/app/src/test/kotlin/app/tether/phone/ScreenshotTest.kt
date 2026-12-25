@@ -21,7 +21,7 @@ import app.tether.phone.find.RingScreen
 import app.tether.phone.link.Blocked
 import app.tether.phone.link.PcStats
 import app.tether.phone.link.Usage
-import app.tether.phone.ui.BottomBar
+import app.tether.phone.ui.WithBottomBar
 import app.tether.phone.ui.Tab
 import app.tether.phone.ui.keys.KeysScreen
 import app.tether.phone.ui.keys.KeysUi
@@ -244,10 +244,7 @@ class ScreenshotTest(private val theme: String) {
     /** A tab as it sits in the app, with the bar under it. */
     @Composable
     private fun WithBar(tab: Tab, content: @Composable () -> Unit) {
-        Column(Modifier.fillMaxSize()) {
-            Box(Modifier.weight(1f)) { content() }
-            BottomBar(tab, {})
-        }
+        WithBottomBar(tab, {}, content = content)
     }
 
     @Test

@@ -119,6 +119,8 @@ class ClipboardEngine(
     override val transfers: StateFlow<Map<String, Transfer>> = _transfers.asStateFlow()
     private val _access = MutableStateFlow(ClipAccess(false, false, false, false, false))
     override val access: StateFlow<ClipAccess> = _access.asStateFlow()
+    private val _copyCheck = MutableStateFlow(CopyCheck())
+    override val copyCheck: StateFlow<CopyCheck> = _copyCheck.asStateFlow()
 
     private val loop = SyncLoop(store, Host(), incoming)
     /** Waits to be called for "Find my phone", for as long as the service runs. */
@@ -133,12 +135,38 @@ class ClipboardEngine(
     // The service's life and the log access, all on the main thread.
     private var serving = false
     private var cleanedAt: Long? = null
-    private val watcher = LogWatcher(::onLogLine, ::onWatcherEnd)
-    private var restarts = 0
-    @Volatile private var flowing = false
-    private var checking = false
-    private var lastAttempt = 0L
-    private var lastAttemptInFront = false
+    private var askPending = false
+    private var lastWindow: Long? = null
+    private var lastSent: Long? = null
+    private var lastWindowSent: Long? = null
+    /** A copy taken here that the PC has not had yet. */
+    @Volatile private var unsent = false
+    /** ...and it was the small window that took it. */
+    @Volatile private var unsentFromWindow = false
+    /** Fixed for the life of the process: the groups it was started with. */
+    private val logGroup: Boolean? by lazy {
+        runCatching { hasLogGroup(File("/proc/self/status").readText()) }.getOrNull()
+    }
+    private val logs by lazy {
+        LogAccess(
+            scope = app.scope,
+            granted = ::readLogsGranted,
+            inFront = ::inFront,
+            memory = object : LogMemory {
+                override var worked: Boolean
+                    get() = prefs.getBoolean(LOG_WORKED, false)
+                    set(value) = prefs.edit { putBoolean(LOG_WORKED, value) }
+                override var command: LogCommand
+                    get() = LogCommand.entries.firstOrNull { it.name == prefs.getString(LOG_COMMAND, null) }
+                        ?: LogCommand.Probe
+                    set(value) = prefs.edit { putString(LOG_COMMAND, value.name) }
+            },
+            ownUid = Process.myUid(),
+            onLine = ::onLogLine,
+            changed = ::logChanged,
+            clock = SystemClock::elapsedRealtime,
+        )
+    }
     private val gate = LaunchGate()
     /** Until then, one denial line is the echo of a clip Tether has just set itself. */
     @Volatile private var ownWriteUntil = 0L
@@ -227,22 +255,48 @@ class ClipboardEngine(
     /** The pictures and files of an item as URIs that other apps may read. */
     private fun urisOf(id: String, content: ClipContent): List<Pair<Uri, String>> = when (content) {
         is ClipContent.Image -> listOfNotNull(store.image(id)?.let { writer.picture(it, id) to "image/png" })
-        is ClipContent.Files -> content.paths.mapNotNull { path ->
-            val type = MimeTypeMap.getSingleton().getMimeTypeFromExtension(File(path).extension.lowercase())
-                ?: "application/octet-stream"
-            val moved = public.lookUp(path)
-            val file = File(path)
-            val uri = when {
-                moved != null -> moved.uri.toUri()
-                // Only the app's own copies are ever handed out.
-                (files.holds(path) || downloaded(file)) && file.isFile ->
-                    runCatching { writer.share(file, id) }.getOrNull()
-                else -> null
-            }
-            uri?.let { it to type }
-        }
+        is ClipContent.Files -> content.paths.mapNotNull { located(id, it) }
         is ClipContent.Text -> emptyList()
     }
+
+    private fun typeOf(path: String): String {
+        val ending = File(path).extension.lowercase()
+        if (ending == "apk") return APK_TYPE
+        return MimeTypeMap.getSingleton().getMimeTypeFromExtension(ending) ?: "application/octet-stream"
+    }
+
+    /** Where a file of the history is now: in Downloads, or still with the app. */
+    private fun present(path: String): Boolean {
+        val moved = public.lookUp(path)
+        if (moved != null && public.readable(moved.uri)) return true
+        val file = File(path)
+        return (files.holds(path) || downloaded(file)) && file.isFile
+    }
+
+    /** An address for one file of an item, and its type; `null` if the file is gone. */
+    private fun located(id: String, path: String): Pair<Uri, String>? {
+        if (!present(path)) return null
+        val moved = public.lookUp(path)?.takeIf { public.readable(it.uri) }
+        // Only the app's own copies are ever handed out.
+        val uri = moved?.uri?.toUri() ?: runCatching { writer.share(File(path), id) }.getOrNull()
+        return uri?.let { it to typeOf(path) }
+    }
+
+    override suspend fun open(id: String, folder: Boolean): Opening = history(Opening.Failed) {
+        val content = store.content(id) as? ClipContent.Files ?: return@history Opening.Failed
+        if (!content.paths.all(::present)) return@history Opening.Missing
+        // Several files have no one app: their folder is the way to them.
+        val one = content.paths.singleOrNull()?.takeUnless { folder }
+        if (one == null) return@history showFolder()
+        val (uri, type) = located(id, one) ?: return@history Opening.Failed
+        when {
+            type == APK_TYPE -> Opening.Installer
+            app.tryStart(viewIntent(uri, type)) -> Opening.Opened
+            else -> Opening.NoApp
+        }
+    }
+
+    private fun showFolder() = if (folderIntents().any(app::tryStart)) Opening.Folder else Opening.Failed
 
     private fun writeClipboard(clip: ClipData): Boolean {
         // In the background the system refuses our own listener too, and logs that.
@@ -271,11 +325,15 @@ class ClipboardEngine(
         io.launch {
             if (!store.ensureOpen()) return@launch
             val item = store.item(id) ?: return@launch
-            if (!item.away) {
+            // One that arrived may have been moved or deleted since, and is fetched again.
+            val gone = !item.away && !item.fromPhone &&
+                (store.content(id) as? ClipContent.Files)?.paths?.all(::present) == false
+            if (!item.away && !gone) {
                 // It is here already; the move to Downloads may have failed.
                 finishDownload(id)
                 return@launch
             }
+            if (gone) store.fetchAgain(id)
             _transfers.update { it + (id to Transfer(0, item.fileBytes)) }
             if (!app.settings.prefs.value.sync || paired() == null) {
                 _transfers.update { it + (id to Transfer(0, item.fileBytes, failed = true)) }
@@ -297,8 +355,16 @@ class ClipboardEngine(
         val moved = runCatching {
             val content = store.content(id)
             content !is ClipContent.Files ||
-                content.paths.map(::File).filter { downloaded(it) && it.isFile }
-                    .map(public::toDownloads)
+                content.paths.filter { downloaded(File(it)) && File(it).isFile }
+                    .map { path ->
+                        // Fetched again along with others: one still in Downloads is not doubled.
+                        if (public.lookUp(path)?.let { public.readable(it.uri) } == true) {
+                            File(path).delete()
+                            true
+                        } else {
+                            public.toDownloads(File(path))
+                        }
+                    }
                     .all { it }
         }.getOrDefault(false)
         _transfers.update { if (moved) it - id else it + (id to Transfer(0, 0, failed = true)) }
@@ -329,8 +395,9 @@ class ClipboardEngine(
      * Read the clipboard now; only works while a window of the app has the focus.
      * [explicit] is the person asking to send it, even if it was taken before.
      * [release] is called once the window is no longer needed, if [Read.Taken].
+     * [byWindow]: the small window that the log line opened is the one reading.
      */
-    fun readClipboard(explicit: Boolean, release: () -> Unit = {}): Read {
+    fun readClipboard(explicit: Boolean, byWindow: Boolean = false, release: () -> Unit = {}): Read {
         val clip = runCatching { clipboard.primaryClip }.getOrNull() ?: return Read.Unreadable
         val parts = Reading.parts(clip, intake::mayRead) ?: return Read.Nothing.also {
             if (explicit) loop.poke()
@@ -340,7 +407,7 @@ class ClipboardEngine(
         writer.clear()
         // Sending on purpose makes it the newest copy; found by itself, it keeps its own time.
         val at = if (explicit) 0 else clip.description.timestamp
-        keep(parts, announce = explicit, release = release, at = at)
+        keep(parts, announce = explicit, release = release, at = at, byWindow = byWindow)
         return Read.Taken
     }
 
@@ -352,7 +419,9 @@ class ClipboardEngine(
         return true
     }
 
-    private fun keep(parts: Parts, announce: Boolean, release: () -> Unit, at: Long = 0): Job = io.launch {
+    private fun keep(
+        parts: Parts, announce: Boolean, release: () -> Unit, at: Long = 0, byWindow: Boolean = false,
+    ): Job = io.launch {
         val opened = try {
             intake.open(parts)
         } finally {
@@ -364,7 +433,11 @@ class ClipboardEngine(
                 R.string.clip_status_locked
             } else {
                 when (intake.keep(opened, at)) {
-                    Kept.Added -> R.string.clip_added.also { changedHere() }
+                    Kept.Added -> R.string.clip_added.also {
+                        unsent = true
+                        unsentFromWindow = byWindow
+                        changedHere()
+                    }
                     Kept.TooBig -> R.string.clip_too_big
                     Kept.Failed -> R.string.clip_unreadable.also { seen.forget() }
                 }
@@ -384,13 +457,30 @@ class ClipboardEngine(
 
     override fun refreshAccess() {
         val granted = readLogsGranted()
+        val log = logs.state.value
+        val overlay = Settings.canDrawOverlays(app)
         _access.value = ClipAccess(
             readLogsGranted = granted,
-            logsFlowing = granted && flowing,
-            overlay = Settings.canDrawOverlays(app),
+            logsFlowing = granted && log.flowing,
+            overlay = overlay,
             batteryExempt = app.getSystemService(PowerManager::class.java)
                 .isIgnoringBatteryOptimizations(app.packageName),
             notifications = app.getSystemService(NotificationManager::class.java).areNotificationsEnabled(),
+            logChecking = log.checking,
+            logRefused = log.refused,
+            logTooSoon = log.tooSoon,
+            logBoxSeen = log.windowSeen == true,
+            logNoAnswer = log.answer?.kind == LogAnswer.Kind.NONE,
+            logQuiet = log.checking && log.quiet,
+        )
+        _copyCheck.value = CopyCheck(
+            permission = granted,
+            logGroup = logGroup,
+            overlay = overlay,
+            log = log,
+            lastWindow = lastWindow,
+            lastSent = lastSent,
+            lastWindowSent = lastWindowSent,
         )
     }
 
@@ -400,65 +490,39 @@ class ClipboardEngine(
         return process.importance == RunningAppProcessInfo.IMPORTANCE_FOREGROUND
     }
 
-    /** Start the watcher afresh. Android asks about log access only if the app is in front. */
-    private fun startWatching(inFront: Boolean) {
-        if (!readLogsGranted()) return
-        watcher.stop()
-        flowing = false
-        watcher.start()
-        lastAttempt = SystemClock.elapsedRealtime()
-        lastAttemptInFront = inFront
-        checkLogs()
+    override fun allowLogs() {
+        ensureService()
+        logs.ask()
     }
 
-    private fun checkLogs() {
-        if (checking) return
-        checking = true
-        io.launch {
-            delay(CHECK_AFTER_MS)
-            val reach = LogWatcher.logsReachUs(Process.myUid())
-            main.post {
-                checking = false
-                if (!serving) return@post
-                flowing = flowing || reach
-                if (flowing) notices.cancelResume() else notices.resume()
-                refreshAccess()
-            }
+    override fun tryOtherWays() {
+        ensureService()
+        logs.tryOthers()
+    }
+
+    override fun focusLost() = logs.windowLost()
+
+    /** The log access changed: the screens and the notice that asks to open Tether follow. */
+    private fun logChanged() {
+        val log = logs.state.value
+        if (serving && !log.checking && log.trial == null) {
+            if (log.flowing) notices.cancelResume() else if (readLogsGranted()) notices.resume()
         }
-    }
-
-    private fun onWatcherEnd() {
-        main.postDelayed({
-            if (serving && !watcher.running && restarts < MOST_RESTARTS) {
-                restarts++
-                startWatching(inFront())
-            }
-        }, RESTART_AFTER_MS)
-    }
-
-    /** The app is in front: start a watcher that is gone, or ask again for the logs. */
-    private fun retryLogs() {
-        restarts = 0
-        if (checking || !readLogsGranted()) return
-        if (!watcher.running) return startWatching(true)
-        if (flowing) return
-        // Android remembers an answer for a minute, so asking again sooner brings nothing.
-        val stale = SystemClock.elapsedRealtime() - lastAttempt > ASK_AGAIN_MS
-        if (!lastAttemptInFront || stale) startWatching(true) else checkLogs()
+        // "Log access is on" is said once for each ask.
+        if (log.checking) askPending = true
+        else if (askPending) {
+            askPending = false
+            if (log.flowing) say(R.string.clip_log_on)
+        }
+        refreshAccess()
     }
 
     private fun onLogLine(line: String) {
-        if (!isClipboardDenial(line, app.packageName)) return
-        main.post(::denied)
+        if (isClipboardDenial(line, app.packageName)) denied()
     }
 
     private fun denied() {
         if (!serving) return
-        if (!flowing) {
-            flowing = true
-            notices.cancelResume()
-            refreshAccess()
-        }
         val now = SystemClock.elapsedRealtime()
         if (now < ownWriteUntil) {
             ownWriteUntil = 0
@@ -470,6 +534,12 @@ class ClipboardEngine(
 
     private fun openReader() {
         if (serving) runCatching { app.startActivity(ReaderActivity.intent(app, explicit = false)) }
+    }
+
+    /** The small window has the focus: it can read the clipboard now. */
+    fun windowOpened() {
+        lastWindow = System.currentTimeMillis()
+        refreshAccess()
     }
 
     // The service: sync and background capture live exactly as long as it does.
@@ -500,7 +570,8 @@ class ClipboardEngine(
         }
         loop.start()
         rings.start()
-        startWatching(inFront())
+        // In the background Android would say no unasked, and hold to that for a minute.
+        if (inFront()) logs.auto() else if (readLogsGranted() && !logs.state.value.flowing) notices.resume()
         tidy()
     }
 
@@ -511,8 +582,7 @@ class ClipboardEngine(
         wifi.stopWatching()
         loop.stop()
         rings.stop()
-        watcher.stop()
-        flowing = false
+        logs.stop()
         notices.cancelResume()
         failTransfers()
         refreshAccess()
@@ -524,7 +594,7 @@ class ClipboardEngine(
         resumeMoves()
         if (app.settings.prefs.value.sync) {
             if (serving) {
-                retryLogs()
+                logs.auto()
                 // Notifications may have been allowed since.
                 notices.update(_status.value)
             } else {
@@ -657,6 +727,16 @@ class ClipboardEngine(
     }
 
     private inner class Host : SyncHost {
+        override fun sent() {
+            main.post {
+                if (!unsent) return@post
+                unsent = false
+                lastSent = System.currentTimeMillis()
+                if (unsentFromWindow) lastWindowSent = lastSent
+                refreshAccess()
+            }
+        }
+
         override fun conditions() = Conditions(
             sync = app.settings.prefs.value.sync,
             historyOpen = store.ensureOpen(),
@@ -728,11 +808,9 @@ class ClipboardEngine(
         // The name is only a string; the constant is hidden from apps.
         const val READ_LOGS = "android.permission.READ_LOGS"
         const val SEEN = "seen"
+        const val LOG_WORKED = "log_worked"
+        const val LOG_COMMAND = "log_command"
         const val ECHO_MS = 2_000L
-        const val CHECK_AFTER_MS = 800L
-        const val ASK_AGAIN_MS = 65_000L
-        const val RESTART_AFTER_MS = 10_000L
-        const val MOST_RESTARTS = 3
         const val TIDY_EVERY_MS = 6 * 60 * 60_000L
     }
 }
