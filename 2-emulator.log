@@ -1,0 +1,28 @@
+Failure [DELETE_FAILED_INTERNAL_ERROR]
+Failure [DELETE_FAILED_INTERNAL_ERROR]
+Performing Streamed Install
+Success
+Performing Streamed Install
+Success
+
+app.tether.phone.LinkInstrumentedTest:..
+
+Time: 37.347
+
+OK (2 tests)
+
+
+Success
+Success
+Performing Streamed Install
+Success
+Performing Streamed Install
+Success
+
+app.tether.phone.LinkInstrumentedTest:..
+
+Time: 31.155
+
+OK (2 tests)
+
+

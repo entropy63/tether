@@ -1,0 +1,76 @@
+NOTE  16: wlan0    inet 10.0.2.16/24 brd 10.0.2.255 scope global dynamic wlan0\       valid_lft 86258sec preferred_lft 86258sec
+Performing Streamed Install
+Success
+Performing Streamed Install
+Success
+PASS  the pretend PC started
+PASS  the app pairs with the pretend PC
+PASS  the release build installs over it
+PASS  the service runs once the paired app has been opened
+PASS  it reaches the PC
+PASS  a text shared to Tether reaches the PC
+PASS  the Clipboard tab opens
+PASS  a text copied on the PC is in the phone's history
+PASS  what is missing is said on the screen
+PASS  nothing arrives without a network
+PASS  the service stays
+PASS  what waited is sent when the network is back
+NOTE  Android's log access box: not shown
+NOTE  the other app really copied the text: True
+FAIL  a copy made in another app reaches the PC with Tether in the background
+      on screen: 6:43 AM | Texting with 555-0100 (SMS/MMS) | Show attach content screen | background-copy-sample | Show attach emoji and stickers screen | Send SMS | Back | 555-0100 | Call | More
+NOTE  Android's refusal lines from uid 1000: 2
+      --------- beginning of system
+12-25 06:44:00.014   660  1123 E ClipboardService: Denying clipboard access to app.tether.phone, application is not in focus nor is it a system service for user 0
+12-25 06:44:00.443   660  1051 E ClipboardService: Denying clipboard access to app.tether.phone, application is not in focus nor is it a system service for user 0
+
+PASS  the app's log id is found
+PASS  no copied text is in the app's log lines
+PASS  the Keys & mouse tab opens
+PASS  the touchpad is on the screen
+PASS  a drag on the pad moves the PC's pointer
+PASS  a tap on the pad is a left click
+PASS  the Right click button presses the right button
+PASS  the keyboard can be shown
+PASS  what is typed arrives on the PC
+PASS  a key press arrives
+PASS  Backspace on the emptied field still reaches the PC
+PASS  a locked PC is said on the screen
+PASS  and the message goes once the PC takes input again
+PASS  the Left click button is there
+PASS  holding Left click holds the PC's button
+PASS  leaving the app lets the button go and ends the input session
+PASS  the Stats tab opens
+PASS  the PC's reading is shown
+PASS  with the button to read again
+PASS  the alarm volume starts below the most
+NOTE  alarm volume before ringing: 2 of 7
+PASS  the app is closed and the screen off
+PASS  the phone rings: its screen turns on and shows it
+PASS  at full alarm volume
+PASS  an alarm sound is playing
+FAIL  Android did not silence anything
+      on screen: Test-PC is looking
+for this phone | Ringing at full volume | Stop ringing
+      12-25 06:46:10:320 AudioHardening volume control for api 100 would be ignored for app.tether.phone (10239), level: full usage: 0 exemption: 4 | 12-25 06:46:10:323 AudioHardening focus request for req 2 would be ignored for app.tether.phone (10239), android.media.AudioManager@3766f5d, level: full usage: 4 exemption: 4
+PASS  the screen says who is looking
+PASS  Stop ringing stops it
+PASS  and the alarm volume is as before
+PASS  the same call does not ring again
+PASS  the screen is off again
+PASS  a new call rings again
+PASS  with a notification too
+PASS  it stops by itself after about a minute
+PASS  no typed text is in the app's log lines
+PASS  the service is restarted after the process is killed
+PASS  and reaches the PC again without the app being opened
+PASS  the emulator started again
+PASS  the service is running after the restart
+PASS  and reaches the PC without the app being opened
+PASS  a notification offers to resume reading copies
+PASS  what the PC copied meanwhile is there
+PASS  the sync switch is there
+PASS  the service stops with the switch off
+PASS  nothing is sent while the switch is off
+PASS  the app did not crash
+2 failed
