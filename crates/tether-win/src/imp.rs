@@ -18,7 +18,7 @@ use windows::Win32::System::Power::{
     DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS, HPOWERNOTIFY,
 };
 use windows::Win32::System::WinRT::{RoInitialize, RO_INIT_MULTITHREADED};
-use windows::Win32::UI::WindowsAndMessaging::{DEVICE_NOTIFY_CALLBACK, PBT_APMRESUMEAUTOMATIC, PBT_APMRESUMESUSPEND};
+use windows::Win32::UI::WindowsAndMessaging::{DEVICE_NOTIFY_CALLBACK, PBT_APMRESUMEAUTOMATIC};
 
 /// Phone audio: Windows plays what the phone sends.
 pub struct WinAudio {
@@ -207,13 +207,20 @@ unsafe impl Send for PowerWatch {}
 unsafe impl Sync for PowerWatch {}
 
 unsafe extern "system" fn on_power(context: *const c_void, kind: u32, _setting: *const c_void) -> u32 {
-    if kind == PBT_APMRESUMEAUTOMATIC || kind == PBT_APMRESUMESUSPEND {
+    if is_wake(kind) {
         // SAFETY: `context` is the leaked `Box<AudioHandle>` made in `watch_power`;
         // it lives until `PowerWatch` is dropped, after unregistering.
         let handle = unsafe { &*(context as *const AudioHandle) };
         handle.send(AudioEvent::Resumed);
     }
     0
+}
+
+/// Windows sends this once on every wake. After it, and possibly much later, it sends
+/// "resumed by the user" as well when a person touches the PC: acting on that one too
+/// would cut a sound connection that has been made since.
+fn is_wake(kind: u32) -> bool {
+    kind == PBT_APMRESUMEAUTOMATIC
 }
 
 pub fn watch_power(handle: AudioHandle) -> Option<PowerWatch> {
@@ -242,5 +249,16 @@ impl Drop for PowerWatch {
             let _ = PowerUnregisterSuspendResumeNotification(self.handle);
             drop(Box::from_raw(self.ctx));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_one_of_the_two_resume_notices_counts() {
+        assert!(is_wake(PBT_APMRESUMEAUTOMATIC));
+        assert!(!is_wake(windows::Win32::UI::WindowsAndMessaging::PBT_APMRESUMESUSPEND));
     }
 }

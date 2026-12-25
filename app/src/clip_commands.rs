@@ -243,7 +243,7 @@ pub fn clip_save_image(handle: AppHandle, clip: State<'_, Clip>, id: String) -> 
     let dir = handle.path().picture_dir().map_err(|_| "No Pictures folder".to_string())?.join("Tether");
     let failed = |_| "Could not save the picture".to_string();
     std::fs::create_dir_all(&dir).map_err(failed)?;
-    std::fs::write(picture_path(&dir), png).map_err(failed)?;
+    tether_core::files::replace(&picture_path(&dir), &png).map_err(failed)?;
     Ok("Pictures\\Tether".into())
 }
 

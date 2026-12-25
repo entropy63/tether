@@ -10,6 +10,8 @@ use tauri::{
 };
 use tether_win::Target;
 
+use crate::history::Clip;
+
 pub const LABEL: &str = "popup";
 const WIDTH: f64 = 400.0;
 const HEIGHT: f64 = 600.0;
@@ -113,6 +115,10 @@ pub fn show(app: &AppHandle) {
         state.asked = state.shown;
         state.target
     };
+    // A history that failed to open (a full disk, a file held by a scanner) is tried again.
+    if let Some(clip) = app.try_state::<Clip>() {
+        clip.reopen();
+    }
     wake(&window);
     if let Some(t) = target {
         let (x, y, w, h) = tether_win::place(WIDTH, HEIGHT, t.x, t.y, t.height, t.work, t.scale);

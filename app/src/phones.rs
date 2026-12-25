@@ -167,9 +167,9 @@ fn new_key(path: &Path) -> Result<Identity, String> {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        let tmp = path.with_extension("tmp");
-        std::fs::write(&tmp, &sealed)?;
-        std::fs::rename(&tmp, path)
+        // Flushed before it takes the name: a power cut must not leave an empty key,
+        // which would unpair every phone.
+        tether_core::files::replace(path, &sealed)
     };
     save().map_err(|e| {
         log::error!("phones: key not saved: {}", e.kind());

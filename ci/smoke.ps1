@@ -317,6 +317,17 @@ Clear-Target
 Open-Popup | Out-Null; Type-Text 'beta'; Start-Sleep 1; Press 'Enter'; Start-Sleep 2
 Check-Text 'the history is still there after a restart' $beta
 
+# Another program holds the history when Tether starts (a virus scanner, a backup):
+# it is opened again when it is wanted, without a restart.
+Stop-Tether
+$held = [System.IO.File]::Open((Join-Path $history 'log.bin'), 'Open', 'Read', 'None')
+Start-Process $exe -ArgumentList '--autostart'; Start-Sleep 15
+$held.Close()
+Copy-Item-Text 'set-text' 'latecomer-secret'
+Clear-Target
+Open-Popup | Out-Null; Type-Text 'latecomer'; Start-Sleep 1; Press 'Enter'; Start-Sleep 2
+Check-Text 'a history that was held at start is opened later' 'latecomer-secret'
+
 Theme $true
 Stop-Tether
 Start-Process $exe -ArgumentList '--autostart'; Start-Sleep 15
@@ -387,6 +398,14 @@ Check 'Win+V off: a value Tether made is deleted' ($null -eq (Letters))
 Set-ItemProperty $adv -Name DisabledHotkeys -Value 'E' -Type ExpandString
 & target\release\examples\ci-tool.exe winv-on
 Check 'Win+V on: other letters are kept' ((Letters) -ceq 'EV')
+# Updating by hand runs the old uninstaller, which gives Win+V back: the app takes it again.
+Start-Process $exe -ArgumentList '--undo-winv' -Wait
+$json = Get-Content $cfg -Raw | ConvertFrom-Json
+$json | Add-Member -NotePropertyName clipboard -NotePropertyValue @{ use_win_v = $true } -Force
+$json | ConvertTo-Json -Depth 5 | Set-Content $cfg -Encoding ascii
+Start-Process $exe -ArgumentList '--autostart'; Start-Sleep 10
+Check 'with Win+V chosen, starting the app takes it again' ((Letters) -ceq 'EV')
+Stop-Tether
 if (Get-Process explorer -ErrorAction SilentlyContinue) {
   & target\release\examples\ci-tool.exe restart-explorer
   Check 'Explorer restarts and the taskbar comes back' (($LASTEXITCODE -eq 0) -and [bool](Get-Process explorer -ErrorAction SilentlyContinue))

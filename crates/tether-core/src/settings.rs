@@ -114,6 +114,20 @@ impl Default for Settings {
     }
 }
 
+/// What a damaged file gives way to: the defaults, except that nothing is cleaned away
+/// until the person chooses again, as what they had chosen to keep is not known.
+fn keeping_everything() -> Settings {
+    let mut settings = Settings::default();
+    let clipboard = &mut settings.clipboard;
+    (clipboard.text_days, clipboard.photo_days, clipboard.video_days, clipboard.file_days) = (0, 0, 0, 0);
+    clipboard.max_mb = 0;
+    settings
+}
+
+/// How often, and how far apart, a settings file that cannot be read is tried again.
+const READ_TRIES: u32 = 10;
+const READ_PAUSE: std::time::Duration = std::time::Duration::from_millis(300);
+
 /// What happened when settings were loaded. Used for the log, never shown with details.
 #[derive(Debug, PartialEq, Eq)]
 pub enum LoadNote {
@@ -137,12 +151,13 @@ impl SettingsStore {
     }
 
     pub fn load(&self) -> (Settings, LoadNote) {
-        let text = match fs::read_to_string(&self.path) {
+        let text = match self.read() {
             Ok(t) => t,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return (Settings::default(), LoadNote::Missing),
             Err(_) => return (self.set_aside(), LoadNote::Damaged),
         };
-        match serde_json::from_str::<Settings>(&text) {
+        // Some editors put a byte order mark in front.
+        match serde_json::from_str::<Settings>(text.trim_start_matches('\u{feff}')) {
             Ok(mut s) => {
                 s.version = SCHEMA_VERSION;
                 (s, LoadNote::Loaded)
@@ -151,12 +166,30 @@ impl SettingsStore {
         }
     }
 
+    /// Another program (a virus scanner, a backup) may hold the file for a moment
+    /// just after sign-in: try for a while before giving it up as lost.
+    fn read(&self) -> std::io::Result<String> {
+        let mut tries = 0;
+        loop {
+            match fs::read_to_string(&self.path) {
+                Err(e)
+                    if !matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::InvalidData)
+                        && tries < READ_TRIES =>
+                {
+                    tries += 1;
+                    std::thread::sleep(READ_PAUSE);
+                }
+                other => return other,
+            }
+        }
+    }
+
     fn set_aside(&self) -> Settings {
         let mut bad = self.path.clone().into_os_string();
         bad.push(".bad");
         // Best effort: if this fails we simply overwrite the file on the next save.
         let _ = fs::rename(&self.path, PathBuf::from(bad));
-        Settings::default()
+        keeping_everything()
     }
 
     pub fn save(&self, settings: &Settings) -> std::io::Result<()> {
@@ -185,6 +218,30 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let s = SettingsStore::new(dir.path().join("nested").join("settings.json"));
         (dir, s)
+    }
+
+    #[test]
+    fn a_damaged_file_never_leads_to_anything_being_cleaned() {
+        let (_dir, store) = store();
+        store.save(&Settings::default()).unwrap();
+        fs::write(store.path(), "{ not json").unwrap();
+        let (s, note) = store.load();
+        assert_eq!(note, LoadNote::Damaged);
+        let c = &s.clipboard;
+        assert_eq!((c.text_days, c.photo_days, c.video_days, c.file_days, c.max_mb), (0, 0, 0, 0, 0));
+        // It stays so at the next start, once the app has saved it.
+        store.save(&s).unwrap();
+        assert_eq!(store.load(), (s, LoadNote::Loaded));
+    }
+
+    #[test]
+    fn a_byte_order_mark_is_not_damage() {
+        let (_dir, store) = store();
+        let chosen = Settings { start_with_windows: false, ..Settings::default() };
+        store.save(&chosen).unwrap();
+        let text = format!("\u{feff}{}", fs::read_to_string(store.path()).unwrap());
+        fs::write(store.path(), text).unwrap();
+        assert_eq!(store.load(), (chosen, LoadNote::Loaded));
     }
 
     #[test]
@@ -247,7 +304,7 @@ mod tests {
         fs::write(s.path(), "{ this is not json").unwrap();
         let (cfg, note) = s.load();
         assert_eq!(note, LoadNote::Damaged);
-        assert_eq!(cfg, Settings::default());
+        assert_eq!(cfg, keeping_everything());
         assert!(!s.path().exists());
         assert!(s.path().with_extension("json.bad").exists());
         // and it can be saved again straight away

@@ -65,6 +65,14 @@ struct Want {
 type PartKey = (String, Part);
 type Parts = HashMap<PartKey, Vec<u8>>;
 
+/// Keep what is held in memory under `max` bytes: all but the part being filled is
+/// dropped, and sent again from the start when the phone comes to it.
+fn make_room(parts: &mut Parts, keep: &PartKey, max: usize) {
+    if parts.values().map(Vec::len).sum::<usize>() > max {
+        parts.retain(|key, _| key == keep);
+    }
+}
+
 #[derive(Default)]
 struct State {
     off: bool,
@@ -429,6 +437,8 @@ impl<L: Library> Hub<L> {
             }
             buffer.extend_from_slice(&piece);
             let now = buffer.len() as u64;
+            // Checked with every piece: many parts may be started while all are small.
+            make_room(&mut state.parts, &key, BUFFERS_MAX);
             effects.transfers |= state.wanted.contains_key(id);
             (now, part == Part::Image && now == total && state.wanted.contains_key(id))
         };
@@ -671,5 +681,22 @@ fn arrival(
             log::warn!("sync: content from the phone did not match");
             Arrival::Refused
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parts_started_small_cannot_grow_past_the_limit_together() {
+        let key = |id: &str| (id.to_owned(), Part::Image);
+        let mut parts: Parts = [(key("a"), vec![0; 40]), (key("b"), vec![0; 40])].into();
+        make_room(&mut parts, &key("b"), 100);
+        assert_eq!(parts.len(), 2);
+        parts.get_mut(&key("b")).unwrap().extend([0; 40]);
+        make_room(&mut parts, &key("b"), 100);
+        assert_eq!(parts.keys().collect::<Vec<_>>(), [&key("b")]);
+        assert_eq!(parts[&key("b")].len(), 80);
     }
 }

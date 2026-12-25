@@ -4,6 +4,7 @@
 //! `tether-win`, and the Tauri shell lives in `app`.
 
 pub mod audio;
+pub mod files;
 pub mod logfile;
 pub mod runner;
 pub mod settings;

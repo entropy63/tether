@@ -124,8 +124,24 @@ impl Clip {
         }
     }
 
+    /// A history that could not be opened (a full disk, a virus scanner holding a file
+    /// just after sign-in) is tried again when it is wanted.
+    fn retry(&self, history: &mut History) {
+        if history.store.is_none() && history.problem == Some(Problem::Failed) {
+            *history = open(&self.dir);
+            if let Some(store) = history.store.as_mut() {
+                store.set_sharing(self.sharing.load(Ordering::SeqCst));
+            }
+        }
+    }
+
+    pub fn reopen(&self) {
+        self.retry(&mut self.history());
+    }
+
     fn add(&self, capture: Capture, limits: &Limits) {
         let mut history = self.history();
+        self.retry(&mut history);
         let History { store, problem } = &mut *history;
         let Some(store) = store else { return };
         match store.add(capture, now_ms()) {
@@ -225,6 +241,13 @@ fn on_event(app: &AppHandle, event: HostEvent) {
 pub fn start(app: &AppHandle, settings: &ClipboardSettings) {
     let Some(clip) = app.try_state::<Clip>() else { return };
     clip.set_sharing(settings.sync);
+    // Updating by hand runs the old uninstaller, which gives Win+V back to Windows:
+    // take it again. Nothing changes if it is still ours.
+    if settings.use_win_v {
+        if let Err(e) = tether_win::winv::enable() {
+            log::warn!("win+v not taken again: {e}");
+        }
+    }
     let for_events = app.clone();
     match ClipHost::start(move |e| on_event(&for_events, e)) {
         Ok(host) => {
