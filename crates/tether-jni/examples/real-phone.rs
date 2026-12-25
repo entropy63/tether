@@ -133,6 +133,23 @@ fn main() {
                 sync(handle);
             }
         }
+        // The touchpad and keyboard. The events come from a file: no quoting to get wrong.
+        ["input", dir, file] => {
+            if let Some(handle) = connect(Path::new(dir)) {
+                println!("{}", api::input(handle, &std::fs::read_to_string(file).unwrap()));
+            }
+        }
+        ["stats", dir] => {
+            if let Some(handle) = connect(Path::new(dir)) {
+                println!("{}", api::stats(handle));
+            }
+        }
+        // Wait to be rung, as the app's background connection does.
+        ["wait", dir, secs] => {
+            if let Some(handle) = connect(Path::new(dir)) {
+                println!("{}", api::wait(handle, secs.parse().unwrap(), 0));
+            }
+        }
         ["picture-out", dir, id, out] => {
             open_history(Path::new(dir));
             std::fs::write(out, clip::image(id)).unwrap();

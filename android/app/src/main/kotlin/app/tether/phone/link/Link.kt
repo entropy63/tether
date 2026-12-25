@@ -9,6 +9,9 @@ interface Link {
     fun open(identity: ByteArray, record: String): String
     fun state(handle: Long): String
     fun run(handle: Long, command: String): String
+    fun input(handle: Long, events: String): String
+    fun stats(handle: Long): String
+    fun waitRing(handle: Long, secs: Int, seen: Long): String
     fun close(handle: Long)
     fun wake(record: String): String
 }
@@ -19,6 +22,9 @@ class NativeLink : Link {
     override fun open(identity: ByteArray, record: String) = Native.open(identity, record)
     override fun state(handle: Long) = Native.state(handle)
     override fun run(handle: Long, command: String) = Native.run(handle, command)
+    override fun input(handle: Long, events: String) = Native.input(handle, events)
+    override fun stats(handle: Long) = Native.stats(handle)
+    override fun waitRing(handle: Long, secs: Int, seen: Long) = Native.waitRing(handle, secs, seen)
     override fun close(handle: Long) = Native.close(handle)
     override fun wake(record: String) = Native.wake(record)
 }

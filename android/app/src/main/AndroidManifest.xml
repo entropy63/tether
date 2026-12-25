@@ -26,6 +26,16 @@
     <uses-permission
         android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"
         tools:ignore="BatteryLife" />
+    <!-- "Find my phone": vibrate, stay awake for the minute it rings, and show the full
+         screen over the lock screen. The exact alarm permission is what lets Android 17
+         play the alarm sound and turn its volume up while Tether is closed. -->
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission
+        android:name="android.permission.USE_EXACT_ALARM"
+        tools:ignore="ExactAlarm" />
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <!-- Also for the low-latency Wi-Fi lock while "Keys & mouse" is on the screen. -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- The fingerprint (or screen lock) check in front of the history. -->
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
 
@@ -71,6 +81,18 @@
             android:noHistory="true"
             android:taskAffinity=""
             android:theme="@style/Theme.Tether.Dialog" />
+
+        <!-- "Find my phone" ringing. Not exported: no other app can make the phone ring
+             or stop it. -->
+        <activity
+            android:name=".find.RingActivity"
+            android:configChanges="keyboard|keyboardHidden|orientation|screenLayout|screenSize|smallestScreenSize|uiMode"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleInstance"
+            android:showWhenLocked="true"
+            android:taskAffinity=""
+            android:turnScreenOn="true" />
 
         <!-- Takes the focus for a moment to read the clipboard, then finishes. -->
         <activity

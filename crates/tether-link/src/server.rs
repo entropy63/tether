@@ -5,7 +5,7 @@
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Shutdown, SocketAddr, SocketAddrV4, TcpListener, TcpStream, UdpSocket};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -16,7 +16,10 @@ use crate::identity::{Fingerprint, Identity};
 use crate::pairing::{self, Claim, PairCode, Window};
 use crate::store::{clean_name, PairedPhone, PhoneStore};
 use crate::timed::Timed;
-use crate::types::{Command, CommandError, Envelope, PcInfo, Refusal, Request, Response, State, WakeTarget};
+use crate::types::{
+    Blocked, Command, CommandError, Envelope, InputEvent, PcInfo, Refusal, Request, Response, State, Stats, WakeTarget,
+    MAX_WAIT_SECS,
+};
 use crate::{discovery, frame, tls, PROTOCOL};
 
 /// The handshake and the first message together must be done this fast.
@@ -27,8 +30,8 @@ const IDLE_TIMEOUT: Duration = Duration::from_secs(90);
 /// address. Paired phones are counted apart, so strangers cannot take their place.
 const MAX_WAITING: usize = 24;
 const MAX_WAITING_PER_ADDRESS: usize = 4;
-/// A phone holds separate connections for commands, waiting and transfers.
-const MAX_PER_PHONE: usize = 6;
+/// A phone holds separate connections for commands, input, waiting and transfers.
+const MAX_PER_PHONE: usize = 10;
 
 /// What the PC part of the app provides.
 pub trait Handler: Send + Sync + 'static {
@@ -48,8 +51,49 @@ pub trait Handler: Send + Sync + 'static {
     fn sync(&self, _phone: Fingerprint, _body: Value) -> Option<Value> {
         None
     }
+    /// Mouse and keyboard from a paired phone, on its connection `connection` (a
+    /// later one has a higher number). `events` has passed
+    /// [`InputEvent::batch_is_valid`]; it may be empty, which only says "still here".
+    fn input(
+        &self,
+        _phone: Fingerprint,
+        _connection: u64,
+        _events: &[InputEvent],
+    ) -> Result<Option<Blocked>, CommandError> {
+        Err(CommandError::Unavailable)
+    }
+    /// A connection that sent input has ended: let go of whatever it held.
+    fn input_ended(&self, _phone: Fingerprint, _connection: u64) {}
+    /// Read the PC once. May take about a second. `None`: this PC does not tell.
+    fn stats(&self) -> Option<Stats> {
+        None
+    }
+    /// The number of the call for `phone` that is waiting now, if any.
+    fn ringing(&self, _phone: Fingerprint) -> Option<u64> {
+        None
+    }
+    /// Block until there is a call for `phone` other than `seen`, or `timeout` has
+    /// passed. The outer `None`: this PC does not ring phones.
+    fn wait_ring(&self, _phone: Fingerprint, _seen: u64, _timeout: Duration) -> Option<Option<u64>> {
+        None
+    }
     /// A phone paired, connected or left.
     fn phones_changed(&self) {}
+}
+
+/// Tells the handler when a connection that sent input is over, however it ends.
+struct InputUse<'a> {
+    handler: &'a dyn Handler,
+    phone: Option<Fingerprint>,
+    connection: u64,
+}
+
+impl Drop for InputUse<'_> {
+    fn drop(&mut self) {
+        if let Some(phone) = self.phone {
+            self.handler.input_ended(phone, self.connection);
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -97,6 +141,7 @@ struct Shared {
     window: Mutex<Window>,
     live: Mutex<Vec<Live>>,
     next_id: AtomicU64,
+    input_gate: RwLock<()>,
     stop: AtomicBool,
     pc: Fingerprint,
 }
@@ -132,6 +177,7 @@ impl Server {
             window: Mutex::new(Window::default()),
             live: Mutex::new(Vec::new()),
             next_id: AtomicU64::new(1),
+            input_gate: RwLock::new(()),
             stop: AtomicBool::new(false),
             pc: identity.fingerprint(),
         });
@@ -190,6 +236,8 @@ impl Server {
     /// Forget a phone and cut its connections at once.
     pub fn remove_phone(&self, phone: Fingerprint) -> io::Result<bool> {
         let removed = lock(&self.shared.store).remove(phone);
+        // Wait out any input that was checked before the phone was removed.
+        drop(self.shared.input_gate.write().unwrap_or_else(|p| p.into_inner()));
         for live in lock(&self.shared.live).iter().filter(|l| l.phone == Some(phone)) {
             let _ = live.stream.shutdown(Shutdown::Both);
         }
@@ -313,6 +361,7 @@ fn serve(stream: TcpStream, config: Arc<ServerConfig>, shared: &Shared, id: u64)
 
     let mut last_seq = 0u64;
     let mut admitted = false;
+    let mut input = InputUse { handler: shared.handler.as_ref(), phone: None, connection: id };
     loop {
         let message: Envelope<Request> = frame::read(&mut tls)?;
         if message.seq <= last_seq {
@@ -344,8 +393,35 @@ fn serve(stream: TcpStream, config: Arc<ServerConfig>, shared: &Shared, id: u64)
                 }
                 match body {
                     Request::Hello => Response::Info { info: info(shared, reached) },
-                    Request::GetState => Response::State { state: shared.handler.state() },
-                    Request::Run { command } => run(shared, &command),
+                    Request::GetState => Response::State { state: state_for(shared, phone) },
+                    Request::Run { command } => run(shared, phone, &command),
+                    Request::Input { events } => {
+                        // Held while the input happens, so that "Remove" at the PC
+                        // returns only when nothing more of this phone can follow.
+                        let _gate = shared.input_gate.read().unwrap_or_else(|p| p.into_inner());
+                        if !lock(&shared.store).is_paired(phone) {
+                            Response::Refused { why: Refusal::NotPaired }
+                        } else if !InputEvent::batch_is_valid(&events) {
+                            Response::Refused { why: Refusal::Command(CommandError::Invalid) }
+                        } else {
+                            input.phone = Some(phone);
+                            match shared.handler.input(phone, id, &events) {
+                                Ok(blocked) => Response::Input { blocked },
+                                Err(e) => Response::Refused { why: Refusal::Command(e) },
+                            }
+                        }
+                    }
+                    Request::Stats => match shared.handler.stats() {
+                        Some(stats) => Response::Stats { stats },
+                        None => Response::Refused { why: Refusal::Command(CommandError::Unavailable) },
+                    },
+                    Request::Wait { secs, seen } => {
+                        let timeout = Duration::from_secs(u64::from(secs.min(MAX_WAIT_SECS)));
+                        match shared.handler.wait_ring(phone, seen, timeout) {
+                            Some(ring) => Response::Wait { ring },
+                            None => Response::Refused { why: Refusal::Command(CommandError::Unavailable) },
+                        }
+                    }
                     Request::Sync { body } => match shared.handler.sync(phone, body) {
                         Some(body) => Response::Sync { body },
                         None => Response::Refused { why: Refusal::Command(CommandError::Unavailable) },
@@ -394,12 +470,16 @@ fn admit(shared: &Shared, id: u64, phone: Fingerprint, sock: &mut Timed) -> io::
     Ok(())
 }
 
-fn run(shared: &Shared, command: &Command) -> Response {
+fn state_for(shared: &Shared, phone: Fingerprint) -> State {
+    State { ring: shared.handler.ringing(phone), ..shared.handler.state() }
+}
+
+fn run(shared: &Shared, phone: Fingerprint, command: &Command) -> Response {
     let result = if command.is_valid() { shared.handler.run(command) } else { Err(CommandError::Invalid) };
     match result {
         Ok(()) => {
             log::info!("link: did {}", name_of(command));
-            Response::State { state: shared.handler.state() }
+            Response::State { state: state_for(shared, phone) }
         }
         Err(e) => {
             log::warn!("link: could not do {}: {e:?}", name_of(command));

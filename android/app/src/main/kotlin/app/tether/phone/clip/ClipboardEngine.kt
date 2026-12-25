@@ -27,7 +27,13 @@ import app.tether.phone.TetherApp
 import app.tether.phone.data.KeystoreBox
 import app.tether.phone.data.PcStore
 import app.tether.phone.data.SecretBox
+import app.tether.phone.find.LinkRingPort
+import app.tether.phone.find.RingLoop
+import app.tether.phone.find.RingTarget
+import app.tether.phone.find.Ringer
 import app.tether.phone.link.AndroidNetwork
+import app.tether.phone.link.Link
+import app.tether.phone.link.NativeLink
 import app.tether.phone.link.Network
 import app.tether.phone.ui.hasLocalNetwork
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -77,6 +83,8 @@ class ClipboardEngine(
     /** The pairing, shared with the rest of the app. */
     private val pcs: PcStore = app.store,
     private val wifi: Network = AndroidNetwork(app),
+    link: Link = NativeLink(),
+    ringer: Ringer = app.ringer,
 ) : Clipboard {
     private val folder = File(app.noBackupFilesDir, "clip")
     private val store = ClipStore(folder, box, native) { app.settings.prefs.value.sync }
@@ -113,6 +121,14 @@ class ClipboardEngine(
     override val access: StateFlow<ClipAccess> = _access.asStateFlow()
 
     private val loop = SyncLoop(store, Host(), incoming)
+    /** Waits to be called for "Find my phone", for as long as the service runs. */
+    private val rings = RingLoop(
+        LinkRingPort(link),
+        target = ::ringTarget,
+        stamp = ::ringStamp,
+        seen = { ringer.seen },
+        ring = { ringer.ring(it) },
+    )
 
     // The service's life and the log access, all on the main thread.
     private var serving = false
@@ -135,6 +151,7 @@ class ClipboardEngine(
     private val screen = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             loop.poke()
+            rings.poke()
             // The service may run for weeks without the app being opened.
             tidy()
         }
@@ -460,8 +477,12 @@ class ClipboardEngine(
         } else {
             app.registerReceiver(screen, filter)
         }
-        wifi.watch { loop.poke() }
+        wifi.watch {
+            loop.poke()
+            rings.restart()
+        }
         loop.start()
+        rings.start()
         startWatching(inFront())
         tidy()
     }
@@ -472,6 +493,7 @@ class ClipboardEngine(
         app.unregisterReceiver(screen)
         wifi.stopWatching()
         loop.stop()
+        rings.stop()
         watcher.stop()
         flowing = false
         notices.cancelResume()
@@ -493,6 +515,7 @@ class ClipboardEngine(
         }
         readClipboard(explicit = false)
         loop.poke()
+        rings.poke()
         refreshStatus()
         tidy()
     }
@@ -515,6 +538,7 @@ class ClipboardEngine(
         io.launch {
             paired()
             loop.poke()
+            rings.pairingChanged()
         }
         refreshStatus()
     }
@@ -559,6 +583,34 @@ class ClipboardEngine(
         return Pairing(identity, record, stamp)
     }
 
+    // Find my phone.
+
+    private fun ringStamp(): String? {
+        val record = pcs.record() ?: return null
+        if (pcs.forgotten) return null
+        val pc = runCatching { Json.parseToJsonElement(record).jsonObject["pc"].toString() }.getOrNull()
+        return "$pc ${pcs.pairedAt()}"
+    }
+
+    /** As for sync, except that the screen may be off: that is when a phone gets lost. */
+    private fun ringTarget(): RingTarget? {
+        if (!app.settings.prefs.value.sync || !hasLocalNetwork(app) || !(wifi.useWifi() && atHome())) return null
+        if (pcs.forgotten) return null
+        val record = pcs.record() ?: return null
+        val identity = runCatching { pcs.identity() }.getOrNull() ?: return null
+        return RingTarget(identity, record)
+    }
+
+    /**
+     * With Tether closed, only the network the PC was last reached on will do: on
+     * any other Wi-Fi the service neither calls out nor looks for the PC.
+     */
+    private fun atHome(): Boolean {
+        if (inFront()) return true
+        val addresses = pcs.record()?.let(::pcAddresses)
+        return addresses.isNullOrEmpty() || wifi.near(addresses)
+    }
+
     // Housekeeping.
 
     /** Old items and copies of files nothing points to any more; a few times a day is plenty. */
@@ -594,16 +646,6 @@ class ClipboardEngine(
             wifi = wifi.useWifi() && atHome(),
             interactive = app.getSystemService(PowerManager::class.java).isInteractive,
         )
-
-        /**
-         * With Tether closed, only the network the PC was last reached on will do: on
-         * any other Wi-Fi the service neither calls out nor looks for the PC.
-         */
-        private fun atHome(): Boolean {
-            if (inFront()) return true
-            val addresses = pcs.record()?.let(::pcAddresses)
-            return addresses.isNullOrEmpty() || wifi.near(addresses)
-        }
 
         override fun pairing() = paired()
 

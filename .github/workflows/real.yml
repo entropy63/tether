@@ -30,7 +30,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh api "repos/$GITHUB_REPOSITORY/contents/Tether_0.5.0_x64-setup.exe?ref=ci-results-sync" -H "Accept: application/vnd.github.raw" > "$RUNNER_TEMP/setup.exe"
+          gh api "repos/$GITHUB_REPOSITORY/contents/Tether_0.6.0_x64-setup.exe?ref=ci-results-candidate" -H "Accept: application/vnd.github.raw" > "$RUNNER_TEMP/setup.exe"
       - name: Run the two halves against each other
         shell: pwsh
         run: ./ci/real.ps1 -Setup "$env:RUNNER_TEMP\setup.exe" -Out real-results

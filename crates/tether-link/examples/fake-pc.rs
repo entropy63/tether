@@ -89,6 +89,9 @@ fn main() {
         tv_mode: Some(false),
         timer: None,
         phone_audio_paused: Some(false),
+        input: true,
+        stats: true,
+        ring: None,
     };
     let handler = Arc::new(Fake { state: Mutex::new(state), log: folder.join("commands.log") });
     let store = Arc::new(Mutex::new(PhoneStore::load(folder.join("phones.json"))));

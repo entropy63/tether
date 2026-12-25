@@ -11,8 +11,9 @@ use serde_json::Value;
 
 use crate::identity::{Fingerprint, Identity};
 use crate::pairing::PairCode;
+use crate::store::clean_name;
 use crate::timed::Timed;
-use crate::types::{Envelope, PcInfo, Refusal, Request, Response, State, WakeTarget};
+use crate::types::{Blocked, Envelope, InputEvent, PcInfo, Refusal, Request, Response, State, Stats, WakeTarget};
 use crate::{discovery, frame, tls, Command, DISCOVERY_PORT, PROTOCOL};
 
 /// How long one address gets before the next is tried.
@@ -176,7 +177,9 @@ impl Session {
 
     pub fn info(&mut self) -> Result<PcInfo, LinkError> {
         match self.request(Request::Hello)? {
-            Response::Info { info } if info.protocol == PROTOCOL => Ok(info),
+            Response::Info { info } if info.protocol == PROTOCOL => {
+                Ok(PcInfo { pc_name: pc_name(&info.pc_name), ..info })
+            }
             _ => Err(LinkError::Protocol),
         }
     }
@@ -197,11 +200,44 @@ impl Session {
         }
     }
 
+    pub fn input(&mut self, events: Vec<InputEvent>) -> Result<Option<Blocked>, LinkError> {
+        match self.request(Request::Input { events })? {
+            Response::Input { blocked } => Ok(blocked),
+            _ => Err(LinkError::Protocol),
+        }
+    }
+
+    pub fn stats(&mut self) -> Result<Stats, LinkError> {
+        match self.request(Request::Stats)? {
+            Response::Stats { stats } => Ok(stats),
+            _ => Err(LinkError::Protocol),
+        }
+    }
+
+    /// Wait up to `secs` seconds for the PC to call this phone.
+    pub fn wait(&mut self, secs: u32, seen: u64) -> Result<Option<u64>, LinkError> {
+        let limit = REPLY_TIMEOUT + Duration::from_secs(u64::from(secs));
+        match self.request_within(Request::Wait { secs, seen }, limit)? {
+            Response::Wait { ring } => Ok(ring),
+            _ => Err(LinkError::Protocol),
+        }
+    }
+
     pub fn run(&mut self, command: Command) -> Result<State, LinkError> {
         match self.request(Request::Run { command })? {
             Response::State { state } => Ok(state),
             _ => Err(LinkError::Protocol),
         }
+    }
+}
+
+/// The PC's word for itself, made fit to show: short, on one line.
+fn pc_name(raw: &str) -> String {
+    let name = clean_name(raw);
+    if raw.trim().is_empty() {
+        "PC".to_string()
+    } else {
+        name
     }
 }
 
@@ -223,7 +259,7 @@ pub fn pair(identity: &Identity, qr_text: &str, phone_name: &str) -> Result<PcRe
     let code = PairCode::parse(qr_text).ok_or(LinkError::BadCode)?;
     let mut record = PcRecord {
         pc: code.pc,
-        name: code.pc_name.clone(),
+        name: pc_name(&code.pc_name),
         port: code.port,
         addresses: code.addresses.clone(),
         wake: Vec::new(),
@@ -233,7 +269,7 @@ pub fn pair(identity: &Identity, qr_text: &str, phone_name: &str) -> Result<PcRe
     let request = Request::Pair { secret: code.secret, name: phone_name.to_string() };
     match session.request(request)? {
         Response::Info { info } if info.protocol == PROTOCOL => {
-            record.name = info.pc_name;
+            record.name = pc_name(&info.pc_name);
             record.wake = info.wake;
             record.last = Some(session.address);
             Ok(record)

@@ -303,8 +303,59 @@ Check 'phone switch on again: new copies cross' ((PcText) -ceq 'phone-on-again-b
 Check 'phone switch: the search used below does find a phone copy' ((Paste-Found 'again') -match 'again')
 Check 'phone switch off: what was copied then never reaches the PC' ((Paste-Found '999') -ceq 'nothing-found')
 
+# 11. The phone's keyboard and mouse, into a real window.
+$typed = Join-Path $files 'typed.txt'
+$window = Join-Path $files 'target.ps1'
+@'
+param($Out)
+Add-Type -AssemblyName System.Windows.Forms
+$f = New-Object Windows.Forms.Form; $f.Text = 'Real target'; $f.Width = 640; $f.Height = 240; $f.TopMost = $true
+$t = New-Object Windows.Forms.TextBox; $t.Multiline = $true; $t.Dock = 'Fill'
+$t.add_TextChanged({ [IO.File]::WriteAllText($Out, $t.Text, [Text.Encoding]::UTF8) })
+$f.Controls.Add($t); $f.add_Shown({ $f.Activate(); $t.Focus() })
+[void]$f.ShowDialog()
+'@ | Set-Content $window -Encoding UTF8
+$target = Start-Process powershell.exe -PassThru -ArgumentList '-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', "`"$window`"", '-Out', "`"$typed`""
+Start-Sleep 8
+$hwnd = [Win]::FindWindow([NullString]::Value, 'Real target')
+[Win]::keybd_event(0x12, 0, 0, [IntPtr]::Zero); [void][Win]::SetForegroundWindow($hwnd); [Win]::keybd_event(0x12, 0, 2, [IntPtr]::Zero)
+Start-Sleep 1
+$events = Join-Path $files 'events.json'
+$arabic = -join [char[]](0x645, 0x631, 0x62d, 0x628, 0x627)
+$words = "typed-by-phone $arabic"
+[IO.File]::WriteAllText($events, (ConvertTo-Json -Compress -InputObject @(@{ 'do' = 'text'; text = $words })))
+$said = Phone-Say input $phone $events
+Start-Sleep 2
+$got = if (Test-Path $typed) { [IO.File]::ReadAllText($typed).TrimStart([char]0xFEFF) } else { '' }
+Check 'keyboard: what the phone types, English and Arabic, appears in the window' ($got -ceq $words)
+Check 'keyboard: the phone is told nothing is in the way' (($said -join ' ') -match '"blocked":null')
+[void]$target.CloseMainWindow(); if (-not $target.WaitForExit(5000)) { Stop-Process -Id $target.Id -Force }
+
+# 12. The PC's readings.
+$said = Phone-Say stats $phone
+$line = @($said | Where-Object { $_ -match '"ok"' }) | Select-Object -Last 1
+$s = if ($line) { (ConvertFrom-Json $line).ok } else { $null }
+Check 'stats: the phone gets memory, disk and uptime' ([bool]$s -and $s.memory -and $s.disk -and $s.uptime_secs -gt 0)
+
+# 13. Find my phone, from the PC's Phones page.
+$waitFile = Join-Path $files 'ring.txt'
+$waiting = Start-Process $drv -PassThru -ArgumentList 'wait', "`"$phone`"", '90' -RedirectStandardOutput $waitFile
+Start-Process $exe
+foreach ($i in 1..60) { if ([Win]::IsWindowVisible((SettingsWindow))) { break }; Start-Sleep -Milliseconds 500 }
+Start-Sleep 2
+[void](Invoke-Ui 'Phones')
+Start-Sleep 2
+Check 'find: the Ring button can be pressed' (Invoke-Ui 'Ring Test phone')
+$answered = $waiting.WaitForExit(30000)
+Get-Content $waitFile | ForEach-Object { Say "      $_" }
+Check 'find: the waiting phone is told to ring' ($answered -and (Get-Content $waitFile -Raw) -match '"ring":\d+')
+Start-Sleep 1
+Shot 'ringing' (SettingsWindow)
+if (-not $answered) { Stop-Process -Id $waiting.Id -Force }
+
 Stop-Tether
 Copy-Item $log (Join-Path $Out 'tether.log') -Force
 Check 'log holds nothing that was synced' (-not (Select-String -Path $log -Pattern 'from-pc|from-phone|while-|instant-|report-|tether1:' -Quiet))
+Check 'log holds nothing that was typed' (-not (Select-String -Path $log -Pattern 'typed-by-phone' -Quiet))
 Say "DONE  failed: $($script:failed.Count)"
 if ($script:failed.Count) { throw "Failed checks: $($script:failed -join '; ')" }
