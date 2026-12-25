@@ -123,6 +123,14 @@ test("Esc closes it, and closing puts the history back", HERE, async (page) => {
   assert.ok(await page.locator("main.pop").isVisible());
 });
 
+test("from the phone controls to the history, ready to type", HERE, async (page) => {
+  await emit(page, "tray-show");
+  await emit(page, "popup-open");
+  await emit(page, "popup-show");
+  assert.ok(await page.locator("main.pop").isVisible());
+  assert.equal(await page.evaluate(() => document.activeElement.id), "q");
+});
+
 (async () => {
   const browser = await launch();
   let failed = 0;

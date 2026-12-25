@@ -176,7 +176,11 @@
     });
     // Sent when the popup is hidden: the history is what opens next by shortcut.
     await listen("popup-open", () => view(false));
-    await listen("popup-show", () => view(false));
+    await listen("popup-show", () => {
+      view(false);
+      // Its own handler ran while the history was still hidden.
+      $("q").focus();
+    });
     await listen("tray-changed", () => {
       if (shown() && !document.hidden) load();
     });
