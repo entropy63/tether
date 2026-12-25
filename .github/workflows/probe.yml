@@ -1,0 +1,41 @@
+# A side branch for one measurement; never merged.
+name: popup probe
+on:
+  push:
+    branches: [popup-probe2]
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    runs-on: windows-latest
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Toolchain
+        run: rustup toolchain install stable --profile minimal
+      - name: Build as it is
+        working-directory: app
+        shell: bash
+        run: |
+          npx --yes @tauri-apps/cli@2.13.1 build --no-bundle -- --locked
+          mkdir -p "$RUNNER_TEMP/asleep" && cp ../target/release/tether.exe "$RUNNER_TEMP/asleep/"
+      - name: Build without putting the popup to sleep
+        working-directory: app
+        shell: bash
+        run: |
+          sed -i 's/let _ = v.TrySuspend(&done);/let _ = (\&v, \&done);/' src/popup.rs
+          grep -n "(&v, &done)" src/popup.rs
+          npx --yes @tauri-apps/cli@2.13.1 build --no-bundle -- --locked
+          mkdir -p "$RUNNER_TEMP/awake" && cp ../target/release/tether.exe "$RUNNER_TEMP/awake/"
+      - name: Test helper
+        run: cargo build --release --locked -p tether-win --example ci-tool
+      - name: Measure
+        shell: pwsh
+        run: |
+          mkdir ci-out | Out-Null
+          ./ci/probe.ps1 -Out ci-out
+          Select-String -Path ci-out/smoke.txt -Pattern '^(SEED|TRY)' | ForEach-Object { "RESULT $($_.Line)" }
