@@ -14,6 +14,7 @@ class SwitchReceiver : BroadcastReceiver() {
         val app = context.applicationContext as TetherApp
         val notices = Notices(context)
         when (intent.action) {
+            CANCEL_FILE -> intent.getStringExtra(EXTRA_ID)?.let(app.clipboard::cancelTransfer)
             SYNC_ON -> app.switches.setSync(true)
             SYNC_OFF -> {
                 app.switches.setSync(false)
@@ -43,5 +44,7 @@ class SwitchReceiver : BroadcastReceiver() {
         const val SYNC_OFF = "app.tether.phone.SYNC_OFF"
         const val AUDIO_ON = "app.tether.phone.AUDIO_ON"
         const val AUDIO_OFF = "app.tether.phone.AUDIO_OFF"
+        const val CANCEL_FILE = "app.tether.phone.CANCEL_FILE"
+        const val EXTRA_ID = "id"
     }
 }

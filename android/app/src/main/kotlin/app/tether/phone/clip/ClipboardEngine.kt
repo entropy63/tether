@@ -63,6 +63,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -123,6 +124,8 @@ class ClipboardEngine(
     override val status: StateFlow<SyncStatus> = _status.asStateFlow()
     private val _transfers = MutableStateFlow<Map<String, Transfer>>(emptyMap())
     override val transfers: StateFlow<Map<String, Transfer>> = _transfers.asStateFlow()
+    /** Files the PC sent that are on their way, with the percent last shown. */
+    private val arriving = ConcurrentHashMap<String, Int>()
     private val _access = MutableStateFlow(ClipAccess(false, false, false, false, false))
     override val access: StateFlow<ClipAccess> = _access.asStateFlow()
     private val _copyCheck = MutableStateFlow(CopyCheck())
@@ -372,6 +375,8 @@ class ClipboardEngine(
 
     override fun cancelTransfer(id: String) {
         _transfers.update { it - id }
+        arriving.remove(id)
+        notices.cancelIncoming(id)
         loop.cancel(id)
         if (!loop.running()) io.launch { if (store.ensureOpen()) store.cancelDownload(id, File(incoming, id)) }
     }
@@ -663,6 +668,8 @@ class ClipboardEngine(
         logs.stop()
         notices.cancelResume()
         failTransfers()
+        // Nothing fetches them now; the PC offers them again when sync is back.
+        arriving.keys.toList().forEach { arriving.remove(it); notices.cancelIncoming(it) }
         refreshAccess()
         refreshStatus()
     }
@@ -885,9 +892,31 @@ class ClipboardEngine(
             }
         }
 
+        override fun receiving(id: String, transfer: Transfer?) {
+            if (transfer == null) {
+                arriving.remove(id)
+                _transfers.update { it - id }
+                notices.cancelIncoming(id)
+                return
+            }
+            var shown: Transfer = transfer
+            _transfers.update {
+                // A failure keeps the figures it had got to.
+                shown = if (transfer.failed) it[id]?.copy(failed = true) ?: transfer else transfer
+                it + (id to shown)
+            }
+            val percent = if (shown.total > 0) (shown.done * 100 / shown.total).toInt() else 0
+            val step = if (shown.failed) -1 else percent
+            // Only a new percent is worth telling Android.
+            if (arriving.put(id, step) != step) notices.incoming(id, percent, shown.failed)
+        }
+
         // Off the sync thread: moving a big file takes a while.
         override fun downloaded(id: String) {
-            io.launch { finishDownload(id) }
+            io.launch {
+                finishDownload(id)
+                if (arriving.remove(id) != null) notices.received(id, saved = id !in _transfers.value)
+            }
         }
     }
 

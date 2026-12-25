@@ -137,6 +137,46 @@ class SyncLoopTest {
         until("received") { native.count("sync") > before + 1 }
     }
 
+    private val offer = """{"ok":{"changes":false,"wanted":[],"offered":["a"]}}"""
+
+    @Test
+    fun a_file_the_pc_sends_is_fetched_without_a_tap() {
+        loop.start()
+        until("synced") { status() == SyncStatus.Synced }
+        native.downloads += """{"ok":{"state":"going","done":5,"total":10}}"""
+        native.downloads += """{"ok":{"state":"done"}}"""
+        val syncs = native.count("sync")
+        native.news.put(offer)
+        until("arrived") { host.downloaded == listOf("a") }
+        assertTrue("the item itself comes first", native.count("sync") > syncs)
+        assertEquals(listOf("a" to Transfer(0, 0), "a" to Transfer(5, 10)), host.transfers.toList())
+    }
+
+    @Test
+    fun a_dropped_connection_does_not_give_up_on_a_sent_file() {
+        loop.start()
+        until("synced") { status() == SyncStatus.Synced }
+        // With nothing queued every step finds the connection gone.
+        native.news.put(offer)
+        until("tried often") { native.count("download") >= 5 }
+        assertTrue(host.transfers.none { it.second?.failed == true })
+        native.downloads += """{"ok":{"state":"done"}}"""
+        loop.poke()
+        until("arrived") { host.downloaded == listOf("a") }
+    }
+
+    @Test
+    fun stopping_a_sent_file_tells_the_pc() {
+        loop.start()
+        until("synced") { status() == SyncStatus.Synced }
+        repeat(2000) { native.downloads += """{"ok":{"state":"going","done":5,"total":10}}""" }
+        native.news.put(offer)
+        until("going") { native.count("download") > 0 }
+        loop.cancel("a")
+        until("told") { native.count("refuse_offer") == 1 }
+        until("gone from the list") { host.transfers.last() == ("a" to null) }
+    }
+
     @Test
     fun another_network_brings_new_connections() {
         loop.start()
