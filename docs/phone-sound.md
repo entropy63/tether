@@ -104,7 +104,8 @@ If nothing changed within `secs` (30 at most): `{"type":"mixer","mixer":null}`.
 - Keep asking only while the menu is open, on a connection of its own, and close
   that connection when the menu closes. The PC reads the sessions only while a
   `mixer_wait` is being held, so ask for short waits (10 s).
-- Several sessions of one app are one row. Ended sessions are left out.
+- Several sessions of one app are one row. Ended sessions are left out. Rows are in
+  order of name, and do not move when an app starts or stops playing.
   `playing`: it is making sound now. `system`: Windows' system sounds, listed last.
 - `id` is opaque and only good for the output in use. `rev` only says whether
   the list is the same; do not compare sizes.

@@ -70,6 +70,15 @@ whether its state really follows the sound is itself untested.
 - Never used with a real phone: that the buttons and slider do the right thing in the
   phone's players, and that the phone reports back.
 
+## Volume mixer (PC half of 0.8.0)
+
+- The rows, the waiting and the commands are tested with a pretend PC. The part that
+  asks Windows for its sound sessions has only been compiled: Wine does not have the
+  session list. `mixer-probe.exe` (`crates/tether-control/examples/`) checks it on a
+  real Windows by playing silence and changing only its own volume.
+- Never used with a real phone: how quickly a change shows, and whether the names
+  match what Windows' own mixer shows.
+
 ## Phone control (PC half)
 
 The rules are tested against a pretend PC, over the real encrypted link on one machine.

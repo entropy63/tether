@@ -18,6 +18,12 @@ fn reading_the_pc_works() {
     assert!(outputs.iter().filter(|o| o.current).count() <= 1);
     assert!(outputs.iter().all(|o| !o.id.is_empty() && o.id.len() <= 512 && !o.name.is_empty()));
 
+    assert!(pc.has_mixer());
+    let sessions = pc.sound_sessions();
+    assert!(sessions.iter().all(|s| !s.app.is_empty() && s.volume <= 100));
+    assert!(sessions.iter().filter(|s| s.system).all(|s| s.app == "system"));
+    println!("{} sound sessions", sessions.len());
+
     let projection = pc.projection();
     let adapters = pc.adapters();
     assert!(!adapters.is_empty(), "a build machine has a network card");

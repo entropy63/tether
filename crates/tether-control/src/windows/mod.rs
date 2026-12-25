@@ -7,6 +7,7 @@ mod com;
 mod display;
 pub mod firewall;
 mod input;
+mod mixer;
 mod policy;
 mod power;
 mod shell;
@@ -16,7 +17,7 @@ mod stats;
 use tether_link::types::{AudioOutput, Blocked, Key, MouseButton, Stats};
 use tether_link::{CommandError, Projection};
 
-use crate::machine::Machine;
+use crate::machine::{Machine, SoundSession};
 use crate::net::Adapter;
 
 pub use adapters::public_network;
@@ -116,5 +117,14 @@ impl Machine for SystemMachine {
     }
     fn stats(&self) -> Stats {
         stats::read()
+    }
+    fn has_mixer(&self) -> bool {
+        true
+    }
+    fn sound_sessions(&self) -> Vec<SoundSession> {
+        mixer::sessions()
+    }
+    fn set_sound_sessions(&self, app: &str, volume: Option<u8>, muted: Option<bool>) -> Result<(), CommandError> {
+        mixer::set(app, volume, muted)
     }
 }

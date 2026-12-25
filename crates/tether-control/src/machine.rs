@@ -3,6 +3,20 @@ use tether_link::{CommandError, Projection};
 
 use crate::net::Adapter;
 
+/// One sound session on the output in use, as Windows lists it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SoundSession {
+    /// The same for every session of one app, and only for those. Never sent.
+    pub app: String,
+    pub name: String,
+    /// 0 to 100.
+    pub volume: u8,
+    pub muted: bool,
+    pub playing: bool,
+    /// Windows' own sounds.
+    pub system: bool,
+}
+
 /// Everything that depends on the system. A reading that is `None` or empty means
 /// "this PC cannot do or tell that", and the phone then hides the control.
 pub trait Machine: Send + Sync + 'static {
@@ -59,4 +73,18 @@ pub trait Machine: Send + Sync + 'static {
     fn has_stats(&self) -> bool;
     /// Read the PC once; what cannot be read is `None`. May take about a second.
     fn stats(&self) -> Stats;
+
+    /// Whether this PC can list and change each app's volume.
+    fn has_mixer(&self) -> bool {
+        false
+    }
+    /// Every session that has not ended.
+    fn sound_sessions(&self) -> Vec<SoundSession> {
+        Vec::new()
+    }
+    /// Sets the volume, the mute, or both, of every session whose [`SoundSession::app`]
+    /// is `app`, which [`Machine::sound_sessions`] has just listed.
+    fn set_sound_sessions(&self, _app: &str, _volume: Option<u8>, _muted: Option<bool>) -> Result<(), CommandError> {
+        Err(CommandError::Unavailable)
+    }
 }
