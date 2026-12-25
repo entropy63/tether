@@ -1,15 +1,22 @@
 name: ocr probe
 on:
   push:
-    branches: [ocr-probe]
+    branches: [arabic-probe]
+permissions:
+  contents: read
 jobs:
   probe:
     runs-on: windows-latest
+    timeout-minutes: 20
     steps:
       - shell: powershell
         run: |
+          "--- text readers Windows can add:"
+          Get-WindowsCapability -Online -Name 'Language.OCR*' | ForEach-Object { "$($_.Name)  $($_.State)" }
+          "--- adding Arabic:"
+          $ar = Get-WindowsCapability -Online -Name 'Language.OCR*ar-*'
+          if ($ar) {
+            try { $ar | ForEach-Object { Add-WindowsCapability -Online -Name $_.Name } } catch { "could not add: $_" }
+          } else { "no Arabic text reader is listed" }
           $null = [Windows.Media.Ocr.OcrEngine,Windows.Foundation,ContentType=WindowsRuntime]
-          [System.Environment]::OSVersion.VersionString
-          "max dimension: " + [Windows.Media.Ocr.OcrEngine]::MaxImageDimension
-          "languages: " + (([Windows.Media.Ocr.OcrEngine]::AvailableRecognizerLanguages | % LanguageTag) -join ', ')
-          "profile engine: " + [bool][Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
+          "languages now: " + (([Windows.Media.Ocr.OcrEngine]::AvailableRecognizerLanguages | % LanguageTag) -join ', ')
