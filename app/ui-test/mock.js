@@ -25,6 +25,7 @@
   const item = (o) => Object.assign({
     id: newId(), kind: "text", private: false, saved: false, title: null, text: "", copied_ms: now,
     width: 0, height: 0, file_count: 0, file_bytes: 0, size: 100, thumb: null,
+    from_phone: false, away: false, transfer: null,
   }, o);
 
   function sample() {
@@ -62,6 +63,7 @@
   const clipboard = {
     mask_private: config.mask !== false, text_days: 30, photo_days: 7, video_days: 7, file_days: 7, max_mb: 2048,
     shortcut: { win: true, ctrl: false, alt: true, shift: false, key: 86 }, use_win_v: false,
+    sync: true, phone_clipboard: true,
   };
   const settings = {
     version: 1, start_with_windows: true,
@@ -72,6 +74,9 @@
     count: 128, bytes: 47185920, shortcut_label: "Win+Alt+V", shortcut_error: null, winv_waiting: false,
     problem: config.problem || (config.scenario === "locked" ? "locked" : null),
   };
+  // The phone, as clip_list tells it. No phone paired unless a test says so.
+  const phone = Object.assign({ paired: false, connected: false }, config.sync);
+  if (config.sync && config.sync.on !== undefined) clipboard.sync = config.sync.on;
   if (config.winvWaiting) {
     clipboard.use_win_v = true;
     info.winv_waiting = true;
@@ -91,6 +96,7 @@
     emit(name, payload) {
       (listeners[name] || []).forEach((f) => f({ event: name, payload }));
     },
+    phone,
     get history() { return history; },
     add(o, top = true) {
       const added = item(o);
@@ -111,12 +117,16 @@
       id: it.id, kind: it.kind, private: it.private, masked, saved: it.saved, title: it.title,
       preview: masked ? "" : it.text.replace(/\s+/g, " ").slice(0, 300), copied_ms: it.copied_ms,
       width: it.width, height: it.height, file_count: it.file_count, file_bytes: it.file_bytes, size: it.size,
-      thumb: it.thumb,
+      thumb: it.thumb, from_phone: it.from_phone, away: it.away, transfer: it.transfer && { ...it.transfer },
       days_left: tab === "saved" || !days ? null : Math.max(0, days - Math.floor((now - it.copied_ms) / DAY) - 1),
     };
   }
 
   const find = (id) => history.find((x) => x.id === id) || saved.find((x) => x.id === id);
+
+  mock.find = find;
+
+  const sizeOf = (it) => (it.file_count ? it.file_bytes : it.size);
 
   const commands = {
     clip_list({ tab, query, offset, limit }) {
@@ -124,7 +134,17 @@
       const all = (tab === "saved" ? saved : history).filter((x) =>
         !needle || (x.text + "\n" + (x.title || "")).toLowerCase().includes(needle));
       return { items: all.slice(offset, offset + limit).map((x) => row(x, tab)), total: all.length,
-        problem: info.problem };
+        problem: info.problem,
+        sync: { on: clipboard.sync, paired: phone.paired, connected: clipboard.sync && phone.connected } };
+    },
+    clip_transfer({ id }) {
+      const it = find(id);
+      it.transfer = { state: "waiting", done: 0, total: sizeOf(it) };
+      return null;
+    },
+    clip_cancel_transfer({ id }) {
+      find(id).transfer = null;
+      return null;
     },
     clip_reveal: ({ id }) => find(id).text,
     clip_paste: () => null,

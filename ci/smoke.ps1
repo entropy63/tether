@@ -1,7 +1,8 @@
 # Installs the freshly built app on the CI Windows machine, runs it and records what
 # can be checked without Bluetooth hardware: it starts, the settings window opens
 # and is destroyed, the clipboard history copies, pastes into a real window and keeps
-# nothing readable on disk, speed, memory and processor use, Win+V, clean uninstall.
+# nothing readable on disk, speed, memory and processor use, Win+V, sync with a
+# pretend phone, clean uninstall.
 param([Parameter(Mandatory)][string]$Out)
 $ErrorActionPreference = 'Stop'
 New-Item -ItemType Directory -Force $Out | Out-Null
@@ -47,6 +48,7 @@ function Measure-Tether($label) {
   return @{ Count = $p.Count; PrivateMB = $priv / 1MB }
 }
 function Shot($name, $h = (SettingsWindow)) {
+  if ($h -eq [IntPtr]::Zero) { Say "NOTE  no window to photograph for $name"; return }
   $r = New-Object Win+RECT
   [void][Win]::SetForegroundWindow($h); Start-Sleep 1
   [void][Win]::GetWindowRect($h, [ref]$r)
@@ -445,7 +447,96 @@ Stop-Tether
 Copy-Item $log (Join-Path $Out 'tether.log') -Force
 Check 'log holds no pairing code' (-not (Select-String -Path $log -Pattern 'tether1:' -Quiet))
 
-# 9. Uninstall. Silent, so it must ask nothing and leave a firewall rule alone.
+# 9. Clipboard sync through the installed app, with a pretend phone on this machine
+# (ci-tool): the pairing files are written as pairing would write them.
+$ci = 'target\release\examples\ci-tool.exe'
+$phoneDir = Join-Path $env:RUNNER_TEMP 'tether-phone'
+$roaming = Join-Path $env:APPDATA 'app.tether.pc'
+$local = Join-Path $env:LOCALAPPDATA 'app.tether.pc'
+function Phone { $out = & $ci phone $phoneDir @args 2>&1 | ForEach-Object { "$_" }; $script:phoneExit = $LASTEXITCODE; @($out) }
+function Same-File($a, $b) { (Test-Path $b) -and ((Get-FileHash $a).Hash -eq (Get-FileHash $b).Hash) }
+Remove-Item $history, $phoneDir -Recurse -Force -ErrorAction SilentlyContinue
+& $ci pair-phone $roaming $local $phoneDir
+Check 'sync: a test phone is paired' ($LASTEXITCODE -eq 0)
+# Section 7 left Tether on Win+V. Back to Win+Alt+V here; put back below, because the
+# uninstall check looks at Win+V.
+$savedSettings = Get-Content $cfg -Raw
+$json = $savedSettings | ConvertFrom-Json
+$json | Add-Member -NotePropertyName clipboard -NotePropertyValue @{ use_win_v = $false } -Force
+$json | ConvertTo-Json -Depth 5 | Set-Content $cfg -Encoding ascii
+& netsh.exe advfirewall firewall add rule name="Tether phone link" dir=in action=allow program="$exe" profile=private | Out-Null
+Start-Process $exe -ArgumentList '--autostart'; Start-Sleep 12
+Check 'sync: with a paired phone the PC listens' (@(Sockets).Count -ge 1)
+Start-Target
+
+$out = Phone copy 'sync-from-phone-123'
+if ($script:phoneExit) { Say ($out -join "`n") }
+Check 'sync: the phone connects and sends a copy' ($script:phoneExit -eq 0)
+Start-Sleep 3
+Check 'sync: the phone copy is the PC clipboard' (((Clip 'get-text') -join '') -ceq 'sync-from-phone-123')
+Clear-Target
+Check 'sync: the popup opens' ((Open-Popup) -ge 0)
+Shot 'popup-sync-phone' (PopupWindow)
+Press 'Enter'; Start-Sleep 2
+Check-Text 'sync: the phone copy pastes on the PC' 'sync-from-phone-123'
+
+Copy-Item-Text 'set-text' 'sync-from-pc-456'
+$out = Phone sync
+Say ($out -join "`n")
+Check 'sync: the PC copy arrives on the phone' ([bool]($out -match 'from_phone=False sync-from-pc-456'))
+Check 'sync: nothing was sent back as a new item' (@($out -match '^item ').Count -eq 2)
+
+# A file on the phone: its name shows on the PC, the content comes with Transfer.
+$sent = Join-Path $env:RUNNER_TEMP 'report-from-phone.bin'
+$bytes = New-Object byte[] 3000000; (New-Object Random 7).NextBytes($bytes); [IO.File]::WriteAllBytes($sent, $bytes)
+$downloads = Join-Path $env:USERPROFILE 'Downloads\Tether'
+Remove-Item $downloads -Recurse -Force -ErrorAction SilentlyContinue
+$offerOut = Join-Path $env:RUNNER_TEMP 'offer.txt'
+$offer = Start-Process $ci -PassThru -ArgumentList 'phone', "`"$phoneDir`"", 'offer', "`"$sent`"", '60' -RedirectStandardOutput $offerOut -RedirectStandardError (Join-Path $env:RUNNER_TEMP 'offer-error.txt')
+foreach ($i in 1..100) { Start-Sleep -Milliseconds 200; if ((Test-Path $offerOut) -and (Select-String -Path $offerOut -Pattern 'offered' -Quiet)) { break } }
+Start-Sleep 1
+Check 'sync: a phone file is not fetched by itself' (-not (Test-Path (Join-Path $downloads 'report-from-phone.bin')))
+Clear-Target
+Open-Popup | Out-Null
+Shot 'popup-sync-away' (PopupWindow)
+Press 'Enter' # on an item that is still on the phone this means Transfer
+$got = Join-Path $downloads 'report-from-phone.bin'
+foreach ($i in 1..100) { Start-Sleep -Milliseconds 200; if (Test-Path $got) { break } }
+Start-Sleep 2
+Shot 'popup-sync-arrived' (PopupWindow)
+Check 'sync: Transfer fetches the file into Downloads\Tether, unchanged' (Same-File $sent $got)
+Check 'sync: the fetched file is marked as coming from outside' ([bool](Get-Item $got -Stream Zone.Identifier -ErrorAction SilentlyContinue))
+Check 'sync: no half-written file is left' (-not (Get-ChildItem $downloads -Filter '*.part' -Force -ErrorAction SilentlyContinue))
+[void]$offer.WaitForExit(20000)
+Check 'sync: the phone saw the transfer finish' ((Select-String -Path $offerOut -Pattern '^sent' -Quiet))
+if (PopupShown) { Press 'Esc' }
+
+# A file on the PC, fetched by the phone.
+$mine = Join-Path $env:RUNNER_TEMP 'report-from-pc.bin'
+(New-Object Random 11).NextBytes($bytes); [IO.File]::WriteAllBytes($mine, $bytes)
+Copy-Item-Text 'set-files' $mine
+$phoneFiles = Join-Path $env:RUNNER_TEMP 'tether-phone-files'
+Remove-Item $phoneFiles -Recurse -Force -ErrorAction SilentlyContinue
+$out = Phone fetch $phoneFiles
+if ($script:phoneExit) { Say ($out -join "`n") }
+Check 'sync: the phone fetches a PC file, unchanged' (Same-File $mine (Join-Path $phoneFiles 'report-from-pc.bin'))
+Measure-Tether 'after sync with a phone' | Out-Null
+Start-Sleep 30
+$synced = Measure-Tether 'after sync, waiting'
+Check 'sync, then waiting: under 60 MB private working set' ($synced.PrivateMB -lt 60)
+
+Stop-Process -Id $target.Id -Force
+Stop-Tether
+Copy-Item $log (Join-Path $Out 'tether.log') -Force
+Check 'log holds nothing that was synced' (-not (Select-String -Path $log -Pattern 'sync-from-|report-from-' -Quiet))
+$plain = Get-ChildItem $history -Recurse -File | Where-Object { Select-String -Path $_.FullName -Pattern 'sync-from-|report-from-' -Quiet }
+Check 'no synced text or file name readable in the history files' (-not $plain)
+Set-Content $cfg $savedSettings -Encoding ascii -NoNewline
+Remove-Item (Join-Path $roaming 'phones.json'), (Join-Path $local 'phone-key.bin') -Force -ErrorAction SilentlyContinue
+& netsh.exe advfirewall firewall delete rule name="Tether phone link" | Out-Null
+Remove-Item $targetFile, $sent, $mine -ErrorAction SilentlyContinue
+
+# 10. Uninstall. Silent, so it must ask nothing and leave a firewall rule alone.
 & netsh.exe advfirewall firewall add rule name="Tether phone link" dir=in action=allow program="$exe" profile=private | Out-Null
 Start-Process (Join-Path $env:LOCALAPPDATA 'Tether\uninstall.exe') -ArgumentList '/S' -Wait
 Start-Sleep 10

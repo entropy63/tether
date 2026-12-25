@@ -5,23 +5,25 @@ use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Manager, Wry};
 use tether_core::Status;
 
-use crate::{window, App};
+use crate::{commands, window, App};
 
 const ID: &str = "tether";
 
 pub struct TrayItems {
     status: MenuItem<Wry>,
     pause: CheckMenuItem<Wry>,
+    sync: CheckMenuItem<Wry>,
 }
 
 pub fn create(app: &AppHandle) -> tauri::Result<()> {
     let status = MenuItem::with_id(app, "status", "Phone audio", false, None::<&str>)?;
     let pause = CheckMenuItem::with_id(app, "pause", "Pause connection", true, false, None::<&str>)?;
+    let sync = CheckMenuItem::with_id(app, "sync", "Clipboard sync", true, true, None::<&str>)?;
     let settings = MenuItem::with_id(app, "settings", "Settings", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
     let line1 = PredefinedMenuItem::separator(app)?;
     let line2 = PredefinedMenuItem::separator(app)?;
-    let menu = Menu::with_items(app, &[&status, &pause, &line1, &settings, &line2, &quit])?;
+    let menu = Menu::with_items(app, &[&status, &pause, &sync, &line1, &settings, &line2, &quit])?;
 
     let mut tray = TrayIconBuilder::with_id(ID).tooltip("Tether").menu(&menu).on_menu_event(|app, event| {
         match event.id().as_ref() {
@@ -34,6 +36,15 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
                     }
                 }
             }
+            "sync" => {
+                if let Some(state) = app.try_state::<App>() {
+                    let on = !state.settings().clipboard.sync;
+                    if state.update(app, |s| s.clipboard.sync = on).is_err() {
+                        refresh(app);
+                    }
+                    commands::push_state(app);
+                }
+            }
             "settings" => window::open(app),
             "quit" => app.exit(0),
             _ => {}
@@ -43,7 +54,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         tray = tray.icon(icon.clone());
     }
     tray.build(app)?;
-    app.manage(TrayItems { status, pause });
+    app.manage(TrayItems { status, pause, sync });
     Ok(())
 }
 
@@ -67,7 +78,9 @@ pub fn refresh_with(app: &AppHandle, status: &Status) {
     let (Some(state), Some(items)) = (app.try_state::<App>(), app.try_state::<TrayItems>()) else {
         return;
     };
-    let audio = state.settings().audio;
+    let settings = state.settings();
+    let audio = settings.audio;
+    let _ = items.sync.set_checked(settings.clipboard.sync);
     let text = line(status, audio.phone.as_ref().map(|p| p.name.as_str()));
     let _ = items.status.set_text(&text);
     let _ = items.pause.set_checked(audio.paused);

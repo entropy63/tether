@@ -12,6 +12,7 @@
 
   const q = $("q");
   const list = $("list");
+  const tabButtons = $("tabs").querySelectorAll("button");
 
   let tab = "history";
   let items = [];
@@ -29,6 +30,11 @@
   let pending = Promise.resolve(); // the list being loaded, so keys act on what is shown
   let toastTimer = 0;
   let pasting = false;
+  let sync = null; // { on, paired, connected }, from the last list
+  let reloading = null; // the reloads asked for by changes, one at a time
+  let again = false; // something changed while one was on its way
+  const away = new Set(); // ids whose content is still on the phone, as last heard
+  const sending = new Set(); // transfer commands that have not been answered
   const revealed = new Map(); // id -> { text, timer }
   const rows = new Map(); // id -> element
 
@@ -102,18 +108,48 @@
       { day: "numeric", month: "short", year: sameYear ? undefined : "numeric" });
   }
 
+  // Copied sizes. A list of files counts its files; anything else counts itself.
+  function sizes(item, parts) {
+    if (item.file_count > 1) parts.push(item.file_count + " files");
+    const n = item.file_count ? item.file_bytes : item.size;
+    if (n) parts.push(bytes(n));
+  }
+
   function meta(item) {
-    const parts = [ago(item.copied_ms)];
+    const parts = [];
+    if (item.away) {
+      parts.push("On phone");
+      sizes(item, parts);
+      parts.push(ago(item.copied_ms));
+      return parts.join(" \u00b7 ");
+    }
+    if (item.from_phone || (sync && sync.paired)) parts.push(item.from_phone ? "Phone" : "PC");
+    parts.push(ago(item.copied_ms));
     if (item.kind !== "text") {
-      if (item.file_count > 1) parts.push(item.file_count + " files");
-      const n = item.file_count ? item.file_bytes : item.size;
-      if (n) parts.push(bytes(n));
+      sizes(item, parts);
       if (tab === "history" && item.days_left !== null && !item.saved) {
         const d = item.days_left;
         parts.push(d <= 0 ? "goes today" : d === 1 ? "1 day left" : d + " days left");
       }
     }
     return parts.join(" \u00b7 ");
+  }
+
+  /* ---------- items still on the phone ---------- */
+
+  const moving = (item) => (item.away && item.transfer ? item.transfer.state : null);
+
+  function percent(t) {
+    return t.total > 0 ? Math.max(0, Math.min(100, Math.floor((t.done * 100) / t.total))) : 0;
+  }
+
+  // The second line of a row.
+  function status(item) {
+    const state = moving(item);
+    if (state === "waiting") return "Waiting for phone\u2026";
+    if (state === "moving") return "Transferring " + percent(item.transfer) + "%";
+    if (state === "failed") return "Transfer failed";
+    return meta(item);
   }
 
   function name(item) {
@@ -141,7 +177,7 @@
     b.append(icon(iconName, 15), label);
     b.addEventListener("click", (e) => {
       e.stopPropagation();
-      onClick(b);
+      onClick(b, e);
     });
     return b;
   }
@@ -190,19 +226,34 @@
     const line = el("div", "m");
     const main = el("span", "tt");
     // A saved text with a name shows the name first and the text under it.
-    if (tab === "saved" && item.title) {
+    if (tab === "saved" && item.title && !item.away) {
       main.append(marked(item.title));
       line.append(content());
     } else {
       main.append(content());
-      line.textContent = meta(item);
+      row.status = line;
     }
     title.append(main);
     if (item.private) title.append(el("span", "tag", "Password"));
     body.append(title, line);
+    const state = moving(item);
+    if (state === "waiting" || state === "moving") {
+      row.bar = el("div", "prog");
+      row.bar.setAttribute("aria-hidden", "true");
+      row.bar.append(el("i"));
+      body.append(row.bar);
+    }
+    if (state === "failed") line.classList.add("bad");
     row.append(body);
 
-    if (item.masked && item.kind !== "photo") {
+    if (item.away) {
+      // Nothing else can be done with it until it is here.
+      row.classList.add("has-act");
+      if (!state) row.append(button("get", "transfer", "Transfer", () => transfer(item.id)));
+      else if (state === "failed") row.append(button("retry", "sync", "Try again", () => transfer(item.id)));
+      // The second click of a double click on Transfer lands here; it is not a cancel.
+      else row.append(button("cancel", "x", "Cancel", (b, e) => { if (e.detail < 2) cancelTransfer(item.id); }));
+    } else if (item.masked && item.kind !== "photo") {
       row.classList.add("has-act");
       if (!secret) row.append(button("show", "eye", "Show", () => reveal(item.id)));
     } else if (item.kind === "photo" && !item.file_count && !item.masked) {
@@ -215,8 +266,31 @@
 
     row.append(el("span", "key enter", "Enter"), el("span", "n"));
     row.addEventListener("click", () => paste([item.id], false));
+    update(row, item);
     mark(row, item.id);
     return row;
+  }
+
+  // The second line and the progress bar, which change while a row stays the same.
+  function update(row, item) {
+    row.item = item;
+    if (!row.status) return;
+    const text = status(item);
+    if (row.status.textContent !== text) row.status.textContent = text;
+    if (row.bar) {
+      row.bar.hidden = item.transfer.state !== "moving";
+      row.bar.firstChild.style.width = percent(item.transfer) + "%";
+    }
+  }
+
+  // Whether a row can stay. Waiting and moving share one, so its Cancel button is not
+  // swapped out under the mouse while the numbers change.
+  function same(a, b) {
+    for (const k in b) {
+      if (k !== "transfer" && a[k] !== b[k]) return false;
+    }
+    const shape = (item) => (moving(item) === "waiting" ? "moving" : moving(item));
+    return shape(a) === shape(b);
   }
 
   // The parts of a row that change without building it again.
@@ -226,7 +300,9 @@
     row.classList.toggle("focus", id === focusId);
     row.setAttribute("aria-selected", String(place >= 0));
     row.querySelector(".ck").setAttribute("aria-checked", String(place >= 0));
-    row.querySelector(".n").textContent = place >= 0 ? String(place + 1) : "";
+    const n = row.querySelector(".n");
+    const text = place >= 0 ? String(place + 1) : "";
+    if (n.textContent !== text) n.textContent = text;
   }
 
   function rebuild(id) {
@@ -246,6 +322,35 @@
       out.append(row);
     }
     list.append(out);
+  }
+
+  // The same list again: keep the rows that did not change, so a transfer that moves
+  // several times a second does not rebuild the list.
+  function patch() {
+    const old = new Map(rows);
+    rows.clear();
+    let next = list.firstElementChild;
+    for (const item of items) {
+      let row = old.get(item.id);
+      if (row && same(row.item, item)) {
+        update(row, item);
+        mark(row, item.id);
+      } else {
+        if (row) {
+          if (row === next) next = row.nextElementSibling;
+          row.remove();
+        }
+        row = buildRow(item);
+      }
+      rows.set(item.id, row);
+      if (row === next) next = row.nextElementSibling;
+      else list.insertBefore(row, next);
+    }
+    while (next) {
+      const gone = next;
+      next = next.nextElementSibling;
+      gone.remove();
+    }
   }
 
   /* ---------- the parts around the rows ---------- */
@@ -268,12 +373,23 @@
     return ["clipboard", "Nothing copied yet", "Text, pictures and files you copy show up here."];
   }
 
+  function renderSync() {
+    const off = !!sync && !sync.on;
+    const live = !!sync && sync.on && sync.connected;
+    const text = off ? "Sync off" : live ? "Phone connected" : "";
+    $("chip").hidden = !text;
+    $("chip-dot").className = "dot " + (off ? "warn" : "ok");
+    if ($("chip-text").textContent !== text) $("chip-text").textContent = text;
+    $("syncoff").hidden = !off || adding || problem === "locked";
+  }
+
   function refresh() {
     const locked = problem === "locked";
     const empty = loaded && !adding && items.length === 0;
     $("searchbar").hidden = locked;
     $("tabs").hidden = locked;
-    for (const b of $("tabs").children) b.setAttribute("aria-selected", String(b.dataset.tab === tab));
+    for (const b of tabButtons) b.setAttribute("aria-selected", String(b.dataset.tab === tab));
+    renderSync();
 
     const banner = problem === "damaged" ? "Some items could not be read. The damaged files were copied aside."
       : problem === "failed" && items.length ? "Something went wrong with the history on disk." : "";
@@ -311,6 +427,13 @@
 
   const ask = (offset, limit) => invoke("clip_list", { tab, query: q.value, offset, limit });
 
+  function note(found) {
+    for (const item of found) {
+      if (item.away) away.add(item.id);
+      else away.delete(item.id);
+    }
+  }
+
   // The first row in view and how far it is from the top of the list.
   function anchor() {
     if (list.scrollTop <= 0) return null;
@@ -339,6 +462,8 @@
     items = page.items;
     total = page.total;
     problem = page.problem;
+    sync = page.sync || null;
+    note(items);
     loaded = true;
     freshDue = false;
     if (keep && focusId !== null) {
@@ -351,9 +476,13 @@
       focusId = q.value && items.length ? items[0].id : null;
       armed = false;
     }
-    rows.clear();
-    list.textContent = "";
-    append(items);
+    if (keep) {
+      patch();
+    } else {
+      rows.clear();
+      list.textContent = "";
+      append(items);
+    }
     refresh();
     list.scrollTop = scroll;
     if (at && rows.has(at.id)) {
@@ -368,11 +497,30 @@
     return pending;
   }
 
+  // Something changed. Changes can come faster than a long list arrives, so there is
+  // one reload at a time, and one more after it if anything changed meanwhile.
+  function reload() {
+    again = true;
+    if (!reloading) {
+      reloading = (async () => {
+        while (again && !document.hidden) {
+          again = false;
+          if (fetchingMore) await fetchingMore;
+          await load(true);
+        }
+      })();
+      reloading.finally(() => { reloading = null; });
+    }
+    return reloading;
+  }
+
   function loadMore() {
     if (fetchingMore) return fetchingMore;
     if (items.length >= total) return Promise.resolve();
     const mine = generation;
     const work = (async () => {
+      await pending; // after a reload on its way, so both see the same list
+      if (mine !== generation) return;
       let page;
       try {
         page = await ask(items.length, PAGE);
@@ -383,6 +531,7 @@
       if (mine !== generation) return;
       const more = page.items.filter((x) => !rows.has(x.id));
       items = items.concat(more);
+      note(more);
       total = more.length ? page.total : items.length;
       append(more);
       refresh();
@@ -436,9 +585,58 @@
     refresh();
   }
 
-  async function paste(ids, plain) {
+  async function send(command, id) {
+    const key = command + id;
+    if (sending.has(key)) return;
+    sending.add(key);
+    try {
+      await invoke(command, { id });
+    } catch (e) {
+      fail(e);
+    }
+    await reload();
+    sending.delete(key);
+  }
+
+  function transfer(id) {
+    const item = items.find((x) => x.id === id);
+    const state = item && moving(item);
+    if (state !== "waiting" && state !== "moving") send("clip_transfer", id);
+  }
+
+  const cancelTransfer = (id) => send("clip_cancel_transfer", id);
+
+  // Whether any of these is still on the phone. A ticked item can be out of sight
+  // (searched away, other tab) and have arrived since, so then ask before saying no.
+  async function stillAway(ids) {
+    const found = ids.filter((id) => away.has(id));
+    if (!found.length || found.some((id) => rows.has(id))) return found.length > 0;
+    try {
+      const page = await invoke("clip_list", { tab: "history", query: "", offset: 0, limit: 5000 });
+      for (const id of found) away.delete(id); // gone from the history is not "away"
+      note(page.items);
+    } catch (e) {
+      return true;
+    }
+    return found.some((id) => away.has(id));
+  }
+
+  // One item: from a click or Enter on its row. Several: the ticked ones.
+  async function paste(ids, plain, ticked) {
     if (!ids.length || pasting) return;
+    if (!ticked) {
+      const item = items.find((x) => x.id === ids[0]);
+      if (item && item.away) {
+        transfer(item.id);
+        return;
+      }
+    }
     pasting = true;
+    if (ticked && await stillAway(ids)) {
+      pasting = false;
+      toast("Some items are still on the phone. Press Transfer first.", true);
+      return;
+    }
     hideSecrets();
     try {
       await invoke("clip_paste", { ids, plain });
@@ -446,6 +644,17 @@
       fail(e);
     }
     pasting = false;
+  }
+
+  async function turnSyncOn() {
+    try {
+      await invoke("set_clipboard_option", { name: "sync", value: true });
+    } catch (e) {
+      fail(e);
+      return;
+    }
+    q.focus();
+    await reload();
   }
 
   async function remove(id) {
@@ -640,7 +849,8 @@
       const plain = e.shiftKey;
       await pending;
       const id = focusId !== null ? focusId : items.length ? items[0].id : null;
-      paste(ticks.length ? ticks.slice() : id === null ? [] : [id], plain);
+      if (ticks.length) paste(ticks.slice(), plain, true);
+      else if (id !== null) paste([id], plain);
     } else if (e.key === " " && !e.ctrlKey && !e.altKey && !onButton) {
       // With words in the search box a space is just a space, unless on the list.
       if (q.value && !armed && e.target === q) return;
@@ -678,9 +888,10 @@
     load(false);
   });
   list.addEventListener("scroll", nearEnd, { passive: true });
-  for (const b of $("tabs").children) b.addEventListener("click", () => switchTab(b.dataset.tab));
-  $("plain").addEventListener("click", () => paste(ticks.slice(), true));
-  $("paste").addEventListener("click", () => paste(ticks.slice(), false));
+  for (const b of tabButtons) b.addEventListener("click", () => switchTab(b.dataset.tab));
+  $("sync-on").addEventListener("click", turnSyncOn);
+  $("plain").addEventListener("click", () => paste(ticks.slice(), true, true));
+  $("paste").addEventListener("click", () => paste(ticks.slice(), false, true));
   $("add-open").addEventListener("click", () => showAdd(true));
   $("add-cancel").addEventListener("click", () => showAdd(false));
   $("add-text").addEventListener("input", () => { $("add-save").disabled = !$("add-text").value.trim(); });
@@ -710,7 +921,7 @@
       ready();
     });
     await listen("history-changed", () => {
-      if (!document.hidden) load(true);
+      if (!document.hidden) reload();
     });
     await open();
   })().catch(fail);

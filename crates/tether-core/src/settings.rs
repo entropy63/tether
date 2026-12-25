@@ -71,6 +71,10 @@ pub struct ClipboardSettings {
     pub shortcut: Shortcut,
     /// Take Win+V over from Windows. Off unless the person asks for it.
     pub use_win_v: bool,
+    /// Copies go to the paired phone and come from it.
+    pub sync: bool,
+    /// A new copy on the phone also becomes the PC's clipboard.
+    pub phone_clipboard: bool,
 }
 
 impl Default for ClipboardSettings {
@@ -84,6 +88,8 @@ impl Default for ClipboardSettings {
             max_mb: 2048,
             shortcut: Shortcut::default(),
             use_win_v: false,
+            sync: true,
+            phone_clipboard: true,
         }
     }
 }

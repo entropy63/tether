@@ -3611,7 +3611,7 @@ dependencies = [
 
 [[package]]
 name = "tether"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "base64 0.22.1",
  "log",
@@ -3625,6 +3625,7 @@ dependencies = [
  "tether-control",
  "tether-core",
  "tether-link",
+ "tether-sync",
  "tether-win",
  "webview2-com",
  "windows-core 0.62.2",
@@ -3632,7 +3633,7 @@ dependencies = [
 
 [[package]]
 name = "tether-clip"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "chacha20poly1305",
  "getrandom 0.3.4",
@@ -3646,7 +3647,7 @@ dependencies = [
 
 [[package]]
 name = "tether-control"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "log",
  "serde",
@@ -3659,7 +3660,7 @@ dependencies = [
 
 [[package]]
 name = "tether-core"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "log",
  "serde",
@@ -3669,7 +3670,7 @@ dependencies = [
 
 [[package]]
 name = "tether-jni"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "jni",
  "serde",
@@ -3683,7 +3684,7 @@ dependencies = [
 
 [[package]]
 name = "tether-link"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "base64 0.22.1",
  "log",
@@ -3697,7 +3698,7 @@ dependencies = [
 
 [[package]]
 name = "tether-sync"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "base64 0.22.1",
  "log",
@@ -3710,12 +3711,14 @@ dependencies = [
 
 [[package]]
 name = "tether-win"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "log",
  "png",
  "tether-clip",
  "tether-core",
+ "tether-link",
+ "tether-sync",
  "windows 0.101.0",
  "windows-registry",
 ]

@@ -2,15 +2,16 @@
 //! and the shortcut. Nothing here logs what was copied.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use tauri::{AppHandle, Manager};
-use tether_clip::{Capture, Limits, OpenError, Store};
+use tether_clip::{Capture, Device, Limits, OpenError, Store};
 use tether_core::{ClipboardSettings, Shortcut};
 use tether_win::{ClipHost, Dpapi, HostEvent};
 
-use crate::{commands, popup, App};
+use crate::{commands, popup, sync, App};
 
 /// How often old items are cleaned while nothing else happens.
 const CLEAN_EVERY: Duration = Duration::from_secs(3600);
@@ -54,6 +55,8 @@ pub struct Clip {
     history: Mutex<History>,
     host: OnceLock<ClipHost>,
     keys: Mutex<Keys>,
+    /// The "Sync with phone" switch, for a history opened later.
+    sharing: AtomicBool,
 }
 
 pub fn now_ms() -> u64 {
@@ -76,7 +79,8 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 fn open(dir: &std::path::Path) -> History {
     match Store::open(dir, &Dpapi) {
-        Ok((store, report)) => {
+        Ok((mut store, report)) => {
+            store.set_device(Device::Pc);
             log::info!("history: {} items, {} unreadable records", store.len(), report.damaged);
             History { problem: (report.damaged > 0).then_some(Problem::Damaged), store: Some(store) }
         }
@@ -91,7 +95,7 @@ fn open(dir: &std::path::Path) -> History {
 impl Clip {
     pub fn new(dir: PathBuf) -> Self {
         let history = Mutex::new(open(&dir));
-        Self { dir, history, host: OnceLock::new(), keys: Mutex::default() }
+        Self { dir, history, host: OnceLock::new(), keys: Mutex::default(), sharing: AtomicBool::new(true) }
     }
 
     pub fn history(&self) -> MutexGuard<'_, History> {
@@ -106,7 +110,18 @@ impl Clip {
         }
         Store::set_aside(&self.dir, now_ms()).map_err(|_| "Could not move the old history aside".to_string())?;
         *history = open(&self.dir);
+        if let Some(store) = history.store.as_mut() {
+            store.set_sharing(self.sharing.load(Ordering::SeqCst));
+        }
         Ok(())
+    }
+
+    /// While sync is off, new copies are marked to stay on this PC.
+    pub fn set_sharing(&self, on: bool) {
+        self.sharing.store(on, Ordering::SeqCst);
+        if let Some(store) = self.history().store.as_mut() {
+            store.set_sharing(on);
+        }
     }
 
     fn add(&self, capture: Capture, limits: &Limits) {
@@ -197,6 +212,7 @@ fn on_event(app: &AppHandle, event: HostEvent) {
     match event {
         HostEvent::Copy(capture) => {
             clip.add(capture, &limits(&state.settings().clipboard));
+            sync::changed(app);
             popup::history_changed(app);
             commands::push_state(app);
         }
@@ -207,6 +223,7 @@ fn on_event(app: &AppHandle, event: HostEvent) {
 /// Start listening for copies and the shortcut, and the slow cleaning round.
 pub fn start(app: &AppHandle, settings: &ClipboardSettings) {
     let Some(clip) = app.try_state::<Clip>() else { return };
+    clip.set_sharing(settings.sync);
     let for_events = app.clone();
     match ClipHost::start(move |e| on_event(&for_events, e)) {
         Ok(host) => {

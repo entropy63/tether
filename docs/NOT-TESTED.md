@@ -18,6 +18,18 @@ uses Win+V and uninstalls. What it cannot show:
 - Upgrading an installed 0.1.0. That its settings file is read is a unit test.
 - A damaged or locked history on real Windows (unit tests only).
 
+## Clipboard sync
+
+The rules run on two histories in one process and over the real encrypted link on one
+machine. The Windows test run drives the installed app with a pretend phone
+(`ci-tool`) on the same machine. What that cannot show:
+
+- A real phone: the Android app does not sync yet.
+- Home Wi-Fi: drops when the phone sleeps or changes network, and speed with large files.
+- Two clocks that really differ (tests fake this).
+- A full disk on real Windows.
+- Folders are not transferred, and only plain text crosses (no rich formatting).
+
 ## Phone audio (needs the real PC and phone)
 
 - The phone's sound actually playing on the PC.

@@ -1,5 +1,6 @@
 //! What the popup and the clipboard settings pages can ask for.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -11,7 +12,8 @@ use tether_core::{ClipboardSettings, Shortcut};
 use tether_win::winv;
 
 use crate::history::{limits, now_ms, Clip, Problem};
-use crate::{commands, popup, App};
+use crate::phones::Phones;
+use crate::{commands, popup, sync, App};
 
 const DAY_MS: u64 = 86_400_000;
 /// Between two pastes, so the other program has read the clipboard before it changes.
@@ -34,6 +36,10 @@ pub struct Row {
     size: u64,
     thumb: Option<String>,
     days_left: Option<u64>,
+    from_phone: bool,
+    /// The content is still on the phone.
+    away: bool,
+    transfer: Option<tether_sync::Transfer>,
 }
 
 #[derive(Serialize)]
@@ -41,6 +47,14 @@ pub struct ListView {
     items: Vec<Row>,
     total: usize,
     problem: Option<&'static str>,
+    sync: SyncView,
+}
+
+#[derive(Serialize, Clone, Copy)]
+pub struct SyncView {
+    on: bool,
+    paired: bool,
+    connected: bool,
 }
 
 fn row(item: Item, s: &ClipboardSettings, now: u64) -> Row {
@@ -68,11 +82,15 @@ fn row(item: Item, s: &ClipboardSettings, now: u64) -> Row {
         size: item.size,
         thumb,
         days_left,
+        from_phone: item.from_phone,
+        away: item.away,
+        transfer: None,
     }
 }
 
 #[tauri::command(async)]
 pub fn clip_list(
+    handle: AppHandle,
     app: State<'_, App>,
     clip: State<'_, Clip>,
     tab: Tab,
@@ -82,17 +100,36 @@ pub fn clip_list(
 ) -> ListView {
     let settings = app.settings().clipboard;
     let now = now_ms();
+    let started = std::time::Instant::now();
+    // Both asked before the history is locked.
+    let (paired, connected) = handle.try_state::<Phones>().map_or((false, false), |p| p.links());
+    let sync = SyncView { on: settings.sync, paired, connected };
+    let transfers: HashMap<String, tether_sync::Transfer> = sync::transfers(&handle).into_iter().collect();
     let history = clip.history();
     let problem = history.problem.map(Problem::name);
-    let Some(store) = &history.store else { return ListView { items: Vec::new(), total: 0, problem } };
+    let Some(store) = &history.store else { return ListView { items: Vec::new(), total: 0, problem, sync } };
     let page = store.list(tab, &query, offset, limit.min(5000));
-    ListView { total: page.total, items: page.items.into_iter().map(|i| row(i, &settings, now)).collect(), problem }
+    let items = page.items.into_iter().map(|i| {
+        let mut row = row(i, &settings, now);
+        row.transfer = transfers.get(&row.id).copied();
+        row
+    });
+    let view = ListView { total: page.total, items: items.collect(), problem, sync };
+    // A slow opening is then known to be the list's fault or the page's.
+    let took = started.elapsed().as_millis();
+    if took >= 50 {
+        log::info!("popup list took {took} ms");
+    }
+    view
 }
 
 fn content(clip: &Clip, id: &str) -> Result<Content, String> {
     let history = clip.history();
     let store = history.store.as_ref().ok_or("The history is not open")?;
-    store.content(id).map_err(|_| "This item could not be read".to_string())
+    store.content(id).map_err(|_| match store.away(id) {
+        Some(_) => "It is still on the phone. Press Transfer first.".to_string(),
+        None => "This item could not be read".to_string(),
+    })
 }
 
 fn change<T>(clip: &Clip, f: impl FnOnce(&mut tether_clip::Store) -> std::io::Result<T>) -> Result<T, String> {
@@ -165,13 +202,16 @@ pub fn clip_paste(handle: AppHandle, clip: State<'_, Clip>, ids: Vec<String>, pl
 }
 
 #[tauri::command(async)]
-pub fn clip_pin(clip: State<'_, Clip>, id: String) -> Result<(), String> {
-    change(&clip, |s| s.pin(&id, now_ms())).map(|_| ())
+pub fn clip_pin(handle: AppHandle, clip: State<'_, Clip>, id: String) -> Result<(), String> {
+    change(&clip, |s| s.pin(&id, now_ms()))?;
+    sync::changed(&handle);
+    Ok(())
 }
 
 #[tauri::command(async)]
 pub fn clip_remove(handle: AppHandle, clip: State<'_, Clip>, id: String, tab: Tab) -> Result<(), String> {
     change(&clip, |s| s.remove(&id, tab, now_ms()))?;
+    sync::changed(&handle);
     commands::push_state(&handle);
     Ok(())
 }
@@ -179,6 +219,7 @@ pub fn clip_remove(handle: AppHandle, clip: State<'_, Clip>, id: String, tab: Ta
 #[tauri::command(async)]
 pub fn clip_add_saved(handle: AppHandle, clip: State<'_, Clip>, title: String, text: String) -> Result<(), String> {
     change(&clip, |s| s.add_saved(&title, &text, now_ms()))?;
+    sync::changed(&handle);
     commands::push_state(&handle);
     Ok(())
 }
@@ -207,8 +248,21 @@ pub fn clip_save_image(handle: AppHandle, clip: State<'_, Clip>, id: String) -> 
 }
 
 #[tauri::command(async)]
-pub fn clip_start_fresh(clip: State<'_, Clip>) -> Result<(), String> {
-    clip.start_fresh()
+pub fn clip_start_fresh(handle: AppHandle, clip: State<'_, Clip>) -> Result<(), String> {
+    clip.start_fresh()?;
+    sync::changed(&handle);
+    Ok(())
+}
+
+/// Ask the phone for content that is still there.
+#[tauri::command(async)]
+pub fn clip_transfer(handle: AppHandle, id: String) -> Result<(), String> {
+    sync::fetch(&handle, &id)
+}
+
+#[tauri::command(async)]
+pub fn clip_cancel_transfer(handle: AppHandle, id: String) {
+    sync::stop(&handle, &id);
 }
 
 #[tauri::command]
@@ -238,6 +292,14 @@ pub fn set_clipboard_option(
             let v = flag.ok_or_else(bad)?;
             app.update(&handle, |s| s.clipboard.mask_private = v)?;
         }
+        "sync" => {
+            let v = flag.ok_or_else(bad)?;
+            app.update(&handle, |s| s.clipboard.sync = v)?;
+        }
+        "phone_clipboard" => {
+            let v = flag.ok_or_else(bad)?;
+            app.update(&handle, |s| s.clipboard.phone_clipboard = v)?;
+        }
         "max_mb" => {
             let v = number.ok_or_else(bad)?;
             app.update(&handle, |s| s.clipboard.max_mb = v.min(1024 * 1024))?;
@@ -257,6 +319,8 @@ pub fn set_clipboard_option(
         _ => return Err(bad()),
     }
     clip.clean(&limits(&app.settings().clipboard));
+    // The popup can change a setting too: an open settings window must follow.
+    commands::push_state(&handle);
     Ok(commands::current(&handle, &app))
 }
 

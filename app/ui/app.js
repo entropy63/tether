@@ -71,6 +71,9 @@
   function renderClipboard() {
     const set = state.settings.clipboard;
     const info = state.clipboard;
+    $("sync").setAttribute("aria-checked", String(!!set.sync));
+    $("phone-clip").setAttribute("aria-checked", String(!!set.phone_clipboard));
+    $("phone-clip").disabled = !set.sync;
     $("mask").setAttribute("aria-checked", String(set.mask_private));
     document.querySelectorAll("select[data-days]").forEach((s) => setDays(s, set[s.dataset.days]));
     if (!$("max").dataset.typing) renderLimit(set.max_mb);
@@ -277,10 +280,16 @@
   toggle("paused", "paused");
   toggle("start", "start_with_windows");
 
-  $("mask").addEventListener("click", () => {
-    const value = $("mask").getAttribute("aria-checked") !== "true";
-    call("set_clipboard_option", { name: "mask_private", value });
-  });
+  function clipSwitch(id, name) {
+    $(id).addEventListener("click", () => {
+      const value = $(id).getAttribute("aria-checked") !== "true";
+      call("set_clipboard_option", { name, value });
+    });
+  }
+
+  clipSwitch("sync", "sync");
+  clipSwitch("phone-clip", "phone_clipboard");
+  clipSwitch("mask", "mask_private");
   document.querySelectorAll("select[data-days]").forEach((s) => {
     s.addEventListener("change", async () => {
       if (!(await call("set_clipboard_option", { name: s.dataset.days, value: Number(s.value) }))) renderClipboard();
