@@ -133,6 +133,12 @@ pub fn wait(handle: i64, secs: u32, seen: u64) -> String {
     with(handle, |s| s.wait(secs, seen).map(|ring| json!({ "ring": ring })))
 }
 
+/// As [`wait`], answered also when the PC's phone audio pause is no longer `paused`.
+/// Only for a PC whose state says `audio_watch`.
+pub fn wait_watching(handle: i64, secs: u32, seen: u64, paused: bool) -> String {
+    with(handle, |s| s.wait_watching(secs, seen, paused).map(|(ring, paused)| json!({ "ring": ring, "paused": paused })))
+}
+
 /// Tell the PC what the phone's media is doing. `media` is
 /// `{"volume":40,"muted":false,"playing":true}`; `ok` is `null`.
 pub fn media_report(handle: i64, media: &str) -> String {

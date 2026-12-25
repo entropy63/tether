@@ -112,6 +112,19 @@ pub extern "system" fn Java_app_tether_phone_core_Native_waitRing(
 }
 
 #[no_mangle]
+pub extern "system" fn Java_app_tether_phone_core_Native_waitWatching(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    secs: jint,
+    seen: jlong,
+    paused: jboolean,
+) -> jstring {
+    let result = api::wait_watching(handle, secs.max(0) as u32, seen.max(0) as u64, paused != 0);
+    out(&mut env, result)
+}
+
+#[no_mangle]
 pub extern "system" fn Java_app_tether_phone_core_Native_mediaReport(
     mut env: JNIEnv,
     _class: JClass,

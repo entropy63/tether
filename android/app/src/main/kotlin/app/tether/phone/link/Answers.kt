@@ -152,6 +152,9 @@ data class TvSettings(
     val sound: TvSound? = null,
 )
 
+/** What ended a wait: a call for this phone, or the phone-audio pause as it is now. */
+data class Woken(val ring: Long?, val paused: Boolean?)
+
 data class Opened(val handle: Long, val record: String)
 
 /** Why Windows will not take input from Tether right now. */
@@ -216,6 +219,11 @@ object Answers {
 
     /** The call waiting for this phone, if any. */
     fun ring(text: String): Answer<Long?> = read(text) { (it as JsonObject).number("ring") }
+
+    fun woken(text: String): Answer<Woken> = read(text) {
+        val o = it as JsonObject
+        Woken(o.number("ring"), o.flag("paused"))
+    }
 
     /** Whether the PC in this state answer takes the phone sound requests. */
     fun phoneSound(text: String): Answer<Boolean> =

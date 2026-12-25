@@ -137,6 +137,9 @@ class ClipboardEngine(
         stamp = ::ringStamp,
         seen = { ringer.seen },
         ring = { ringer.ring(it) },
+        // So that the notification's button follows a pause made on the PC.
+        pause = { app.repository.ui.value.let { it.state ?: it.lastState }?.takeIf { it.audioWatch }?.phoneAudioPaused },
+        pauseChanged = ::lookAtAudio,
     )
     /** Lets the PC control this phone's sound, for as long as the service runs. */
     private val sounds = SoundLoop(
