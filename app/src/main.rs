@@ -6,6 +6,7 @@ mod commands;
 mod history;
 mod phones;
 mod popup;
+mod reading;
 mod sync;
 mod tray;
 mod window;
@@ -133,6 +134,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     tray::refresh(&handle);
     popup::create(&handle);
     history::start(&handle, &clipboard_settings);
+    reading::start(&handle);
     // Without a Downloads folder, next to the history.
     let downloads = app.path().download_dir().or_else(|_| app.path().app_local_data_dir())?;
     sync::start(&handle, downloads.join("Tether"), clipboard_settings.sync);
@@ -151,6 +153,11 @@ const UNDO_WINV_FLAG: &str = "--undo-winv";
 fn main() {
     if std::env::args().any(|a| a == UNDO_WINV_FLAG) {
         std::process::exit(i32::from(tether_win::winv::disable().is_err()));
+    }
+    // Before anything of the app: this process only reads pictures for the running one.
+    if std::env::args().nth(1).as_deref() == Some(reading::FLAG) {
+        tether_win::serve_pictures();
+        return;
     }
     let result = tauri::Builder::default()
         // Must be first: a second launch just shows the running one's settings.

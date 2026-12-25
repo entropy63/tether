@@ -10,6 +10,8 @@ One app for the PC and the phone. This repository holds the app; the PC half is 
 - Clipboard history: text, pictures and files, kept encrypted with a key tied to the
   Windows sign-in. A popup at the typing position with search, pasting, pasting several
   together, plain text, Save image and a Saved tab. Old items are cleaned by age and size.
+- Search also finds pictures by the words in them. Windows' own text reader does it on the
+  PC, in a second Tether process that ends when it is done; nothing is sent anywhere.
 - Opens with Win+Alt+V. Taking Win+V over from Windows is opt-in.
 - Phone control: pairing by code, power, sound, screens and lights from the phone.
 - Clipboard sync with the paired phone, over the encrypted link on the home network. The

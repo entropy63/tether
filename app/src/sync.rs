@@ -11,7 +11,7 @@ use tether_clip::{Limits, Store};
 use tether_sync::{Effects, Hub, Library, Transfer};
 
 use crate::history::{limits, now_ms, Clip};
-use crate::{commands, popup, App};
+use crate::{commands, popup, reading, App};
 
 /// While a transfer moves, the popup is told at most this often.
 const PROGRESS_EVERY: Duration = Duration::from_millis(400);
@@ -63,6 +63,7 @@ fn act(app: &AppHandle, sync: &Sync, effects: Effects) {
         make_current(app, &id);
     }
     if effects.changed {
+        reading::wake(app);
         popup::history_changed(app);
         commands::push_state(app);
     } else if effects.transfers && !sync.drawing.swap(true, Ordering::SeqCst) {

@@ -11,7 +11,7 @@ use tether_clip::{Capture, Device, Limits, OpenError, Store};
 use tether_core::{ClipboardSettings, Shortcut};
 use tether_win::{ClipHost, Dpapi, HostEvent};
 
-use crate::{commands, popup, sync, App};
+use crate::{commands, popup, reading, sync, App};
 
 /// How often old items are cleaned while nothing else happens.
 const CLEAN_EVERY: Duration = Duration::from_secs(3600);
@@ -212,6 +212,7 @@ fn on_event(app: &AppHandle, event: HostEvent) {
     match event {
         HostEvent::Copy(capture) => {
             clip.add(capture, &limits(&state.settings().clipboard));
+            reading::wake(app);
             sync::changed(app);
             popup::history_changed(app);
             commands::push_state(app);

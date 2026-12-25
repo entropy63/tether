@@ -22,6 +22,17 @@ switch ($Op) {
     $g.Dispose()
     $clip::SetImage($bmp)
   }
+  'set-words' {
+    # A picture of some writing, for the search inside pictures.
+    $bmp = New-Object System.Drawing.Bitmap 640, 240
+    $g = [System.Drawing.Graphics]::FromImage($bmp)
+    $g.Clear([System.Drawing.Color]::White)
+    $g.TextRenderingHint = [System.Drawing.Text.TextRenderingHint]::AntiAliasGridFit
+    $font = New-Object System.Drawing.Font 'Segoe UI', 30
+    $g.DrawString($Value, $font, [System.Drawing.Brushes]::Black, 30, 90)
+    $font.Dispose(); $g.Dispose()
+    $clip::SetImage($bmp)
+  }
   'set-files' {
     $list = New-Object System.Collections.Specialized.StringCollection
     foreach ($f in $Value -split '\|') { [void]$list.Add($f) }

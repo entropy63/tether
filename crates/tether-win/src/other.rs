@@ -85,3 +85,6 @@ pub mod winv {
 pub fn foreground_window() -> isize {
     0
 }
+
+/// No text reader outside Windows: the pipe just closes.
+pub fn serve_pictures() {}

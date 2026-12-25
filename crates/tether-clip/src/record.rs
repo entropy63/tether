@@ -88,6 +88,9 @@ pub(crate) struct Entry {
     /// The latest copy was made on the phone.
     #[serde(default)]
     pub from_phone: bool,
+    /// The text read from a picture, on this device only. None: not read yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen: Option<String>,
 }
 
 /// What sync keeps about a record, for items and deletions alike.

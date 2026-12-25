@@ -27,6 +27,8 @@ const BLOB_DIR: &str = "blobs";
 /// Text kept in a record and searched. Longer or rich text also gets a blob.
 const HEAD_MAX: usize = 16 * 1024;
 const PREVIEW_CHARS: usize = 300;
+/// Text kept from a picture, for search. Less than a copied text: there can be many.
+const SEEN_MAX: usize = 8 * 1024;
 const DAY_MS: u64 = 86_400_000;
 /// How long a deletion is remembered, so that a phone that was away learns of it.
 const TOMBSTONE_MS: u64 = 365 * DAY_MS;
@@ -52,8 +54,10 @@ struct Meta {
     at: usize,
     len: usize,
     preview: String,
-    /// Lower-cased start of the text, or the file names.
+    /// Lower-cased start of the text, the file names, or the text read from a picture.
     search: String,
+    /// A picture kept here whose text has not been read.
+    unread: bool,
     width: u32,
     height: u32,
     file_count: u32,
@@ -85,6 +89,7 @@ impl Meta {
             len,
             preview: String::new(),
             search: String::new(),
+            unread: false,
             width: 0,
             height: 0,
             file_count: 0,
@@ -107,6 +112,11 @@ impl Meta {
                 (m.width, m.height) = (width, height);
                 m.blob = Some(png);
                 m.thumb = thumb;
+                // A private picture is never read, and never found by what is in it.
+                if !e.private {
+                    m.unread = e.seen.is_none();
+                    m.search = e.seen.as_deref().map(fold).unwrap_or_default();
+                }
             }
             Body::Files { paths, bytes } => {
                 let names: Vec<&str> = paths.iter().map(|p| file_name(p)).collect();
@@ -356,6 +366,7 @@ impl Store {
         let existing = self.index.hashes.get(&hash).cloned();
         let old = existing.as_ref().and_then(|id| self.index.items.get(id));
         let repeated = old.is_some();
+        let existing_picture = existing.clone().filter(|_| old.is_some_and(|m| m.kind == Kind::Photo && !m.unread));
         let saved = old.and_then(|m| m.saved);
         let saved_ms = old.map_or(0, |m| m.saved_ms);
         let title = old.and_then(|m| m.title.clone());
@@ -394,6 +405,11 @@ impl Store {
             saved_ms,
             sync,
             from_phone: self.device == Device::Phone,
+            // Read already: the same picture need not be read again.
+            seen: match &existing_picture {
+                Some(id) => self.read_entry(id).ok().and_then(|e| e.seen),
+                None => None,
+            },
         };
         // A repeat writes its content afresh: newer formatting wins and a lost blob heals.
         self.put_new(entry, &content)?;
@@ -401,8 +417,30 @@ impl Store {
         Ok(Added { id, repeated })
     }
 
+    /// The newest picture whose text is still to be read.
+    pub fn next_unread(&self) -> Option<String> {
+        let unread = self.index.items.iter().filter(|(_, m)| m.unread && !m.away);
+        unread
+            .max_by(|a, b| (a.1.copied_ms, a.1.seq, a.0).cmp(&(b.1.copied_ms, b.1.seq, b.0)))
+            .map(|(id, _)| id.clone())
+    }
+
+    /// Keep what was read from a picture, so that search finds it. Empty when there was
+    /// nothing to read, or it could not be read. It stays on this device: the item does
+    /// not count as changed.
+    pub fn set_seen(&mut self, id: &str, text: &str, now_ms: u64) -> io::Result<()> {
+        if !self.index.items.get(id).is_some_and(|m| m.unread) {
+            return Ok(());
+        }
+        let mut entry = self.read_entry(id)?;
+        entry.seen = Some(cut(text, SEEN_MAX).to_owned());
+        self.commit(vec![Record::Put(Box::new(entry))])?;
+        self.tidy(Some(now_ms));
+        Ok(())
+    }
+
     /// Newest first (Saved tab: newest pin first). `query` is a case-insensitive substring
-    /// of text, title or file names; empty matches all.
+    /// of text, title, file names or the text in a picture; empty matches all.
     pub fn list(&self, tab: Tab, query: &str, offset: usize, limit: usize) -> Page {
         let query = fold(query);
         let mut hits: Vec<((u64, u64), &String, &Meta)> = self
@@ -497,6 +535,7 @@ impl Store {
                 saved_ms: now_ms,
                 sync: SyncMeta { rev: self.next_rev(now_ms), dirty: DIRTY_SAVED, local: !self.sharing },
                 from_phone: self.device == Device::Phone,
+                seen: None,
             };
             self.put_new(entry, &content)?;
             id
@@ -1003,7 +1042,12 @@ fn decode_text(mut data: &[u8]) -> io::Result<Content> {
 
 /// At most the first `HEAD_MAX` bytes, cut between characters.
 fn head_of(text: &str) -> &str {
-    let mut end = text.len().min(HEAD_MAX);
+    cut(text, HEAD_MAX)
+}
+
+/// The start of a text, no longer than `max` bytes.
+fn cut(text: &str, max: usize) -> &str {
+    let mut end = text.len().min(max);
     while !text.is_char_boundary(end) {
         end -= 1;
     }

@@ -18,6 +18,13 @@ uses Win+V and uninstalls. What it cannot show:
 - Upgrading an installed 0.1.0. That its settings file is read is a unit test.
 - A damaged or locked history on real Windows (unit tests only).
 
+## Search inside pictures
+
+- Real screenshots and photos: the Windows test run reads one picture of plain printed words
+  in English. Handwriting, small print, photos and other languages are untried.
+- A PC whose language has no "optical character recognition" installed: pictures are left
+  unread, and search does not find them by their words.
+
 ## Clipboard sync
 
 The rules run on two histories in one process and over the real encrypted link on one

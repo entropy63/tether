@@ -449,6 +449,7 @@ impl Store {
             saved_ms: saved.at,
             sync: SyncMeta { rev: self.next_rev(now_ms), dirty, local: false },
             from_phone: change.from_phone,
+            seen: None,
         };
         match arrived {
             Arrived::Full(content) => {

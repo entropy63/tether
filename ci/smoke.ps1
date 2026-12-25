@@ -295,6 +295,19 @@ Shot 'popup-files' (PopupWindow)
 Press 'Enter'; Start-Sleep 2
 Check 'copied files go back on the clipboard' ((Clip 'get-files') -eq "$f1|$f2")
 
+# Search inside pictures. The words are only in the picture, never typed or copied as text.
+Copy-Item-Text 'set-words' 'Invoice from the orchard 4821'
+Copy-Item-Text 'clear' ''
+Start-Sleep 20
+Check 'the process that reads pictures has ended' (@(Get-Process tether -ErrorAction SilentlyContinue).Count -eq 1)
+Clear-Target
+Open-Popup | Out-Null; Type-Text 'orchard'; Start-Sleep 1
+Shot 'popup-search-picture' (PopupWindow)
+Press 'Enter'; Start-Sleep 2
+Check 'typing a word that is in a picture finds the picture' ((Clip 'get-image') -eq '640x240')
+if (PopupShown) { Press 'Esc' }
+Measure-Tether 'after reading pictures' | Out-Null
+
 # Restart: the history is read back with the key Windows keeps.
 Stop-Tether
 Start-Process $exe -ArgumentList '--autostart'; Start-Sleep 15
@@ -314,7 +327,7 @@ Theme $false
 Stop-Tether
 Stop-Process -Id $target.Id -Force
 Remove-Item $targetFile -ErrorAction SilentlyContinue
-$needles = @($alpha, $beta, $secret, 'report-secretname')
+$needles = @($alpha, $beta, $secret, 'report-secretname', 'orchard', 'Orchard')
 $files = @(Get-ChildItem (Join-Path $env:LOCALAPPDATA 'app.tether.pc'), (Join-Path $env:APPDATA 'app.tether.pc') -Recurse -File -Force)
 $files += @(Get-ChildItem $env:TEMP -Recurse -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -notin 'report-secretname.pdf', 'clip-0412.mp4' })
 $found = @()

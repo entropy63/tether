@@ -815,3 +815,64 @@ fn the_shared_types_keep_quiet_about_content() {
     assert!(!format!("{s:?}").contains("print"));
     assert_eq!(format!("{s:?}"), "Store(1 items)");
 }
+
+fn picture(n: u8) -> Content {
+    // The store never looks inside the bytes.
+    Content::Image { png: vec![n; 100], width: 4, height: 2, thumb: vec![n; 10] }
+}
+
+#[test]
+fn text_read_from_a_picture_is_found_and_kept() {
+    let (_temp, dir, mut store) = new_store();
+    let old = store.add(capture(picture(1)), 1000).unwrap().id;
+    let new = store.add(capture(picture(2)), 2000).unwrap().id;
+    let private = store.add(Capture { content: picture(3), private: true }, 3000).unwrap().id;
+    store.add(text("a text"), 4000).unwrap();
+    // Newest first, and never a private one.
+    assert_eq!(store.next_unread(), Some(new.clone()));
+    store.set_seen(&new, "Invoice 4821 TOTAL", 5000).unwrap();
+    assert_eq!(store.next_unread(), Some(old.clone()));
+    store.set_seen(&old, "", 5000).unwrap();
+    assert_eq!(store.next_unread(), None);
+    store.set_seen(&private, "secret words", 5000).unwrap();
+    let found = |store: &Store, q: &str| -> Vec<String> {
+        store.list(Tab::History, q, 0, 10).items.into_iter().map(|i| i.id).collect()
+    };
+    assert_eq!(found(&store, "total"), [new.clone()]);
+    assert!(found(&store, "secret words").is_empty());
+    // Reading it did not move the item or change what it shows.
+    assert_eq!(found(&store, "")[2], new);
+    assert_eq!(store.item(&new).unwrap().preview, "");
+
+    drop(store);
+    let mut store = open(&dir);
+    assert_eq!(found(&store, "4821"), [new.clone()]);
+    assert_eq!(store.next_unread(), None);
+    // Copying the same picture again keeps what was read.
+    assert!(store.add(capture(picture(2)), 6000).unwrap().repeated);
+    assert_eq!(store.next_unread(), None);
+    assert_eq!(found(&store, "invoice"), [new.clone()]);
+    // Deleted means gone from search too.
+    store.remove(&new, Tab::History, 7000).unwrap();
+    assert!(found(&store, "invoice").is_empty());
+}
+
+#[test]
+fn text_read_from_a_picture_is_encrypted_and_capped() {
+    let (_temp, dir, mut store) = new_store();
+    let id = store.add(capture(picture(1)), 1000).unwrap().id;
+    let long = format!("needle-in-picture {}é{}", "x".repeat(8170), "y".repeat(5000));
+    store.set_seen(&id, &long, 2000).unwrap();
+    assert_eq!(store.list(Tab::History, "needle-in-picture", 0, 10).total, 1);
+    assert_eq!(store.list(Tab::History, "yyyy", 0, 10).total, 0);
+    drop(store);
+    let mut paths = vec![dir.clone()];
+    while let Some(path) = paths.pop() {
+        if path.is_dir() {
+            paths.extend(fs::read_dir(&path).unwrap().map(|e| e.unwrap().path()));
+        } else {
+            let data = fs::read(&path).unwrap();
+            assert!(!data.windows(6).any(|w| w == b"needle"), "{path:?}");
+        }
+    }
+}
