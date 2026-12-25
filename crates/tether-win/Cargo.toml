@@ -36,3 +36,8 @@ windows = { version = "0.101", features = [
   "Win32_UI_Input_KeyboardAndMouse",
   "Win32_UI_WindowsAndMessaging",
 ] }
+
+# Only for examples/ci-tool.rs, the pretend phone of the Windows test run.
+[dev-dependencies]
+tether-link = { path = "../tether-link" }
+tether-sync = { path = "../tether-sync" }
