@@ -36,7 +36,7 @@ fn readers() -> Vec<OcrEngine> {
 fn recognise(reader: &OcrEngine, bitmap: &SoftwareBitmap) -> windows::core::Result<Vec<String>> {
     let mut lines = Vec::new();
     for line in reader.RecognizeAsync(bitmap)?.join()?.Lines()? {
-        lines.push(line.Text()?.to_string_lossy());
+        lines.push(pictures::reading_order(line.Text()?.to_string_lossy()));
     }
     Ok(lines)
 }

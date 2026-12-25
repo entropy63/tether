@@ -171,6 +171,19 @@ impl Drop for Reader {
     }
 }
 
+/// Windows gives the words of a line from left to right as they stand in the picture.
+/// Put a line of right-to-left writing back in the order it is read, so that several
+/// words typed into search are found.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn reading_order(line: String) -> String {
+    let right_to_left =
+        |c: char| matches!(c, '\u{590}'..='\u{8ff}' | '\u{fb1d}'..='\u{fdff}' | '\u{fe70}'..='\u{fefc}');
+    if !line.chars().any(right_to_left) {
+        return line;
+    }
+    line.split_whitespace().rev().collect::<Vec<_>>().join(" ")
+}
+
 /// A picture ready to be read: opaque, BGRA, no larger than the reader needs.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) struct Bitmap {
@@ -273,6 +286,14 @@ mod tests {
         send_reading(&mut out, &Reading::Text(format!("a{}", "é".repeat(MAX_ANSWER)))).unwrap();
         let Reading::Text(text) = receive_reading(&mut &out[..]).unwrap() else { panic!() };
         assert_eq!(text.len(), MAX_ANSWER - 1);
+    }
+
+    #[test]
+    fn right_to_left_lines_are_turned_into_reading_order() {
+        // "marhaba bil'alam" (hello world) as Windows hands it over: the second word first.
+        let (first, second) = ("\u{645}\u{631}\u{62d}\u{628}\u{627}", "\u{628}\u{627}\u{644}\u{639}");
+        assert_eq!(reading_order(format!("{second} {first}")), format!("{first} {second}"));
+        assert_eq!(reading_order("Invoice 4821 total".into()), "Invoice 4821 total");
     }
 
     #[test]

@@ -303,10 +303,11 @@ Copy-Item-Text 'clear' ''
 Start-Sleep 20
 Check 'the process that reads pictures has ended' (@(Get-Process tether -ErrorAction SilentlyContinue).Count -eq 1)
 Clear-Target
-Open-Popup | Out-Null; Type-Text 'orchard'; Start-Sleep 1
+# Searching for the number shows that it was read, so the disk check below means something.
+Open-Popup | Out-Null; Type-Text '72649183'; Start-Sleep 1
 Shot 'popup-search-picture' (PopupWindow)
 Press 'Enter'; Start-Sleep 2
-Check 'typing a word that is in a picture finds the picture' ((Clip 'get-image') -eq '640x240')
+Check 'typing a number that is in a picture finds the picture' ((Clip 'get-image') -eq '900x240')
 if (PopupShown) { Press 'Esc' }
 Measure-Tether 'after reading pictures' | Out-Null
 

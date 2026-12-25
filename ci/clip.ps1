@@ -24,7 +24,8 @@ switch ($Op) {
   }
   'set-words' {
     # A picture of some writing, for the search inside pictures.
-    $bmp = New-Object System.Drawing.Bitmap 640, 240
+    # Wide enough that nothing is cut off at the edge.
+    $bmp = New-Object System.Drawing.Bitmap 900, 240
     $g = [System.Drawing.Graphics]::FromImage($bmp)
     $g.Clear([System.Drawing.Color]::White)
     $g.TextRenderingHint = [System.Drawing.Text.TextRenderingHint]::AntiAliasGridFit
