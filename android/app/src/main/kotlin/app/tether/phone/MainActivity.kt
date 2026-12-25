@@ -40,6 +40,12 @@ class MainActivity : ComponentActivity() {
         app.repository.setVisible(true)
     }
 
+    // With the focus the app may read the clipboard, and Android may ask about log access.
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) app.clipboard.appShown()
+    }
+
     override fun onStop() {
         super.onStop()
         if (!isChangingConfigurations) app.repository.setVisible(false)

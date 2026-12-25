@@ -21,7 +21,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import java.io.File
 
-/** Holds the one of each. Nothing here starts on its own: no work without a screen or a widget tap. */
+/**
+ * Holds the one of each. Apart from clipboard sync, which has its own service, nothing
+ * here starts on its own: no work without a screen or a widget tap.
+ */
 class TetherApp : Application() {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val settings by lazy { Settings(this) }
