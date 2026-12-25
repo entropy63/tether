@@ -1,0 +1,25 @@
+# A side branch for one measurement; never merged.
+name: popup probe
+on:
+  push:
+    branches: [popup-probe]
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    runs-on: windows-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain
+        run: rustup toolchain install stable --profile minimal
+      - name: Test helper
+        run: cargo build --release --locked -p tether-win --example ci-tool
+      - name: Measure
+        shell: pwsh
+        run: |
+          mkdir ci-out | Out-Null
+          ./ci/probe.ps1 -Out ci-out
+          Get-Content ci-out/smoke.txt
