@@ -38,6 +38,8 @@ data class TetherColors(
     val icon: Color,
     val ok: Color,
     val warn: Color,
+    /** Behind [warn] text: the sync-off chip and banner. */
+    val warnFill: Color,
     val danger: Color,
     val dangerFill: Color,
     /** Text on a solid danger button. */
@@ -59,6 +61,7 @@ val DarkColors = TetherColors(
     icon = Color(0xFF46D6EA),
     ok = Color(0xFF34D399),
     warn = Color(0xFFFBBF24),
+    warnFill = Color(0xFF3A2F12),
     danger = Color(0xFFFF8FA0),
     dangerFill = Color(0xFF3A1F2C),
     onDanger = Color(0xFF2A0A12),
@@ -79,6 +82,7 @@ val LightColors = TetherColors(
     icon = Color(0xFF0A7F98),
     ok = Color(0xFF17803D),
     warn = Color(0xFF8A5A00),
+    warnFill = Color(0xFFFFF1CC),
     danger = Color(0xFFC62A47),
     dangerFill = Color(0xFFFDE8EC),
     // White, not the dark mock's near-black: that would be hard to read on this red.
