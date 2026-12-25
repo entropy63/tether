@@ -91,6 +91,20 @@ impl Calls {
         clock: &dyn Fn() -> SystemTime,
         valid: Duration,
     ) -> Option<u64> {
+        self.wait_or(phone, seen, timeout, clock, valid, None)
+    }
+
+    /// As [`Calls::wait`], also returning once `also` says so. It is looked at twice
+    /// a second, without the lock held.
+    pub fn wait_or(
+        &self,
+        phone: Fingerprint,
+        seen: u64,
+        timeout: Duration,
+        clock: &dyn Fn() -> SystemTime,
+        valid: Duration,
+        also: Option<&dyn Fn() -> bool>,
+    ) -> Option<u64> {
         let until = Instant::now() + timeout;
         let mut state = self.state();
         if let Some(call) = state.calls.get_mut(&phone).filter(|c| c.id == seen) {
@@ -119,7 +133,21 @@ impl Calls {
             if left.is_zero() {
                 return None;
             }
-            state = self.changed.wait_timeout(state, left).unwrap_or_else(|p| p.into_inner()).0;
+            match also {
+                None => state = self.changed.wait_timeout(state, left).unwrap_or_else(|p| p.into_inner()).0,
+                Some(also) => {
+                    drop(state);
+                    if also() {
+                        return None;
+                    }
+                    state = self.state();
+                    // A call may have come while the lock was away.
+                    if state.current(phone, clock(), valid).is_none_or(|id| id == seen) {
+                        let step = left.min(Duration::from_millis(500));
+                        state = self.changed.wait_timeout(state, step).unwrap_or_else(|p| p.into_inner()).0;
+                    }
+                }
+            }
         }
     }
 

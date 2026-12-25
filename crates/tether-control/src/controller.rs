@@ -404,7 +404,7 @@ impl<M: Machine> Handler for Controller<M> {
             modifiers: input,
             tv_settings: None,
             tv_note: None,
-            audio_watch: false,
+            audio_watch: true,
         }
     }
 
@@ -458,6 +458,19 @@ impl<M: Machine> Handler for Controller<M> {
     fn wait_ring(&self, phone: Fingerprint, seen: u64, timeout: Duration) -> Option<Option<u64>> {
         let options = &self.inner.options;
         Some(self.inner.calls.wait(phone, seen, timeout, &*options.clock, options.ring_valid))
+    }
+
+    fn wait_ring_or_audio(
+        &self,
+        phone: Fingerprint,
+        seen: u64,
+        paused: bool,
+        timeout: Duration,
+    ) -> Option<(Option<u64>, Option<bool>)> {
+        let options = &self.inner.options;
+        let changed = || self.inner.hooks.phone_audio_paused() != Some(paused);
+        let ring = self.inner.calls.wait_or(phone, seen, timeout, &*options.clock, options.ring_valid, Some(&changed));
+        Some((ring, self.inner.hooks.phone_audio_paused()))
     }
 
     fn run(&self, command: &Command) -> Result<(), CommandError> {
