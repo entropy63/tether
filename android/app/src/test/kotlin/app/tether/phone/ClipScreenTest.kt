@@ -368,13 +368,15 @@ class ClipScreenTest {
     fun the_setup_card_opens_and_goes_away() {
         val missing = FakeClipboard(access = ClipAccess(false, false, false, true, true))
         show(missing)
-        compose.onNodeWithText("2 things to allow").assertExists()
+        compose.onNodeWithText("3 things to allow").assertExists()
         compose.onNodeWithText("Appear on top").assertDoesNotExist()
         click("Set up")
         compose.onNodeWithText("Appear on top").assertExists()
         compose.onNodeWithText("Read copies in background").assertExists()
-        // Given from the PC, so only one of the two has a button.
+        compose.onNodeWithText("No log access box").assertExists()
+        // The one given from the PC has no button.
         compose.onNodeWithText("Allow").assertExists()
+        compose.onNodeWithText("Open").assertExists()
         compose.runOnUiThread { missing.access.value = Allowed }
         compose.waitForIdle()
         compose.onNodeWithText("Sync setup").assertDoesNotExist()
