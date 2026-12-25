@@ -453,7 +453,8 @@ $ci = 'target\release\examples\ci-tool.exe'
 $phoneDir = Join-Path $env:RUNNER_TEMP 'tether-phone'
 $roaming = Join-Path $env:APPDATA 'app.tether.pc'
 $local = Join-Path $env:LOCALAPPDATA 'app.tether.pc'
-function Phone { $out = & $ci phone $phoneDir @args 2>&1 | ForEach-Object { "$_" }; $script:phoneExit = $LASTEXITCODE; @($out) }
+# (Not "$out": PowerShell ignores case, and $Out is this script's results folder.)
+function Phone { $said = & $ci phone $phoneDir @args 2>&1 | ForEach-Object { "$_" }; $script:phoneExit = $LASTEXITCODE; @($said) }
 function Same-File($a, $b) { (Test-Path $b) -and ((Get-FileHash $a).Hash -eq (Get-FileHash $b).Hash) }
 Remove-Item $history, $phoneDir -Recurse -Force -ErrorAction SilentlyContinue
 & $ci pair-phone $roaming $local $phoneDir
@@ -469,8 +470,8 @@ Start-Process $exe -ArgumentList '--autostart'; Start-Sleep 12
 Check 'sync: with a paired phone the PC listens' (@(Sockets).Count -ge 1)
 Start-Target
 
-$out = Phone copy 'sync-from-phone-123'
-if ($script:phoneExit) { Say ($out -join "`n") }
+$said = Phone copy 'sync-from-phone-123'
+if ($script:phoneExit) { Say ($said -join "`n") }
 Check 'sync: the phone connects and sends a copy' ($script:phoneExit -eq 0)
 Start-Sleep 3
 Check 'sync: the phone copy is the PC clipboard' (((Clip 'get-text') -join '') -ceq 'sync-from-phone-123')
@@ -481,10 +482,10 @@ Press 'Enter'; Start-Sleep 2
 Check-Text 'sync: the phone copy pastes on the PC' 'sync-from-phone-123'
 
 Copy-Item-Text 'set-text' 'sync-from-pc-456'
-$out = Phone sync
-Say ($out -join "`n")
-Check 'sync: the PC copy arrives on the phone' ([bool]($out -match 'from_phone=False sync-from-pc-456'))
-Check 'sync: nothing was sent back as a new item' (@($out -match '^item ').Count -eq 2)
+$said = Phone sync
+Say ($said -join "`n")
+Check 'sync: the PC copy arrives on the phone' ([bool]($said -match 'from_phone=False sync-from-pc-456'))
+Check 'sync: nothing was sent back as a new item' (@($said -match '^item ').Count -eq 2)
 
 # A file on the phone: its name shows on the PC, the content comes with Transfer.
 $sent = Join-Path $env:RUNNER_TEMP 'report-from-phone.bin'
@@ -517,8 +518,8 @@ $mine = Join-Path $env:RUNNER_TEMP 'report-from-pc.bin'
 Copy-Item-Text 'set-files' $mine
 $phoneFiles = Join-Path $env:RUNNER_TEMP 'tether-phone-files'
 Remove-Item $phoneFiles -Recurse -Force -ErrorAction SilentlyContinue
-$out = Phone fetch $phoneFiles
-if ($script:phoneExit) { Say ($out -join "`n") }
+$said = Phone fetch $phoneFiles
+if ($script:phoneExit) { Say ($said -join "`n") }
 Check 'sync: the phone fetches a PC file, unchanged' (Same-File $mine (Join-Path $phoneFiles 'report-from-pc.bin'))
 Measure-Tether 'after sync with a phone' | Out-Null
 Start-Sleep 30
