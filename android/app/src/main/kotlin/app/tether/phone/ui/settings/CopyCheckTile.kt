@@ -28,7 +28,14 @@ import java.time.format.DateTimeFormatter
  * seen on the phone itself. Only yes, no and times of day: nothing that was copied.
  */
 @Composable
-fun CopyCheckTile(check: CopyCheck, run: () -> Unit, others: () -> Unit, modifier: Modifier = Modifier) {
+fun CopyCheckTile(
+    check: CopyCheck,
+    run: () -> Unit,
+    others: () -> Unit,
+    modifier: Modifier = Modifier,
+    /** Opens Android's Accessibility page. */
+    noticer: () -> Unit = {},
+) {
     val colors = LocalColors.current
     val log = check.log
     // Trying the other ways takes a few minutes, and only works with Tether in front.
@@ -43,7 +50,6 @@ fun CopyCheckTile(check: CopyCheck, run: () -> Unit, others: () -> Unit, modifie
         TileTitle("Copy check")
         if (check.noticing) {
             Line("Noticing by Accessibility", "On")
-            Line("Appear on top", yesNo(check.overlay))
             Line("Small window opened", clockTime(check.lastWindow))
             Line("Last copy sent to the PC", clockTime(check.lastSent))
             Label(verdict(check), inter(13f, 600, 1.4f), Modifier.padding(top = 10.dp))
@@ -75,6 +81,12 @@ fun CopyCheckTile(check: CopyCheck, run: () -> Unit, others: () -> Unit, modifie
                     Label("Try other ways", inter(13f, 700))
                 }
             }
+            // Always to be found here, also while the log route happens to be working.
+            Label(
+                "No log box at all: turn on “Tether: notice copies” under Accessibility.",
+                inter(12.5f, 450, 1.4f), Modifier.padding(top = 12.dp), colors.muted,
+            )
+            Button(noticer, Modifier.padding(top = 8.dp)) { Label("Open Accessibility", inter(13f, 700)) }
         }
     }
 }

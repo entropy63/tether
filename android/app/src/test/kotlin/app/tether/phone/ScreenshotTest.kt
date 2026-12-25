@@ -62,6 +62,10 @@ import app.tether.phone.ui.theme.LocalColors
 import app.tether.phone.ui.theme.TetherTheme
 import app.tether.phone.widget.ConfirmCard
 import app.tether.phone.widget.PickCard
+import app.tether.phone.ui.clip.SyncSetup
+import app.tether.phone.ui.clip.SetupActions
+import app.tether.phone.ui.settings.CopyCheckTile
+import app.tether.phone.clip.CopyCheck
 import app.tether.phone.widget.PlacedSmall
 import app.tether.phone.ui.settings.SmallWidgetTile
 import app.tether.phone.widget.SmallKind
@@ -540,6 +544,18 @@ class ScreenshotTest(private val theme: String) {
             }
         }
         shot("widget-pick")
+    }
+
+    @Test
+    fun noticer_setup() {
+        show {
+            Column {
+                SyncSetup(Allowed.copy(logsFlowing = false), SetupActions(), folding = false)
+                CopyCheckTile(CopyCheck(noticing = true, lastWindow = 0, lastSent = 0, lastWindowSent = 0), {}, {})
+                CopyCheckTile(CopyCheck(), {}, {})
+            }
+        }
+        shot("noticer")
     }
 
     @Test

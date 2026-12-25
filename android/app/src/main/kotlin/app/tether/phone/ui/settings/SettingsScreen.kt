@@ -149,7 +149,7 @@ fun SettingsScreen(ui: SettingsUi, actions: SettingsActions, modifier: Modifier 
 
             SyncSetup(ui.access, actions.setup, folding = false)
 
-            CopyCheckTile(ui.copy, actions.checkCopies, actions.tryOtherWays)
+            CopyCheckTile(ui.copy, actions.checkCopies, actions.tryOtherWays, noticer = actions.setup.noticer)
 
             Tile(Modifier.fillMaxWidth()) {
                 TileTitle("Theme")

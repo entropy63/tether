@@ -178,7 +178,11 @@ fun SyncSetup(access: ClipAccess, actions: SetupActions, folding: Boolean, modif
                         )
                         SetupItem.Overlay -> Step(
                             R.drawable.ic_duplicate, "Appear on top",
-                            "To read a new copy while another app is open, and to show Stop when the PC rings.",
+                            if (access.noticing) {
+                                "To show Stop when the PC rings."
+                            } else {
+                                "To read a new copy while another app is open, and to show Stop when the PC rings."
+                            },
                             "Allow", actions.overlay,
                         )
                         SetupItem.Battery -> Step(
