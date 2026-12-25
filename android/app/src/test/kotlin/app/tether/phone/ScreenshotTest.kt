@@ -3,6 +3,7 @@ package app.tether.phone
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.padding
+import app.tether.phone.ui.settings.AwayTile
 import app.tether.phone.ui.settings.QuickSettingsTile
 import app.tether.phone.link.TvSound
 import app.tether.phone.link.TvSettings
@@ -267,6 +268,28 @@ class ScreenshotTest(private val theme: String) {
             )
         }
         shot("settings")
+    }
+
+    @Test
+    fun away_from_home() {
+        show {
+            Box(Modifier.padding(14.dp)) {
+                AwayTile(listOf("100.64.0.7"), "") {}
+            }
+        }
+        shot("away")
+    }
+
+    @Test
+    fun home_away_states() {
+        show { Home(Phase.NoNetwork) }
+        shot("home-no-network")
+    }
+
+    @Test
+    fun home_no_away_address() {
+        show { Home(Phase.NoAway) }
+        shot("home-no-away")
     }
 
     /** A tab as it sits in the app, with the bar under it. */
