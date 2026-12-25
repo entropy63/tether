@@ -65,6 +65,8 @@ class CommandTest {
         Command.SetLights(false) to """{"do":"set_lights","on":false}""",
         Command.SetTvMode(true) to """{"do":"set_tv_mode","on":true}""",
         Command.SetPhoneAudioPaused(true) to """{"do":"set_phone_audio_paused","paused":true}""",
+        Command.SetAppVolume("a1", 40) to """{"do":"set_app_volume","id":"a1","percent":40}""",
+        Command.SetAppMuted("a1", true) to """{"do":"set_app_muted","id":"a1","muted":true}""",
     )
 
     @Test

@@ -54,6 +54,19 @@ sealed class Command(private val name: String) {
             put("paused", paused)
         }
     }
+    /** One app in the PC's volume mixer; `id` is one the PC listed. */
+    data class SetAppVolume(val id: String, val percent: Int) : Command("set_app_volume") {
+        override fun JsonObjectBuilder.arguments() {
+            put("id", id)
+            put("percent", percent)
+        }
+    }
+    data class SetAppMuted(val id: String, val muted: Boolean) : Command("set_app_muted") {
+        override fun JsonObjectBuilder.arguments() {
+            put("id", id)
+            put("muted", muted)
+        }
+    }
 
     protected open fun JsonObjectBuilder.arguments() {}
 
