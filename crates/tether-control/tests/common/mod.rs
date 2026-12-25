@@ -243,8 +243,8 @@ impl Hooks for FakeApp {
     }
 }
 
-pub const OFF: &str = "signalrgb://effect/apply/Solid%20Color?color=%23000000";
-pub const ON: &str = "signalrgb://effect/apply/Solid%20Color?color=%23F6000F";
+pub const OFF: &str = "signalrgb://effect/apply/Solid%20Color?color=%23000000&-silentlaunch-";
+pub const ON: &str = "signalrgb://effect/apply/Solid%20Color?color=%23F6000F&-silentlaunch-";
 
 pub struct Rig {
     _dir: tempfile::TempDir,

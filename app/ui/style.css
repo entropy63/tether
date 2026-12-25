@@ -19,6 +19,8 @@ body{background:var(--win);color:var(--tx);font:14px/1.35 Inter,"Segoe UI",syste
 button,select,input,textarea{font:inherit;color:inherit;background:none;border:0}
 input,textarea{user-select:text}
 svg{flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+/* The settings gear, the same drawing and line weight as in Oreo. */
+svg.gear{stroke-width:2}
 [hidden]{display:none!important}
 :focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 

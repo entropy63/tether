@@ -7,8 +7,12 @@
 use serde::{Deserialize, Serialize};
 
 const START: &str = "signalrgb://effect/apply/";
-/// Solid black. Tested on the owner's PC: lights went dark, no focus taken.
-pub const OFF_LINK: &str = "signalrgb://effect/apply/Solid%20Color?color=%23000000";
+/// SignalRGB's documented switch that keeps it from coming to the front when a
+/// link is opened ("Game/App Integrations" in its developer pages). Without it the
+/// window shows up. Every link ends with it.
+const SILENT: &str = "-silentlaunch-";
+/// Solid black.
+pub const OFF_LINK: &str = "signalrgb://effect/apply/Solid%20Color?color=%23000000&-silentlaunch-";
 pub const MAX_EFFECT_CHARS: usize = 80;
 
 /// What "lights on" applies.
@@ -52,7 +56,11 @@ impl LightsSetting {
         if let Some(color) = self.color.strip_prefix('#') {
             link.push_str("?color=%23");
             link.push_str(&encode(color));
+            link.push('&');
+        } else {
+            link.push('?');
         }
+        link.push_str(SILENT);
         link
     }
 }
@@ -60,7 +68,9 @@ impl LightsSetting {
 /// True for a link this module could have made: one more guard before Windows opens it.
 pub fn is_lights_link(link: &str) -> bool {
     link.strip_prefix(START)
-        .is_some_and(|rest| rest.bytes().all(|b| b.is_ascii_alphanumeric() || b"-._~%?=".contains(&b)))
+        .and_then(|rest| rest.strip_suffix(SILENT))
+        .filter(|rest| rest.ends_with(['?', '&']))
+        .is_some_and(|rest| rest.bytes().all(|b| b.is_ascii_alphanumeric() || b"-._~%?=&".contains(&b)))
 }
 
 fn encode(text: &str) -> String {
@@ -81,21 +91,31 @@ mod tests {
 
     #[test]
     fn the_links_are_exactly_the_tested_ones() {
-        assert_eq!(OFF_LINK, "signalrgb://effect/apply/Solid%20Color?color=%23000000");
-        assert_eq!(LightsSetting::default().on_link(), "signalrgb://effect/apply/Solid%20Color?color=%23F6000F");
+        assert_eq!(OFF_LINK, "signalrgb://effect/apply/Solid%20Color?color=%23000000&-silentlaunch-");
+        assert_eq!(
+            LightsSetting::default().on_link(),
+            "signalrgb://effect/apply/Solid%20Color?color=%23F6000F&-silentlaunch-"
+        );
         let no_color = LightsSetting::new("Rainbow Wave", "").unwrap();
-        assert_eq!(no_color.on_link(), "signalrgb://effect/apply/Rainbow%20Wave");
+        assert_eq!(no_color.on_link(), "signalrgb://effect/apply/Rainbow%20Wave?-silentlaunch-");
+    }
+
+    #[test]
+    fn a_link_that_would_open_the_window_is_refused() {
+        assert!(!is_lights_link("signalrgb://effect/apply/Solid%20Color?color=%23000000"));
+        assert!(!is_lights_link("signalrgb://effect/apply/Rainbow%20Wave"));
+        assert!(!is_lights_link("signalrgb://effect/apply/x-silentlaunch-"));
     }
 
     #[test]
     fn a_name_cannot_change_the_shape_of_the_link() {
         let odd = LightsSetting::new("a/b?c=d&e#f%\"é", "#000000").unwrap().on_link();
-        assert_eq!(odd, "signalrgb://effect/apply/a%2Fb%3Fc%3Dd%26e%23f%25%22%C3%A9?color=%23000000");
+        assert_eq!(odd, "signalrgb://effect/apply/a%2Fb%3Fc%3Dd%26e%23f%25%22%C3%A9?color=%23000000&-silentlaunch-");
         assert!(is_lights_link(&odd));
         assert!(is_lights_link(OFF_LINK));
         assert!(!is_lights_link("https://example.com"));
-        assert!(!is_lights_link("signalrgb://effect/apply/a b"));
-        assert!(!is_lights_link("signalrgb://effect/apply/a\" --x"));
+        assert!(!is_lights_link("signalrgb://effect/apply/a b?-silentlaunch-"));
+        assert!(!is_lights_link("signalrgb://effect/apply/a\" --x?-silentlaunch-"));
     }
 
     #[test]

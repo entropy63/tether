@@ -22,6 +22,8 @@ mod saved;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod stats;
 mod timer;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod window_guard;
 
 pub use controller::{Controller, Hooks, Options};
 pub use lights::LightsSetting;

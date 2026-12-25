@@ -10,6 +10,7 @@ mod input;
 mod policy;
 mod power;
 mod shell;
+mod signal_window;
 mod stats;
 
 use tether_link::types::{AudioOutput, Blocked, Key, MouseButton, Stats};

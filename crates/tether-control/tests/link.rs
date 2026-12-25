@@ -184,7 +184,7 @@ fn lights_use_only_the_pc_side_setting() {
     assert!(rig.controller.set_lights_setting("x\ny", "").is_err());
     rig.pc.pc().done.clear();
     rig.session.run(Command::SetLights { on: true }).unwrap();
-    assert_eq!(rig.pc.done(), ["signalrgb://effect/apply/Neon%20Shift"]);
+    assert_eq!(rig.pc.done(), ["signalrgb://effect/apply/Neon%20Shift?-silentlaunch-"]);
     let again = controller(&rig.pc, &rig.app, &rig.now, &rig.state_file);
     assert_eq!(again.lights_setting().unwrap().effect, "Neon Shift");
 }

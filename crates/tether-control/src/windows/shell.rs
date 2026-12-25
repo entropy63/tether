@@ -7,7 +7,7 @@ use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_FLAG_NO_UI, SEE_MASK_N
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNOACTIVATE;
 
 use super::com::Com;
-use super::refused;
+use super::{refused, signal_window};
 use crate::lights;
 
 /// SignalRGB registers this kind of link when it is installed.
@@ -31,6 +31,10 @@ pub fn open_lights_link(link: &str) -> Result<(), CommandError> {
         nShow: SW_SHOWNOACTIVATE.0,
         ..Default::default()
     };
+    // The link asks SignalRGB to stay in the background; watch that it does.
+    let screen = signal_window::before();
     // SAFETY: the strings outlive the call.
-    unsafe { ShellExecuteExW(&mut info) }.map_err(|e| refused("the lights", e))
+    unsafe { ShellExecuteExW(&mut info) }.map_err(|e| refused("the lights", e))?;
+    screen.watch();
+    Ok(())
 }
