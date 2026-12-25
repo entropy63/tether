@@ -400,6 +400,7 @@ impl<M: Machine> Handler for Controller<M> {
             ring: None,
             phone_sound: true,
             mixer: machine.has_mixer(),
+            modifiers: false,
         }
     }
 
