@@ -6,9 +6,11 @@
 //! that finds it taken pastes nothing and says nothing. So: wait until nobody has
 //! had it open for a moment.
 //!
-//! Some of them start late, up to 70 ms after the change (measured with a download
-//! manager), so a quiet clipboard right after our copy means nothing yet: the keys
-//! also never go earlier than [`NOT_BEFORE`] after it.
+//! Some of them start late, or come twice: a download manager up to 70 ms after the
+//! change, a remote desktop twice some 65 ms apart, a part of Windows as late as
+//! 235 ms after it (all measured on a real PC). So a quiet clipboard soon after our
+//! copy means nothing yet: the keys also never go earlier than [`NOT_BEFORE`]
+//! after it.
 //!
 //! The keys are sent once and never again. A program may read the clipboard without
 //! a window, from another process, or have read it before the keys, so there is no
@@ -17,11 +19,12 @@
 use std::time::Duration;
 
 /// The least time between our copy and the keys.
-pub const NOT_BEFORE: Duration = Duration::from_millis(150);
+pub const NOT_BEFORE: Duration = Duration::from_millis(250);
 /// This long with nobody seen holding it, and they are done.
 pub const QUIET: Duration = Duration::from_millis(50);
-/// Past this, a program that never stops is not waited out: the next free instant will do.
-pub const CAP: Duration = Duration::from_millis(250);
+/// Past this, a program that never stops is not waited out: the next free instant will
+/// do. Well past [`NOT_BEFORE`], or a late reader's quiet would never be waited for.
+pub const CAP: Duration = Duration::from_millis(350);
 /// Held right up to here: pressing Ctrl+V would do nothing, so say so instead.
 pub const GIVE_UP: Duration = Duration::from_millis(1500);
 
@@ -86,7 +89,7 @@ mod tests {
 
     #[test]
     fn with_nothing_in_the_way_it_waits_out_the_time_a_late_program_needs() {
-        assert_eq!(run(|_| false), (Next::Paste, 150));
+        assert_eq!(run(|_| false), (Next::Paste, 250));
     }
 
     #[test]
@@ -97,14 +100,37 @@ mod tests {
             let burst = start * 1000..(start + 22) * 1000;
             let (end, at) = run(|us| burst.contains(&us) && us % 900 < 400);
             assert_eq!(end, Next::Paste);
-            assert!(at >= 150 && at >= start + 22 + 50, "{start}: {at}");
+            assert!(at >= 250 && at >= start + 22 + 50, "{start}: {at}");
         }
+    }
+
+    #[test]
+    fn programs_that_read_late_or_twice_do_not_meet_the_keys() {
+        // As measured on a real PC: a remote desktop reads each copy twice, 65 ms
+        // apart, and a part of Windows reads it some 200 to 235 ms after it.
+        for first in [5, 60, 100, 130] {
+            let pair = move |us: u64| [first, first + 65].iter().any(|at| (at * 1000..at * 1000 + 2_000).contains(&us));
+            let (end, at) = run(pair);
+            assert_eq!(end, Next::Paste);
+            assert!(at >= 250, "{first}: {at}");
+        }
+        for start in [200, 220, 235] {
+            let (end, at) = run(|us| (start * 1000..start * 1000 + 2_000).contains(&us));
+            assert_eq!(end, Next::Paste);
+            // The last look that found it held is just short of 2 ms in.
+            assert!(at >= (start + 51).max(250), "{start}: {at}");
+        }
+    }
+
+    #[test]
+    fn the_upper_limit_leaves_room_to_wait_for_quiet() {
+        assert!(CAP >= NOT_BEFORE + 2 * QUIET);
     }
 
     #[test]
     fn time_already_gone_since_the_copy_is_not_waited_again() {
         // Switching to the window took 120 ms of it, or all of it and more.
-        assert_eq!(run_after(Duration::from_millis(80), |_| false), (Next::Paste, 70));
+        assert_eq!(run_after(Duration::from_millis(80), |_| false), (Next::Paste, 170));
         assert_eq!(run_after(Duration::from_millis(400), |_| false), (Next::Paste, 50));
     }
 
@@ -113,16 +139,16 @@ mod tests {
         // Opened for 1 ms every 9 ms until 100 ms after the change.
         let (end, at) = run(|us| us < 100_000 && us % 9_000 < 1_000);
         assert_eq!(end, Next::Paste);
-        assert!((150..=151).contains(&at), "{at}");
+        assert!((250..=251).contains(&at), "{at}");
     }
 
     #[test]
     fn a_program_that_never_stops_is_passed_between_two_openings() {
         let (end, at) = run(|us| us % 10_000 < 2_000);
         assert_eq!(end, Next::Paste);
-        assert!((250..=252).contains(&at), "{at}");
+        assert!((350..=352).contains(&at), "{at}");
         // Never while it is held.
-        assert!(at * 1000 % 10_000 >= 2_000 || at == 252);
+        assert!(at * 1000 % 10_000 >= 2_000 || at == 352);
     }
 
     #[test]

@@ -67,6 +67,51 @@ fn late(window: HWND) {
     }
 }
 
+/// What the third measurement saw, with any of these: a remote desktop reading each
+/// copy twice some 65 ms apart (the first time usually soon, now and then 80 to
+/// 130 ms after the change), a part of Windows reading it 200 to 235 ms after it,
+/// and the download manager's late burst.
+fn reads(window: HWND, parsec: bool, windows_read: bool, burst: bool) {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEED: AtomicU64 = AtomicU64::new(0xD1B54A32D192ED03);
+    let random = |n: u64| {
+        let mut x = SEED.load(Ordering::Relaxed);
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        SEED.store(x, Ordering::Relaxed);
+        x % n
+    };
+    let changed = std::time::Instant::now();
+    let until = |micros: u64| {
+        while changed.elapsed() < Duration::from_micros(micros) {
+            std::hint::spin_loop();
+        }
+    };
+    // When, and for how long, in microseconds.
+    let mut at: Vec<(u64, u64)> = Vec::new();
+    if parsec {
+        let first = if random(10) == 0 { 80_000 + random(50_000) } else { 2_000 + random(30_000) };
+        at.push((first, 2_000 + random(3_000)));
+        at.push((first + 60_000 + random(10_000), 2_000 + random(3_000)));
+    }
+    if windows_read {
+        at.push((200_000 + random(35_000), 2_000 + random(3_000)));
+    }
+    if burst {
+        let start = if random(137) < 34 { 50_000 + random(17_000) } else { 1_000 + random(9_000) };
+        at.extend((0..22 + random(6)).map(|_| (start + random(21_000), 400 + random(400))));
+    }
+    at.sort_unstable();
+    for (begin, hold) in at {
+        until(begin);
+        if unsafe { OpenClipboard(Some(window)) }.is_ok() {
+            until(begin.max(changed.elapsed().as_micros() as u64) + hold);
+            let _ = unsafe { CloseClipboard() };
+        }
+    }
+}
+
 unsafe extern "system" fn proc_(window: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     if msg == WM_CLIPBOARDUPDATE {
         if std::env::args().nth(1).as_deref() == Some("fdm") {
@@ -76,6 +121,27 @@ unsafe extern "system" fn proc_(window: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
         if std::env::args().nth(1).as_deref() == Some("late") {
             late(window);
             return LRESULT(0);
+        }
+        match std::env::args().nth(1).as_deref() {
+            Some("parsec") => {
+                return {
+                    reads(window, true, false, false);
+                    LRESULT(0)
+                }
+            }
+            Some("svchost") => {
+                return {
+                    reads(window, false, true, false);
+                    LRESULT(0)
+                }
+            }
+            Some("laptop") => {
+                return {
+                    reads(window, true, true, true);
+                    LRESULT(0)
+                }
+            }
+            _ => {}
         }
         let arg = |i| std::env::args().nth(i).unwrap().parse::<u64>().unwrap();
         std::thread::sleep(Duration::from_millis(arg(1)));

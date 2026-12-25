@@ -67,13 +67,17 @@ whether its state really follows the sound is itself untested.
 
 ## Pasting while another program reads the clipboard (0.7.1)
 
-- Ctrl+V now goes at least 150 ms after Tether's copy. The times it is built on are
-  137 copies measured on one laptop with one download manager. `ci/paste-test/run.sh`
-  repeats them in the emulator; only a real PC shows the real rate.
+- Ctrl+V goes at least 250 ms after Tether's copy (150 in 0.7.1 and 0.8.0, which lost
+  2 of 310 to a remote desktop's second read). The times come from one laptop: 137
+  and 310 copies. `ci/paste-test/run.sh` repeats the pattern in the emulator; only a
+  real PC shows the real rate. A program on another PC with other timing can still
+  cost a paste.
 - A program that opens the clipboard just as the target reads it, at any later time,
   still costs that paste. The keys are never sent twice, so the person presses again.
 - "popup: shown, in front ..." and "popup: Enter reached the page ..." in the log are
-  there to explain an Enter that does nothing; the cause is not known yet.
+  there to explain an Enter that does nothing. The laptop found one: the page heard a
+  new press as a held key ("repeat: yes"), probably because it missed the last
+  release. Such a press now pastes when let go. That is tried in the page tests only.
 
 ## Phone sound controls (PC half of 0.7.0)
 
@@ -91,9 +95,10 @@ whether its state really follows the sound is itself untested.
 
 ## Held keys from the phone (0.8.0)
 
-- The rules are tested with a pretend PC. No real key is pressed by any test: that
-  Windows takes the shortcuts, that the key that means nothing stops the Start menu,
-  and that Ctrl+C works with the Arabic layout are all untried.
+- The rules are tested with a pretend PC. `ci/keys-check.ps1` (with the input-probe
+  example) passed all 10 checks on a real Windows PC with 0.8.0: held keys, no menu
+  from Alt or Win let go alone, and release on silence and a lost connection.
+- Ctrl+C with the Arabic layout and the keys from a real phone are untried.
 
 ## Memory on a real PC (open)
 

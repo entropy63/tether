@@ -39,5 +39,11 @@
 !macro NSIS_HOOK_POSTUNINSTALL
   ${If} $UpdateMode <> 1
     DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Tether"
+    ; Tether's own key, where it notes that it took over Win+V. Turning that off
+    ; empties the key but leaves it. With the box ticked it goes; a note still in it
+    ; means Win+V was not given back, and then it stays.
+    ${If} $DeleteAppDataCheckboxState = 1
+      DeleteRegKey /ifnovalues HKCU "Software\app.tether.pc"
+    ${EndIf}
   ${EndIf}
 !macroend
