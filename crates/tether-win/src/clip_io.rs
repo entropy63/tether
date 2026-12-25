@@ -91,14 +91,15 @@ fn has(format: u32) -> bool {
     format != 0 && unsafe { IsClipboardFormatAvailable(format) }.is_ok()
 }
 
-/// Wait until no program has had the clipboard open for a moment: see [`Settle`].
+/// Wait until no program has had the clipboard open for a moment, and until enough
+/// time has passed since our copy at `copied`: see [`Settle`].
 ///
 /// Watching is mostly by asking who has it, which does not get in anyone's way;
 /// a program that opens it without a window only shows when we try ourselves, so
 /// that is done once, just before saying yes.
-pub(crate) fn wait_until_free() -> Result<(), String> {
+pub(crate) fn wait_until_free(copied: Instant) -> Result<(), String> {
     let started = Instant::now();
-    let mut settle = Settle::default();
+    let mut settle = Settle::since_copy(started.saturating_duration_since(copied));
     loop {
         // SAFETY: a plain question.
         let mut held = unsafe { GetOpenClipboardWindow() }.is_ok_and(|w| !w.is_invalid());

@@ -142,8 +142,8 @@ pub fn hide(app: &AppHandle) {
     let _ = app.emit_to(LABEL, "popup-open", ());
 }
 
-/// The page has drawn.
-pub fn ready(app: &AppHandle) {
+/// The page has drawn. `keyboard`: whether it has the keyboard now.
+pub fn ready(app: &AppHandle, keyboard: bool) {
     let (Some(popup), Some(window)) = (app.try_state::<Popup>(), app.get_webview_window(LABEL)) else { return };
     let (visible, asked) = {
         let mut state = popup.state();
@@ -153,7 +153,22 @@ pub fn ready(app: &AppHandle) {
         sleep(&window);
     } else if let Some(t) = asked {
         log::info!("popup drawn in {} ms", t.elapsed().as_millis());
+        let yes = |b| if b { "yes" } else { "no" };
+        let front = tether_win::foreground_window() == hwnd(&window);
+        log::info!("popup: shown, in front: {}, page has keyboard: {}", yes(front), yes(keyboard));
     }
+}
+
+/// Enter arrived in the page. Only counts and which keys were held: never what is listed.
+pub fn enter_seen(items: usize, busy: bool, repeat: bool, alt: bool, win: bool) {
+    let yes = |b| if b { "yes" } else { "no" };
+    log::info!(
+        "popup: Enter reached the page, {items} items, busy: {}, repeat: {}, Alt: {}, Win: {}",
+        yes(busy),
+        yes(repeat),
+        yes(alt),
+        yes(win)
+    );
 }
 
 pub fn history_changed(app: &AppHandle) {
