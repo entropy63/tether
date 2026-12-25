@@ -184,12 +184,17 @@ fun canTransfer(status: SyncStatus): Boolean =
     status == SyncStatus.Synced || status == SyncStatus.Connecting || status == SyncStatus.Waiting
 
 /** What is missing for background sync; an empty list hides the setup card. */
-enum class SetupItem { LogAgain, ReadLogs, Overlay, Battery, Notifications }
+enum class SetupItem { LogAgain, ReadLogs, Overlay, Battery, Notifications, Noticer }
 
 fun setupItems(access: ClipAccess): List<SetupItem> = buildList {
-    // Android forgets "allow log access" at every restart.
-    if (access.readLogsGranted && !access.logsFlowing) add(SetupItem.LogAgain)
-    if (!access.readLogsGranted) add(SetupItem.ReadLogs)
+    // Offered only while the log route is not working. With the accessibility service on,
+    // the log is not used.
+    if (!access.noticing && !(access.readLogsGranted && access.logsFlowing)) {
+        // Android forgets "allow log access" at every restart.
+        if (access.readLogsGranted && !access.logsFlowing) add(SetupItem.LogAgain)
+        add(SetupItem.Noticer)
+        if (!access.readLogsGranted) add(SetupItem.ReadLogs)
+    }
     if (!access.overlay) add(SetupItem.Overlay)
     if (!access.batteryExempt) add(SetupItem.Battery)
     if (!access.notifications) add(SetupItem.Notifications)

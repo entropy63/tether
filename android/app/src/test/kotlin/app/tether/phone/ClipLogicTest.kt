@@ -170,11 +170,17 @@ class ClipLogicTest {
     fun the_setup_card_lists_only_what_is_missing() {
         assertEquals(emptyList<SetupItem>(), setupItems(Allowed))
         assertEquals(
-            listOf(SetupItem.ReadLogs, SetupItem.Overlay, SetupItem.Battery, SetupItem.Notifications),
+            listOf(SetupItem.Noticer, SetupItem.ReadLogs, SetupItem.Overlay, SetupItem.Battery, SetupItem.Notifications),
             setupItems(ClipAccess(false, false, false, false, false)),
         )
         // Asking for log access again only makes sense once adb has given it.
-        assertEquals(listOf(SetupItem.LogAgain), setupItems(Allowed.copy(logsFlowing = false)))
+        assertEquals(listOf(SetupItem.LogAgain, SetupItem.Noticer), setupItems(Allowed.copy(logsFlowing = false)))
+        // With the accessibility service on, nothing about the log is asked.
+        assertEquals(emptyList<SetupItem>(), setupItems(Allowed.copy(logsFlowing = false, noticing = true)))
+        assertEquals(
+            emptyList<SetupItem>(),
+            setupItems(Allowed.copy(readLogsGranted = false, logsFlowing = false, noticing = true)),
+        )
         assertEquals(listOf(SetupItem.Battery), setupItems(Allowed.copy(batteryExempt = false)))
     }
 

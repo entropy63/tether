@@ -92,7 +92,7 @@ class ClipboardEngine(
     link: Link = NativeLink(),
     ringer: Ringer = app.ringer,
     sound: SoundDevice = AndroidSoundDevice(app),
-) : Clipboard {
+) : Clipboard, NoticedCopies {
     private val folder = File(app.noBackupFilesDir, "clip")
     private val store = ClipStore(folder, box, native) { app.settings.prefs.value.sync }
     private val files = CopiedFiles(File(folder, "files"))
@@ -423,7 +423,7 @@ class ClipboardEngine(
      * [release] is called once the window is no longer needed, if [Read.Taken].
      * [byWindow]: the small window that the log line opened is the one reading.
      */
-    fun readClipboard(explicit: Boolean, byWindow: Boolean = false, release: () -> Unit = {}): Read {
+    override fun readClipboard(explicit: Boolean, byWindow: Boolean, release: () -> Unit): Read {
         val clip = runCatching { clipboard.primaryClip }.getOrNull() ?: return Read.Unreadable
         val parts = Reading.parts(clip, intake::mayRead) ?: return Read.Nothing.also {
             if (explicit) loop.poke()
@@ -476,7 +476,25 @@ class ClipboardEngine(
         main.post { Toast.makeText(app, message, Toast.LENGTH_SHORT).show() }
     }
 
-    // Access and the log watcher.
+    override val listening: Boolean get() = serving
+
+    // Access, the accessibility service and the log watcher.
+
+    private fun noticing() = CopyNoticer.enabled(app)
+
+    override fun noticerChanged() {
+        main.post {
+            if (noticing()) {
+                // Nothing needs the log now, so Android has no question to ask.
+                logs.stop()
+                notices.cancelResume()
+                ensureService()
+            } else if (serving && inFront()) {
+                logs.auto()
+            }
+            refreshAccess()
+        }
+    }
 
     private fun readLogsGranted() =
         app.checkSelfPermission(READ_LOGS) == PackageManager.PERMISSION_GRANTED
@@ -485,7 +503,9 @@ class ClipboardEngine(
         val granted = readLogsGranted()
         val log = logs.state.value
         val overlay = Settings.canDrawOverlays(app)
+        val noticing = noticing()
         _access.value = ClipAccess(
+            noticing = noticing,
             readLogsGranted = granted,
             logsFlowing = granted && log.flowing,
             overlay = overlay,
@@ -500,6 +520,7 @@ class ClipboardEngine(
             logQuiet = log.checking && log.quiet,
         )
         _copyCheck.value = CopyCheck(
+            noticing = noticing,
             permission = granted,
             logGroup = logGroup,
             overlay = overlay,
@@ -518,13 +539,14 @@ class ClipboardEngine(
 
     override fun allowLogs() {
         ensureService()
+        if (noticing()) return
         logs.ask()
     }
 
     /** The tap is the person asking, so this asks even if it has never worked yet. */
     override fun resumeTapped() {
         val log = logs.state.value
-        if (!app.settings.prefs.value.sync || log.checking || log.trial != null || log.flowing) return
+        if (!app.settings.prefs.value.sync || noticing() || log.checking || log.trial != null || log.flowing) return
         allowLogs()
     }
 
@@ -539,7 +561,7 @@ class ClipboardEngine(
     private fun logChanged() {
         val log = logs.state.value
         if (serving && !log.checking && log.trial == null) {
-            if (log.flowing) notices.cancelResume() else if (readLogsGranted()) notices.resume()
+            if (log.flowing || noticing()) notices.cancelResume() else if (readLogsGranted()) notices.resume()
         }
         // "Log access is on" is said once for each ask.
         if (log.checking) askPending = true
@@ -570,7 +592,7 @@ class ClipboardEngine(
     }
 
     /** The small window has the focus: it can read the clipboard now. */
-    fun windowOpened() {
+    override fun windowOpened() {
         missedCopy.seen()
         lastWindow = System.currentTimeMillis()
         refreshAccess()
@@ -624,7 +646,11 @@ class ClipboardEngine(
             app.repository.ui.map { app.audioOn() }.distinctUntilChanged().drop(1).collect { showStatus() }
         }
         // In the background Android would say no unasked, and hold to that for a minute.
-        if (inFront()) logs.auto() else if (readLogsGranted() && !logs.state.value.flowing) notices.resume()
+        when {
+            noticing() -> notices.cancelResume()
+            inFront() -> logs.auto()
+            readLogsGranted() && !logs.state.value.flowing -> notices.resume()
+        }
         tidy()
     }
 
@@ -649,7 +675,7 @@ class ClipboardEngine(
         resumeMoves()
         if (app.settings.prefs.value.sync) {
             if (serving) {
-                logs.auto()
+                if (!noticing()) logs.auto()
                 // Notifications may have been allowed since.
                 showStatus()
             } else {

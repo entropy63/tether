@@ -41,31 +41,39 @@ fun CopyCheckTile(check: CopyCheck, run: () -> Unit, others: () -> Unit, modifie
     }
     Tile(modifier.fillMaxWidth()) {
         TileTitle("Copy check")
-        Line("Permission to read logs", yesNo(check.permission))
-        Line("Group for reading logs", check.logGroup?.let(::yesNo) ?: "Unknown")
-        Line("Appear on top", yesNo(check.overlay))
-        Line("In front when asked", log.askedInFront?.let(::yesNo) ?: "Not asked yet")
-        Line("A system box came up", log.windowSeen?.let(::yesNo) ?: "Not asked yet")
-        Line(
-            "Android's answer",
-            when {
-                log.checking -> "Waiting"
-                log.answer == null -> "Not asked yet"
-                log.answer.kind == LogAnswer.Kind.YES -> "Yes, after ${log.answer.seconds} s"
-                log.answer.kind == LogAnswer.Kind.NO -> "No, after ${log.answer.seconds} s"
-                else -> "None after ${log.answer.seconds} s"
-            },
-        )
-        Line("Log reader", if (log.readerRunning) "Running" else "Not running")
-        Line("Last clipboard line", clockTime(log.lastLine))
-        Line("Small window opened", clockTime(check.lastWindow))
-        Line("Last copy sent to the PC", clockTime(check.lastSent))
-        Label(verdict(check), inter(13f, 600, 1.4f), Modifier.padding(top = 10.dp))
-        log.trialResult?.let { Label(it, inter(12.5f, 450), Modifier.padding(top = 4.dp), colors.muted) }
-        Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(run, kind = ButtonKind.Primary, enabled = check.permission) { Label("Check now", inter(13f, 700)) }
-            Button(others, enabled = check.permission && log.refused && log.trial == null) {
-                Label("Try other ways", inter(13f, 700))
+        if (check.noticing) {
+            Line("Noticing by Accessibility", "On")
+            Line("Appear on top", yesNo(check.overlay))
+            Line("Small window opened", clockTime(check.lastWindow))
+            Line("Last copy sent to the PC", clockTime(check.lastSent))
+            Label(verdict(check), inter(13f, 600, 1.4f), Modifier.padding(top = 10.dp))
+        } else {
+            Line("Permission to read logs", yesNo(check.permission))
+            Line("Group for reading logs", check.logGroup?.let(::yesNo) ?: "Unknown")
+            Line("Appear on top", yesNo(check.overlay))
+            Line("In front when asked", log.askedInFront?.let(::yesNo) ?: "Not asked yet")
+            Line("A system box came up", log.windowSeen?.let(::yesNo) ?: "Not asked yet")
+            Line(
+                "Android's answer",
+                when {
+                    log.checking -> "Waiting"
+                    log.answer == null -> "Not asked yet"
+                    log.answer.kind == LogAnswer.Kind.YES -> "Yes, after ${log.answer.seconds} s"
+                    log.answer.kind == LogAnswer.Kind.NO -> "No, after ${log.answer.seconds} s"
+                    else -> "None after ${log.answer.seconds} s"
+                },
+            )
+            Line("Log reader", if (log.readerRunning) "Running" else "Not running")
+            Line("Last clipboard line", clockTime(log.lastLine))
+            Line("Small window opened", clockTime(check.lastWindow))
+            Line("Last copy sent to the PC", clockTime(check.lastSent))
+            Label(verdict(check), inter(13f, 600, 1.4f), Modifier.padding(top = 10.dp))
+            log.trialResult?.let { Label(it, inter(12.5f, 450), Modifier.padding(top = 4.dp), colors.muted) }
+            Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(run, kind = ButtonKind.Primary, enabled = check.permission) { Label("Check now", inter(13f, 700)) }
+                Button(others, enabled = check.permission && log.refused && log.trial == null) {
+                    Label("Try other ways", inter(13f, 700))
+                }
             }
         }
     }
@@ -91,6 +99,8 @@ internal fun verdict(check: CopyCheck): String {
     val log = check.log
     val trial = log.trial
     return when {
+        check.noticing && check.lastWindowSent != null -> "Working: a copy made in another app reached the PC."
+        check.noticing -> "On. Now copy something in another app, then look here again."
         !check.permission -> "Not working: the permission is missing. Give it from the PC (see Sync setup)."
         check.logGroup == false -> "Not working: restart the phone, so that the permission takes hold."
         trial != null && trial.waitSeconds > 0 ->

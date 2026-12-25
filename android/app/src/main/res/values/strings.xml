@@ -2,6 +2,9 @@
 <resources>
     <string name="app_name">Tether</string>
     <string name="widget_description">Control your PC from the home screen.</string>
+    <!-- Shown by Android under Accessibility. -->
+    <string name="noticer_name">Tether: notice copies</string>
+    <string name="noticer_description">Lets Tether know that something was copied, by the “Copied” message Android shows, so that clipboard sync works after a restart without the log access box. It cannot see other apps’ screens or what you type.</string>
     <string name="widget_one">Tether · one action</string>
     <string name="widget_two">Tether · two actions</string>
     <string name="widget_one_description">One button for your PC.</string>
