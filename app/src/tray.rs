@@ -3,12 +3,13 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
-use tauri::tray::TrayIconBuilder;
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, Wry};
 use tether_core::{AudioEvent, Status, StatusKind};
 use tether_link::types::MediaAction;
+use tether_win::Rect;
 
-use crate::{commands, phones, window, App};
+use crate::{commands, phones, popup, window, App};
 
 const ID: &str = "tether";
 const FIND: &str = "Find my phone";
@@ -52,7 +53,10 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     let [play, next, previous] = &sound_keys;
     let sound = Submenu::with_items(app, "Phone sound", true, &[play, next, previous, &sound_mute])?;
 
-    let mut tray = TrayIconBuilder::with_id(ID).tooltip("Tether").menu(&menu).on_menu_event(|app, event| {
+    // A left click opens the phone controls; the menu is the right click's.
+    let builder = TrayIconBuilder::with_id(ID).tooltip("Tether").menu(&menu).show_menu_on_left_click(false);
+    let builder = builder.on_tray_icon_event(|tray, event| clicked(tray.app_handle(), event));
+    let mut tray = builder.on_menu_event(|app, event| {
         match event.id().as_ref() {
             "pause" => {
                 if let Some(state) = app.try_state::<App>() {
@@ -94,6 +98,23 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     let sound_shown = AtomicBool::new(false);
     app.manage(TrayItems { status, pause, reconnect, sync, find, menu, sound, sound_mute, sound_keys, sound_shown });
     Ok(())
+}
+
+fn clicked(app: &AppHandle, event: TrayIconEvent) {
+    match event {
+        TrayIconEvent::Enter { .. } => popup::tray_hover(app),
+        TrayIconEvent::Click { button: MouseButton::Left, button_state, rect, .. } => match button_state {
+            MouseButtonState::Down => popup::tray_press(app),
+            MouseButtonState::Up => {
+                // Given in real pixels already.
+                let at = rect.position.to_physical::<i32>(1.0);
+                let size = rect.size.to_physical::<i32>(1.0);
+                let icon = Rect { left: at.x, top: at.y, right: at.x + size.width, bottom: at.y + size.height };
+                popup::tray_click(app, icon);
+            }
+        },
+        _ => {}
+    }
 }
 
 /// Offer "Find my phone" only while a phone is connected.
@@ -146,6 +167,7 @@ pub fn refresh_with(app: &AppHandle, status: &Status) {
     };
     let settings = state.settings();
     let audio = settings.audio;
+    popup::phone_changed(app);
     let _ = items.sync.set_checked(settings.clipboard.sync);
     let text = line(status, audio.phone.as_ref().map(|p| p.name.as_str()));
     let _ = items.status.set_text(&text);

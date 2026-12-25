@@ -17,7 +17,8 @@ use windows::Win32::UI::HiDpi::{
     SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, MDT_EFFECTIVE_DPI,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, GetForegroundWindow, GetGUIThreadInfo, GetWindowRect, IsHungAppWindow, GUITHREADINFO, OBJID_CARET,
+    GetClassNameW, GetCursorPos, GetForegroundWindow, GetGUIThreadInfo, GetWindowRect, IsHungAppWindow, GUITHREADINFO,
+    OBJID_CARET,
 };
 
 /// Longest wait for a program to say where its caret is.
@@ -55,6 +56,47 @@ pub fn foreground_window() -> isize {
     unsafe { GetForegroundWindow().0 as isize }
 }
 
+/// Work area and scale of the screen under a point.
+pub fn screen_at(x: i32, y: i32) -> (Rect, f64) {
+    let _dpi = Dpi::set(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    // SAFETY: plain questions to Windows with local buffers.
+    unsafe {
+        let monitor = MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST);
+        let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let work = if GetMonitorInfoW(monitor, &mut info).as_bool() {
+            let w = info.rcWork;
+            Rect { left: w.left, top: w.top, right: w.right, bottom: w.bottom }
+        } else {
+            Rect::default()
+        };
+        let (mut dpi_x, mut dpi_y) = (96u32, 96u32);
+        let _ = GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y);
+        (work, f64::from(dpi_x) / 96.0)
+    }
+}
+
+/// The window in front unless it is the taskbar or the desktop, else 0.
+pub fn foreground_program() -> isize {
+    let window = foreground_window();
+    let mut name = [0u16; 64];
+    // SAFETY: reads the class name into a local buffer.
+    let length = unsafe { GetClassNameW(HWND(window as *mut c_void), &mut name) };
+    let class = String::from_utf16_lossy(&name[..usize::try_from(length).unwrap_or(0).min(name.len())]);
+    let shell = [
+        "Shell_TrayWnd",
+        "Shell_SecondaryTrayWnd",
+        "NotifyIconOverflowWindow",
+        "TopLevelWindowForOverflowXamlIsland",
+        "Progman",
+        "WorkerW",
+    ];
+    if shell.contains(&class.as_str()) {
+        0
+    } else {
+        window
+    }
+}
+
 /// The window in front and the best place for the popup. Call it before showing any
 /// window of our own.
 pub fn current_target() -> Target {
@@ -81,25 +123,9 @@ pub fn current_target() -> Target {
             Spot { x: p.x, y: p.y, height: 0 }
         });
 
-        let monitor = MonitorFromPoint(POINT { x: spot.x, y: spot.y }, MONITOR_DEFAULTTONEAREST);
-        let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-        let work = if GetMonitorInfoW(monitor, &mut info).as_bool() {
-            let w = info.rcWork;
-            Rect { left: w.left, top: w.top, right: w.right, bottom: w.bottom }
-        } else {
-            Rect::default()
-        };
-        let (mut dpi_x, mut dpi_y) = (96u32, 96u32);
-        let _ = GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y);
+        let (work, scale) = screen_at(spot.x, spot.y);
 
-        Target {
-            window: window.0 as isize,
-            x: spot.x,
-            y: spot.y,
-            height: spot.height,
-            work,
-            scale: f64::from(dpi_x) / 96.0,
-        }
+        Target { window: window.0 as isize, x: spot.x, y: spot.y, height: spot.height, work, scale }
     }
 }
 

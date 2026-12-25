@@ -34,6 +34,12 @@
 .tray .tile svg{color:var(--acc)}
 .tray button:disabled{opacity:.42}
 .tray .sw:disabled{opacity:.42}
+.tray .file{padding:10px 14px;font-size:12.5px}
+.tray .file p{display:flex;justify-content:space-between;align-items:center;gap:10px;margin:0}
+.tray .file span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tray progress{appearance:none;width:100%;height:4px;margin-top:8px;border:0;border-radius:2px;background:var(--line)}
+.tray progress::-webkit-progress-bar{background:var(--line);border-radius:2px}
+.tray progress::-webkit-progress-value{background:var(--acc);border-radius:2px}
 .tray .why{font-size:12px;color:var(--mu);text-align:center;line-height:1.4}
 .tray .media .why{margin-top:6px}
 .tray .history{display:flex;gap:8px;align-items:center;justify-content:center;min-height:36px;border-radius:12px;font-size:12.5px;font-weight:700;color:var(--mu);flex:none}

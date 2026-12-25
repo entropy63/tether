@@ -41,6 +41,25 @@
     invoke("tray_fit", { height }).catch(() => {});
   }
 
+  // A file on its way: how far, and the button that stops or dismisses it.
+  function showSend(send) {
+    $("t-file").hidden = !send;
+    if (!send) return;
+    const open = send.state === "waiting" || send.state === "moving";
+    const percent = send.total ? Math.floor((100 * send.done) / send.total) : 0;
+    const name = send.name;
+    $("t-file-text").textContent = {
+      waiting: state.connected ? "Sending " + name : "Waiting for the phone to come back",
+      moving: state.connected ? "Sending " + name + ", " + percent + "%" : "Waiting for the phone to come back",
+      done: "Sent " + name,
+      cancelled: "Stopped sending " + name,
+      failed: name + " could not be read",
+    }[send.state];
+    $("t-file-stop").textContent = open ? "Cancel" : "OK";
+    $("t-file-bar").hidden = !open;
+    $("t-file-bar").value = percent;
+  }
+
   function render() {
     if (!state || !shown()) return;
     const why = away();
@@ -69,15 +88,16 @@
     $("t-audio").disabled = !audio.chosen;
     $("t-audio").setAttribute("aria-checked", String(audio.chosen && !audio.paused));
     $("t-audio-state").textContent = audio.chosen ? audio.text : "Choose your phone in Settings";
-    $("t-reconnect").hidden = !audio.connected;
+    $("t-reconnect").hidden = !audio.can_reconnect;
 
     $("t-sync").setAttribute("aria-checked", String(state.sync));
     $("t-sync-state").textContent = !state.sync ? "Off" : state.connected ? "On" : "On, waiting for the phone";
 
     $("t-ring").disabled = !!why;
     // A file goes through the shared history, so it needs sync and a phone.
-    $("t-send").disabled = !state.paired || !state.sync;
+    $("t-send").disabled = !!why || !state.sync;
     $("t-send").title = !state.sync ? "Turn on clipboard sync to send files" : "";
+    showSend(state.send);
     say(note);
     fit();
   }
@@ -125,8 +145,9 @@
     else if (!note) say("The phone could not be rung.");
   });
   $("t-send").addEventListener("click", async () => {
-    if ((await run("tray_send_file")) === true) say("On your phone, open Tether, Clipboard, and tap Transfer.");
+    if ((await run("tray_send_file")) === "transfer") say("On your phone, open Tether, Clipboard, and tap Transfer.");
   });
+  $("t-file-stop").addEventListener("click", () => run("tray_stop_send"));
   $("t-settings").addEventListener("click", () => run("tray_settings"));
   $("t-history").addEventListener("click", () => run("tray_history"));
 

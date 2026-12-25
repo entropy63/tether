@@ -3,12 +3,13 @@
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use serde_json::Value;
 use tauri::{AppHandle, Manager};
 use tether_clip::{Limits, Store};
-use tether_sync::{Effects, Hub, Library, Transfer};
+use tether_sync::{Effects, Hub, Library, Sending, Sent, Transfer};
 
 use crate::history::{limits, now_ms, Clip};
 use crate::{commands, popup, reading, App};
@@ -39,6 +40,8 @@ impl Library for AppLibrary {
 
 pub struct Sync {
     hub: Hub<AppLibrary>,
+    /// The last file sent from the phone controls: its id and name.
+    sent: Mutex<Option<(String, String)>>,
     /// A progress update is already on its way to the popup.
     drawing: AtomicBool,
 }
@@ -47,7 +50,7 @@ pub struct Sync {
 pub fn start(app: &AppHandle, folder: PathBuf, on: bool) {
     let hub = Hub::new(AppLibrary(app.clone()), folder);
     hub.set_on(on);
-    app.manage(Sync { hub, drawing: AtomicBool::new(false) });
+    app.manage(Sync { hub, sent: Mutex::default(), drawing: AtomicBool::new(false) });
 }
 
 /// One message from a paired phone. May block for most of a minute.
@@ -116,6 +119,37 @@ pub fn fetch(app: &AppHandle, id: &str) -> Result<(), String> {
     }
     popup::history_changed(app);
     Ok(())
+}
+
+/// Have the phone fetch a one-file item at once. `false` when the phone app cannot:
+/// it has the item with a Transfer button all the same.
+pub fn send(app: &AppHandle, id: &str, name: String) -> bool {
+    let Some(sync) = app.try_state::<Sync>() else { return false };
+    let offered = sync.hub.offer(id);
+    let mut sent = sync.sent.lock().unwrap_or_else(|p| p.into_inner());
+    *sent = offered.then(|| (id.to_owned(), name));
+    offered
+}
+
+/// The name of the last file sent, and how far it has got.
+pub fn sending(app: &AppHandle) -> Option<(String, Sent)> {
+    let sync = app.try_state::<Sync>()?;
+    let sent = sync.sent.lock().unwrap_or_else(|p| p.into_inner());
+    let (id, name) = sent.as_ref()?;
+    Some((name.clone(), sync.hub.sending(id)?))
+}
+
+/// Stop the send, or forget one that has ended.
+pub fn stop_send(app: &AppHandle) {
+    let Some(sync) = app.try_state::<Sync>() else { return };
+    let last = sync.sent.lock().unwrap_or_else(|p| p.into_inner()).clone();
+    let Some((id, _)) = last else { return };
+    if sync.hub.sending(&id).is_some_and(|s| matches!(s.state, Sending::Waiting | Sending::Moving)) {
+        sync.hub.withdraw(&id);
+    } else {
+        *sync.sent.lock().unwrap_or_else(|p| p.into_inner()) = None;
+    }
+    popup::phone_changed(app);
 }
 
 pub fn stop(app: &AppHandle, id: &str) {

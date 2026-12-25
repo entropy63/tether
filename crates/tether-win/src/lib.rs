@@ -23,6 +23,8 @@ mod clip_io;
 #[cfg(windows)]
 mod dpapi;
 #[cfg(windows)]
+mod file_dialog;
+#[cfg(windows)]
 mod imp;
 #[cfg(windows)]
 mod ocr;
@@ -45,6 +47,8 @@ pub use clip_io::set_clipboard;
 #[cfg(windows)]
 pub use dpapi::Dpapi;
 #[cfg(windows)]
+pub use file_dialog::pick_file;
+#[cfg(windows)]
 pub use imp::{list_phones, watch_power, PowerWatch, WinAudio};
 #[cfg(windows)]
 pub use ocr::serve_pictures;
@@ -55,7 +59,7 @@ pub use phone_sound::{finish_restart, PhoneEntry};
 #[cfg(windows)]
 pub use sound_check::{list_sources, log_sound_check, log_sound_check_later};
 #[cfg(windows)]
-pub use target::{current_target, foreground_window};
+pub use target::{current_target, foreground_program, foreground_window, screen_at};
 
 #[cfg_attr(not(windows), allow(dead_code))]
 mod capture;
@@ -69,13 +73,14 @@ mod pictures;
 mod settle;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod winv_rules;
-pub use host::{place, HostEvent, Rect, Target};
+pub use host::{place, place_tray, HostEvent, Rect, Target};
 pub use pictures::{Reader, Reading};
 
 #[cfg(not(windows))]
 mod other;
 #[cfg(not(windows))]
 pub use other::{
-    current_target, finish_restart, foreground_window, list_phones, log_sound_check, log_sound_check_later, paste_into,
-    serve_pictures, set_autostart, set_clipboard, watch_power, winv, ClipHost, Dpapi, PhoneEntry, PowerWatch, WinAudio,
+    current_target, finish_restart, foreground_program, foreground_window, list_phones, log_sound_check,
+    log_sound_check_later, paste_into, pick_file, screen_at, serve_pictures, set_autostart, set_clipboard, watch_power,
+    winv, ClipHost, Dpapi, PhoneEntry, PowerWatch, WinAudio,
 };
