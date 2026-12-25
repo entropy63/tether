@@ -64,8 +64,64 @@ Play/pause, next and previous can be sent with
 `AudioPlaybackCallback`, and volume changes seen without polling. None of these
 needs notification access. Nothing here has been tried on a phone.
 
-## Rust (being added to `tether-link`)
+## Rust (in `tether-link`)
 
 `types::{PhoneMedia, MediaAction}`, `Request::{MediaReport, MediaWait}`,
 `Response::Media`, `State::phone_sound`, and on the phone's `Session`:
-`media_report(PhoneMedia)` and `media_wait(secs) -> Vec<MediaAction>`.
+`media_report(PhoneMedia)` and `media_wait(secs) -> Vec<MediaAction>`. Unknown
+actions and volumes over 100 are already dropped there.
+
+# Volume mixer: each PC app's volume on the phone
+
+For PC 0.8.0 and the phone version that goes with it. Like the Windows volume
+mixer: one row for each app with a sound session on the output in use. The PC's
+own volume and music controls stay as they are.
+
+`State` gets `"mixer": true`. An older PC does not send it, which reads as
+`false`. **The phone shows the menu, and sends the messages below, only when it
+is true.**
+
+## The list, while the menu is open
+
+```json
+{"type":"mixer_wait","secs":10,"seen":0}
+```
+
+`seen` is the `rev` of the list the phone already shows, 0 for none. The PC
+answers as soon as its list differs from that, at once for 0:
+
+```json
+{"type":"mixer","mixer":{"rev":8123,"apps":[
+  {"id":"a1","name":"Spotify","volume":80,"muted":false,"playing":true,"system":false},
+  {"id":"s","name":"System sounds","volume":100,"muted":false,"playing":false,"system":true}]}}
+```
+
+If nothing changed within `secs` (30 at most): `{"type":"mixer","mixer":null}`.
+
+- Keep asking only while the menu is open, on a connection of its own, and close
+  that connection when the menu closes. The PC reads the sessions only while a
+  `mixer_wait` is being held, so ask for short waits (10 s).
+- Several sessions of one app are one row. Ended sessions are left out.
+  `playing`: it is making sound now. `system`: Windows' system sounds, listed last.
+- `id` is opaque and only good for the output in use. `rev` only says whether
+  the list is the same; do not compare sizes.
+- At most 32 rows; names are at most 64 characters.
+
+## Changing one app
+
+Two new commands, sent with the ordinary `run` request, answered with the state:
+
+```json
+{"type":"run","command":{"do":"set_app_volume","id":"a1","percent":40}}
+{"type":"run","command":{"do":"set_app_muted","id":"a1","muted":true}}
+```
+
+An `id` that is no longer in the list is refused as `invalid` (the app closed):
+keep the menu open and take the next list. While a slider is dragged, send at
+most about ten a second.
+
+## Rust
+
+`types::{Mixer, MixerApp}`, `Request::MixerWait`, `Response::Mixer`,
+`Command::{SetAppVolume, SetAppMuted}`, `State::mixer`, and on the phone's
+`Session`: `mixer_wait(secs, seen) -> Option<Mixer>`.

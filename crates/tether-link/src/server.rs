@@ -17,8 +17,8 @@ use crate::pairing::{self, Claim, PairCode, Window};
 use crate::store::{clean_name, PairedPhone, PhoneStore};
 use crate::timed::Timed;
 use crate::types::{
-    Blocked, Command, CommandError, Envelope, InputEvent, PcInfo, Refusal, Request, Response, State, Stats, WakeTarget,
-    MAX_WAIT_SECS,
+    Blocked, Command, CommandError, Envelope, InputEvent, MediaAction, Mixer, PcInfo, PhoneMedia, Refusal, Request,
+    Response, State, Stats, WakeTarget, MAX_MIXER_WAIT_SECS, MAX_WAIT_SECS,
 };
 use crate::{discovery, frame, tls, PROTOCOL};
 
@@ -75,6 +75,20 @@ pub trait Handler: Send + Sync + 'static {
     /// Block until there is a call for `phone` other than `seen`, or `timeout` has
     /// passed. The outer `None`: this PC does not ring phones.
     fn wait_ring(&self, _phone: Fingerprint, _seen: u64, _timeout: Duration) -> Option<Option<u64>> {
+        None
+    }
+    /// The phone's media sound changed. `false`: this PC does not show it.
+    fn media_report(&self, _phone: Fingerprint, _media: PhoneMedia) -> bool {
+        false
+    }
+    /// Block until there is something for the phone's media to do, or `timeout`
+    /// has passed (then the list is empty). `None`: this PC does not control it.
+    fn media_wait(&self, _phone: Fingerprint, _timeout: Duration) -> Option<Vec<MediaAction>> {
+        None
+    }
+    /// Block until the mixer differs from the list `seen`, or `timeout` has passed
+    /// (then `Some(None)`). The outer `None`: this PC has no mixer to show.
+    fn mixer_wait(&self, _phone: Fingerprint, _seen: u64, _timeout: Duration) -> Option<Option<Mixer>> {
         None
     }
     /// A phone paired, connected or left.
@@ -422,6 +436,29 @@ fn serve(stream: TcpStream, config: Arc<ServerConfig>, shared: &Shared, id: u64)
                             None => Response::Refused { why: Refusal::Command(CommandError::Unavailable) },
                         }
                     }
+                    Request::MediaReport { media } => {
+                        if media.volume > 100 {
+                            Response::Refused { why: Refusal::Command(CommandError::Invalid) }
+                        } else if shared.handler.media_report(phone, media) {
+                            Response::Media { actions: Vec::new() }
+                        } else {
+                            Response::Refused { why: Refusal::Command(CommandError::Unavailable) }
+                        }
+                    }
+                    Request::MediaWait { secs } => {
+                        let timeout = Duration::from_secs(u64::from(secs.min(MAX_WAIT_SECS)));
+                        match shared.handler.media_wait(phone, timeout) {
+                            Some(actions) => Response::Media { actions },
+                            None => Response::Refused { why: Refusal::Command(CommandError::Unavailable) },
+                        }
+                    }
+                    Request::MixerWait { secs, seen } => {
+                        let timeout = Duration::from_secs(u64::from(secs.min(MAX_MIXER_WAIT_SECS)));
+                        match shared.handler.mixer_wait(phone, seen, timeout) {
+                            Some(mixer) => Response::Mixer { mixer },
+                            None => Response::Refused { why: Refusal::Command(CommandError::Unavailable) },
+                        }
+                    }
                     Request::Sync { body } => match shared.handler.sync(phone, body) {
                         Some(body) => Response::Sync { body },
                         None => Response::Refused { why: Refusal::Command(CommandError::Unavailable) },
@@ -506,6 +543,8 @@ fn name_of(command: &Command) -> &'static str {
         Command::SetLights { .. } => "lights",
         Command::SetTvMode { .. } => "TV mode",
         Command::SetPhoneAudioPaused { .. } => "phone audio",
+        Command::SetAppVolume { .. } => "app volume",
+        Command::SetAppMuted { .. } => "app mute",
     }
 }
 
