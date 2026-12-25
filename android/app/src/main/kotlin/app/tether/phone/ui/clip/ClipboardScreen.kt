@@ -199,7 +199,10 @@ fun ClipboardScreen(
                     } else {
                         tell("The file was moved or deleted. It can be transferred again with the PC there.")
                     }
-                Opening.Failed -> tell("Could not show it. It is in $TRANSFER_FOLDER.")
+                Opening.Failed -> tell(
+                    if (folder) "No file manager opened. The file is in $TRANSFER_FOLDER."
+                    else "Could not show it. It is in $TRANSFER_FOLDER.",
+                )
             }
         }
     }
@@ -320,6 +323,7 @@ fun ClipboardScreen(
                             },
                             transfer = { clipboard.transfer(item.id) },
                             cancel = { clipboard.cancelTransfer(item.id) },
+                            folder = { open(item.id, folder = true) },
                         ),
                     )
                 }

@@ -6,6 +6,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -82,6 +83,8 @@ class RowActions(
     val save: () -> Unit,
     val transfer: () -> Unit,
     val cancel: () -> Unit,
+    /** The folder a received file is in, on the screen. */
+    val folder: () -> Unit,
 )
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -183,15 +186,35 @@ fun ClipRow(
                 } else {
                     SmallButton("Hide", actions.hide, icon = R.drawable.ic_eye, fill = fill)
                 }
-            item.kind == ClipKind.Photo ->
+            // A picture copied as such. A picture file is in Download/Tether already.
+            item.kind == ClipKind.Photo && item.fileCount == 0 ->
                 SmallButton("Save", actions.save, icon = R.drawable.ic_save, fill = fill, enabled = !saving)
         }
+        // Not while it is moving, or failed to: the file is not in the folder then.
+        if (item.transferred && transfer == null && !selecting) FolderButton(actions.folder, fill)
         if (number != null) {
             Box(
                 Modifier.size(22.dp).clip(CircleShape).background(colors.accent),
                 contentAlignment = Alignment.Center,
             ) { Label("$number", inter(12f, 800), color = colors.onAccent) }
         }
+    }
+}
+
+/** An icon alone, with room around it for a finger. */
+@Composable
+private fun FolderButton(onClick: () -> Unit, fill: Color) {
+    Box(
+        Modifier
+            .size(48.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier.size(36.dp).clip(RoundedCornerShape(9.dp)).background(fill),
+            contentAlignment = Alignment.Center,
+        ) { Glyph(R.drawable.ic_folder, 20.dp, description = "Show in folder") }
     }
 }
 

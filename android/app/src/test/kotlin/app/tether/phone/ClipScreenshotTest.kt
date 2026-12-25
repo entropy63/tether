@@ -1,5 +1,8 @@
 package app.tether.phone
 
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
@@ -122,6 +125,35 @@ class ClipScreenshotTest(private val theme: String) {
     fun history() {
         clipboard()
         shot("clip")
+    }
+
+    private fun received() = SampleClips.filter { it.id in listOf("invoice", "video") } + listOf(
+        clip(
+            "long", "Quarterly-report-final-version-2-with-all-appendices.pdf",
+            app.tether.phone.clip.ClipKind.File, ago = 3, bytes = 4_200_000,
+        ),
+        clip("photo", "IMG_2041.png", app.tether.phone.clip.ClipKind.Photo, ago = 20, bytes = 2_400_000, files = 1),
+    )
+
+    @Test
+    fun received_files() {
+        clipboard(FakeClipboard(history = received()))
+        shot("clip-files")
+    }
+
+    @Test
+    fun received_files_with_large_text() {
+        show(Tab.Clipboard) {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f)) {
+                ClipboardTab(
+                    FakeClipboard(history = received()), HistoryLock(), FakeCheck(true), lockHistory = false,
+                    dots = true, turnSyncOn = {}, setup = SetupActions(), now = { CLIP_NOW },
+                    decodeOn = Dispatchers.Unconfined,
+                )
+            }
+        }
+        shot("clip-files-large")
     }
 
     @Test

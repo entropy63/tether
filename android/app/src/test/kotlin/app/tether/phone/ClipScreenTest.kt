@@ -1,5 +1,11 @@
 package app.tether.phone
 
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -128,6 +134,40 @@ class ClipScreenTest {
         tap("video")
         click("Show in folder")
         assertEquals(listOf("folder video"), clipboard.calls)
+    }
+
+    @Test
+    fun a_received_file_has_a_folder_button_and_nothing_else_does() {
+        clipboard.set(
+            ClipTab.History,
+            SampleClips + clip("photo", "IMG_2041.png", ClipKind.Photo, ago = 90, bytes = 2_000_000, files = 1) +
+                clip("sent", "notes.pdf", ClipKind.File, ago = 91, fromPhone = true),
+        )
+        show()
+        // The video and the picture file: not the text, the one still on the PC or the one sent from here.
+        compose.onAllNodesWithContentDescription("Show in folder").assertCountEquals(2)
+        // A picture file is in the folder already: "Save" stays with the copied picture only.
+        compose.onAllNodesWithText("Save").assertCountEquals(1)
+        compose.onAllNodesWithContentDescription("Show in folder")[0].assertHeightIsAtLeast(48.dp)
+            .assertWidthIsAtLeast(48.dp).performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("folder video"), clipboard.calls)
+        // While ticking, the bar below has the same thing: the rows stay quiet.
+        hold("link")
+        compose.onAllNodesWithContentDescription("Show in folder").assertCountEquals(0)
+    }
+
+    @Test
+    fun the_folder_button_says_so_when_the_file_is_gone_or_nothing_opens() {
+        clipboard.opening = Opening.Missing
+        show()
+        compose.onNodeWithContentDescription("Show in folder").performClick()
+        compose.onNodeWithText("This file was moved or deleted").assertExists()
+        click("Cancel")
+        clipboard.opening = Opening.Failed
+        compose.onNodeWithContentDescription("Show in folder").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("No file manager opened. The file is in Download/Tether.").assertExists()
     }
 
     @Test

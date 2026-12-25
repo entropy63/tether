@@ -16,6 +16,7 @@ import android.os.PersistableBundle
 import android.os.PowerManager
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import app.tether.phone.clip.SAMSUNG_FILES
 import app.tether.phone.clip.ClipContent
 import app.tether.phone.clip.ClipKind
 import app.tether.phone.clip.ClipTab
@@ -292,7 +293,8 @@ class ClipNativeTest {
             assertEquals(Opening.Failed, runBlocking { sync.open(away.id, folder = true) })
             application.checkActivities(false)
             assertEquals(Opening.Folder, runBlocking { sync.open(away.id, folder = true) })
-            assertEquals("vnd.android.document/directory", application.nextStartedActivity.type)
+            // Where every app answers, the first one asked is Samsung's.
+            assertEquals(SAMSUNG_FILES, application.nextStartedActivity.`package`)
 
             // Deleted since: said so, and fetched again under the same row.
             assertTrue(arrived.delete())

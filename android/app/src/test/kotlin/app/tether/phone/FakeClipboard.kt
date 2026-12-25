@@ -140,7 +140,7 @@ class FakeClipboard(
 
     override suspend fun open(id: String, folder: Boolean): Opening {
         calls += if (folder) "folder $id" else "open $id"
-        return if (folder && opening != Opening.Missing) Opening.Folder else opening
+        return if (folder && opening != Opening.Missing && opening != Opening.Failed) Opening.Folder else opening
     }
 
     override fun transfer(id: String) {
