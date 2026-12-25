@@ -3,6 +3,8 @@ package app.tether.phone
 import android.app.Application
 import android.app.UiModeManager
 import android.os.SystemClock
+import app.tether.phone.clip.Clipboard
+import app.tether.phone.clip.ClipboardEngine
 import app.tether.phone.data.KeystoreBox
 import app.tether.phone.data.PcStore
 import app.tether.phone.data.Settings
@@ -43,6 +45,8 @@ class TetherApp : Application() {
     val pairing by lazy {
         PairingController(scope, { repository.pair(it, phoneName(this)) }, { repository.cancelPairing() })
     }
+
+    val clipboard: Clipboard by lazy { ClipboardEngine(this) }
 
     fun setTheme(theme: ThemeChoice) {
         settings.setTheme(theme)
