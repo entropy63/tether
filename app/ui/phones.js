@@ -237,6 +237,7 @@
     $("ph-key").hidden = !view.key_lost;
     $("ph-public").hidden = !view.public_network;
     $("ph-norule").hidden = !view.rule_missing;
+    $("ph-tail").hidden = !view.away_missing;
     $("ph-rule").hidden = !view.rule_left;
     renderList();
     renderCard();
@@ -249,6 +250,7 @@
   $("ph-show").addEventListener("click", () => call("phones_pair", {}, $("ph-show")));
   $("ph-new").addEventListener("click", () => call("phones_pair", {}, $("ph-new")));
   $("ph-allow").addEventListener("click", () => call("phones_allow", {}, $("ph-allow")));
+  $("ph-tail-allow").addEventListener("click", () => call("phones_allow_away", {}, $("ph-tail-allow")));
   $("ph-cancel").addEventListener("click", () => {
     explaining = false;
     call("phones_cancel", {}, $("ph-cancel"));

@@ -143,6 +143,7 @@
       <p class="banner-note" id="ph-key" role="status" hidden>The pairing key cannot be opened on this PC, so phones paired before cannot connect. Show a new code and pair your phone again.</p>
       <p class="banner-note" id="ph-public" role="status" hidden>Windows treats this network as Public, so the phone cannot connect. Set the network to Private in Windows network settings.</p>
       <p class="banner-note" id="ph-norule" hidden>Windows Firewall has no rule for Tether, so paired phones cannot reach this PC and Tether is not listening for them.</p>
+      <p class="banner-note" id="ph-tail" role="status" hidden>To reach this PC from away with Tailscale, Windows Firewall has to allow it once. <button type="button" class="bt" id="ph-tail-allow">Allow</button></p>
       <ul class="set ph-list" id="ph-list" aria-label="Paired phones" hidden></ul>
       <p class="note ph-empty" id="ph-none" hidden>No phone is paired.</p>
       <p class="note" id="ph-away" hidden>A phone can be rung only while its clipboard sync is on or Tether is open on it.</p>

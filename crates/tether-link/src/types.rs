@@ -319,6 +319,14 @@ pub struct PhoneMedia {
     pub playing: bool,
 }
 
+/// The phone's battery, sent beside its media sound.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Battery {
+    /// 0 to 100.
+    pub percent: u8,
+    pub charging: bool,
+}
+
 /// One thing the person at the PC wants the phone's media to do.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(tag = "do", rename_all = "snake_case")]
@@ -592,6 +600,10 @@ pub enum Request {
     /// The phone's media sound changed. See `docs/phone-sound.md`.
     MediaReport {
         media: PhoneMedia,
+        /// Sent with every report, also when only the battery changed. An older
+        /// PC does not look at it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        battery: Option<Battery>,
     },
     /// Answered when the PC has something for the phone's media to do, or after
     /// `secs` seconds.

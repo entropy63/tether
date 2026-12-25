@@ -14,8 +14,8 @@ use crate::pairing::PairCode;
 use crate::store::{clean_name, clean_text};
 use crate::timed::Timed;
 use crate::types::{
-    Blocked, Envelope, InputEvent, MediaAction, Mixer, PcInfo, PhoneMedia, Refusal, Request, Response, State, Stats,
-    WakeTarget, MAX_APP_ID, MAX_MIXER_APPS,
+    Battery, Blocked, Envelope, InputEvent, MediaAction, Mixer, PcInfo, PhoneMedia, Refusal, Request, Response, State,
+    Stats, WakeTarget, MAX_APP_ID, MAX_MIXER_APPS,
 };
 use crate::{discovery, frame, tls, Command, DISCOVERY_PORT, PROTOCOL};
 
@@ -260,7 +260,13 @@ impl Session {
     /// Tell the PC what the phone's media sound is doing. Only when its state says
     /// `phone_sound`, and only when something changed.
     pub fn media_report(&mut self, media: PhoneMedia) -> Result<(), LinkError> {
-        match self.request(Request::MediaReport { media })? {
+        self.report(media, None)
+    }
+
+    /// As [`Self::media_report`], with the battery: also send this when only the
+    /// battery changed.
+    pub fn report(&mut self, media: PhoneMedia, battery: Option<Battery>) -> Result<(), LinkError> {
+        match self.request(Request::MediaReport { media, battery })? {
             Response::Media { .. } => Ok(()),
             _ => Err(LinkError::Protocol),
         }

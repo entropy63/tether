@@ -122,6 +122,7 @@ impl Machine for FakeMachine {
     }
     fn adapters(&self) -> Vec<Adapter> {
         vec![Adapter {
+            tailscale: false,
             mac: Some([0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff]),
             ipv4: vec![(Ipv4Addr::new(192, 168, 1, 10), 24)],
             up: true,
