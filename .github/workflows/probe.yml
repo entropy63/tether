@@ -1,0 +1,15 @@
+name: ocr probe
+on:
+  push:
+    branches: [ocr-probe]
+jobs:
+  probe:
+    runs-on: windows-latest
+    steps:
+      - shell: powershell
+        run: |
+          $null = [Windows.Media.Ocr.OcrEngine,Windows.Foundation,ContentType=WindowsRuntime]
+          [System.Environment]::OSVersion.VersionString
+          "max dimension: " + [Windows.Media.Ocr.OcrEngine]::MaxImageDimension
+          "languages: " + (([Windows.Media.Ocr.OcrEngine]::AvailableRecognizerLanguages | % LanguageTag) -join ', ')
+          "profile engine: " + [bool][Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
