@@ -31,7 +31,7 @@ const IDLE_TIMEOUT: Duration = Duration::from_secs(90);
 const MAX_WAITING: usize = 24;
 const MAX_WAITING_PER_ADDRESS: usize = 4;
 /// A phone holds separate connections for commands, input, waiting and transfers.
-const MAX_PER_PHONE: usize = 10;
+const MAX_PER_PHONE: usize = 14;
 
 /// What the PC part of the app provides.
 pub trait Handler: Send + Sync + 'static {
@@ -83,12 +83,25 @@ pub trait Handler: Send + Sync + 'static {
     }
     /// Block until there is something for the phone's media to do, or `timeout`
     /// has passed (then the list is empty). `None`: this PC does not control it.
-    fn media_wait(&self, _phone: Fingerprint, _timeout: Duration) -> Option<Vec<MediaAction>> {
+    /// `gone` says that the phone has closed the connection; ask it now and then.
+    fn media_wait(
+        &self,
+        _phone: Fingerprint,
+        _timeout: Duration,
+        _gone: &dyn Fn() -> bool,
+    ) -> Option<Vec<MediaAction>> {
         None
     }
     /// Block until the mixer differs from the list `seen`, or `timeout` has passed
     /// (then `Some(None)`). The outer `None`: this PC has no mixer to show.
-    fn mixer_wait(&self, _phone: Fingerprint, _seen: u64, _timeout: Duration) -> Option<Option<Mixer>> {
+    /// `gone` as for [`Handler::media_wait`].
+    fn mixer_wait(
+        &self,
+        _phone: Fingerprint,
+        _seen: u64,
+        _timeout: Duration,
+        _gone: &dyn Fn() -> bool,
+    ) -> Option<Option<Mixer>> {
         None
     }
     /// A phone paired, connected or left.
@@ -447,14 +460,14 @@ fn serve(stream: TcpStream, config: Arc<ServerConfig>, shared: &Shared, id: u64)
                     }
                     Request::MediaWait { secs } => {
                         let timeout = Duration::from_secs(u64::from(secs.min(MAX_WAIT_SECS)));
-                        match shared.handler.media_wait(phone, timeout) {
+                        match shared.handler.media_wait(phone, timeout, &|| tls.sock.gone()) {
                             Some(actions) => Response::Media { actions },
                             None => Response::Refused { why: Refusal::Command(CommandError::Unavailable) },
                         }
                     }
                     Request::MixerWait { secs, seen } => {
                         let timeout = Duration::from_secs(u64::from(secs.min(MAX_MIXER_WAIT_SECS)));
-                        match shared.handler.mixer_wait(phone, seen, timeout) {
+                        match shared.handler.mixer_wait(phone, seen, timeout, &|| tls.sock.gone()) {
                             Some(mixer) => Response::Mixer { mixer },
                             None => Response::Refused { why: Refusal::Command(CommandError::Unavailable) },
                         }

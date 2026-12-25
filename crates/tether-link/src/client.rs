@@ -19,6 +19,15 @@ use crate::types::{
 };
 use crate::{discovery, frame, tls, Command, DISCOVERY_PORT, PROTOCOL};
 
+/// Closes a [`Session`] from outside: its pending request fails.
+pub struct Closer(TcpStream);
+
+impl Closer {
+    pub fn close(&self) {
+        let _ = self.0.shutdown(std::net::Shutdown::Both);
+    }
+}
+
 /// How long one address gets before the next is tried.
 const CONNECT_TIMEOUT: Duration = Duration::from_millis(1500);
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -137,6 +146,12 @@ impl Session {
             Self::connect(identity, record.pc, address).ok()
         });
         found.ok().flatten().ok_or(worst)
+    }
+
+    /// A handle that ends this session from another thread, even while it waits
+    /// for an answer: the PC then knows at once that nobody is waiting.
+    pub fn closer(&self) -> Option<Closer> {
+        self.tls.sock.sock.try_clone().ok().map(Closer)
     }
 
     /// For tests of the PC's replay check: the next request reuses a number.

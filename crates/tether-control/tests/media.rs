@@ -87,3 +87,20 @@ fn the_phone_is_remembered_and_forgotten() {
     assert_eq!(rig.controller.phone_sound(), None);
     assert_eq!(controller(&rig.pc, &rig.app, &rig.now, &rig.state_file).phone_sound(), None);
 }
+
+#[test]
+fn a_phone_that_closes_its_wait_is_gone_at_once() {
+    let mut rig = rig_built(FakeMachine::default(), |o| o.media_linger = Duration::from_secs(60));
+    rig.session.media_report(PLAYING).unwrap();
+    let mut waiting = rig.connect();
+    let closer = waiting.closer().unwrap();
+    let phone = std::thread::spawn(move || waiting.media_wait(120));
+    wait_until(|| rig.controller.phone_sound().is_some_and(|s| s.reachable));
+    let told = rig.app.media.load(std::sync::atomic::Ordering::SeqCst);
+
+    closer.close();
+    assert!(phone.join().unwrap().is_err());
+    wait_until(|| rig.controller.phone_sound().is_some_and(|s| !s.reachable));
+    assert!(!rig.controller.phone_media_do(MediaAction::PlayPause));
+    wait_until(|| rig.app.media.load(std::sync::atomic::Ordering::SeqCst) > told);
+}

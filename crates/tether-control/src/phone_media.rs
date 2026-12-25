@@ -11,6 +11,8 @@ use std::time::{Duration, Instant};
 use tether_link::types::{MediaAction, PhoneMedia};
 use tether_link::Fingerprint;
 
+/// How often a held wait looks whether its phone is still connected.
+const LOOK: Duration = Duration::from_secs(1);
 /// Most actions waiting for one phone.
 const MAX_QUEUED: usize = 16;
 
@@ -91,15 +93,17 @@ impl Media {
         true
     }
 
-    /// Block until there is something for `phone` to do, or `timeout` has passed.
-    /// `arrived` is called, with no lock held, if this makes the phone reachable.
+    /// Block until there is something for `phone` to do, or `timeout` has passed,
+    /// or `gone` says the phone has closed the connection. `changed` is called,
+    /// with no lock held, when this makes the phone reachable or not.
     pub fn wait(
         &self,
         phone: Fingerprint,
         timeout: Duration,
         linger: Duration,
         valid: Duration,
-        arrived: impl FnOnce(),
+        gone: &dyn Fn() -> bool,
+        changed: &dyn Fn(),
     ) -> Vec<MediaAction> {
         let until = Instant::now() + timeout;
         let blocking = !timeout.is_zero();
@@ -118,14 +122,20 @@ impl Media {
             (entry.waits, news)
         };
         if news {
-            arrived();
+            changed();
         }
         let mut state = self.state();
+        let mut left_us = false;
         let actions = loop {
             let closed = state.closed;
             // Forgotten meanwhile: nothing is left for it.
             let Some(entry) = state.phones.get_mut(&phone) else { return Vec::new() };
             if closed || (blocking && entry.waits != mine) {
+                break Vec::new();
+            }
+            // Looked at before anything is taken, so nothing goes down a dead line.
+            if blocking && gone() {
+                left_us = true;
                 break Vec::new();
             }
             let due: Vec<MediaAction> =
@@ -134,13 +144,23 @@ impl Media {
             if !due.is_empty() || left.is_zero() {
                 break due;
             }
-            state = self.changed.wait_timeout(state, left).unwrap_or_else(|p| p.into_inner()).0;
+            state = self.changed.wait_timeout(state, left.min(LOOK)).unwrap_or_else(|p| p.into_inner()).0;
         };
+        let mut lost = false;
         if let Some(entry) = state.phones.get_mut(&phone) {
             if blocking {
                 entry.waiting = entry.waiting.saturating_sub(1);
             }
-            entry.answered = Some(Instant::now());
+            if left_us {
+                entry.answered = None;
+                lost = entry.waiting == 0;
+            } else {
+                entry.answered = Some(Instant::now());
+            }
+        }
+        drop(state);
+        if lost {
+            changed();
         }
         actions
     }

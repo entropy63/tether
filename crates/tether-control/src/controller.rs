@@ -525,10 +525,11 @@ impl<M: Machine> Handler for Controller<M> {
         true
     }
 
-    fn media_wait(&self, phone: Fingerprint, timeout: Duration) -> Option<Vec<MediaAction>> {
+    fn media_wait(&self, phone: Fingerprint, timeout: Duration, gone: &dyn Fn() -> bool) -> Option<Vec<MediaAction>> {
         let options = &self.inner.options;
-        let arrived = || self.inner.hooks.phone_sound_changed();
-        Some(self.inner.media.wait(phone, timeout, options.media_linger, options.action_valid, arrived))
+        let changed = || self.inner.hooks.phone_sound_changed();
+        let (linger, valid) = (options.media_linger, options.action_valid);
+        Some(self.inner.media.wait(phone, timeout, linger, valid, gone, &changed))
     }
 }
 

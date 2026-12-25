@@ -48,6 +48,9 @@ Then ask again.
   was answered in the last few seconds). It only queues actions then, and drops
   any not collected within 5 seconds, so nothing happens late.
 - After an action changes something, the usual `media_report` follows.
+- To stop (sync or the switch turned off), **close the connection that holds the
+  wait** (`Session::closer`). The PC notices within a second and shows the phone
+  as not connected.
 
 ## Old and new together
 
