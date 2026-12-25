@@ -30,6 +30,7 @@ enum class SmallKind(val holds: Int, val provider: Class<out SmallWidget>, val d
 /** Not exported: only Android's widget service draws through them. */
 abstract class SmallWidget(private val kind: SmallKind) : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
+        keepSyncing(context.applicationContext as TetherApp)
         ids.forEach { SmallWidgets.draw(context.applicationContext as TetherApp, it, kind) }
     }
 

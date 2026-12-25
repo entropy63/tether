@@ -12,6 +12,7 @@ import android.widget.RemoteViews
 import app.tether.phone.MainActivity
 import app.tether.phone.R
 import app.tether.phone.TetherApp
+import app.tether.phone.clip.ClipboardEngine
 import app.tether.phone.data.ThemeChoice
 import app.tether.phone.link.Answers
 import app.tether.phone.link.PcState
@@ -147,8 +148,17 @@ fun actionIntent(context: Context, button: WidgetButton, widget: Int? = null): I
         .addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
         .forWidget(widget)
 
+/**
+ * After an update Android can drop the broadcast that restarts sync, while it still has
+ * the widgets redrawn. Does nothing if sync is off or already running.
+ */
+internal fun keepSyncing(app: TetherApp) {
+    (app.clipboard as? ClipboardEngine)?.ensureService()
+}
+
 class TetherWidget : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
+        keepSyncing(context.applicationContext as TetherApp)
         manager.updateAppWidget(ids, widgetViews(context, model(context.applicationContext as TetherApp)))
     }
 
