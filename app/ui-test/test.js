@@ -93,6 +93,52 @@ test("each Enter is noted for the log, with counts only", "popup.html", {}, asyn
   assert.equal(await count(page, "clip_paste"), 1);
 });
 
+// Enter as the page hears it: `held` is how many times it says "still down".
+const enter = async (page, held) => {
+  await page.evaluate((times) => {
+    const to = document.querySelector("#q");
+    const send = (type, repeat) => to.dispatchEvent(new KeyboardEvent(type, { key: "Enter", repeat, bubbles: true }));
+    for (let i = 0; i < times; i++) send("keydown", true);
+    send("keyup", false);
+  }, held);
+  await settle(page);
+};
+
+test("a held Enter pastes once", "popup.html", {}, async (page) => {
+  for (let i = 0; i < 4; i++) await page.keyboard.down("Enter");
+  await page.keyboard.up("Enter");
+  await settle(page);
+  assert.equal(await count(page, "clip_paste"), 1);
+});
+
+test("Enter held since before the popup opened pastes nothing", "popup.html", {}, async (page) => {
+  await enter(page, 5);
+  assert.equal(await count(page, "clip_paste"), 0);
+});
+
+test("a new press the web view takes for a held key pastes when it is let go", "popup.html", {}, async (page) => {
+  const all = await ids(page);
+  await enter(page, 1);
+  assert.deepEqual(await calls(page, "clip_paste"), [{ ids: [all[0]], plain: false }]);
+});
+
+test("every opening forgets the Enter before it, pasted or not", "popup.html", {}, async (page) => {
+  await press(page, "Enter");
+  await emit(page, "popup-open");
+  await clear(page);
+  await enter(page, 1);
+  assert.equal(await count(page, "clip_paste"), 1, "after a paste");
+
+  // Opened and closed again with the key still down: nothing was pasted.
+  await emit(page, "popup-open");
+  await clear(page);
+  await enter(page, 3);
+  assert.equal(await count(page, "clip_paste"), 0);
+  await emit(page, "popup-open");
+  await enter(page, 1);
+  assert.equal(await count(page, "clip_paste"), 1, "after closing without a paste");
+});
+
 test("typing searches, marks the match and focuses the first result", "popup.html", {}, async (page) => {
   await type(page, "invoice");
   assert.equal((await last(page, "clip_list")).query, "invoice");

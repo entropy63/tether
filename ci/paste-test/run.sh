@@ -1,13 +1,14 @@
 #!/bin/sh
 # usage: ci/paste-test/run.sh [other program] [target] [rounds]
-#   other program: none | fdm | late | "<wait ms> <hold ms>"
+#   other program: none | fdm | late | parsec | svchost | laptop (late burst, parsec
+#   and svchost together) | "<wait ms> <hold ms>"
 #   target: reads | nowindow (reads the clipboard without giving a window)
 # Needs wine64, xvfb, openbox and the x86_64-pc-windows-gnu target. Good output is
 # "0 lost, 0 wrong"; a paste that arrives twice counts as wrong.
 # The emulator only: it says nothing about real programs' timing on real Windows.
 set -eu
 cd "$(dirname "$0")"
-other=${1:-late} target=${2:-reads} rounds=${3:-300}
+other=${1:-laptop} target=${2:-reads} rounds=${3:-300}
 cargo build --release --target x86_64-pc-windows-gnu
 bin=$PWD/target/x86_64-pc-windows-gnu/release
 export HOME="$(mktemp -d)" WINEDEBUG=-all

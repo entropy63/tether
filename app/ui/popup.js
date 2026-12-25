@@ -30,6 +30,9 @@
   let pending = Promise.resolve(); // the list being loaded, so keys act on what is shown
   let toastTimer = 0;
   let pasting = false;
+  // Enter in this showing of the popup: seen at all, and only as one "still down".
+  let enterSeen = false;
+  let lone = false;
   let sync = null; // { on, paired, connected }, from the last list
   let reloading = null; // the reloads asked for by changes, one at a time
   let again = false; // something changed while one was on its way
@@ -802,6 +805,8 @@
     focusId = null;
     armed = false;
     pasting = false;
+    enterSeen = false;
+    lone = false;
     $("add").reset();
     list.scrollTop = 0;
     await load(false);
@@ -851,12 +856,16 @@
       move(e.key === "ArrowDown" ? 1 : -1);
     } else if (e.key === "Enter" && !onButton) {
       e.preventDefault();
-      if (e.repeat) return;
-      const plain = e.shiftKey;
-      await pending;
-      const id = focusId !== null ? focusId : items.length ? items[0].id : null;
-      if (ticks.length) paste(ticks.slice(), plain, true);
-      else if (id !== null) paste([id], plain);
+      if (e.repeat) {
+        // With no Enter before it in this showing, it is either a key held since
+        // before, which goes on repeating, or a new press the web view takes for
+        // held because it missed the last release. That one pastes when let go.
+        lone = !enterSeen;
+        enterSeen = true;
+        return;
+      }
+      enterSeen = true;
+      await pasteChosen(e.shiftKey);
     } else if (e.key === " " && !e.ctrlKey && !e.altKey && !onButton) {
       // With words in the search box a space is just a space, unless on the list.
       if (q.value && !armed && e.target === q) return;
@@ -881,7 +890,19 @@
     }
   }
 
+  async function pasteChosen(plain) {
+    await pending;
+    const id = focusId !== null ? focusId : items.length ? items[0].id : null;
+    if (ticks.length) paste(ticks.slice(), plain, true);
+    else if (id !== null) paste([id], plain);
+  }
+
   document.addEventListener("keydown", onKey);
+  document.addEventListener("keyup", (e) => {
+    if (e.key !== "Enter" || !lone) return;
+    lone = false;
+    pasteChosen(e.shiftKey);
+  });
   document.addEventListener("contextmenu", (e) => {
     if (!e.target.closest("input, textarea")) e.preventDefault();
   });
