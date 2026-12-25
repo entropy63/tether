@@ -34,14 +34,10 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** The clipboard has not yet been told that the app is on screen this time. */
-    private var newlyShown = false
-
     // The link lives exactly as long as the app can be seen.
     override fun onStart() {
         super.onStart()
         app.repository.setVisible(true)
-        newlyShown = true
     }
 
     override fun onResume() {
@@ -50,13 +46,11 @@ class MainActivity : ComponentActivity() {
         app.clipboard.refreshAccess()
     }
 
-    // With focus, not before: Android only lets the focused app read the clipboard.
+    // With focus, not before: Android only lets the focused app read the clipboard, and
+    // only then asks about log access. A clip already taken is not taken again.
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus && newlyShown) {
-            newlyShown = false
-            app.clipboard.appShown()
-        }
+        if (hasFocus) app.clipboard.appShown()
     }
 
     override fun onStop() {

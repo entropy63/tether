@@ -153,14 +153,15 @@ androidComponents {
 }
 
 // With -PhostNativeTest=true the unit tests also load the real core built for this
-// machine and talk to the pretend PC (crates/tether-link/examples/fake-pc.rs).
+// machine and talk to the pretend PCs (crates/tether-link/examples/fake-pc.rs and, for
+// clipboard sync, crates/tether-jni/examples/fake-sync-pc.rs).
 if (providers.gradleProperty("hostNativeTest").map { it.toBoolean() }.getOrElse(false)) {
     val hostTarget = layout.buildDirectory.dir("rust-host").get().asFile
     val cargoHost = tasks.register<Exec>("cargoHost") {
         description = "Build the core and the pretend PC for this machine."
         workingDir = repoRoot
         commandLine(
-            "cargo", "build", "--locked", "--lib", "--example", "fake-pc",
+            "cargo", "build", "--locked", "--lib", "--example", "fake-pc", "--example", "fake-sync-pc",
             "-p", "tether-jni", "-p", "tether-link", "--target-dir", hostTarget.path,
         )
     }
@@ -168,6 +169,7 @@ if (providers.gradleProperty("hostNativeTest").map { it.toBoolean() }.getOrElse(
         dependsOn(cargoHost)
         systemProperty("java.library.path", File(hostTarget, "debug").path)
         systemProperty("tether.fakePc", File(hostTarget, "debug/examples/fake-pc").path)
+        systemProperty("tether.fakeSyncPc", File(hostTarget, "debug/examples/fake-sync-pc").path)
     }
 }
 

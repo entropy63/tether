@@ -9,19 +9,29 @@
     <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
     <uses-permission android:name="android.permission.CAMERA" />
 
-    <!-- The clipboard. The fingerprint check for the history, and what the "Sync setup"
-         card explains and asks for, so that copies sync while the app is closed.
-         READ_LOGS can only be given from a computer, with adb. -->
-    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
-    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
-    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- Clipboard sync. A quiet foreground service keeps it running while the sync switch
+         is on, also after a restart. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- To see copies made in other apps: the log line Android writes when it keeps one
+         from us (READ_LOGS is given once over adb), and "appear on top" to take the focus
+         for a moment and read it. Without either, the app, share and the tile still work. -->
     <uses-permission
         android:name="android.permission.READ_LOGS"
         tools:ignore="ProtectedPermissions" />
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <!-- So that the person can keep Android from stopping the service. -->
+    <uses-permission
+        android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"
+        tools:ignore="BatteryLife" />
+    <!-- The fingerprint (or screen lock) check in front of the history. -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
 
     <!-- androidx.core declares a private permission for receivers registered at run time.
-         Tether registers none, so it is left out and the list above is the whole list. -->
+         Tether registers only for the system's screen broadcasts, with the platform's own
+         "not exported" flag, so it is left out and the list above is the whole list. -->
     <permission
         android:name="${applicationId}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
         tools:node="remove" />
@@ -62,6 +72,74 @@
             android:taskAffinity=""
             android:theme="@style/Theme.Tether.Dialog" />
 
+        <!-- Takes the focus for a moment to read the clipboard, then finishes. -->
+        <activity
+            android:name=".clip.ReaderActivity"
+            android:configChanges="keyboard|keyboardHidden|orientation|screenLayout|screenSize|smallestScreenSize|uiMode"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Tether.Unseen" />
+
+        <!-- "Share" to Tether: exported, since other apps start it. It only takes what it
+             is given, and never opens a file address or anything of Tether's own. -->
+        <activity
+            android:name=".clip.ShareActivity"
+            android:configChanges="keyboard|keyboardHidden|orientation|screenLayout|screenSize|smallestScreenSize|uiMode"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Tether.Unseen">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/*" />
+                <data android:mimeType="image/*" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+        </activity>
+
+        <service
+            android:name=".clip.ClipService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Clipboard sync with the person's own PC on the home Wi-Fi: watches for copies on the phone and receives copies from the PC while the sync switch is on." />
+        </service>
+
+        <!-- Exported for the system's Quick Settings, which alone holds the permission. -->
+        <service
+            android:name=".clip.SendTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_duplicate"
+            android:label="@string/clip_tile"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <receiver
+            android:name=".clip.BootReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Lets the app that pastes read a picture or file that is on the clipboard. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.clipshare"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/clip_share_paths" />
+        </provider>
+
         <!-- The system can reach a receiver that is not exported, so the widget needs no exported one. -->
         <receiver
             android:name=".widget.TetherWidget"
@@ -80,7 +158,8 @@
             android:exported="false" />
 
         <!-- A library adds this exported receiver for installing speed profiles; Tether does without,
-             so the launcher activity is the only exported component. -->
+             so the launcher activity, the share target and the tile are the only exported
+             components. -->
         <receiver
             android:name="androidx.profileinstaller.ProfileInstallReceiver"
             tools:ignore="MissingClass"
