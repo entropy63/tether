@@ -10,8 +10,10 @@ import app.tether.phone.data.PcStore
 import app.tether.phone.data.Settings
 import app.tether.phone.data.ThemeChoice
 import app.tether.phone.link.AndroidNetwork
+import app.tether.phone.link.Answer
 import app.tether.phone.link.NativeLink
 import app.tether.phone.link.PcRepository
+import app.tether.phone.ui.clip.HistoryLock
 import app.tether.phone.ui.hasLocalNetwork
 import app.tether.phone.ui.phoneName
 import app.tether.phone.ui.setup.PairingController
@@ -19,6 +21,7 @@ import app.tether.phone.widget.TetherWidget
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import java.io.File
 
 /** Holds the one of each. Nothing here starts on its own: no work without a screen or a widget tap. */
@@ -43,10 +46,27 @@ class TetherApp : Application() {
     }
 
     val pairing by lazy {
-        PairingController(scope, { repository.pair(it, phoneName(this)) }, { repository.cancelPairing() })
+        PairingController(
+            scope,
+            { qr ->
+                repository.pair(qr, phoneName(this)).also { if (it is Answer.Ok) clipboard.pairingChanged() }
+            },
+            { repository.cancelPairing() },
+        )
     }
 
     val clipboard: Clipboard by lazy { ClipboardEngine(this) }
+
+    /** Whether the clipboard history has been unlocked since the app came to the front. */
+    val historyLock = HistoryLock()
+
+    /** "Remove this PC". Not in a screen's scope: removing the PC takes the screen away. */
+    fun removePc() {
+        scope.launch {
+            repository.forget()
+            clipboard.pairingChanged()
+        }
+    }
 
     fun setTheme(theme: ThemeChoice) {
         settings.setTheme(theme)

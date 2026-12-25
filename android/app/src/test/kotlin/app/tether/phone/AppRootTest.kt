@@ -1,0 +1,77 @@
+package app.tether.phone
+
+import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import app.tether.phone.clip.SyncStatus
+import app.tether.phone.ui.AppRoot
+import app.tether.phone.ui.theme.TetherTheme
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+/** The app as it is put together: the bottom bar, the tabs and the sync switch. */
+@RunWith(RobolectricTestRunner::class)
+@Config(qualifiers = "w412dp-h915dp-xhdpi")
+class AppRootTest {
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    private val app get() = RuntimeEnvironment.getApplication() as TetherApp
+    private val clipboard = FakeClipboard(status = SyncStatus.Off)
+
+    @Before
+    fun paired() {
+        app.store.savePaired("""{"pc":"ab","name":"Ali-PC"}""")
+        compose.setContent { TetherTheme(dark = true) { AppRoot(app, clipboard) } }
+        compose.waitForIdle()
+    }
+
+    private fun click(text: String) {
+        compose.onNodeWithText(text).performClick()
+        compose.waitForIdle()
+    }
+
+    private fun back() {
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.waitForIdle()
+    }
+
+    @Test
+    fun home_and_clipboard_are_the_two_tabs_and_back_goes_home() {
+        compose.onNodeWithText("Power").assertExists()
+        click("Clipboard")
+        compose.onNodeWithTag("row link").assertExists()
+        // Back first ends ticking, then leaves the tab.
+        click("Select")
+        back()
+        compose.onNodeWithText("Done").assertDoesNotExist()
+        compose.onNodeWithTag("row link").assertExists()
+        back()
+        compose.onNodeWithText("Power").assertExists()
+    }
+
+    @Test
+    fun the_sync_switch_tells_the_clipboard() {
+        click("Clipboard")
+        click("Turn on")
+        assertEquals(listOf("sync true"), clipboard.calls)
+        click("Home")
+        compose.onNodeWithContentDescription("Settings").performClick()
+        compose.waitForIdle()
+        click("Sync with PC")
+        assertEquals(listOf("sync true", "sync false"), clipboard.calls)
+        assertFalse(app.settings.prefs.value.sync)
+        // Settings is not a tab, but the bar still leads away from it.
+        click("Clipboard")
+        compose.onNodeWithTag("row link").assertExists()
+    }
+}

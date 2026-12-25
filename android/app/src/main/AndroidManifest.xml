@@ -2,12 +2,23 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Each one is explained to the person on the first screen (camera, local network),
-         or is needed to use the home Wi-Fi at all. -->
+    <!-- Each one is explained to the person where it is asked for (camera and local network
+         on the first screen), or is needed to use the home Wi-Fi at all. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
     <uses-permission android:name="android.permission.CAMERA" />
+
+    <!-- The clipboard. The fingerprint check for the history, and what the "Sync setup"
+         card explains and asks for, so that copies sync while the app is closed.
+         READ_LOGS can only be given from a computer, with adb. -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission
+        android:name="android.permission.READ_LOGS"
+        tools:ignore="ProtectedPermissions" />
 
     <!-- androidx.core declares a private permission for receivers registered at run time.
          Tether registers none, so it is left out and the list above is the whole list. -->

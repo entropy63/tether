@@ -222,6 +222,7 @@ class ScreenshotTest(private val theme: String) {
                     pairedAt = 1_798_070_400_000, // 24 Dec 2026
                     version = "0.1.0",
                     localNetworkMissing = false,
+                    access = Allowed,
                 ),
                 SettingsActions(),
             )
