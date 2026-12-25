@@ -23,6 +23,10 @@ tether-link = { path = "../crates/tether-link" }
 tether-sync = { path = "../crates/tether-sync" }
 tether-win = { path = "../crates/tether-win" }
 
+[target.'cfg(windows)'.dependencies]
+webview2-com = "0.39"
+windows-core = "0.62"
+
 [[bin]]
 name = "tether"
 path = "src/main.rs"
