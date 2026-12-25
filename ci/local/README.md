@@ -6,7 +6,7 @@ installers in `ci/fixtures/`; nothing is built.
     powershell -ExecutionPolicy Bypass -File ci\local\run.ps1 -Look            # would it start here? changes nothing
     powershell -ExecutionPolicy Bypass -File ci\local\run.ps1 -Check upgrade   # 0.1.0 to 0.6.0, about 10 minutes
     powershell -ExecutionPolicy Bypass -File ci\local\run.ps1 -Check smoke     # the app tests, about 20 minutes
-    # the same two against 0.6.2: add -Version 0.6.2 (any lost paste then fails the run)
+    # the same two against 0.6.2 or 0.7.0: add -Version 0.6.2 or -Version 0.7.0 (any lost paste then fails the run)
     powershell -ExecutionPolicy Bypass -File ci\local\run.ps1 -Check leftovers -Yes   # what each version's uninstall leaves
     powershell -ExecutionPolicy Bypass -File ci\local\run.ps1 -Cleanup         # only after a run that was killed
 
