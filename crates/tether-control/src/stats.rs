@@ -82,6 +82,26 @@ pub struct Card {
     pub dedicated: u64,
     pub shared: u64,
     pub celsius: Option<i16>,
+    pub device: Device,
+}
+
+/// What tells one card from another.
+pub struct Device {
+    /// Maker, model, board and revision.
+    pub ids: [u32; 4],
+    /// Windows' bits for the kind of adapter, where it tells.
+    pub kind: Option<u32>,
+    /// Bus, device and function in the PC, where it tells.
+    pub place: Option<(u32, u32, u32)>,
+}
+
+/// An adapter that draws nothing by itself: a virtual display (Parsec, a dock,
+/// remote desktop) or one made of software. Windows may list it under the name of
+/// the card that draws for it.
+pub fn is_virtual(kind: Option<u32>) -> bool {
+    const SOFTWARE: u32 = 1 << 2;
+    const INDIRECT_DISPLAY: u32 = 1 << 6;
+    kind.is_some_and(|bits| bits & (SOFTWARE | INDIRECT_DISPLAY) != 0)
 }
 
 /// With less memory of its own than this a card is part of the processor, and its
@@ -102,11 +122,13 @@ fn card_bytes(items: &Items, luid: (u32, u32)) -> Option<u64> {
         .reduce(u64::saturating_add)
 }
 
-/// Every graphics card, in Windows' order. `engines`, `own` and `borrowed` are the
-/// counters for how busy the cards are and how much memory of each kind is in use.
-pub fn gpu_list(cards: &[Card], engines: &Items, own: &Items, borrowed: &Items) -> Vec<GpuStats> {
-    cards
+/// Every real graphics card once, in Windows' order, and which of them to show
+/// where there is room for one. `engines`, `own` and `borrowed` are the counters for
+/// how busy the cards are and how much memory of each kind is in use.
+pub fn gpu_list(cards: &[Card], engines: &Items, own: &Items, borrowed: &Items) -> (Vec<GpuStats>, Option<usize>) {
+    let read: Vec<(&Card, GpuStats)> = cards
         .iter()
+        .filter(|card| !is_virtual(card.device.kind))
         .map(|card| {
             let used_own = card_bytes(own, card.luid);
             let (used, total) = if card.dedicated < OWN_MEMORY {
@@ -115,14 +137,37 @@ pub fn gpu_list(cards: &[Card], engines: &Items, own: &Items, borrowed: &Items) 
             } else {
                 (used_own, card.dedicated)
             };
-            GpuStats {
+            let stats = GpuStats {
                 name: card.name.clone(),
                 percent: gpu_percent(engines.iter().map(|(n, v)| (n.as_str(), *v)), card.luid),
                 celsius: card.celsius,
                 memory: used.filter(|_| total > 0).map(|used| Usage { used: used.min(total), total }),
-            }
+            };
+            (card, stats)
         })
-        .collect()
+        .collect();
+    let counted = |g: &GpuStats| g.percent.is_some() || g.memory.is_some();
+    let place = |card: &Card| card.device.place.filter(|p| *p != (0, 0, 0));
+    let mut kept: Vec<(&Card, &GpuStats)> = Vec::new();
+    for (card, stats) in &read {
+        // Windows counts the memory of every real card, so one of a model that has
+        // none while another has is that card listed again.
+        if !counted(stats) && read.iter().any(|(c, g)| c.device.ids == card.device.ids && counted(g)) {
+            continue;
+        }
+        // And two entries for one place in the PC are one card.
+        match kept.iter_mut().find(|(c, _)| place(c).is_some() && place(c) == place(card)) {
+            Some(same) if !counted(same.1) && counted(stats) => *same = (card, stats),
+            Some(_) => {}
+            None => kept.push((card, stats)),
+        }
+    }
+    // The first of the best: with a reading, then with the most memory of its own.
+    let main = (0..kept.len()).rev().max_by_key(|&i| {
+        let (card, stats) = kept[i];
+        (counted(stats), card.dedicated, stats.percent.is_some())
+    });
+    (kept.into_iter().map(|(_, stats)| stats.clone()).collect(), main)
 }
 
 /// Every disk with a letter, such as `C:`, with its space. `idle`, `read` and
@@ -219,8 +264,66 @@ mod tests {
 
     const GIB: u64 = 1 << 30;
 
+    /// A real card: its own place in the PC, one model for each name.
     fn card(name: &str, low: u32, dedicated: u64, celsius: Option<i16>) -> Card {
-        Card { name: name.into(), luid: (0, low), dedicated, shared: 8 * GIB, celsius }
+        let ids = [0x1002, name.bytes().map(u32::from).sum(), 0, 0];
+        let device = Device { ids, kind: Some(0b1011), place: Some((low, 0, 0)) };
+        Card { name: name.into(), luid: (0, low), dedicated, shared: 8 * GIB, celsius, device }
+    }
+
+    fn memory_of(cards: &[u32]) -> Vec<(String, f64)> {
+        cards.iter().map(|low| (format!("luid_0x00000000_0x{low:08x}_phys_0"), GIB as f64)).collect()
+    }
+
+    fn names(list: &[GpuStats]) -> Vec<&str> {
+        list.iter().map(|g| g.name.as_str()).collect()
+    }
+
+    /// The laptop of 25 December: Parsec's display adapter shows up under the real
+    /// card's name and ids, with no place in the PC and no counters.
+    #[test]
+    fn a_virtual_display_adapter_is_not_a_second_card() {
+        let real = card("AMD Radeon(TM) Graphics", 0xA, 2 * GIB, Some(48));
+        let mut ghost = card("AMD Radeon(TM) Graphics", 0xB, 2 * GIB, Some(48));
+        // Render and indirect display.
+        ghost.device.kind = Some(0b100_0011);
+        ghost.device.place = Some((0, 0, 0));
+        let engines = items(&[("pid_1_luid_0x00000000_0x0000000A_phys_0_eng_0_engtype_3D", 44.0)]);
+        let cards = [real, ghost];
+        let (list, main) = gpu_list(&cards, &engines, &memory_of(&[0xA]), &[]);
+        assert_eq!(names(&list), ["AMD Radeon(TM) Graphics"]);
+        assert_eq!(main.map(|i| list[i].percent), Some(Some(44)));
+
+        // Should Windows not say what kind it is: it still has no counters where its
+        // twin has.
+        let mut cards = cards;
+        cards[1].device.kind = None;
+        let (list, main) = gpu_list(&cards, &engines, &memory_of(&[0xA]), &[]);
+        assert_eq!((list.len(), main.map(|i| list[i].percent)), (1, Some(Some(44))));
+        // In either order.
+        cards.swap(0, 1);
+        let (list, main) = gpu_list(&cards, &engines, &memory_of(&[0xA]), &[]);
+        assert_eq!((list.len(), main.map(|i| list[i].percent)), (1, Some(Some(44))));
+    }
+
+    #[test]
+    fn two_cards_of_the_same_model_are_both_shown() {
+        let cards = [card("GeForce", 0xA, 8 * GIB, None), card("GeForce", 0xB, 8 * GIB, None)];
+        // The second sits idle: no program uses it, but it has its memory.
+        let engines = items(&[("pid_1_luid_0x00000000_0x0000000B_phys_0_eng_0_engtype_3D", 7.0)]);
+        let (list, main) = gpu_list(&cards, &engines, &memory_of(&[0xA, 0xB]), &[]);
+        assert_eq!(list.len(), 2);
+        // The one card to show is one that has a reading.
+        assert_eq!(main, Some(1));
+        // Without any counters there is nothing to tell them apart, and both stay.
+        assert_eq!(gpu_list(&cards, &[], &[], &[]).0.len(), 2);
+    }
+
+    #[test]
+    fn one_place_in_the_pc_is_one_card() {
+        let mut cards = [card("Radeon", 0xA, 8 * GIB, None), card("Radeon", 0xB, 8 * GIB, None)];
+        cards[1].device.place = cards[0].device.place;
+        assert_eq!(gpu_list(&cards, &[], &memory_of(&[0xA, 0xB]), &[]).0.len(), 1);
     }
 
     fn items(list: &[(&str, f64)]) -> Vec<(String, f64)> {
@@ -229,13 +332,13 @@ mod tests {
 
     #[test]
     fn no_card_one_card_and_several() {
-        assert_eq!(gpu_list(&[], &[], &[], &[]), []);
+        assert_eq!(gpu_list(&[], &[], &[], &[]), (Vec::new(), None));
 
         let one = [card("GeForce", 0xA, 8 * GIB, Some(51))];
         let engines = items(&[("pid_1_luid_0x00000000_0x0000000A_phys_0_eng_0_engtype_3D", 40.0)]);
         let own = items(&[("luid_0x00000000_0x0000000A_phys_0", GIB as f64)]);
-        let list = gpu_list(&one, &engines, &own, &[]);
-        assert_eq!(list.len(), 1);
+        let (list, main) = gpu_list(&one, &engines, &own, &[]);
+        assert_eq!((list.len(), main), (1, Some(0)));
         assert_eq!((list[0].percent, list[0].celsius), (Some(40), Some(51)));
         assert_eq!(list[0].memory, Some(Usage { used: GIB, total: 8 * GIB }));
 
@@ -244,8 +347,10 @@ mod tests {
             [card("Radeon", 0xA, 8 * GIB, None), card("Intel", 0xB, 128 << 20, None), card("Other", 0xC, 0, None)];
         let own = items(&[("luid_0x00000000_0x0000000B_phys_0", (64 << 20) as f64)]);
         let borrowed = items(&[("luid_0x00000000_0x0000000B_phys_0", GIB as f64)]);
-        let list = gpu_list(&two, &[], &own, &borrowed);
-        assert_eq!(list.iter().map(|g| g.name.as_str()).collect::<Vec<_>>(), ["Radeon", "Intel", "Other"]);
+        let (list, main) = gpu_list(&two, &[], &own, &borrowed);
+        assert_eq!(names(&list), ["Radeon", "Intel", "Other"]);
+        // The card with a reading, though another has more memory of its own.
+        assert_eq!(main, Some(1));
         assert_eq!((list[0].percent, list[0].memory), (None, None));
         assert_eq!(list[1].memory, Some(Usage { used: GIB + (64 << 20), total: 8 * GIB + (128 << 20) }));
         assert_eq!(list[2].memory, None);

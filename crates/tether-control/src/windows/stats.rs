@@ -12,8 +12,9 @@ use std::time::{Duration, Instant};
 use tether_link::types::{Stats, Usage};
 use windows::core::{s, w, PCWSTR};
 use windows::Wdk::Graphics::Direct3D::{
-    D3DKMTCloseAdapter, D3DKMTOpenAdapterFromLuid, D3DKMTQueryAdapterInfo, D3DKMT_ADAPTER_PERFDATA,
-    D3DKMT_CLOSEADAPTER, D3DKMT_OPENADAPTERFROMLUID, D3DKMT_QUERYADAPTERINFO, KMTQAITYPE_ADAPTERPERFDATA,
+    D3DKMTCloseAdapter, D3DKMTOpenAdapterFromLuid, D3DKMTQueryAdapterInfo, D3DKMT_ADAPTERADDRESS, D3DKMT_ADAPTERTYPE,
+    D3DKMT_ADAPTER_PERFDATA, D3DKMT_CLOSEADAPTER, D3DKMT_OPENADAPTERFROMLUID, D3DKMT_QUERYADAPTERINFO,
+    KMTQAITYPE_ADAPTERADDRESS, KMTQAITYPE_ADAPTERPERFDATA, KMTQAITYPE_ADAPTERTYPE, KMTQUERYADAPTERINFOTYPE,
 };
 use windows::Win32::Foundation::{FreeLibrary, FILETIME, HMODULE, LUID};
 use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE};
@@ -32,7 +33,7 @@ use windows::Win32::System::SystemInformation::{
 };
 use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes, GetSystemTimes};
 
-use crate::stats::{busy_percent, disk_list, gpu_list, net_rate, Card, Traffic};
+use crate::stats::{busy_percent, disk_list, gpu_list, is_virtual, net_rate, Card, Device, Traffic};
 
 /// Between the two readings a first answer needs.
 const BETWEEN: Duration = Duration::from_millis(500);
@@ -137,9 +138,13 @@ struct Adapter {
     luid: LUID,
     dedicated: u64,
     shared: u64,
+    /// Maker, model, board and revision.
+    ids: [u32; 4],
+    kind: Option<u32>,
+    place: Option<(u32, u32, u32)>,
 }
 
-/// Every graphics card.
+/// Every graphics adapter Windows lists, the virtual ones among them.
 fn adapters() -> Vec<Adapter> {
     // SAFETY: plain reads of the adapters Windows lists.
     unsafe {
@@ -162,28 +167,29 @@ fn adapters() -> Vec<Adapter> {
                 luid: d.AdapterLuid,
                 dedicated: d.DedicatedVideoMemory as u64,
                 shared: d.SharedSystemMemory as u64,
+                ids: [d.VendorId, d.DeviceId, d.SubSysId, d.Revision],
+                kind: adapter_kind(d.AdapterLuid),
+                place: adapter_place(d.AdapterLuid),
             });
         }
         found
     }
 }
 
-/// What the graphics driver tells Windows about a card, as Task Manager reads it:
-/// the temperature in tenths of a degree, 0 where there is no sensor. `Err` holds
-/// Windows' code.
-fn driver_temperature(luid: LUID) -> Result<u32, i32> {
+/// One question to a card's driver through Windows, as Task Manager asks them.
+/// `Err` holds Windows' code.
+fn ask<T>(luid: LUID, what: KMTQUERYADAPTERINFOTYPE, data: &mut T) -> Result<(), i32> {
     let mut open = D3DKMT_OPENADAPTERFROMLUID { AdapterLuid: luid, ..Default::default() };
     // SAFETY: the structure lives through the call.
     let status = unsafe { D3DKMTOpenAdapterFromLuid(&mut open) };
     if status.0 < 0 {
         return Err(status.0);
     }
-    let mut data = D3DKMT_ADAPTER_PERFDATA::default();
     let mut query = D3DKMT_QUERYADAPTERINFO {
         hAdapter: open.hAdapter,
-        Type: KMTQAITYPE_ADAPTERPERFDATA,
-        pPrivateDriverData: (&raw mut data).cast(),
-        PrivateDriverDataSize: size_of::<D3DKMT_ADAPTER_PERFDATA>() as u32,
+        Type: what,
+        pPrivateDriverData: (&raw mut *data).cast(),
+        PrivateDriverDataSize: size_of::<T>() as u32,
     };
     // SAFETY: the data is as long as said; the handle is open and closed once.
     let status = unsafe {
@@ -194,7 +200,28 @@ fn driver_temperature(luid: LUID) -> Result<u32, i32> {
     if status.0 < 0 {
         return Err(status.0);
     }
-    Ok(data.Temperature)
+    Ok(())
+}
+
+/// The temperature in tenths of a degree, 0 where there is no sensor.
+fn driver_temperature(luid: LUID) -> Result<u32, i32> {
+    let mut data = D3DKMT_ADAPTER_PERFDATA::default();
+    ask(luid, KMTQAITYPE_ADAPTERPERFDATA, &mut data).map(|()| data.Temperature)
+}
+
+/// Windows' bits for what kind of adapter it is.
+fn adapter_kind(luid: LUID) -> Option<u32> {
+    let mut data = D3DKMT_ADAPTERTYPE::default();
+    // SAFETY: every bit pattern of the union is a number.
+    ask(luid, KMTQAITYPE_ADAPTERTYPE, &mut data).ok().map(|()| unsafe { data.Anonymous.Value })
+}
+
+/// Where in the PC it sits: bus, device, function.
+fn adapter_place(luid: LUID) -> Option<(u32, u32, u32)> {
+    let mut data = D3DKMT_ADAPTERADDRESS::default();
+    ask(luid, KMTQAITYPE_ADAPTERADDRESS, &mut data)
+        .ok()
+        .map(|()| (data.BusNumber, data.DeviceNumber, data.FunctionNumber))
 }
 
 /// Windows' performance counters, closed again when dropped.
@@ -323,7 +350,7 @@ fn nvidia_celsius() -> Option<i16> {
 
 fn cards(adapters: &[Adapter]) -> Vec<Card> {
     // NVML counts NVIDIA cards only; with two there is no telling which is which.
-    let one_nvidia = adapters.iter().filter(|a| a.vendor == NVIDIA).count() == 1;
+    let one_nvidia = adapters.iter().filter(|a| a.vendor == NVIDIA && !is_virtual(a.kind)).count() == 1;
     adapters
         .iter()
         .map(|a| {
@@ -338,6 +365,7 @@ fn cards(adapters: &[Adapter]) -> Vec<Card> {
                 dedicated: a.dedicated,
                 shared: a.shared,
                 celsius,
+                device: Device { ids: a.ids, kind: a.kind, place: a.place },
             }
         })
         .collect()
@@ -420,10 +448,10 @@ impl Sampler {
             .map(|(percent, base)| (f64::from(base) * percent / 100.0).round() as u32)
             .filter(|mhz| *mhz > 0)
             .or_else(reported_mhz);
-        let gpus =
+        let (gpus, main) =
             gpu_list(&cards(&self.adapters), &each(self.engines), &each(self.own_memory), &each(self.borrowed_memory));
-        // The card with the most memory of its own, for a phone that shows one.
-        let main = self.adapters.iter().enumerate().max_by_key(|(_, a)| a.dedicated).and_then(|(i, _)| gpus.get(i));
+        // For a phone that shows one card.
+        let main = main.and_then(|i| gpus.get(i));
         let (disk, disk_name) = system_drive();
 
         Stats {
@@ -477,13 +505,19 @@ fn own_time_ms() -> u64 {
 pub fn report() -> String {
     let mut out = String::new();
     let o = &mut out;
-    let _ = writeln!(o, "Graphics cards (Windows' list):");
+    let _ = writeln!(o, "Graphics adapters (Windows' whole list; the readings below show each real card once):");
     for a in adapters() {
         let _ = writeln!(
             o,
-            "  {} (maker {:#06x}), own memory {} MB, may borrow {} MB, driver temperature {}",
+            "  {} (ids {:04x?}), luid {:#x}/{:#x}, kind {:x?}{}, place {:?}, own memory {} MB, may borrow {} MB, \
+             driver temperature {}",
             a.name,
-            a.vendor,
+            a.ids,
+            a.luid.HighPart,
+            a.luid.LowPart,
+            a.kind,
+            if is_virtual(a.kind) { " (virtual, left out)" } else { "" },
+            a.place,
             a.dedicated >> 20,
             a.shared >> 20,
             match driver_temperature(a.luid) {
