@@ -13,6 +13,8 @@
 
 use std::io::{self, Read, Write};
 use std::net::TcpStream;
+use std::process::{Command, Stdio};
+use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 use rustls::{ServerConnection, StreamOwned};
@@ -129,9 +131,13 @@ pub enum Packet {
     /// One H.264 picture (Annex B). A `key` one carries what a decoder needs to start.
     Video { key: bool, data: Vec<u8> },
     Notice(Notice),
+    /// Where the mouse pointer is, in 65535ths of the screen; `None` when it is not
+    /// on this screen. Apart from the video, so that moving it costs next to nothing.
+    Pointer(Option<(u16, u16)>),
     Beat,
     End(End),
-    /// Only between Tether and its own screen process: the first packet.
+    /// The pictures changed size (the screen did). Also the first packet between
+    /// Tether and its own screen process.
     Info(ScreenInfo),
     /// Only between Tether and its own screen process: it cannot start.
     No(ScreenNo),
@@ -144,6 +150,7 @@ const BEAT_KIND: u8 = 4;
 const END: u8 = 5;
 const INFO: u8 = 6;
 const NO: u8 = 7;
+const POINTER: u8 = 8;
 
 fn bad() -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, "unreadable screen packet")
@@ -152,6 +159,7 @@ fn bad() -> io::Error {
 impl Packet {
     pub fn write(&self, w: &mut impl Write) -> io::Result<()> {
         let json;
+        let at;
         let (kind, body): (u8, &[u8]) = match self {
             Packet::Video { key, data } => (if *key { KEY } else { DELTA }, data),
             Packet::Notice(n) => {
@@ -159,6 +167,12 @@ impl Packet {
                 (NOTICE, &json)
             }
             Packet::Beat => (BEAT_KIND, &[]),
+            Packet::Pointer(None) => (POINTER, &[]),
+            Packet::Pointer(Some((x, y))) => {
+                let (x, y) = (x.to_be_bytes(), y.to_be_bytes());
+                at = [x[0], x[1], y[0], y[1]];
+                (POINTER, &at)
+            }
             Packet::End(e) => {
                 json = serde_json::to_vec(e)?;
                 (END, &json)
@@ -200,6 +214,11 @@ impl Packet {
             END => Packet::End(serde_json::from_slice(&body).map_err(|_| bad())?),
             INFO => Packet::Info(serde_json::from_slice(&body).map_err(|_| bad())?),
             NO => Packet::No(serde_json::from_slice(&body).map_err(|_| bad())?),
+            POINTER => Packet::Pointer(match body[..] {
+                [] => None,
+                [a, b, c, d] => Some((u16::from_be_bytes([a, b]), u16::from_be_bytes([c, d]))),
+                _ => return Err(bad()),
+            }),
             _ => return Err(bad()),
         })
     }
@@ -212,6 +231,81 @@ pub trait ScreenSource: Send {
     fn next(&mut self, wait: Duration) -> Option<Packet>;
     /// [`SHOWN`] or [`WANT_KEY`] from the phone.
     fn told(&mut self, byte: u8);
+}
+
+/// The screen as a second process sends it: packets on its output, the phone's
+/// bytes to its input. Dropping this ends the process.
+pub struct ChildSource {
+    child: std::process::Child,
+    told: Option<std::process::ChildStdin>,
+    packets: Receiver<Packet>,
+    info: ScreenInfo,
+}
+
+/// Longer than this to say what it can show: it hangs.
+const START: Duration = Duration::from_secs(8);
+
+impl ChildSource {
+    pub fn start(mut command: Command) -> Result<Self, ScreenNo> {
+        command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+        let mut child = command.spawn().map_err(|_| ScreenNo::Failed)?;
+        let (told, out) = (child.stdin.take(), child.stdout.take());
+        let Some(mut out) = out else {
+            let _ = child.kill();
+            return Err(ScreenNo::Failed);
+        };
+        // Small: a phone that is slow to take packets slows the process down.
+        let (sender, packets) = sync_channel(4);
+        std::thread::spawn(move || {
+            while let Ok(packet) = Packet::read(&mut out) {
+                if sender.send(packet).is_err() {
+                    break;
+                }
+            }
+        });
+        let mut source = Self {
+            child,
+            told,
+            packets,
+            info: ScreenInfo { screens: Vec::new(), screen: 0, width: 0, height: 0, fps: 0 },
+        };
+        match source.packets.recv_timeout(START) {
+            Ok(Packet::Info(info)) => source.info = info,
+            Ok(Packet::No(why)) => return Err(why),
+            _ => return Err(ScreenNo::Failed),
+        }
+        Ok(source)
+    }
+}
+
+impl ScreenSource for ChildSource {
+    fn info(&self) -> ScreenInfo {
+        self.info.clone()
+    }
+
+    fn next(&mut self, wait: Duration) -> Option<Packet> {
+        match self.packets.recv_timeout(wait) {
+            Ok(packet) => Some(packet),
+            Err(RecvTimeoutError::Timeout) => None,
+            Err(RecvTimeoutError::Disconnected) => Some(Packet::End(End::Failed)),
+        }
+    }
+
+    fn told(&mut self, byte: u8) {
+        if let Some(told) = &mut self.told {
+            if told.write_all(&[byte]).and_then(|()| told.flush()).is_err() {
+                self.told = None;
+            }
+        }
+    }
+}
+
+impl Drop for ChildSource {
+    fn drop(&mut self) {
+        self.told = None;
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
 }
 
 /// The bytes the phone has sent, without waiting for any.
@@ -253,8 +347,8 @@ pub(crate) fn serve(
         // Short, so that the phone's answers are taken in while pictures wait.
         let packet = source.next(Duration::from_millis(8));
         let packet = match packet {
-            Some(p @ (Packet::Video { .. } | Packet::Notice(_) | Packet::End(_))) => Some(p),
-            _ => (sent.elapsed() >= BEAT).then_some(Packet::Beat),
+            Some(Packet::Beat | Packet::No(_)) | None => (sent.elapsed() >= BEAT).then_some(Packet::Beat),
+            Some(p) => Some(p),
         };
         if let Some(packet) = packet {
             packet.write(tls)?;
@@ -292,6 +386,8 @@ mod tests {
             Packet::Video { key: false, data: vec![7; 100_000] },
             Packet::Notice(Notice::Hidden),
             Packet::Beat,
+            Packet::Pointer(None),
+            Packet::Pointer(Some((1, 65535))),
             Packet::End(End::Stopped),
             Packet::No(ScreenNo::Off),
         ];

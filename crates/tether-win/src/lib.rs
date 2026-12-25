@@ -31,6 +31,8 @@ mod paste;
 #[cfg(windows)]
 mod phone_sound;
 #[cfg(windows)]
+pub mod screen;
+#[cfg(windows)]
 mod sound_check;
 #[cfg(windows)]
 mod target;

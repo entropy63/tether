@@ -8,6 +8,7 @@ publish.workspace = true
 [dependencies]
 tether-clip = { path = "../tether-clip" }
 tether-core = { path = "../tether-core" }
+tether-link = { path = "../tether-link" }
 log = "0.4"
 png = "0.18"
 
@@ -16,6 +17,13 @@ windows-registry = "0.6"
 windows = { version = "0.101", features = [
   "Foundation",
   "Devices_Enumeration",
+  "Win32_Devices_Display",
+  "Win32_Graphics_Direct3D",
+  "Win32_Graphics_Direct3D10",
+  "Win32_Graphics_Direct3D11",
+  "Win32_Graphics_Dxgi",
+  "Win32_Graphics_Dxgi_Common",
+  "Win32_Media_MediaFoundation",
   "Media_Devices",
   "Graphics_Imaging",
   "Media_Audio",
@@ -49,5 +57,4 @@ windows = { version = "0.101", features = [
 
 # Only for examples/ci-tool.rs, the pretend phone of the Windows test run.
 [dev-dependencies]
-tether-link = { path = "../tether-link" }
 tether-sync = { path = "../tether-sync" }
