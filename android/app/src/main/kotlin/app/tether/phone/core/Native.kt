@@ -32,7 +32,7 @@ object Native {
 
     external fun clipCall(request: String): String
 
-    external fun clipAddImage(png: ByteArray, thumb: ByteArray, private: Boolean): String
+    external fun clipAddImage(png: ByteArray, thumb: ByteArray, private: Boolean, at: Long): String
 
     external fun clipImage(id: String): ByteArray
 

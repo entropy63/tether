@@ -169,33 +169,34 @@ class Intake(private val context: Context, private val store: ClipStore, private
         return if (ending == null) name else "${name ?: "file"}.$ending"
     }
 
-    fun keep(opened: Opened): Kept = when (opened) {
-        is Opened.Text -> text(opened)
+    /** [at] is when the copy was made, 0 for just now. */
+    fun keep(opened: Opened, at: Long = 0): Kept = when (opened) {
+        is Opened.Text -> text(opened, at)
         is Opened.Image -> {
             val picture = Images.prepare(opened.bytes)
             if (picture != null) {
-                kept(store.addImage(picture.png, picture.thumb, opened.private))
+                kept(store.addImage(picture.png, picture.thumb, opened.private, at))
             } else {
                 // Not a picture after all (or not one Android reads): keep the file.
-                files(listOf(Source(opened.name) { ByteArrayInputStream(opened.bytes) }), null, opened.private)
+                files(listOf(Source(opened.name) { ByteArrayInputStream(opened.bytes) }), null, opened.private, at)
             }
         }
-        is Opened.Files -> files(opened.sources, opened.key, opened.private)
+        is Opened.Files -> files(opened.sources, opened.key, opened.private, at)
         is Opened.Failed -> if (opened.tooBig) Kept.TooBig else Kept.Failed
     }
 
-    private fun text(opened: Opened.Text): Kept {
+    private fun text(opened: Opened.Text, at: Long): Kept {
         val text = Reading.plain(opened.texts)
         return when {
             text.isEmpty() -> Kept.Failed
             text.length > CaptureLimits.TEXT_BYTES || text.encodeToByteArray().size > CaptureLimits.TEXT_BYTES ->
                 Kept.TooBig
-            else -> kept(store.addText(text, opened.private))
+            else -> kept(store.addText(text, opened.private, at))
         }
     }
 
     @Synchronized
-    private fun files(sources: List<Source>, key: String?, private: Boolean): Kept {
+    private fun files(sources: List<Source>, key: String?, private: Boolean, at: Long): Kept {
         try {
             val last = lastFiles?.takeIf { (same, paths) -> same == key && paths.all { java.io.File(it).isFile } }
             val (paths, bytes) = if (last != null) {
@@ -203,7 +204,7 @@ class Intake(private val context: Context, private val store: ClipStore, private
             } else {
                 files.save(sources)
             }
-            val answer = store.addFiles(paths, bytes, private)
+            val answer = store.addFiles(paths, bytes, private, at)
             if (answer is Reply.Ok && key != null) lastFiles = key to paths
             return kept(answer)
         } catch (e: TooBig) {

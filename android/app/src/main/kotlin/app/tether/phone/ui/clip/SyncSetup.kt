@@ -54,7 +54,7 @@ class SetupActions(
     val notifications: () -> Unit = {},
 )
 
-private const val GRANT = "adb shell pm grant ${BuildConfig.APPLICATION_ID} android.permission.READ_LOGS"
+private const val GRANT = "adb shell pm grant --user 0 ${BuildConfig.APPLICATION_ID} android.permission.READ_LOGS"
 
 private const val STILL_SENT = "copies are still sent when you open Tether, share to Tether, or use the Quick Settings tile."
 

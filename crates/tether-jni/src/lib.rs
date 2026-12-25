@@ -136,9 +136,10 @@ pub extern "system" fn Java_app_tether_phone_core_Native_clipAddImage(
     png: JByteArray,
     thumb: JByteArray,
     private: jboolean,
+    at: jlong,
 ) -> jstring {
     let (png, thumb) = (bytes(&mut env, &png), bytes(&mut env, &thumb));
-    let result = clip::add_image(png, thumb, private != 0);
+    let result = clip::add_image(png, thumb, private != 0, at.max(0) as u64);
     out(&mut env, result)
 }
 

@@ -33,23 +33,71 @@ const PAGE: usize = 200;
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 enum Call {
-    Sharing { on: bool },
-    AddText { text: String, private: bool },
-    AddFiles { paths: Vec<String>, bytes: u64, private: bool },
-    List { tab: Tab, query: String, offset: usize, limit: usize },
-    Item { id: String },
-    Content { id: String },
-    Pin { id: String },
-    AddSaved { title: String, text: String },
-    Remove { id: String, tab: Tab },
+    Sharing {
+        on: bool,
+    },
+    AddText {
+        text: String,
+        private: bool,
+        #[serde(default)]
+        at: u64,
+    },
+    AddFiles {
+        paths: Vec<String>,
+        bytes: u64,
+        private: bool,
+        #[serde(default)]
+        at: u64,
+    },
+    List {
+        tab: Tab,
+        query: String,
+        offset: usize,
+        limit: usize,
+    },
+    Item {
+        id: String,
+    },
+    Content {
+        id: String,
+    },
+    Pin {
+        id: String,
+    },
+    AddSaved {
+        title: String,
+        text: String,
+    },
+    Remove {
+        id: String,
+        tab: Tab,
+    },
     Clean,
     Forget,
-    Sync { handle: i64 },
-    Wait { handle: i64, secs: u32 },
-    Upload { handle: i64, id: String },
-    CancelUpload { handle: i64, id: String },
-    Download { handle: i64, id: String, folder: PathBuf },
-    CancelDownload { id: String, folder: PathBuf },
+    Sync {
+        handle: i64,
+    },
+    Wait {
+        handle: i64,
+        secs: u32,
+    },
+    Upload {
+        handle: i64,
+        id: String,
+    },
+    CancelUpload {
+        handle: i64,
+        id: String,
+    },
+    Download {
+        handle: i64,
+        id: String,
+        folder: PathBuf,
+    },
+    CancelDownload {
+        id: String,
+        folder: PathBuf,
+    },
 }
 
 fn ok(value: Value) -> String {
@@ -63,6 +111,9 @@ fn error(code: &str) -> String {
 fn lock() -> MutexGuard<'static, Option<Clip>> {
     CLIP.lock().unwrap_or_else(|p| p.into_inner())
 }
+
+/// 2020-01-01: no copy this app sees was made before it.
+const EARLIEST: u64 = 1_577_836_800_000;
 
 fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
@@ -97,12 +148,12 @@ pub fn set_aside(dir: &str) -> String {
 }
 
 /// A picture copied on the phone, as PNG, with a small PNG for the list.
-pub fn add_image(png: Vec<u8>, thumb: Vec<u8>, private: bool) -> String {
+pub fn add_image(png: Vec<u8>, thumb: Vec<u8>, private: bool, at: u64) -> String {
     if png.len() as u64 > wire::MAX_IMAGE {
         return error("too_big");
     }
     let Some(content) = wire::picture(png, thumb) else { return error("invalid") };
-    with(|clip| added(&mut clip.store, content, private))
+    with(|clip| added(&mut clip.store, content, private, at))
 }
 
 /// The full PNG of a picture item, or nothing.
@@ -125,8 +176,13 @@ fn with(work: impl FnOnce(&mut Clip) -> String) -> String {
     }
 }
 
-fn added(store: &mut Store, content: Content, private: bool) -> String {
-    match store.add(Capture { content, private }, now()) {
+/// `at` is when the copy was made, 0 for just now. Something that has sat on the
+/// clipboard since yesterday must not pass for the newest copy of the two devices.
+fn added(store: &mut Store, content: Content, private: bool, at: u64) -> String {
+    let now = now();
+    // A time that cannot be right (none, or a clock that was never set) is taken as now.
+    let at = if at < EARLIEST || at > now { now } else { at };
+    match store.add(Capture { content, private }, at) {
         Ok(added) => ok(json!({ "id": added.id, "repeated": added.repeated })),
         Err(_) => error("store"),
     }
@@ -201,18 +257,18 @@ pub fn call(request: &str) -> String {
             c.store.set_sharing(on);
             ok(Value::Null)
         }),
-        Call::AddText { text, private } => {
+        Call::AddText { text, private, at } => {
             if text.is_empty() {
                 return error("invalid");
             }
             let Some(content) = wire::text(text.into_bytes()) else { return error("too_big") };
-            with(|c| added(&mut c.store, content, private))
+            with(|c| added(&mut c.store, content, private, at))
         }
-        Call::AddFiles { paths, bytes, private } => {
+        Call::AddFiles { paths, bytes, private, at } => {
             if paths.is_empty() {
                 return error("invalid");
             }
-            with(|c| added(&mut c.store, Content::Files { paths, bytes }, private))
+            with(|c| added(&mut c.store, Content::Files { paths, bytes }, private, at))
         }
         Call::List { tab, query, offset, limit } => with(|c| {
             let page = c.store.list(tab, &query, offset, limit.min(PAGE));

@@ -62,7 +62,7 @@ private class FakeNative : ClipNative {
         }
     }
 
-    override fun clipAddImage(png: ByteArray, thumb: ByteArray, private: Boolean) = """{"error":"invalid"}"""
+    override fun clipAddImage(png: ByteArray, thumb: ByteArray, private: Boolean, at: Long) = """{"error":"invalid"}"""
     override fun clipImage(id: String) = ByteArray(0)
     override fun clipThumb(id: String) = ByteArray(0)
 }

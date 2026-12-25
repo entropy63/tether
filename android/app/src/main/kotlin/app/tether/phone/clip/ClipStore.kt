@@ -28,7 +28,7 @@ interface ClipNative {
     fun close(handle: Long)
     fun clipOpen(dir: String, key: ByteArray, stateFile: String): String
     fun clipCall(request: String): String
-    fun clipAddImage(png: ByteArray, thumb: ByteArray, private: Boolean): String
+    fun clipAddImage(png: ByteArray, thumb: ByteArray, private: Boolean, at: Long): String
     fun clipImage(id: String): ByteArray
     fun clipThumb(id: String): ByteArray
 }
@@ -38,8 +38,8 @@ object RealClipNative : ClipNative {
     override fun close(handle: Long) = Native.close(handle)
     override fun clipOpen(dir: String, key: ByteArray, stateFile: String) = Native.clipOpen(dir, key, stateFile)
     override fun clipCall(request: String) = Native.clipCall(request)
-    override fun clipAddImage(png: ByteArray, thumb: ByteArray, private: Boolean) =
-        Native.clipAddImage(png, thumb, private)
+    override fun clipAddImage(png: ByteArray, thumb: ByteArray, private: Boolean, at: Long) =
+        Native.clipAddImage(png, thumb, private, at)
     override fun clipImage(id: String) = Native.clipImage(id)
     override fun clipThumb(id: String) = Native.clipThumb(id)
 }
@@ -136,18 +136,22 @@ class ClipStore(
     }
 
     /** `null`: not added (too long, or the history could not be written). */
-    fun addText(text: String, private: Boolean): Reply<String> = call("add_text", ::addedId) {
+    /** [at] is when the copy was made, in milliseconds since 1970; 0 is now. */
+    fun addText(text: String, private: Boolean, at: Long = 0): Reply<String> = call("add_text", ::addedId) {
         put("text", text)
         put("private", private)
+        put("at", at.coerceAtLeast(0))
     }
 
-    fun addImage(png: ByteArray, thumb: ByteArray, private: Boolean): Reply<String> =
-        answer(native.clipAddImage(png, thumb, private), ::addedId)
+    fun addImage(png: ByteArray, thumb: ByteArray, private: Boolean, at: Long = 0): Reply<String> =
+        answer(native.clipAddImage(png, thumb, private, at.coerceAtLeast(0)), ::addedId)
 
-    fun addFiles(paths: List<String>, bytes: Long, private: Boolean): Reply<String> = call("add_files", ::addedId) {
-        putJsonArray("paths") { paths.forEach { add(it) } }
-        put("bytes", bytes)
-        put("private", private)
+    fun addFiles(paths: List<String>, bytes: Long, private: Boolean, at: Long = 0): Reply<String> =
+        call("add_files", ::addedId) {
+            putJsonArray("paths") { paths.forEach { add(it) } }
+            put("bytes", bytes)
+            put("private", private)
+            put("at", at.coerceAtLeast(0))
     }
 
     private fun addedId(ok: JsonElement) = ok.jsonObject.getValue("id").jsonPrimitive.content

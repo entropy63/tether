@@ -114,6 +114,15 @@ fn copies_go_both_ways_over_the_link() {
     assert_eq!(list().len(), 3);
     assert_eq!(pc_store.lock().unwrap().list(Tab::History, "", 0, 9).total, 3);
 
+    // What had been sitting on the phone's clipboard for two days is filed under then:
+    // it does not pass the newer copies, here or on the PC.
+    let then = std::time::UNIX_EPOCH.elapsed().unwrap().as_millis() as u64 - 2 * 86_400_000;
+    good(json!({"op":"add_text","text":"copied two days ago","private":false,"at":then}));
+    assert_eq!(list()[0]["preview"], "from the PC");
+    assert_eq!(list()[3]["preview"], "copied two days ago");
+    let old = list()[3]["id"].clone();
+    good(json!({"op":"remove","id":old,"tab":"history"}));
+
     // Deleted here, gone there.
     good(json!({"op":"remove","id":private["id"],"tab":"history"}));
     good(json!({"op":"sync","handle":handle}));

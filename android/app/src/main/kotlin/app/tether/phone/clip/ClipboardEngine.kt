@@ -293,7 +293,9 @@ class ClipboardEngine(
             if (explicit) loop.poke()
         }
         if (!seen.take(clip) && !explicit) return Read.Nothing
-        keep(parts, announce = explicit, release = release)
+        // Sending on purpose makes it the newest copy; found by itself, it keeps its own time.
+        val at = if (explicit) 0 else clip.description.timestamp
+        keep(parts, announce = explicit, release = release, at = at)
         return Read.Taken
     }
 
@@ -305,7 +307,7 @@ class ClipboardEngine(
         return true
     }
 
-    private fun keep(parts: Parts, announce: Boolean, release: () -> Unit): Job = io.launch {
+    private fun keep(parts: Parts, announce: Boolean, release: () -> Unit, at: Long = 0): Job = io.launch {
         val opened = try {
             intake.open(parts)
         } finally {
@@ -316,7 +318,7 @@ class ClipboardEngine(
                 seen.forget()
                 R.string.clip_status_locked
             } else {
-                when (intake.keep(opened)) {
+                when (intake.keep(opened, at)) {
                     Kept.Added -> R.string.clip_added.also { changedHere() }
                     Kept.TooBig -> R.string.clip_too_big
                     Kept.Failed -> R.string.clip_unreadable.also { seen.forget() }
