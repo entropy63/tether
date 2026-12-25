@@ -63,6 +63,8 @@ $box = New-Object System.Windows.Forms.TextBox
 $box.Multiline = $true
 $box.Font = New-Object System.Drawing.Font 'Segoe UI', 16
 $box.Dock = 'Fill'
+# In Windows PowerShell this box does not select all on Ctrl+A by itself.
+$box.add_KeyDown({ param($s, $e) if ($e.Control -and $e.KeyCode -eq 'A') { $box.SelectAll(); $e.SuppressKeyPress = $true } })
 $form.Controls.Add($box)
 
 try {

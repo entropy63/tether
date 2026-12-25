@@ -95,10 +95,10 @@ whether its state really follows the sound is itself untested.
 
 ## Held keys from the phone (0.8.0)
 
-- The rules are tested with a pretend PC. No real key is pressed by any test: that
-  Windows takes the shortcuts, that the key that means nothing stops the Start menu,
-  and that Ctrl+C works with the Arabic layout are all untried. `ci/keys-check.ps1`
-  (with the input-probe example) tries the first two on a real PC.
+- The rules are tested with a pretend PC. `ci/keys-check.ps1` (with the input-probe
+  example) passed all 10 checks on a real Windows PC with 0.8.0: held keys, no menu
+  from Alt or Win let go alone, and release on silence and a lost connection.
+- Ctrl+C with the Arabic layout and the keys from a real phone are untried.
 
 ## Memory on a real PC (open)
 
