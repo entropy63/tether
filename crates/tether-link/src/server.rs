@@ -14,6 +14,7 @@ use serde_json::Value;
 
 use crate::identity::{Fingerprint, Identity};
 use crate::pairing::{self, Claim, PairCode, Window};
+use crate::screen::{self, ScreenAsk, ScreenNo, ScreenSource};
 use crate::store::{clean_name, PairedPhone, PhoneStore};
 use crate::timed::Timed;
 use crate::types::{
@@ -116,6 +117,10 @@ pub trait Handler: Send + Sync + 'static {
         None
     }
     /// A phone paired, connected or left.
+    /// Start showing the screen to this phone.
+    fn screen(&self, _phone: Fingerprint, _ask: &ScreenAsk) -> Result<Box<dyn ScreenSource>, ScreenNo> {
+        Err(ScreenNo::Unavailable)
+    }
     fn phones_changed(&self) {}
 }
 
@@ -447,6 +452,23 @@ fn serve(stream: TcpStream, config: Arc<ServerConfig>, shared: &Shared, id: u64)
                                 Ok(blocked) => Response::Input { blocked },
                                 Err(e) => Response::Refused { why: Refusal::Command(e) },
                             }
+                        }
+                    }
+                    Request::Screen { ask } => {
+                        let source = if ask.is_valid() {
+                            shared.handler.screen(phone, &ask)
+                        } else {
+                            Err(ScreenNo::Unavailable)
+                        };
+                        match source {
+                            Ok(mut source) => {
+                                reply(&mut tls, message.seq, Response::Screen { info: source.info() })?;
+                                // Taken off the list ("Remove"), the socket is shut and this ends.
+                                return screen::serve(&mut tls, source.as_mut(), &|| {
+                                    shared.stop.load(Ordering::SeqCst)
+                                });
+                            }
+                            Err(why) => Response::NoScreen { why },
                         }
                     }
                     Request::Stats => match shared.handler.stats() {

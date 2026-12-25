@@ -6,6 +6,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::Value;
+use tether_link::screen::{ScreenAsk, ScreenNo, ScreenSource};
 use tether_link::types::{Blocked, InputEvent, MediaAction, Mixer, PhoneMedia, Stats, TimerState, TvScreen};
 use tether_link::{Command, CommandError, Fingerprint, Handler, Projection, State, TimerAction, WakeTarget};
 
@@ -41,6 +42,14 @@ pub trait Hooks: Send + Sync + 'static {
     /// `None`: this app does not sync.
     fn sync(&self, _body: Value) -> Option<Value> {
         None
+    }
+    /// Whether phones may watch the screen now; `None` when this app cannot show it.
+    fn screen_allowed(&self) -> Option<bool> {
+        None
+    }
+    /// Start showing the screen. Refuses by itself when not allowed.
+    fn screen(&self, _ask: &ScreenAsk) -> Result<Box<dyn ScreenSource>, ScreenNo> {
+        Err(ScreenNo::Unavailable)
     }
     /// A phone paired, connected or left.
     fn phones_changed(&self) {}
@@ -380,7 +389,12 @@ impl<M: Machine> Handler for Controller<M> {
             tv_settings: Some(saved.tv_settings.clone()),
             tv_note: saved.tv_note.filter(|_| saved.tv_mode),
             audio_watch: true,
+            screen: self.inner.hooks.screen_allowed(),
         }
+    }
+
+    fn screen(&self, _phone: Fingerprint, ask: &ScreenAsk) -> Result<Box<dyn ScreenSource>, ScreenNo> {
+        self.inner.hooks.screen(ask)
     }
 
     fn input(

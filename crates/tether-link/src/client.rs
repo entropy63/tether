@@ -1,6 +1,7 @@
 //! The phone side of the link.
 
-use std::io;
+use crate::screen::{self, Packet, ScreenAsk, ScreenInfo, ScreenNo};
+use std::io::{self, Write};
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpStream};
 use std::time::Duration;
 
@@ -88,6 +89,37 @@ pub struct Session {
     tls: StreamOwned<ClientConnection, Timed>,
     seq: u64,
     pub address: SocketAddr,
+}
+
+/// The video from the PC, once [`Session::watch`] has started it.
+pub struct ScreenStream {
+    tls: StreamOwned<ClientConnection, Timed>,
+    pub info: ScreenInfo,
+}
+
+impl ScreenStream {
+    /// The next packet. The PC sends one at least every [`screen::BEAT`].
+    pub fn next_packet(&mut self) -> Result<Packet, LinkError> {
+        self.tls.sock.within(screen::SILENCE);
+        Packet::read(&mut self.tls).map_err(|e| {
+            if e.kind() == io::ErrorKind::InvalidData {
+                LinkError::Protocol
+            } else {
+                LinkError::Unreachable
+            }
+        })
+    }
+
+    /// [`screen::SHOWN`], [`screen::WANT_KEY`] or [`screen::HERE`].
+    pub fn tell(&mut self, byte: u8) -> Result<(), LinkError> {
+        self.tls.sock.within(screen::SILENCE);
+        self.tls.write_all(&[byte]).and_then(|()| self.tls.flush()).map_err(|_| LinkError::Unreachable)
+    }
+
+    /// Ends the stream from another thread.
+    pub fn closer(&self) -> Option<Closer> {
+        self.tls.sock.sock.try_clone().ok().map(Closer)
+    }
 }
 
 impl Session {
@@ -293,6 +325,16 @@ impl Session {
                 }
                 mixer
             })),
+            _ => Err(LinkError::Protocol),
+        }
+    }
+
+    /// Watch the PC's screen. This session then carries the video and nothing else.
+    /// Only when its state says the screen may be watched.
+    pub fn watch(mut self, ask: ScreenAsk) -> Result<Result<ScreenStream, ScreenNo>, LinkError> {
+        match self.request(Request::Screen { ask })? {
+            Response::Screen { info } => Ok(Ok(ScreenStream { tls: self.tls, info })),
+            Response::NoScreen { why } => Ok(Err(why)),
             _ => Err(LinkError::Protocol),
         }
     }

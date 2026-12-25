@@ -218,6 +218,7 @@ fn main() {
         tv_settings: Some(TvSettings::default()),
         tv_note: None,
         audio_watch: false,
+        screen: None,
     };
     let handler = Arc::new(Fake {
         state: Mutex::new(state),

@@ -500,6 +500,9 @@ pub struct State {
     pub tv_note: Option<TvNote>,
     /// [`Request::Wait`] also answers when [`State::phone_audio_paused`] changes.
     pub audio_watch: bool,
+    /// Whether the phone may watch this PC's screen ([`Request::Screen`]): `None`
+    /// when it cannot at all, `Some(false)` while the switch on the PC is off.
+    pub screen: Option<bool>,
 }
 
 /// How to wake the PC: read by the PC itself and stored on the phone.
@@ -565,6 +568,11 @@ pub enum Request {
     Sync {
         body: serde_json::Value,
     },
+    /// Watch the screen. The connection that asks carries only the video from
+    /// then on (see [`crate::screen`]).
+    Screen {
+        ask: crate::screen::ScreenAsk,
+    },
     /// Mouse and keyboard.
     Input {
         events: Vec<InputEvent>,
@@ -608,6 +616,7 @@ impl std::fmt::Debug for Request {
             Request::Run { command } => write!(f, "Run {command:?}"),
             Request::Sync { .. } => f.write_str("Sync"),
             Request::Input { .. } => f.write_str("Input"),
+            Request::Screen { .. } => f.write_str("Screen"),
             Request::Stats => f.write_str("Stats"),
             Request::Wait { .. } => f.write_str("Wait"),
             Request::MediaReport { .. } => f.write_str("MediaReport"),
@@ -620,6 +629,13 @@ impl std::fmt::Debug for Request {
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Response {
+    /// The video follows.
+    Screen {
+        info: crate::screen::ScreenInfo,
+    },
+    NoScreen {
+        why: crate::screen::ScreenNo,
+    },
     Info {
         info: PcInfo,
     },
@@ -657,6 +673,8 @@ pub enum Response {
 impl std::fmt::Debug for Response {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Response::Screen { .. } => f.write_str("Screen"),
+            Response::NoScreen { why } => write!(f, "NoScreen {why:?}"),
             Response::Info { info } => write!(f, "Info {info:?}"),
             Response::State { state } => write!(f, "State {state:?}"),
             Response::Refused { why } => write!(f, "Refused {why:?}"),

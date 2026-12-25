@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 use tether_link::client::{self, LinkError};
+use tether_link::screen::{self, End, Packet, Screen, ScreenAsk, ScreenInfo, ScreenNo, ScreenSource};
 use tether_link::server::{Handler, Server, ServerOptions};
 use tether_link::types::{
     Blocked, InputEvent, Key, MediaAction, Mixer, MixerApp, MouseButton, PhoneMedia, Request, Response, Stats,
@@ -26,9 +27,67 @@ struct FakePc {
     media: Mutex<Vec<PhoneMedia>>,
     /// Set when a held media wait sees that its phone has closed.
     left: std::sync::atomic::AtomicBool,
+    /// What the watching phone sent back.
+    told: Arc<Mutex<Vec<u8>>>,
+    /// "Stop" at the PC.
+    stop_screen: Arc<std::sync::atomic::AtomicBool>,
+    /// Set when the capture was dropped.
+    screen_closed: Arc<std::sync::atomic::AtomicBool>,
+}
+
+/// One picture for every one the phone says it has shown, two to begin with.
+struct FakeScreen {
+    credit: u32,
+    n: u8,
+    told: Arc<Mutex<Vec<u8>>>,
+    stop: Arc<std::sync::atomic::AtomicBool>,
+    closed: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl ScreenSource for FakeScreen {
+    fn info(&self) -> ScreenInfo {
+        let main = Screen { id: 0, name: "Main screen".into(), width: 2560, height: 1440, primary: true };
+        ScreenInfo { screens: vec![main], screen: 0, width: 1280, height: 720, fps: 30 }
+    }
+    fn next(&mut self, wait: Duration) -> Option<Packet> {
+        if self.stop.load(std::sync::atomic::Ordering::SeqCst) {
+            return Some(Packet::End(End::Stopped));
+        }
+        if self.credit == 0 {
+            std::thread::sleep(wait);
+            return None;
+        }
+        self.credit -= 1;
+        self.n += 1;
+        Some(Packet::Video { key: self.n == 1, data: vec![self.n; 70_000] })
+    }
+    fn told(&mut self, byte: u8) {
+        self.told.lock().unwrap().push(byte);
+        if byte == screen::SHOWN {
+            self.credit += 1;
+        }
+    }
+}
+
+impl Drop for FakeScreen {
+    fn drop(&mut self) {
+        self.closed.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
 }
 
 impl Handler for FakePc {
+    fn screen(&self, _phone: Fingerprint, ask: &ScreenAsk) -> Result<Box<dyn ScreenSource>, ScreenNo> {
+        if ask.height == 1080 {
+            return Err(ScreenNo::Off);
+        }
+        Ok(Box::new(FakeScreen {
+            credit: 2,
+            n: 0,
+            told: self.told.clone(),
+            stop: self.stop_screen.clone(),
+            closed: self.screen_closed.clone(),
+        }))
+    }
     fn state(&self) -> State {
         let volume = self.ran.lock().unwrap().iter().rev().find_map(|c| match c {
             Command::SetVolume { percent } => Some(*percent),
@@ -573,4 +632,67 @@ fn a_held_wait_notices_that_the_phone_closed() {
         assert!(started.elapsed() < Duration::from_secs(3), "the PC did not notice");
         std::thread::sleep(Duration::from_millis(10));
     }
+}
+
+#[test]
+fn the_screen_is_sent_as_fast_as_the_phone_shows_it() {
+    use std::sync::atomic::Ordering;
+    let rig = rig();
+    let phone = Identity::generate().unwrap();
+    let record = client::pair(&phone, &rig.code().to_text(), "Phone").unwrap();
+    let ask = ScreenAsk { screen: None, height: 720, fps: 30 };
+
+    let off = Session::open(&phone, &record).unwrap().watch(ScreenAsk { height: 1080, ..ask }).unwrap();
+    assert!(matches!(off, Err(ScreenNo::Off)));
+
+    let mut video = Session::open(&phone, &record).unwrap().watch(ask).unwrap().ok().unwrap();
+    assert_eq!(video.info.width, 1280);
+    let picture = |video: &mut client::ScreenStream| loop {
+        match video.next_packet().unwrap() {
+            Packet::Video { data, .. } => break data[0],
+            Packet::Beat => video.tell(screen::HERE).unwrap(),
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(picture(&mut video), 1);
+    assert_eq!(picture(&mut video), 2);
+    // Nothing more until one has been shown: then only a sign of life.
+    assert_eq!(video.next_packet().unwrap(), Packet::Beat);
+    video.tell(screen::SHOWN).unwrap();
+    assert_eq!(picture(&mut video), 3);
+    assert_eq!(*rig.pc.told.lock().unwrap(), vec![screen::SHOWN]);
+
+    rig.pc.stop_screen.store(true, Ordering::SeqCst);
+    loop {
+        match video.next_packet().unwrap() {
+            Packet::End(End::Stopped) => break,
+            Packet::Beat => {}
+            other => panic!("{other:?}"),
+        }
+    }
+    for _ in 0..100 {
+        if rig.pc.screen_closed.load(Ordering::SeqCst) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    panic!("the capture was left running");
+}
+
+#[test]
+fn a_phone_that_leaves_ends_the_capture() {
+    use std::sync::atomic::Ordering;
+    let rig = rig();
+    let phone = Identity::generate().unwrap();
+    let record = client::pair(&phone, &rig.code().to_text(), "Phone").unwrap();
+    let ask = ScreenAsk { screen: None, height: 720, fps: 30 };
+    let video = Session::open(&phone, &record).unwrap().watch(ask).unwrap().ok().unwrap();
+    drop(video);
+    for _ in 0..200 {
+        if rig.pc.screen_closed.load(Ordering::SeqCst) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    panic!("the capture was left running");
 }
