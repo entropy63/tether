@@ -227,6 +227,10 @@ def open_tab(name):
     open_app()
     # Android may ask about the logs again, over the app.
     tap("Allow one-time access", 3)
+    # An open keyboard covers the bottom bar.
+    if on_screen("Hide keyboard"):
+        tap("Hide keyboard")
+        time.sleep(1)
     return tap(name)
 
 
@@ -297,8 +301,15 @@ def find_my_phone(report, pc, uid):
     check = report.check
     # Still pictures: the pulsing rings would keep uiautomator waiting.
     shell("settings put global animator_duration_scale 0")
-    shell("cmd media_session volume --stream 4 --set 2")
-    check("the alarm volume starts low", alarm_volume()[0] == 2)
+    # Android 17 may ignore a volume change from a caller with nothing on the screen,
+    # the shell included, so it is tried both ways and the start is read back.
+    said = [shell("cmd media_session volume --stream 4 --set 2")]
+    if alarm_volume()[0] != 2:
+        said.append(shell("cmd audio set-volume 4 2"))
+    low, most = alarm_volume()
+    if not check("the alarm volume starts below the most", low is not None and low < most):
+        report.say(f"      {low} of {most}: " + " | ".join(s.strip() for s in said)[:400])
+    report.say(f"NOTE  alarm volume before ringing: {low} of {most}")
 
     def close_and_sleep():
         # Back on Home closes the screen; only the sync service stays.
@@ -323,9 +334,9 @@ def find_my_phone(report, pc, uid):
     check("the screen says who is looking", shows("is looking"))
     screenshot(report.out / "find.png")
     check("Stop ringing stops it", tap("Stop ringing") and wait_for(lambda: not ringing(), 15))
-    check("and the alarm volume is as before", wait_for(lambda: alarm_volume()[0] == 2, 10))
+    check("and the alarm volume is as before", wait_for(lambda: alarm_volume()[0] == low, 10))
     time.sleep(10)
-    check("the same call does not ring again", not ringing() and alarm_volume()[0] == 2)
+    check("the same call does not ring again", not ringing() and alarm_volume()[0] == low)
 
     check("the screen is off again", close_and_sleep())
     time.sleep(5)
@@ -334,7 +345,7 @@ def find_my_phone(report, pc, uid):
     check("with a notification too",
           wait_for(lambda: "looking for this phone" in shell("dumpsys notification --noredact"), 15))
     check("it stops by itself after about a minute",
-          wait_for(lambda: not ringing() and alarm_volume()[0] == 2, 100, 3))
+          wait_for(lambda: not ringing() and alarm_volume()[0] == low, 100, 3))
 
     pc.switch("ring", False)
     shell("settings put global animator_duration_scale 1")
@@ -354,6 +365,9 @@ def run(report, pc, args):
     check("a text shared to Tether reaches the PC", pc.has("shared-from-the-emulator"))
 
     pc.copy("copied-on-the-pc")
+    # Android shows what was put on the clipboard in a small window over the bottom
+    # left corner for a few seconds, where it would take the tap meant for a tab.
+    time.sleep(10)
     open_app()
     check("the Clipboard tab opens", tap("Clipboard"))
     check("a text copied on the PC is in the phone's history", shows("copied-on-the-pc", 60))

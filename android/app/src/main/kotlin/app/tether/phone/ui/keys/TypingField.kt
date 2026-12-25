@@ -85,6 +85,8 @@ class TypingField(context: Context) : EditText(context) {
 
     fun hide() {
         context.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(windowToken, 0)
+        // Or Android brings the keyboard back by itself the next time the app is opened.
+        clearFocus()
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
