@@ -7,7 +7,7 @@
 
 use std::sync::OnceLock;
 
-use tether_link::types::{Blocked, Key, MouseButton};
+use tether_link::types::{Blocked, Key, Modifier, MouseButton};
 use tether_link::CommandError;
 use windows::core::PWSTR;
 use windows::Win32::Foundation::{CloseHandle, ERROR_ACCESS_DENIED, HANDLE, HWND, POINT};
@@ -150,11 +150,35 @@ fn codes(key: Key) -> (u16, bool) {
 
 pub fn key(key: Key) -> Result<(), CommandError> {
     let (code, extended) = codes(key);
-    let vk = VIRTUAL_KEY(code);
+    send(&[key_input(code, extended, true), key_input(code, extended, false)])
+}
+
+/// Press and let go of a key that means nothing to any program.
+const VK_NOTHING: u16 = 0xe8;
+
+pub fn modifier(modifier: Modifier, down: bool) -> Result<(), CommandError> {
+    // The left one of each, as on a keyboard.
+    let (code, extended) = match modifier {
+        Modifier::Ctrl => (0xa2, false),
+        Modifier::Alt => (0xa4, false),
+        Modifier::Shift => (0xa0, false),
+        Modifier::Win => (0x5b, true),
+    };
+    send(&[key_input(code, extended, down)])
+}
+
+pub fn mask_tap() -> Result<(), CommandError> {
+    send(&[key_input(VK_NOTHING, false, true), key_input(VK_NOTHING, false, false)])
+}
+
+fn key_input(code: u16, extended: bool, down: bool) -> INPUT {
     // SAFETY: looks up the key's scan code, which some programs read.
-    let scan = unsafe { MapVirtualKeyW(u32::from(vk.0), MAPVK_VK_TO_VSC) } as u16;
-    let extended = if extended { KEYEVENTF_EXTENDEDKEY } else { KEYBD_EVENT_FLAGS(0) };
-    send(&[keyboard(vk, scan, extended), keyboard(vk, scan, extended | KEYEVENTF_KEYUP)])
+    let scan = unsafe { MapVirtualKeyW(u32::from(code), MAPVK_VK_TO_VSC) } as u16;
+    let mut flags = if extended { KEYEVENTF_EXTENDEDKEY } else { KEYBD_EVENT_FLAGS(0) };
+    if !down {
+        flags |= KEYEVENTF_KEYUP;
+    }
+    keyboard(VIRTUAL_KEY(code), scan, flags)
 }
 
 /// Characters, not keys: any language and emoji (as two units) go through,

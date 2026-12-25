@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use tether_link::types::{AudioOutput, Blocked, Key, MouseButton, Stats};
+use tether_link::types::{AudioOutput, Blocked, Key, Modifier, MouseButton, Stats};
 use tether_link::{CommandError, Projection};
 
 use crate::machine::Machine;
@@ -73,6 +73,12 @@ impl Machine for SystemMachine {
         false
     }
     fn mouse_button(&self, _button: MouseButton, _down: bool) -> Result<(), CommandError> {
+        Err(CommandError::Unavailable)
+    }
+    fn modifier(&self, _modifier: Modifier, _down: bool) -> Result<(), CommandError> {
+        Err(CommandError::Unavailable)
+    }
+    fn mask_tap(&self) -> Result<(), CommandError> {
         Err(CommandError::Unavailable)
     }
     fn mouse_click(&self, _button: MouseButton) -> Result<(), CommandError> {

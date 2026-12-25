@@ -14,7 +14,7 @@ mod shell;
 mod signal_window;
 mod stats;
 
-use tether_link::types::{AudioOutput, Blocked, Key, MouseButton, Stats};
+use tether_link::types::{AudioOutput, Blocked, Key, Modifier, MouseButton, Stats};
 use tether_link::{CommandError, Projection};
 
 use crate::machine::{Machine, SoundSession};
@@ -96,6 +96,12 @@ impl Machine for SystemMachine {
     }
     fn mouse_button(&self, button: MouseButton, down: bool) -> Result<(), CommandError> {
         input::button(button, down)
+    }
+    fn modifier(&self, modifier: Modifier, down: bool) -> Result<(), CommandError> {
+        input::modifier(modifier, down)
+    }
+    fn mask_tap(&self) -> Result<(), CommandError> {
+        input::mask_tap()
     }
     fn mouse_click(&self, button: MouseButton) -> Result<(), CommandError> {
         input::click(button)

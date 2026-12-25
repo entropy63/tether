@@ -1,4 +1,4 @@
-use tether_link::types::{AudioOutput, Blocked, Key, MouseButton, Stats};
+use tether_link::types::{AudioOutput, Blocked, Key, Modifier, MouseButton, Stats};
 use tether_link::{CommandError, Projection};
 
 use crate::net::Adapter;
@@ -56,6 +56,11 @@ pub trait Machine: Send + Sync + 'static {
     fn input_blocked(&self, at_pointer: bool) -> Option<Blocked>;
     /// Whether the person has swapped the mouse buttons.
     fn buttons_swapped(&self) -> bool;
+    /// Press or let go of one of the keys that are held.
+    fn modifier(&self, modifier: Modifier, down: bool) -> Result<(), CommandError>;
+    /// Press and let go of a key that means nothing, so that letting go of Win or
+    /// Alt next opens nothing.
+    fn mask_tap(&self) -> Result<(), CommandError>;
     /// Press or let go of a button of the mouse as it is built: with swapped
     /// buttons the right one is the primary one.
     fn mouse_button(&self, button: MouseButton, down: bool) -> Result<(), CommandError>;

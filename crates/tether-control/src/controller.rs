@@ -384,6 +384,7 @@ impl<M: Machine> Handler for Controller<M> {
             saved.before_tv = None;
             self.keep(&saved);
         }
+        let input = machine.has_input() && self.inner.hooks.input_allowed();
         State {
             volume: volume.map(|v| v.0),
             muted: volume.map(|v| v.1),
@@ -394,13 +395,13 @@ impl<M: Machine> Handler for Controller<M> {
             tv_mode: (projection.is_some() || saved.tv_mode).then_some(saved.tv_mode),
             timer: self.timer_state(),
             phone_audio_paused: self.inner.hooks.phone_audio_paused(),
-            input: machine.has_input() && self.inner.hooks.input_allowed(),
+            input,
             stats: machine.has_stats(),
             // The server fills this in for the phone that asked.
             ring: None,
             phone_sound: true,
             mixer: machine.has_mixer(),
-            modifiers: false,
+            modifiers: input,
         }
     }
 
