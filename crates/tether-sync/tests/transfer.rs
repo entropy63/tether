@@ -73,6 +73,31 @@ fn pictures_cross_by_themselves_up_to_the_limit() {
 }
 
 #[test]
+fn on_mobile_data_pictures_wait_unless_asked_for() {
+    let mut rig = rig();
+    rig.phone.replica.hold_pictures(true);
+    let from_pc = rig.copy_pc(image(300_000, 1));
+    let copied = rig.copy_phone(image(200_000, 2));
+    let shared = rig.copy_phone(image(100_000, 3));
+    let words = rig.copy_phone(text("still goes"));
+    rig.phone.replica.send_now(&shared);
+    rig.sync();
+    let item = rig.phone.store.item(&from_pc).unwrap();
+    assert!(item.away && item.thumb.is_some(), "only its preview came");
+    assert!(rig.pc().item(&copied).is_none(), "a copied picture stays on the phone");
+    assert!(rig.pc().item(&shared).is_some() && rig.pc().item(&words).is_some());
+    // Transfer still brings the one from the PC.
+    let folder = rig.dir.path().join("phone-downloads");
+    let mut link = rig.channel();
+    while download(&mut rig, &mut link, &from_pc, &folder).unwrap() != Progress::Done {}
+    assert_eq!(rig.phone.store.content(&from_pc).unwrap(), image(300_000, 1).content);
+    // Back on Wi-Fi the waiting one goes by itself.
+    rig.phone.replica.hold_pictures(false);
+    rig.sync();
+    assert_eq!(rig.pc().content(&copied).unwrap(), image(200_000, 2).content);
+}
+
+#[test]
 fn a_big_picture_from_the_phone_comes_when_the_pc_asks() {
     let mut rig = rig();
     let id = rig.copy_phone(image(11 * MB, 4));

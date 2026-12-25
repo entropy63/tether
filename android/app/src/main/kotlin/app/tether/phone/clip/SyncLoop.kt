@@ -326,7 +326,7 @@ class SyncLoop(
         private fun sync() {
             val handle = work ?: return
             needSync = false
-            when (val answer = store.sync(handle)) {
+            when (val answer = store.sync(handle, host.metered())) {
                 is Reply.Ok -> {
                     proven = true
                     if (toSend) {

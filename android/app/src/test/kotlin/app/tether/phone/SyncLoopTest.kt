@@ -33,6 +33,8 @@ private class FakeNative : ClipNative {
     val news = LinkedBlockingQueue<String>()
     val downloads = ConcurrentLinkedQueue<String>()
     val uploads = ConcurrentLinkedQueue<String>()
+    /** Whether each sync said that pictures wait. */
+    val held = CopyOnWriteArrayList<Boolean>()
 
     fun count(op: String) = calls.count { it == op }
 
@@ -53,6 +55,7 @@ private class FakeNative : ClipNative {
     override fun clipCall(request: String): String {
         val op = JSONObject(request).getString("op")
         calls += op
+        if (op == "sync") held += JSONObject(request).getBoolean("hold_pictures")
         return when (op) {
             "sync" -> syncError?.let { """{"error":"$it"}""" } ?: """{"ok":{"changed":0,"newest":null}}"""
             "wait" -> news.poll(20, TimeUnit.MILLISECONDS) ?: """{"ok":{"changes":false,"wanted":[]}}"""
@@ -75,8 +78,11 @@ private class FakeHost : SyncHost {
     val statuses = CopyOnWriteArrayList<SyncStatus>()
     val transfers = CopyOnWriteArrayList<Pair<String, Transfer?>>()
     val downloaded = CopyOnWriteArrayList<String>()
+    /** On mobile data. */
+    @Volatile var data = false
 
     override fun conditions() = now
+    override fun metered() = data
     override fun pairing() = Pairing(byteArrayOf(1), """{"pc":"ab"}""", stamp)
     override fun connected(pairing: Pairing, record: String) = Unit
     override fun status(status: SyncStatus) {
@@ -129,6 +135,26 @@ class SyncLoopTest {
         until("sent") { native.count("sync") > before }
         native.news.put("""{"ok":{"changes":true,"wanted":[]}}""")
         until("received") { native.count("sync") > before + 1 }
+    }
+
+    @Test
+    fun another_network_brings_new_connections() {
+        loop.start()
+        until("synced") { status() == SyncStatus.Synced }
+        loop.moved()
+        until("reconnected") { native.opened.size == 4 && native.count("sync") >= 2 }
+        assertEquals(listOf(1L, 2L), native.closed.sorted().take(2))
+    }
+
+    @Test
+    fun says_when_pictures_have_to_wait() {
+        host.data = true
+        loop.start()
+        until("synced") { status() == SyncStatus.Synced }
+        assertTrue(native.held.last())
+        host.data = false
+        loop.poke()
+        until("not held") { !native.held.last() }
     }
 
     @Test

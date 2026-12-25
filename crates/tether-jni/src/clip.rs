@@ -76,6 +76,12 @@ enum Call {
     Forget,
     Sync {
         handle: i64,
+        /// On mobile data: see [`Replica::hold_pictures`].
+        #[serde(default)]
+        hold_pictures: bool,
+    },
+    SendNow {
+        id: String,
     },
     Wait {
         handle: i64,
@@ -303,8 +309,13 @@ pub fn call(request: &str) -> String {
         Call::Remove { id, tab } => with(|c| done(c.store.remove(&id, tab, now()))),
         Call::Clean => with(|c| done(c.store.clean(&LIMITS, now()))),
         Call::Forget => with(|c| done(c.replica.forget())),
-        Call::Sync { handle } => api::with_session(handle, |session| {
+        Call::SendNow { id } => with(|c| {
+            c.replica.send_now(&id);
+            ok(Value::Null)
+        }),
+        Call::Sync { handle, hold_pictures } => api::with_session(handle, |session| {
             with(|c| {
+                c.replica.hold_pictures(hold_pictures);
                 synced(
                     c.replica
                         .sync(&mut c.store, session, &LIMITS, &now)

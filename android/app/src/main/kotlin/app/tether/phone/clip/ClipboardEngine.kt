@@ -458,7 +458,8 @@ class ClipboardEngine(
                 seen.forget()
                 R.string.clip_status_locked
             } else {
-                when (intake.keep(opened, at)) {
+                // What is announced was shared or sent by hand.
+                when (intake.keep(opened, at, asked = announce)) {
                     Kept.Added -> R.string.clip_added.also {
                         unsent = true
                         unsentFromWindow = byWindow

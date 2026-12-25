@@ -276,12 +276,21 @@ class ClipStore(
 
     fun disconnect(handle: Long) = native.close(handle)
 
-    fun sync(handle: Long): Reply<Synced> = call("sync", { ok ->
+    /** With [holdPictures], as on mobile data, pictures wait in both directions. */
+    fun sync(handle: Long, holdPictures: Boolean = false): Reply<Synced> = call("sync", { ok ->
         Synced(
             ok.jsonObject.getValue("changed").jsonPrimitive.int,
             ok.jsonObject.getValue("newest").takeUnless { it is JsonNull }?.jsonPrimitive?.content,
         )
-    }) { put("handle", handle) }
+    }) {
+        put("handle", handle)
+        put("hold_pictures", holdPictures)
+    }
+
+    /** The person sent this item on purpose: it goes even where pictures wait. */
+    fun sendNow(id: String) {
+        call("send_now", { Unit }) { put("id", id) }
+    }
 
     fun await(handle: Long, seconds: Int): Reply<News> = call("wait", { ok ->
         News(
