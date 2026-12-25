@@ -48,6 +48,7 @@ function Measure-Tether($label) {
   return @{ Count = $p.Count; PrivateMB = $priv / 1MB }
 }
 function Shot($name, $h = (SettingsWindow)) {
+  if ($h -eq [IntPtr]::Zero) { Say "NOTE  no window to photograph for $name"; return }
   $r = New-Object Win+RECT
   [void][Win]::SetForegroundWindow($h); Start-Sleep 1
   [void][Win]::GetWindowRect($h, [ref]$r)
@@ -448,6 +449,12 @@ function Same-File($a, $b) { (Test-Path $b) -and ((Get-FileHash $a).Hash -eq (Ge
 Remove-Item $history, $phoneDir -Recurse -Force -ErrorAction SilentlyContinue
 & $ci pair-phone $roaming $local $phoneDir
 Check 'sync: a test phone is paired' ($LASTEXITCODE -eq 0)
+# Section 7 left Tether on Win+V. Back to Win+Alt+V here; put back below, because the
+# uninstall check looks at Win+V.
+$savedSettings = Get-Content $cfg -Raw
+$json = $savedSettings | ConvertFrom-Json
+$json | Add-Member -NotePropertyName clipboard -NotePropertyValue @{ use_win_v = $false } -Force
+$json | ConvertTo-Json -Depth 5 | Set-Content $cfg -Encoding ascii
 & netsh.exe advfirewall firewall add rule name="Tether phone link" dir=in action=allow program="$exe" profile=private | Out-Null
 Start-Process $exe -ArgumentList '--autostart'; Start-Sleep 12
 Check 'sync: with a paired phone the PC listens' (@(Sockets).Count -ge 1)
@@ -515,6 +522,7 @@ Copy-Item $log (Join-Path $Out 'tether.log') -Force
 Check 'log holds nothing that was synced' (-not (Select-String -Path $log -Pattern 'sync-from-|report-from-' -Quiet))
 $plain = Get-ChildItem $history -Recurse -File | Where-Object { Select-String -Path $_.FullName -Pattern 'sync-from-|report-from-' -Quiet }
 Check 'no synced text or file name readable in the history files' (-not $plain)
+Set-Content $cfg $savedSettings -Encoding ascii -NoNewline
 Remove-Item (Join-Path $roaming 'phones.json'), (Join-Path $local 'phone-key.bin') -Force -ErrorAction SilentlyContinue
 & netsh.exe advfirewall firewall delete rule name="Tether phone link" | Out-Null
 Remove-Item $targetFile, $sent, $mine -ErrorAction SilentlyContinue

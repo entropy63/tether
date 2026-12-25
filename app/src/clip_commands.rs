@@ -100,6 +100,7 @@ pub fn clip_list(
 ) -> ListView {
     let settings = app.settings().clipboard;
     let now = now_ms();
+    let started = std::time::Instant::now();
     // Both asked before the history is locked.
     let (paired, connected) = handle.try_state::<Phones>().map_or((false, false), |p| p.links());
     let sync = SyncView { on: settings.sync, paired, connected };
@@ -113,7 +114,13 @@ pub fn clip_list(
         row.transfer = transfers.get(&row.id).copied();
         row
     });
-    ListView { total: page.total, items: items.collect(), problem, sync }
+    let view = ListView { total: page.total, items: items.collect(), problem, sync };
+    // A slow opening is then known to be the list's fault or the page's.
+    let took = started.elapsed().as_millis();
+    if took >= 50 {
+        log::info!("popup list took {took} ms");
+    }
+    view
 }
 
 fn content(clip: &Clip, id: &str) -> Result<Content, String> {
