@@ -1,0 +1,40 @@
+# The installed PC app against the phone app's own code. Not for merging.
+name: real halves
+on:
+  push:
+    branches: [real-halves]
+permissions:
+  contents: read
+concurrency:
+  group: real-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: real-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+      - name: Build the phone driver
+        run: cargo build --release -p tether-jni --example real-phone
+      - name: Fetch the delivered installer
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api "repos/$GITHUB_REPOSITORY/contents/Tether_0.5.0_x64-setup.exe?ref=ci-results-sync" -H "Accept: application/vnd.github.raw" > "$RUNNER_TEMP/setup.exe"
+      - name: Run the two halves against each other
+        shell: pwsh
+        run: ./ci/real.ps1 -Setup "$env:RUNNER_TEMP\setup.exe" -Out real-results
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: real-results
+          path: real-results
