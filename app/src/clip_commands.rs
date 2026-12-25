@@ -185,6 +185,13 @@ fn combine(contents: Vec<Content>, plain: bool) -> Vec<Content> {
 pub fn clip_paste(handle: AppHandle, clip: State<'_, Clip>, ids: Vec<String>, plain: bool) -> Result<(), String> {
     let contents = ids.iter().map(|id| content(&clip, id)).collect::<Result<Vec<_>, _>>()?;
     let target = handle.state::<popup::Popup>().target();
+    // Opened from the hidden-icons box: there is no program to go back to.
+    if target == 0 {
+        if let Some(c) = combine(contents, plain).first() {
+            tether_win::set_clipboard(c, plain)?;
+        }
+        return Err("Copied. Press Ctrl+V where you want it.".into());
+    }
     // The popup stays up while switching: only the program in front may hand focus on.
     for (i, c) in combine(contents, plain).iter().enumerate() {
         if i > 0 {
