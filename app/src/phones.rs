@@ -22,6 +22,7 @@ use tether_control::approval::{Approval, ANSWER_TIME};
 use tether_control::{
     firewall, net, public_network, run_as_administrator, Controller, Hooks, LightsSetting, Machine, SystemMachine,
 };
+use tether_link::types::MediaAction;
 use tether_link::{CommandError, Fingerprint, Identity, PhoneStore, Server, ServerOptions};
 use tether_win::Dpapi;
 
@@ -29,6 +30,8 @@ use crate::{commands, popup, tray, window, App};
 
 /// Tells the settings page to look again.
 const EVENT: &str = "phones";
+/// Tells the settings page to ask for `phone_sound` again.
+const SOUND: &str = "phone-sound";
 /// Tells the settings page to ask for `ring_notice`.
 const NOTICE: &str = "ring-notice";
 /// Why a phone may not hear a call.
@@ -67,6 +70,15 @@ impl Hooks for AppHooks {
         allowed
     }
 
+    fn phone_sound_changed(&self) {
+        let app = self.0.clone();
+        std::thread::spawn(move || {
+            if let Some(phones) = app.try_state::<Phones>() {
+                phones.sound_changed();
+            }
+        });
+    }
+
     fn phones_changed(&self) {
         // The link may call this while `link` is locked here, so look from aside.
         let app = self.0.clone();
@@ -77,6 +89,7 @@ impl Hooks for AppHooks {
                 // "Phone connected" in the popup, and "Find my phone" in the tray.
                 popup::history_changed(&app);
                 phones.update_tray();
+                phones.sound_changed();
             }
         });
     }
@@ -126,6 +139,17 @@ pub struct PhoneRow {
     /// Seconds since 1970.
     paired_at: u64,
     connected: bool,
+}
+
+/// The phone whose media sound can be controlled from here.
+#[derive(Serialize)]
+pub struct SoundView {
+    name: String,
+    /// It is there to take what is pressed.
+    connected: bool,
+    volume: Option<u8>,
+    muted: Option<bool>,
+    playing: Option<bool>,
 }
 
 #[derive(Serialize)]
@@ -252,6 +276,30 @@ impl Phones {
         let _one = self.tray.lock().unwrap_or_else(|p| p.into_inner());
         let connected = !self.connected().is_empty();
         tray::set_find(&self.app, connected);
+        let sound = self.sound();
+        tray::set_sound(&self.app, sound.as_ref().map(|s| (s.connected, s.muted == Some(true))));
+    }
+
+    /// `None` until a paired phone has said it can, so nothing is shown for one
+    /// that cannot.
+    fn sound(&self) -> Option<SoundView> {
+        let sound = self.controller.phone_sound()?;
+        let name = self.store().phones().iter().find(|p| p.fingerprint == sound.phone)?.name.clone();
+        Some(SoundView {
+            name,
+            connected: sound.reachable,
+            volume: sound.media.map(|m| m.volume),
+            muted: sound.media.map(|m| m.muted),
+            playing: sound.media.map(|m| m.playing),
+        })
+    }
+
+    fn sound_changed(&self) {
+        if self.app.get_webview_window(window::LABEL).is_some() {
+            // The window may be gone by the time this runs; that is fine.
+            let _ = self.app.emit_to(window::LABEL, SOUND, ());
+        }
+        self.update_tray();
     }
 
     fn notice(&self) -> MutexGuard<'_, Option<String>> {
@@ -621,6 +669,28 @@ pub fn phones_ring(phones: State<'_, Phones>, id: String) -> Result<bool, String
     Ok(phones.controller.ring(phone))
 }
 
+#[tauri::command(async)]
+pub fn phone_sound(phones: State<'_, Phones>) -> Option<SoundView> {
+    phones.sound()
+}
+
+/// A button or the slider of "Phone sound". `false`: the phone is not there.
+#[tauri::command(async)]
+pub fn phone_sound_do(phones: State<'_, Phones>, action: MediaAction) -> bool {
+    let fine = !matches!(action, MediaAction::Unknown | MediaAction::SetVolume { percent: 101.. });
+    fine && phones.controller.phone_media_do(action)
+}
+
+/// The same from the tray menu. `None` is "mute or unmute".
+pub fn sound_from_tray(app: &AppHandle, action: Option<MediaAction>) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let Some(phones) = app.try_state::<Phones>() else { return };
+        let muted = phones.sound().is_some_and(|s| s.muted == Some(true));
+        phones.controller.phone_media_do(action.unwrap_or(MediaAction::SetMuted { muted: !muted }));
+    });
+}
+
 /// What the tray's "Find my phone" has to say, once.
 #[tauri::command(async)]
 pub fn ring_notice(phones: State<'_, Phones>) -> Option<String> {
@@ -645,6 +715,7 @@ pub fn phones_remove(phones: State<'_, Phones>, id: String) -> Result<PhonesView
     };
     removed.map_err(|_| "The phone is removed for now, but that could not be saved. Is the disk full?".to_string())?;
     log::info!("phones: a phone was removed");
+    phones.sound_changed();
     Ok(phones.view(false))
 }
 

@@ -216,6 +216,8 @@ impl Machine for FakeMachine {
 pub struct FakeApp {
     pub paused: Arc<Mutex<Option<bool>>>,
     pub changes: Arc<AtomicUsize>,
+    /// Times told that the phone's sound changed.
+    pub media: Arc<AtomicUsize>,
     /// Names asked about; `decline` turns the answer to no.
     pub asked: Arc<Mutex<Vec<String>>>,
     pub decline: Arc<AtomicBool>,
@@ -240,6 +242,9 @@ impl Hooks for FakeApp {
     }
     fn phones_changed(&self) {
         self.changes.fetch_add(1, Ordering::SeqCst);
+    }
+    fn phone_sound_changed(&self) {
+        self.media.fetch_add(1, Ordering::SeqCst);
     }
 }
 

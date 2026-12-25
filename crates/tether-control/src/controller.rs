@@ -6,13 +6,14 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime};
 
 use serde_json::Value;
-use tether_link::types::{Blocked, InputEvent, Stats, TimerState};
+use tether_link::types::{Blocked, InputEvent, MediaAction, PhoneMedia, Stats, TimerState};
 use tether_link::{Command, CommandError, Fingerprint, Handler, Projection, State, TimerAction, WakeTarget};
 
 use crate::input::Input;
 use crate::lights::{self, LightsSetting};
 use crate::machine::Machine;
 use crate::net;
+use crate::phone_media::{Media, PhoneSound};
 use crate::ring::Calls;
 use crate::saved::{Saved, SavedFile};
 use crate::stats;
@@ -39,6 +40,8 @@ pub trait Hooks: Send + Sync + 'static {
     }
     /// A phone paired, connected or left.
     fn phones_changed(&self) {}
+    /// What [`Controller::phone_sound`] says has changed.
+    fn phone_sound_changed(&self) {}
 }
 
 /// Times, so tests need not wait for them.
@@ -56,6 +59,10 @@ pub struct Options {
     pub ring_valid: Duration,
     /// How long [`Controller::ring`] waits to hear that the phone picked up.
     pub pickup_wait: Duration,
+    /// How long a phone that collected its media actions still counts as there.
+    pub media_linger: Duration,
+    /// A media action not collected in this time is dropped.
+    pub action_valid: Duration,
     pub clock: Arc<dyn Fn() -> SystemTime + Send + Sync>,
 }
 
@@ -68,6 +75,8 @@ impl Default for Options {
             input_silence: Duration::from_secs(3),
             ring_valid: Duration::from_secs(60),
             pickup_wait: Duration::from_secs(3),
+            media_linger: Duration::from_secs(5),
+            action_valid: Duration::from_secs(5),
             clock: Arc::new(SystemTime::now),
         }
     }
@@ -92,6 +101,10 @@ struct Inner<M> {
     /// Apart from `saved`, so input never waits for a reading of the state.
     input: Input,
     calls: Calls,
+    media: Media,
+    /// Phones whose media can be shown; a copy of the saved list, so that asking
+    /// never waits for a reading of the PC.
+    able: Mutex<Vec<Fingerprint>>,
     /// Held while the PC is read, so there is one reading at a time.
     reading: Mutex<()>,
 }
@@ -112,7 +125,9 @@ impl<M: Machine> Controller<M> {
 
     pub fn with_options(machine: M, hooks: impl Hooks, state_file: PathBuf, options: Options) -> Self {
         let file = SavedFile::new(state_file);
-        let saved = Mutex::new(file.load());
+        let loaded = file.load();
+        let able = Mutex::new(loaded.phone_sound.clone());
+        let saved = Mutex::new(loaded);
         let inner = Inner {
             machine,
             hooks: Box::new(hooks),
@@ -123,6 +138,8 @@ impl<M: Machine> Controller<M> {
             slot_changed: Condvar::new(),
             input: Input::default(),
             calls: Calls::default(),
+            media: Media::default(),
+            able,
             reading: Mutex::default(),
         };
         Self { inner: Arc::new(inner) }
@@ -162,10 +179,29 @@ impl<M: Machine> Controller<M> {
         self.inner.calls.picked_up(phone, id, self.inner.options.pickup_wait)
     }
 
+    /// The phone whose media sound the PC can control; `None` if no phone ever
+    /// said it can.
+    pub fn phone_sound(&self) -> Option<PhoneSound> {
+        let able = lock(&self.inner.able).clone();
+        self.inner.media.choose(&able, self.inner.options.media_linger)
+    }
+
+    /// Have that phone do something. `false` if it is not there to do it.
+    pub fn phone_media_do(&self, action: MediaAction) -> bool {
+        self.phone_sound().is_some_and(|s| self.inner.media.push(s.phone, action, self.inner.options.media_linger))
+    }
+
     /// The phone was removed: nothing of it stays pressed or waiting.
     pub fn forget_phone(&self, phone: Fingerprint) {
         self.inner.input.release(&self.inner.machine, phone);
         self.inner.calls.forget(phone);
+        self.inner.media.forget(phone);
+        let mut saved = lock(&self.inner.saved);
+        lock(&self.inner.able).retain(|p| *p != phone);
+        if saved.phone_sound.contains(&phone) {
+            saved.phone_sound.retain(|p| *p != phone);
+            self.keep(&saved);
+        }
     }
 
     /// Tether is ending: let go of every held button and wake whoever waits. No
@@ -173,6 +209,7 @@ impl<M: Machine> Controller<M> {
     pub fn stop(&self) {
         self.inner.input.close(&self.inner.machine);
         self.inner.calls.close();
+        self.inner.media.close();
     }
 
     /// Whether a thread is watching a held button (for tests).
@@ -345,8 +382,8 @@ impl<M: Machine> Handler for Controller<M> {
             stats: machine.has_stats(),
             // The server fills this in for the phone that asked.
             ring: None,
+            phone_sound: true,
             // Not built yet.
-            phone_sound: false,
             mixer: false,
         }
     }
@@ -465,6 +502,33 @@ impl<M: Machine> Handler for Controller<M> {
 
     fn phones_changed(&self) {
         self.inner.hooks.phones_changed();
+    }
+
+    fn media_report(&self, phone: Fingerprint, media: PhoneMedia) -> bool {
+        let news = self.inner.media.report(phone, media);
+        let new_phone = {
+            let mut able = lock(&self.inner.able);
+            let new = !able.contains(&phone);
+            if new {
+                able.push(phone);
+            }
+            new
+        };
+        if new_phone {
+            let mut saved = lock(&self.inner.saved);
+            saved.phone_sound.push(phone);
+            self.keep(&saved);
+        }
+        if news || new_phone {
+            self.inner.hooks.phone_sound_changed();
+        }
+        true
+    }
+
+    fn media_wait(&self, phone: Fingerprint, timeout: Duration) -> Option<Vec<MediaAction>> {
+        let options = &self.inner.options;
+        let arrived = || self.inner.hooks.phone_sound_changed();
+        Some(self.inner.media.wait(phone, timeout, options.media_linger, options.action_valid, arrived))
     }
 }
 
