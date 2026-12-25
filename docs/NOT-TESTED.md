@@ -93,7 +93,8 @@ whether its state really follows the sound is itself untested.
 
 - The rules are tested with a pretend PC. No real key is pressed by any test: that
   Windows takes the shortcuts, that the key that means nothing stops the Start menu,
-  and that Ctrl+C works with the Arabic layout are all untried.
+  and that Ctrl+C works with the Arabic layout are all untried. `ci/keys-check.ps1`
+  (with the input-probe example) tries the first two on a real PC.
 
 ## Memory on a real PC (open)
 
