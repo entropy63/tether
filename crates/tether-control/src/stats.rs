@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use tether_link::types::{Stats, Usage};
+use tether_link::types::{DiskStats, GpuStats, Stats, Usage, MAX_DISKS, MAX_GPUS};
 
 /// Longest name of a graphics card that is shown.
 const MAX_NAME_CHARS: usize = 80;
@@ -13,16 +13,27 @@ pub fn tidy(stats: Stats) -> Stats {
     let percent = |p: Option<u8>| p.map(|p| p.min(100));
     let celsius = |t: Option<i16>| t.filter(|t| (1..=150).contains(t));
     let usage = |u: Option<Usage>| u.filter(|u| u.total > 0 && u.used <= u.total);
+    let name = |n: String| {
+        let n: String = n.chars().filter(|c| !c.is_control()).take(MAX_NAME_CHARS).collect();
+        Some(n.trim().to_string()).filter(|n| !n.is_empty())
+    };
+    let gpus = stats.gpus.into_iter().filter_map(|g| {
+        Some(GpuStats {
+            name: name(g.name)?,
+            percent: percent(g.percent),
+            celsius: celsius(g.celsius),
+            memory: usage(g.memory),
+        })
+    });
+    let disks = stats.disks.into_iter().filter_map(|d| {
+        Some(DiskStats { name: name(d.name)?, space: usage(d.space), active_percent: percent(d.active_percent), ..d })
+    });
     Stats {
         cpu_percent: percent(stats.cpu_percent),
         cpu_mhz: stats.cpu_mhz.filter(|m| (100..=10_000).contains(m)),
         cpu_celsius: celsius(stats.cpu_celsius),
         memory: usage(stats.memory),
-        gpu_name: stats
-            .gpu_name
-            .map(|n| n.chars().filter(|c| !c.is_control()).take(MAX_NAME_CHARS).collect::<String>())
-            .map(|n| n.trim().to_string())
-            .filter(|n| !n.is_empty()),
+        gpu_name: stats.gpu_name.and_then(name),
         gpu_percent: percent(stats.gpu_percent),
         gpu_celsius: celsius(stats.gpu_celsius),
         disk: usage(stats.disk),
@@ -30,6 +41,8 @@ pub fn tidy(stats: Stats) -> Stats {
         net_down: stats.net_down,
         net_up: stats.net_up,
         uptime_secs: stats.uptime_secs,
+        gpus: gpus.take(MAX_GPUS).collect(),
+        disks: disks.take(MAX_DISKS).collect(),
     }
 }
 
