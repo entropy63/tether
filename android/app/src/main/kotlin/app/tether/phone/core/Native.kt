@@ -23,4 +23,18 @@ object Native {
     external fun close(handle: Long)
 
     external fun wake(record: String): String
+
+    // The clipboard history and its sync (crates/tether-jni/src/clip.rs).
+
+    external fun clipOpen(dir: String, key: ByteArray, stateFile: String): String
+
+    external fun clipSetAside(dir: String): String
+
+    external fun clipCall(request: String): String
+
+    external fun clipAddImage(png: ByteArray, thumb: ByteArray, private: Boolean): String
+
+    external fun clipImage(id: String): ByteArray
+
+    external fun clipThumb(id: String): ByteArray
 }
