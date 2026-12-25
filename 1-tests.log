@@ -1,0 +1,147 @@
+
+Welcome to Gradle 9.9.4!
+
+Here are the highlights of this release:
+ - Performance improvements for Kotlin DSL compilation
+ - Test filtering for non-method JUnit Platform tests
+ - Wrapper settings preserved on upgrade
+ - Predefined groups in the Problems API
+
+For more details see https://docs.gradle.org/9.9.4/release-notes.html
+
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/9.9.4/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+> Task :app:preBuild UP-TO-DATE
+> Task :app:preReleaseBuild UP-TO-DATE
+> Task :app:generateReleaseBuildConfig FROM-CACHE
+> Task :app:generateReleaseResources FROM-CACHE
+> Task :app:packageReleaseResources FROM-CACHE
+> Task :app:processReleaseNavigationResources FROM-CACHE
+> Task :app:parseReleaseLocalResources FROM-CACHE
+> Task :app:generateReleaseRFile FROM-CACHE
+> Task :app:compileReleaseKotlin FROM-CACHE
+> Task :app:javaPreCompileRelease FROM-CACHE
+> Task :app:compileReleaseJavaWithJavac FROM-CACHE
+> Task :app:extractProguardFiles
+> Task :app:extractDeepLinksRelease FROM-CACHE
+> Task :app:processReleaseMainManifest FROM-CACHE
+> Task :app:generateReleaseLintReportModel
+> Task :app:lintAnalyzeRelease FROM-CACHE
+> Task :app:preDebugBuild UP-TO-DATE
+> Task :app:generateDebugBuildConfig FROM-CACHE
+> Task :app:generateDebugResources FROM-CACHE
+> Task :app:packageDebugResources FROM-CACHE
+> Task :app:processDebugNavigationResources FROM-CACHE
+> Task :app:parseDebugLocalResources FROM-CACHE
+> Task :app:generateDebugRFile FROM-CACHE
+> Task :app:compileDebugKotlin FROM-CACHE
+> Task :app:javaPreCompileDebug FROM-CACHE
+> Task :app:compileDebugJavaWithJavac FROM-CACHE
+> Task :app:checkDebugAarMetadata
+> Task :app:mapDebugSourceSetPaths
+> Task :app:compileDebugNavigationResources FROM-CACHE
+> Task :app:mergeDebugResources FROM-CACHE
+> Task :app:createDebugCompatibleScreenManifests
+> Task :app:extractDeepLinksDebug FROM-CACHE
+> Task :app:processDebugMainManifest FROM-CACHE
+> Task :app:processDebugManifest FROM-CACHE
+> Task :app:processDebugManifestForPackage FROM-CACHE
+> Task :app:processDebugResources FROM-CACHE
+> Task :app:bundleDebugClassesToRuntimeJar
+
+> Task :app:cargoHost
+warning: unused field `license` in `workspace.package`
+  --> Cargo.toml:10:1
+   |
+10 | license = "UNLICENSED"
+   | ^^^^^^^
+   |
+   = note: `cargo::unused_workspace_package_fields` is set to `warn` by default
+help: consider removing the field `workspace.package.license`
+warning: workspace (manifest) generated 1 warning
+   Compiling proc-macro2 v1.0.107
+   Compiling unicode-ident v1.0.27
+   Compiling quote v1.0.47
+   Compiling libc v0.2.192
+   Compiling shlex v2.0.1
+   Compiling find-msvc-tools v0.1.18
+   Compiling cfg-if v1.0.5
+   Compiling cc v1.15.0
+   Compiling getrandom v0.2.17
+   Compiling syn v2.0.119
+
+> Task :app:lintReportRelease
+
+> Task :app:cargoHost
+   Compiling ring v0.17.14
+   Compiling serde_core v1.0.230
+   Compiling untrusted v0.9.0
+   Compiling zeroize v1.9.2
+   Compiling rustls-pki-types v1.16.0
+   Compiling memchr v2.8.4
+   Compiling zmij v1.0.23
+   Compiling time-core v0.1.9
+   Compiling num-conv v0.2.2
+   Compiling powerfmt v0.2.1
+   Compiling deranged v0.5.9
+   Compiling time v0.3.55
+   Compiling syn v3.0.10
+   Compiling rustls v0.23.49
+   Compiling log v0.4.35
+   Compiling once_cell v1.21.4
+   Compiling serde v1.0.230
+   Compiling serde_json v1.0.157
+   Compiling serde_derive v1.0.230
+   Compiling rustls-webpki v0.103.17
+   Compiling yasna v0.6.0
+   Compiling jni-sys-macros v0.4.1
+   Compiling getrandom v0.4.4
+   Compiling itoa v1.0.19
+   Compiling subtle v2.6.1
+   Compiling rustix v1.1.7
+   Compiling thiserror v1.0.69
+   Compiling jni-sys v0.3.1
+   Compiling jni-sys v0.4.1
+   Compiling rcgen v0.14.12
+   Compiling thiserror-impl v1.0.69
+   Compiling base64 v0.22.1
+   Compiling linux-raw-sys v0.12.1
+   Compiling bytes v1.12.2
+   Compiling bitflags v2.13.2
+   Compiling combine v4.6.10
+   Compiling tether-link v0.3.0 (/home/runner/work/tether/tether/crates/tether-link)
+   Compiling cesu8 v1.1.0
+   Compiling fastrand v2.5.0
+   Compiling tempfile v3.27.0
+   Compiling jni v0.21.1
+   Compiling tether-jni v0.3.0 (/home/runner/work/tether/tether/crates/tether-jni)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 33.01s
+
+> Task :app:lintRelease
+> Task :app:preDebugUnitTestBuild UP-TO-DATE
+> Task :app:javaPreCompileDebugUnitTest FROM-CACHE
+> Task :app:compressDebugJavaRes FROM-CACHE
+> Task :app:generateDebugAssets UP-TO-DATE
+> Task :app:bundleDebugClassesToCompileJar
+> Task :app:mergeDebugAssets
+> Task :app:compileDebugUnitTestKotlin FROM-CACHE
+> Task :app:compileDebugUnitTestJavaWithJavac NO-SOURCE
+> Task :app:compressDebugUnitTestJavaRes FROM-CACHE
+> Task :app:extractDebugUnitTestJavaRes
+> Task :app:packageDebugUnitTestForUnitTest
+
+> Task :app:mergeDebugUnitTestManifest
+/home/runner/work/tether/tether/android/app/src/debug/AndroidManifest.xml Warning:
+	permission#app.tether.phone.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION was tagged at AndroidManifest.xml:0 to remove other declarations but no other declaration present
+/home/runner/work/tether/tether/android/app/src/debug/AndroidManifest.xml Warning:
+	uses-permission#app.tether.phone.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION was tagged at AndroidManifest.xml:0 to remove other declarations but no other declaration present
+/home/runner/work/tether/tether/android/app/src/debug/AndroidManifest.xml Warning:
+	receiver#androidx.profileinstaller.ProfileInstallReceiver was tagged at AndroidManifest.xml:0 to remove other declarations but no other declaration present
+
+> Task :app:processDebugUnitTestManifest
+> Task :app:generateDebugUnitTestConfig
+> Task :app:testDebugUnitTest FROM-CACHE
+
+BUILD SUCCESSFUL in 59s
+49 actionable tasks: 16 executed, 33 from cache
+Consider enabling configuration cache to speed up this build: https://docs.gradle.org/9.9.4/userguide/configuration_cache_enabling.html

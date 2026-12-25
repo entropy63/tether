@@ -1,0 +1,837 @@
+12-25 01:00:05.844  6117  6129 I TestRunner: started: pairs_controls_and_confirms_before_shutting_down(app.tether.phone.LinkInstrumentedTest)
+12-25 01:00:05.864  6117  6129 D IdlingRegistry: Registering idling resources: [androidx.compose.ui.test.EspressoLink@cd6f678]
+12-25 01:00:05.865   671   713 I WifiService: isFeatureSupported uid=1000 returns [WIFI_FEATURE_INFRA, WIFI_FEATURE_P2P, WIFI_FEATURE_MOBILE_HOTSPOT, WIFI_FEATURE_WPA3_SAE, WIFI_FEATURE_WPA3_SUITE_B, WIFI_FEATURE_OWE, WIFI_FEATURE_DPP, WIFI_FEATURE_AP_RAND_MAC, WIFI_FEATURE_MBO, WIFI_FEATURE_FILS_SHA256, WIFI_FEATURE_FILS_SHA384, WIFI_FEATURE_SAE_PK, WIFI_FEATURE_DPP_ENROLLEE_RESPONDER, WIFI_FEATURE_PASSPOINT_TERMS_AND_CONDITIONS, WIFI_FEATURE_WFD_R2, WIFI_FEATURE_DECORATED_IDENTITY, WIFI_FEATURE_TRUST_ON_FIRST_USE, WIFI_FEATURE_SET_TLS_MINIMUM_VERSION, WIFI_FEATURE_TLS_V1_3, WIFI_FEATURE_WEP, WIFI_FEATURE_WPA_PERSONAL]
+12-25 01:00:05.900  6117  6129 W Settings: Setting always_finish_activities has moved from android.provider.Settings.System to android.provider.Settings.Global, returning read-only value.
+12-25 01:00:05.925   671  1906 V GrammaticalInflectionUtils: AttributionSource: AttributionSource { uid = 10236, packageName = null, attributionTag = null, token = android.os.Binder@c62c191, deviceId = 0, next = null } does not have READ_SYSTEM_GRAMMATICAL_GENDER permission.
+12-25 01:00:05.931  1418  2909 I HWUI    : Davey! duration=1258ms; Flags=0, FrameTimelineVsyncId=25872, IntendedVsync=554963895698, Vsync=555463895678, InputEventId=0, HandleInputStart=555473374431, AnimationStart=555473377528, PerformTraversalsStart=555473460533, DrawStart=555473774709, FrameDeadline=555280562352, FrameStartTime=555466339564, FrameInterval=16666666, WorkloadTarget=16666666, AnimationTime=555463895678, SyncQueued=555473862412, SyncStart=555769652543, IssueDrawCommandsStart=556121891202, SwapBuffers=556284446551, FrameCompleted=556518554694, DequeueBufferDuration=3767, QueueBufferDuration=8061313, GpuCompleted=556514030943, SwapBuffersCompleted=556518554694, DisplayPresentTime=0, CommandSubmissionCompleted=556284446551, 
+12-25 01:00:05.936  1418  1418 D RecentTasksList: invalidateLoadedTasks - previous requestLoadId: -1
+12-25 01:00:06.039  1111  1242 D SplashScreenView: Build android.window.SplashScreenView{7d32ef3 V.E...... ......ID 0,0-0,0}
+12-25 01:00:06.039  1111  1242 D SplashScreenView: Icon: view: null drawable: null size: 0
+12-25 01:00:06.039  1111  1242 D SplashScreenView: Branding: view: android.view.View{2b37b0 G.ED..... ......I. 0,0-0,0 #1020574 android:id/splashscreen_branding_view} drawable: null size w: 0 h: 0
+12-25 01:00:06.068   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:06.068   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:06.209  1575  6176 D SharedPreferencesImpl: Time required to fsync /data/user_de/0/com.google.android.gms/shared_prefs/ChimeraConfigService.xml: [<1: 1, <2: 1, <4: 8, <8: 14, <16: 37, <32: 21, <64: 6, <128: 8, <256: 5, <512: 2, <1024: 1, <2048: 2, <4096: 0, <8192: 0, <16384: 0, >=16384: 0]
+12-25 01:00:06.211  1575  6176 W FeatureMgr: Attempted to request and unrequest the same feature: appsearch_impl. Ignoring unrequest.
+12-25 01:00:06.211  1575  6176 W FeatureMgr: Attempted to request and unrequest the same feature: identity_credentials_platform. Ignoring unrequest.
+12-25 01:00:06.219  1111  1159 W DisconnectHandler: No disconnect change found in the transition, not handling request.
+12-25 01:00:06.237   671  1090 I Surface : Creating surface for consumer unnamed-671-7 with slotExpansion=1 for 64 slots
+12-25 01:00:06.238   671  1090 I Surface : Creating surface for consumer ImageReader-864x1920f1m1-671-6 with slotExpansion=1 for 64 slots
+12-25 01:00:06.238   671  1090 W ImageReader_JNI: Unable to acquire a buffer item, very likely client tried to acquire more than maxImages buffers
+12-25 01:00:06.267  1418  1418 D RecentsView: onTaskRemoved: 13, not handling task stack changes
+12-25 01:00:06.267  1418  1418 D RecentsView: onTaskRemoved: 13, not handling task stack changes
+12-25 01:00:06.271  1418  1418 D RecentsView: onTaskDisplayChanged: 15, new displayId = 0
+12-25 01:00:06.291  6146  6146 D WindowOnBackDispatcher: setTopOnBackInvokedCallback (unwrapped): null
+12-25 01:00:06.315  1418  1418 D BaseActivity: Launcher flags updated: [state_started|state_resumed|state_deferred_resumed|state_user_active] -[]
+12-25 01:00:06.361   671   698 W system_server: Long monitor contention with owner binder:671_1B (1906) at int com.android.server.wm.ActivityStarter.execute()(ActivityStarter.java:953) waiters=0 in void com.android.server.wm.WindowAnimator.lambda$new$1(android.view.Choreographer$FrameData) for 195ms
+12-25 01:00:06.384   671  1405 W InputChannel-JNI: Channel already disposed.
+12-25 01:00:06.452  1575  6176 I ChimeraConfigurator: Detected pending changes for urgent request: [vision.ocr]. Pending module sets: container:2611369260800+mlkit.ocr.common+vision.ocr,tflite_dynamite:2640104055100800+tflite_dynamite
+12-25 01:00:06.482  1575  6176 I GmsDebugLogger: [73] 1801
+12-25 01:00:06.490  1575  6176 W ZappDownloader: No successful Zapp module downloads for requested modules [VisionOcr.optional:261136100000:permitMetered, TfliteDynamiteDynamite.integ:264010405100800:permitMetered, MlkitOcrCommon.optional:261136100800:permitMetered].
+12-25 01:00:06.490  1575  6176 I GmsDebugLogger: [30] [VisionOcr.optional:261136100000],[TfliteDynamiteDynamite.integ:264010405100800],[MlkitOcrCommon.optional:261136100800]
+12-25 01:00:06.509  1575  6176 W ChimeraConfigService: Retry attempt was throttled. [CONTEXT service_id=264 ]
+12-25 01:00:06.509  1575  6176 I GmsDebugLogger: [83] 1 [vision.ocr]
+12-25 01:00:06.511  1575  6174 W Vision  : Request for optional module download of ocr failed. Request again.
+12-25 01:00:06.513  1575  6174 W Vision  : Would have logged:
+12-25 01:00:06.513  1575  6174 W Vision  : # ieub@37884fe7
+12-25 01:00:06.513  1575  6174 I Vision  : Schedule retrying download ocr at 557410 with backoff 40 seconds
+12-25 01:00:06.519   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:06.519   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:06.592  6146  6146 D ViewRootImpl: Skipping stats log for color mode
+12-25 01:00:06.608  1111  1241 I Choreographer: Skipped 33 frames!  The application may be doing too much work on its main thread.
+12-25 01:00:06.616   514   542 I libbinder.BpBinder: onLastStrongRef automatically unlinking death recipients for binder (0x744e6e037040) with descriptor: '(not cached)'
+12-25 01:00:06.853   671  1090 E ConsumerBase: [ImageReader-864x1920f1m1-671-6] abandonLocked: ConsumerBase is abandoned!
+12-25 01:00:06.876   671  1908 W system_server: Long monitor contention with owner android.anim (698) at void com.android.server.wm.InputMonitor$UpdateInputWindows.run()(InputMonitor.java:139) waiters=2 in void com.android.server.wm.Session.setOnBackInvokedCallbackInfo(android.view.IWindow, android.window.OnBackInvokedCallbackInfo) for 485ms
+12-25 01:00:06.972   671  2097 D TelephonyManager: requestModemActivityInfo: Sending result to app: ModemActivityInfo{ mTimestamp=557867 mSleepTimeMs=126 mIdleTimeMs=42 mActivityStatsTechSpecificInfo=[{mRat=UNKNOWN,mFrequencyRange=UNKNOWN,mTxTimeMs[]=[3, 9, 18, 24, 27],mRxTimeMs=27}]}
+12-25 01:00:06.980  1111  1241 I Surface : Creating surface for consumer unnamed-1111-13 with slotExpansion=1 for 64 slots
+12-25 01:00:06.981   449   474 I netd    : tetherGetStats() -> {[]} <0.55ms>
+12-25 01:00:06.984  1111  1241 I Surface : Creating surface for consumer VRI[phone]#13(BLAST Consumer)13 with slotExpansion=1 for 64 slots
+12-25 01:00:06.986  1418  1429 I HWUI    : Davey! duration=1012ms; Flags=0, FrameTimelineVsyncId=26135, IntendedVsync=556530562302, Vsync=556830562290, InputEventId=0, HandleInputStart=556833123058, AnimationStart=556833124370, PerformTraversalsStart=556833304536, DrawStart=556833348779, FrameDeadline=557180562276, FrameStartTime=556833032258, FrameInterval=16666666, WorkloadTarget=16666666, AnimationTime=556830562290, SyncQueued=556833360812, SyncStart=557143009684, IssueDrawCommandsStart=557164401483, SwapBuffers=557719916084, FrameCompleted=557852339019, DequeueBufferDuration=3826, QueueBufferDuration=218338, GpuCompleted=557789727670, SwapBuffersCompleted=557852339019, DisplayPresentTime=0, CommandSubmissionCompleted=557719916084, 
+12-25 01:00:06.994  6146  6146 I Choreographer: Skipped 69 frames!  The application may be doing too much work on its main thread.
+12-25 01:00:07.135   449   474 I netd    : tetherGetStats() -> {[]} <0.37ms>
+12-25 01:00:07.149  1111  1241 I Choreographer: Skipped 31 frames!  The application may be doing too much work on its main thread.
+12-25 01:00:07.183  1418  1418 D BaseActivity: Launcher flags updated: [state_started|state_resumed|state_deferred_resumed] -[state_user_active]
+12-25 01:00:07.184  1418  1418 D BaseActivity: Launcher flags updated: [state_started] -[state_resumed|state_deferred_resumed]
+12-25 01:00:07.184  1418  1418 W SplitSelectStateCtor: Missing session instanceIds
+12-25 01:00:07.184  1418  1418 D StatsLog: LAUNCHER_SPLIT_SELECTION_EXIT_INTERRUPTED
+12-25 01:00:07.229   671   971 W libbinder.Binder: Binder transaction to com.android.internal.app.IBatteryStats, function: UNKNOWN_FUNCTION_NAME, code: 16, took 4478ms. Data bytes: 180 Reply bytes: 168 Flags: 16
+12-25 01:00:07.249  1330  4415 D DataProcessor: getBatteryUsageStats() from BatteryStatsManager in 4499/ms, maxStatsAgeMs=0
+12-25 01:00:07.255  1330  4415 W DataProcessor: shouldShowBatteryAttributionList(): 0.1
+12-25 01:00:07.255  1330  4415 W BatteryUsageDataLoader: getBatteryEntryList() returns null or empty content
+12-25 01:00:07.255  1330  4415 D BatteryUsageDataLoader: getBatteryUsageStats() in 6189/ms
+12-25 01:00:07.338   671  1007 D WifiClientModeImpl[72675:wlan0]: updateLinkLayerStatsRssiSpeedFrequencyCapabilities rssi=-50 TxLinkspeed=1 freq=2437 RxLinkSpeed=2
+12-25 01:00:07.338   671  1007 D WifiDataStall: tx tput in kbps: 37000
+12-25 01:00:07.338   671  1007 D WifiDataStall: rx tput in kbps: 37000
+12-25 01:00:07.338   671  1007 V WifiConfigManager: Updating scan detail cache freq=2437 BSSID=02:15:b2:00:00:01 RSSI=-50 for "AndroidWifi"NONE
+12-25 01:00:07.338   671  1007 D WifiThroughputPredictor:  utilization (LLS) 80 isBluetoothConnected: false final utilization: 80
+12-25 01:00:07.338   671  1007 D WifiThroughputPredictor:  BW: 0 RSSI: -50 Nss: 1 Mode: 1 symDur: 4000 snrDb 30 bitPerTone: 4500 rate: 54 throughput: 37
+12-25 01:00:07.338   671  1007 D WifiThroughputPredictor:  utilization (LLS) 80 isBluetoothConnected: false final utilization: 80
+12-25 01:00:07.338   671  1007 D WifiThroughputPredictor:  BW: 0 RSSI: -50 Nss: 1 Mode: 1 symDur: 4000 snrDb 30 bitPerTone: 4500 rate: 54 throughput: 37
+12-25 01:00:07.338   671  1007 D WifiThroughputPredictor:  utilization (LLS) 80 isBluetoothConnected: false final utilization: 80
+12-25 01:00:07.338   671  1007 D WifiThroughputPredictor:  BW: 0 RSSI: -50 Nss: 1 Mode: 1 symDur: 4000 snrDb 30 bitPerTone: 4500 rate: 54 throughput: 37
+12-25 01:00:07.338   671  1007 D WifiThroughputPredictor:  utilization (LLS) 80 isBluetoothConnected: false final utilization: 80
+12-25 01:00:07.338   671  1007 D WifiThroughputPredictor:  BW: 0 RSSI: -50 Nss: 1 Mode: 1 symDur: 4000 snrDb 30 bitPerTone: 4500 rate: 54 throughput: 37
+12-25 01:00:07.338   449   474 I netd    : tetherGetStats() -> {[]} <6.54ms>
+12-25 01:00:07.347   671  1007 I HalDevMgr: bestIfaceCreationProposal is null, requestIface=STA, existingIface=[name=wlan0 type=STA]
+12-25 01:00:07.347   671  1007 D WifiScoreCard: BSSID update SIGNAL_POLL ID: 2056953477 SSID: "AndroidWifi", BSSID: 02:15:b2:00:00:01, MAC: 02:15:b2:00:00:00, IP: /10.0.2.16, Security type: 0, Supplicant state: COMPLETED, Wi-Fi standard: legacy, RSSI: -50, Link speed: 1Mbps, Tx Link speed: 1Mbps, Max Supported Tx Link speed: 54Mbps, Calculated Tx : 0Mbps, Rx Link speed: 2Mbps, Max Supported Rx Link speed: 54Mbps, Calculated Rx : 0Mbps, Frequency: 2437MHz, Net ID: 0, Metered hint: false, score: 100, isUsable: true, CarrierMerged: false, SubscriptionId: -1, IsPrimary: 1, Trusted: true, Restricted: false, Ephemeral: false, OEM paid: false, OEM private: false, OSU AP: false, FQDN: <none>, Provider friendly name: <none>, Requesting package name: <none>"AndroidWifi"openMLO Information: , Is TID-To-Link negotiation supported by the AP: false, AP MLD Address: <none>, AP MLO Link Id: <none>, AP MLO Affiliated links: <none>, Vendor Data: <none>
+12-25 01:00:07.347   671  1007 D WifiScoreCard: txRate: 1 txSpeed: 1
+12-25 01:00:07.347   671  1007 D WifiScoreCard: network update SIGNAL_POLL "AndroidWifi" ID: 868369915 RSSI -50 txSpeed -1
+12-25 01:00:07.348   671  1007 D WifiClientModeImpl[72675:wlan0]:  ClientModeImpl$L2ConnectedState screen=on 2 0 "AndroidWifi" 02:15:b2:00:00:01 rssi=-50 f=2437 sc=100 link=1 tx=0.0, 0.0, 0.0 rx=0.0 bcn=0 [on:0 tx:0 rx:0 period:3087] from screen [on:0 period:-1430889676] score=100
+12-25 01:00:07.348  1418  1418 I Choreographer: Skipped 61 frames!  The application may be doing too much work on its main thread.
+12-25 01:00:07.348  1111  1971 I HWUI    : Davey! duration=1097ms; Flags=1, FrameTimelineVsyncId=26207, IntendedVsync=556947228952, Vsync=557497228930, InputEventId=0, HandleInputStart=557505235714, AnimationStart=557505241675, PerformTraversalsStart=557505298030, DrawStart=558033977050, FrameDeadline=556963895618, FrameStartTime=557505019610, FrameInterval=16666666, WorkloadTarget=16666666, AnimationTime=557497228930, SyncQueued=558034053372, SyncStart=558034646238, IssueDrawCommandsStart=558034672538, SwapBuffers=558038035734, FrameCompleted=558045402491, DequeueBufferDuration=3066, QueueBufferDuration=154689, GpuCompleted=558045332871, SwapBuffersCompleted=558045402491, DisplayPresentTime=0, CommandSubmissionCompleted=558038035734, 
+12-25 01:00:07.358  6117  6117 D LifecycleMonitor: Lifecycle status change: androidx.activity.ComponentActivity@62b8fa7 in: PRE_ON_CREATE
+12-25 01:00:07.358  6117  6117 V ActivityScenario: Activity lifecycle changed event received but ignored because the reported transition was not ON_CREATE while the last known transition was PRE_ON_CREATE
+12-25 01:00:07.363  1418  1418 D RecentTasksList: invalidateLoadedTasks - previous requestLoadId: -1
+12-25 01:00:07.363  1418  1418 D RecentTasksList: invalidateLoadedTasks - previous requestLoadId: -1
+12-25 01:00:07.363  1418  1418 D RecentTasksList: invalidateLoadedTasks - previous requestLoadId: -1
+12-25 01:00:07.363  1418  1418 D RecentTasksList: invalidateLoadedTasks - previous requestLoadId: -1
+12-25 01:00:07.363  1418  1418 D RecentsView: onTaskRemoved: 14, not handling task stack changes
+12-25 01:00:07.363  1418  1418 D RecentsView: onTaskRemoved: 14, not handling task stack changes
+12-25 01:00:07.374  6117  6117 D LifecycleMonitor: Lifecycle status change: androidx.activity.ComponentActivity@62b8fa7 in: CREATED
+12-25 01:00:07.374  6117  6117 V ActivityScenario: Update currentActivityStage to CREATED, currentActivity=androidx.activity.ComponentActivity@62b8fa7
+12-25 01:00:07.381  6117  6117 D LifecycleMonitor: Lifecycle status change: androidx.activity.ComponentActivity@62b8fa7 in: STARTED
+12-25 01:00:07.381  6117  6117 V ActivityScenario: Update currentActivityStage to STARTED, currentActivity=androidx.activity.ComponentActivity@62b8fa7
+12-25 01:00:07.382  6117  6117 D AutofillManager: Fill dialog is enabled:false, hints=[]
+12-25 01:00:07.383  6117  6117 D LifecycleMonitor: Lifecycle status change: androidx.activity.ComponentActivity@62b8fa7 in: RESUMED
+12-25 01:00:07.385  6117  6117 V ActivityScenario: Update currentActivityStage to RESUMED, currentActivity=androidx.activity.ComponentActivity@62b8fa7
+12-25 01:00:07.393   671  1405 W InputChannel-JNI: Channel already disposed.
+12-25 01:00:07.400  6117  6117 D WindowOnBackDispatcher: setTopOnBackInvokedCallback (unwrapped): android.app.Activity$$ExternalSyntheticLambda0@2165a6d
+12-25 01:00:07.405  1418  1446 D PreloadThumbnailUseCase: Preloading thumbnails for task ids: [[id=14 windowingMode=1 user=0 lastActiveTime=551860] null, [id=15 windowingMode=1 user=0 lastActiveTime=557889] null]
+12-25 01:00:07.408  6117  6117 D VRI[ComponentActivity]: WindowInsets changed: 1080x2400 statusBars:[0,63,0,0] navigationBars:[0,0,0,63] mandatorySystemGestures:[0,168,0,84] 
+12-25 01:00:07.468  3165  3273 D SatelliteController: isInCarrierRoamingNbIotNtn: satellite is disabled
+12-25 01:00:07.468  3165  3273 D SatelliteController: getCarrierRoamingNtnConnectType: Checking connect type from PLMN config for subId: 1
+12-25 01:00:07.470  3165  3273 D TelephonyConfigUpdateInstallReceiver: getConfigParser: domain=satellite
+12-25 01:00:07.470  3165  3273 V SatelliteController: satelliteConfigParser is not ready
+12-25 01:00:07.470  3165  3273 D SatelliteController: isSatelliteAttachSupportedViaConfigupdater: return null (satelliteConfig is null)
+12-25 01:00:07.487  3165  3273 D SatelliteController: getSatellitePerPlmnConfiguration: invalid subId or not supported via carrier.
+12-25 01:00:07.487  3165  3273 D SatelliteController: getCarrierRoamingNtnConnectType: config: null
+12-25 01:00:07.487  3165  3273 D TelephonyConfigUpdateInstallReceiver: getConfigParser: domain=satellite
+12-25 01:00:07.487  3165  3273 V SatelliteController: satelliteConfigParser is not ready
+12-25 01:00:07.487  3165  3273 D SatelliteController: getCarrierRoamingNtnConnectTypeViaConfigUpdater: return null (satelliteConfig is null)
+12-25 01:00:07.487  3165  3273 D SatelliteController: getCarrierRoamingNtnConnectType: Falling back to global carrier config connect type: 0
+12-25 01:00:07.487  3165  3273 D TelephonyConfigUpdateInstallReceiver: getConfigParser: domain=satellite
+12-25 01:00:07.487  3165  3273 V SatelliteController: satelliteConfigParser is not ready
+12-25 01:00:07.487  3165  3273 D SatelliteController: isSatelliteAttachSupportedViaConfigupdater: return null (satelliteConfig is null)
+12-25 01:00:07.488  3165  3273 D SatelliteController: getCarrierRoamingNtnConnectType: Checking connect type from PLMN config for subId: 1
+12-25 01:00:07.488  3165  3273 D TelephonyConfigUpdateInstallReceiver: getConfigParser: domain=satellite
+12-25 01:00:07.488  3165  3273 V SatelliteController: satelliteConfigParser is not ready
+12-25 01:00:07.488  3165  3273 D SatelliteController: isSatelliteAttachSupportedViaConfigupdater: return null (satelliteConfig is null)
+12-25 01:00:07.488  3165  3273 D SatelliteController: getSatellitePerPlmnConfiguration: invalid subId or not supported via carrier.
+12-25 01:00:07.488  3165  3273 D SatelliteController: getCarrierRoamingNtnConnectType: config: null
+12-25 01:00:07.488  3165  3273 D TelephonyConfigUpdateInstallReceiver: getConfigParser: domain=satellite
+12-25 01:00:07.488  3165  3273 V SatelliteController: satelliteConfigParser is not ready
+12-25 01:00:07.488  3165  3273 D SatelliteController: getCarrierRoamingNtnConnectTypeViaConfigUpdater: return null (satelliteConfig is null)
+12-25 01:00:07.488  3165  3273 D SatelliteController: getCarrierRoamingNtnConnectType: Falling back to global carrier config connect type: 0
+12-25 01:00:07.488  3165  3273 D TelephonyConfigUpdateInstallReceiver: getConfigParser: domain=satellite
+12-25 01:00:07.488  3165  3273 V SatelliteController: satelliteConfigParser is not ready
+12-25 01:00:07.488  3165  3273 D SatelliteController: isSatelliteAttachSupportedViaConfigupdater: return null (satelliteConfig is null)
+12-25 01:00:07.519  6117  6117 I Surface : Creating surface for consumer unnamed-6117-2 with slotExpansion=1 for 64 slots
+12-25 01:00:07.525  6117  6117 I Surface : Creating surface for consumer VRI[ComponentActivity]#2(BLAST Consumer)2 with slotExpansion=1 for 64 slots
+12-25 01:00:08.044   671   694 I ActivityTaskManager: Displayed app.tether.phone/androidx.activity.ComponentActivity for user 0: +2s132ms
+12-25 01:00:08.050  1356  1356 D wpa_supplicant: nl80211: Drv Event 64 (NL80211_CMD_NOTIFY_CQM) received for wlan0
+12-25 01:00:08.051  1356  1356 D wpa_supplicant: nl80211: Beacon loss event
+12-25 01:00:08.051  1356  1356 D wpa_supplicant: wlan0: Event BEACON_LOSS (53) received
+12-25 01:00:08.051  1356  1356 I wpa_supplicant: wlan0: CTRL-EVENT-BEACON-LOSS 
+12-25 01:00:08.110  1330  1335 W ndroid.settings: Suspending all threads took: 36.408ms
+12-25 01:00:08.143  1418  1429 I HWUI    : Davey! duration=1698ms; Flags=0, FrameTimelineVsyncId=26236, IntendedVsync=557213895608, Vsync=558230562234, InputEventId=0, HandleInputStart=558245801328, AnimationStart=558245804534, PerformTraversalsStart=558245946439, DrawStart=558245993186, FrameDeadline=557813895584, FrameStartTime=558245302176, FrameInterval=16666666, WorkloadTarget=16666666, AnimationTime=558230562234, SyncQueued=558246006662, SyncStart=558256291073, IssueDrawCommandsStart=558256395228, SwapBuffers=558533328300, FrameCompleted=558922894498, DequeueBufferDuration=3357, QueueBufferDuration=255546, GpuCompleted=558922894498, SwapBuffersCompleted=558701856204, DisplayPresentTime=0, CommandSubmissionCompleted=558533328300, 
+12-25 01:00:08.177  1330  4415 D BatteryUsageContentProvider: init mBatteryStateDao
+12-25 01:00:08.177  1330  4415 D BatteryUsageContentProvider: init mBatteryStateDatabase
+12-25 01:00:08.178   671  6185 W libc    : Access denied finding property "vendor.mesa.virtgpu.kumquat"
+12-25 01:00:08.160   671   671 W GrallocUploadTh: type=1400 audit(0.0:46): avc:  denied  { read } for  name="u:object_r:vendor_default_prop:s0" dev="tmpfs" ino=408 scontext=u:r:system_server:s0 tcontext=u:object_r:vendor_default_prop:s0 tclass=file permissive=0
+12-25 01:00:08.401   671  1013 D InetDiagMessage: Destroyed 0 sockets, proto=IPPROTO_TCP, family=AF_INET, states=14
+12-25 01:00:08.402   671  1013 D InetDiagMessage: Destroyed 0 sockets, proto=IPPROTO_TCP, family=AF_INET6, states=14
+12-25 01:00:08.402   671  1013 D InetDiagMessage: Destroyed live tcp sockets for uids={10155} in 2ms
+12-25 01:00:08.406   671  1013 D InetDiagMessage: Destroyed 0 sockets, proto=IPPROTO_TCP, family=AF_INET, states=14
+12-25 01:00:08.416  1418  1418 I Choreographer: Skipped 62 frames!  The application may be doing too much work on its main thread.
+12-25 01:00:08.614   671  1013 D InetDiagMessage: Destroyed 0 sockets, proto=IPPROTO_TCP, family=AF_INET6, states=14
+12-25 01:00:08.614   671   698 W system_server: Long monitor contention with owner binder:671_4 (971) at void android.view.Choreographer.postCallbackDelayedInternal(int, java.lang.Object, java.lang.Object, long)(Choreographer.java:643) waiters=0 in void android.view.Choreographer.doScheduleVsync() for 193ms
+12-25 01:00:08.615   671  1013 D InetDiagMessage: Destroyed live tcp sockets for uids={20155} in 210ms
+12-25 01:00:08.647  1111  1413 D WallpaperService: onVisibilityChanged(false): com.android.systemui.wallpapers.ImageWallpaper$CanvasEngine@175c41c
+12-25 01:00:09.040  1356  1356 D wpa_supplicant: nl80211: Drv Event 64 (NL80211_CMD_NOTIFY_CQM) received for wlan0
+12-25 01:00:09.040  1356  1356 D wpa_supplicant: nl80211: Beacon loss event
+12-25 01:00:09.040  1356  1356 D wpa_supplicant: wlan0: Event BEACON_LOSS (53) received
+12-25 01:00:09.040  1356  1356 I wpa_supplicant: wlan0: CTRL-EVENT-BEACON-LOSS 
+12-25 01:00:09.121  1330  4415 D BatteryStateDatabase: initialize battery states database
+12-25 01:00:09.135  1418  1418 D RecentTasksList: invalidateLoadedTasks - previous requestLoadId: -1
+12-25 01:00:09.139  1418  5550 I HWUI    : Davey! duration=763ms; Flags=0, FrameTimelineVsyncId=26371, IntendedVsync=558247228900, Vsync=558247228900, InputEventId=0, HandleInputStart=558260743351, AnimationStart=558260745446, PerformTraversalsStart=558261150421, DrawStart=558715817617, FrameDeadline=558263895566, FrameStartTime=558260738703, FrameInterval=16666666, WorkloadTarget=16666666, AnimationTime=558247228900, SyncQueued=558715929837, SyncStart=559309779563, IssueDrawCommandsStart=559309926959, SwapBuffers=559520887166, FrameCompleted=559605020148, DequeueBufferDuration=4388, QueueBufferDuration=2512709, GpuCompleted=559604956650, SwapBuffersCompleted=559605020148, DisplayPresentTime=0, CommandSubmissionCompleted=559520887166, 
+12-25 01:00:09.142  1418  1418 I Choreographer: Skipped 42 frames!  The application may be doing too much work on its main thread.
+12-25 01:00:09.159  1418  1418 D VRI[NexusLauncherActivity]: visibilityChanged oldVisibility=true newVisibility=false
+12-25 01:00:09.179   671  6185 W HWUI    : Failed to initialize 101010-2 format, error = EGL_SUCCESS
+12-25 01:00:09.277  1330  4415 D DatabaseUtils: insert() data into database with isFullChargeStart:false
+12-25 01:00:09.287  1330  4415 D DatabaseUtils: sendBatteryEntryData() size=1 in 2032/ms
+12-25 01:00:09.313   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:09.313   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:09.480  1418  5550 I HWUI    : Davey! duration=1297ms; Flags=0, FrameTimelineVsyncId=26378, IntendedVsync=558263895566, Vsync=559297228858, InputEventId=0, HandleInputStart=559313989289, AnimationStart=559313990511, PerformTraversalsStart=559314144569, DrawStart=559314187910, FrameDeadline=559347228856, FrameStartTime=559313710829, FrameInterval=16666666, WorkloadTarget=16666666, AnimationTime=559297228858, SyncQueued=559314199662, SyncStart=559785916353, IssueDrawCommandsStart=559785998887, SwapBuffers=559787233140, FrameCompleted=560033215593, DequeueBufferDuration=3537, QueueBufferDuration=286724, GpuCompleted=560033215593, SwapBuffersCompleted=559826195248, DisplayPresentTime=0, CommandSubmissionCompleted=559787233140, 
+12-25 01:00:09.483  1330  4415 D BatteryUsageContentProvider: getQueryUserId from uri: content://com.android.settings.battery.usage.provider/appUsageLatestTimestamp?userid=0
+12-25 01:00:09.483  1330  4415 D BatteryUsageContentProvider: init mAppUsageEventDao
+12-25 01:00:09.483  1330  4415 D BatteryUsageContentProvider: getAppUsageLatestTimestampMs() for user 0 in 0/ms
+12-25 01:00:09.485  1330  4415 D DatabaseUtils: getAppUsageStartTimestampOfUser() userId=0 latestTimestamp=Jan 01, 1970, 00:00:00 in 2/ms
+12-25 01:00:09.488   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:09.488   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:09.490  1111  1386 I HWUI    : Davey! duration=929ms; Flags=0, FrameTimelineVsyncId=26481, IntendedVsync=558997234417, Vsync=559480567702, InputEventId=0, HandleInputStart=559488775081, AnimationStart=559488778237, PerformTraversalsStart=559508169994, DrawStart=559508214948, FrameDeadline=559813895504, FrameStartTime=559488634018, FrameInterval=16666665, WorkloadTarget=16666666, AnimationTime=559480567702, SyncQueued=559508291440, SyncStart=559785125657, IssueDrawCommandsStart=559785163568, SwapBuffers=559793135424, FrameCompleted=560203565918, DequeueBufferDuration=2845, QueueBufferDuration=456041, GpuCompleted=560203565918, SwapBuffersCompleted=560049669989, DisplayPresentTime=0, CommandSubmissionCompleted=559793135424, 
+12-25 01:00:09.494  1330  4415 D DataProcessor: getAppUsageEventsForUser(): 0 from 1797638400000 to 1798160409483 in 8/ms
+12-25 01:00:09.494  1330  4415 D DataProcessor: getAppUsageEvents() for all unlocked users in 11/ms
+12-25 01:00:09.509  1418  1418 D BaseActivity: Launcher flags updated: [] -[state_started]
+12-25 01:00:09.511  1418  1418 D BaseDepthController: setSurface:
+12-25 01:00:09.511  1418  1418 D BaseDepthController: 	mWaitingOnSurfaceValidity: false
+12-25 01:00:09.511  1418  1418 D BaseDepthController: 	mBaseSurface: null
+12-25 01:00:09.511  1418  1418 D BaseDepthController: mSurface is null and mCurrentBlur is: 0
+12-25 01:00:09.512  1418  1418 D LauncherStateManager: StateManager.goToState: fromState: Normal, toState: Normal, partial trace:
+12-25 01:00:09.512  1418  1418 D LauncherStateManager: 	at com.android.launcher3.statemanager.StateManager.moveToRestState(go/retraceme dc5b05c43537c6aa1d671c685c710819682fcc95b6af33c0ce7f88e1808452b7:26)
+12-25 01:00:09.512  1418  1418 D LauncherStateManager: 	at com.android.launcher3.statemanager.StateManager.moveToRestState(go/retraceme dc5b05c43537c6aa1d671c685c710819682fcc95b6af33c0ce7f88e1808452b7:35)
+12-25 01:00:09.512  1418  1418 D LauncherStateManager: 	at com.android.launcher3.statemanager.StatefulActivity.onStop(go/retraceme dc5b05c43537c6aa1d671c685c710819682fcc95b6af33c0ce7f88e1808452b7:31)
+12-25 01:00:09.512  1418  1418 D LauncherStateManager: StateManager.onRepeatStateSetAborted: state: Normal
+12-25 01:00:09.512  1418  1418 D KeyboardStateManager: hideKeyboard
+12-25 01:00:09.512  1418  1418 D KeyboardStateManager: isImeShown: false
+12-25 01:00:09.512  1418  1418 D StatsLog: LAUNCHER_ONSTOP
+12-25 01:00:09.513  1330  4415 D DataProcessor: Read 20 relevant events (20 total) from UsageStatsManager for user 0
+12-25 01:00:09.513  1330  4415 W DataProcessor: Read 20 relevant events (20 total) from UsageStatsManager for all users
+12-25 01:00:09.519  1330  4415 D DataProcessor: getCurrentAppOnTopEvents() from ActivityManager in 6/ms
+12-25 01:00:09.519  1330  4415 D DataProcessor: Read 1 current on top events from ActivityManager running app processes
+12-25 01:00:09.519  1330  4415 D BatteryUsageDataLoader: loadAppUsageData() size=21 in 36/ms
+12-25 01:00:09.563  1418  1418 D StatsLog: LAUNCHER_GOOGLE_SEARCH_RESTORE_LIST_SIZE_AFTER_ACTIVITY_RESTART
+12-25 01:00:09.580  1418  1418 D SmartspaceInteractor: notifySmartspaceEvent: SmartspaceTargetEvent{mSmartspaceTarget=null, mSmartspaceActionId='null', mEventType=7}
+12-25 01:00:09.588  1330  4415 D DatabaseUtils: insert() app usage events data into database
+12-25 01:00:09.588  1330  4415 D DatabaseUtils: sendAppUsageEventData() size=21 in 69/ms
+12-25 01:00:09.591   671  1013 D InetDiagMessage: Destroyed 0 sockets, proto=IPPROTO_TCP, family=AF_INET, states=14
+12-25 01:00:09.593  1418  1418 D SmartspaceInteractor: notifySmartspaceEvent: SmartspaceTargetEvent{mSmartspaceTarget=null, mSmartspaceActionId='null', mEventType=7}
+12-25 01:00:09.603   671  1013 D InetDiagMessage: Destroyed 0 sockets, proto=IPPROTO_TCP, family=AF_INET6, states=14
+12-25 01:00:09.604   671  1013 D InetDiagMessage: Destroyed live tcp sockets for uids={10228} in 14ms
+12-25 01:00:09.614  1418  5550 I HWUI    : Davey! duration=1906ms; Flags=0, FrameTimelineVsyncId=26378, IntendedVsync=558263895566, Vsync=559297228858, InputEventId=0, HandleInputStart=559313989289, AnimationStart=559313990511, PerformTraversalsStart=559314144569, DrawStart=559800868435, FrameDeadline=559630562178, FrameStartTime=559313710829, FrameInterval=16666666, WorkloadTarget=16666666, AnimationTime=559297228858, SyncQueued=559800878304, SyncStart=560032234903, IssueDrawCommandsStart=560042080316, SwapBuffers=560397414131, FrameCompleted=560402064278, DequeueBufferDuration=3778, QueueBufferDuration=668958, GpuCompleted=560401997204, SwapBuffersCompleted=560402064278, DisplayPresentTime=0, CommandSubmissionCompleted=560397414131, 
+12-25 01:00:09.632  1111  1241 W FrameTracker: Missed App frame:jankTypeLegacy: UNKNOWN: 3, jankTypeExperimental: JANK_APPLICATION, vsyncId: 26452, totalDuration: 517820527, CUJ=J<SPLASHSCREEN_EXIT_ANIM>
+12-25 01:00:09.632  1111  1241 W FrameTracker: Missed SF frame:jankTypeLegacy: UNKNOWN: 3, jankTypeExperimental: JANK_APPLICATION, vsyncId: 26452, totalDuration: 517820527, CUJ=J<SPLASHSCREEN_EXIT_ANIM>
+12-25 01:00:09.637  1111  1241 W FrameTracker: Missed App frame:jankTypeLegacy: UNKNOWN: 3, jankTypeExperimental: UNKNOWN: 3, vsyncId: 26459, totalDuration: 804458677, CUJ=J<SPLASHSCREEN_EXIT_ANIM>
+12-25 01:00:09.638  1111  1241 W FrameTracker: Missed SF frame:jankTypeLegacy: UNKNOWN: 3, jankTypeExperimental: UNKNOWN: 3, vsyncId: 26459, totalDuration: 804458677, CUJ=J<SPLASHSCREEN_EXIT_ANIM>
+12-25 01:00:09.638  1111  1241 W FrameTracker: Missed App frame:jankTypeLegacy: UNKNOWN: 3, jankTypeExperimental: UNKNOWN: 3, vsyncId: 26481, totalDuration: 1206331501, CUJ=J<SPLASHSCREEN_EXIT_ANIM>
+12-25 01:00:09.638  1111  1241 W FrameTracker: Missed SF frame:jankTypeLegacy: UNKNOWN: 3, jankTypeExperimental: UNKNOWN: 3, vsyncId: 26481, totalDuration: 1206331501, CUJ=J<SPLASHSCREEN_EXIT_ANIM>
+12-25 01:00:09.896   671   671 W binder:671_C: type=1400 audit(0.0:47): avc:  denied  { read } for  name="u:object_r:vendor_default_prop:s0" dev="tmpfs" ino=408 scontext=u:r:system_server:s0 tcontext=u:object_r:vendor_default_prop:s0 tclass=file permissive=0
+12-25 01:00:09.915   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:10.055   671  1323 W libc    : Access denied finding property "vendor.mesa.virtgpu.kumquat"
+12-25 01:00:10.057   671  1405 W libbinder.Binder: Binder transaction to android.view.IWindowManager, function: UNKNOWN_FUNCTION_NAME, code: 110, took 2023ms. Data bytes: 76 Reply bytes: 4 Flags: 18
+12-25 01:00:10.058  6117  6129 I UiAutomation: Initialized for user 0 on display 0
+12-25 01:00:10.064  1330  4415 D BatteryUsageContentProvider: init mBatteryEventDao
+12-25 01:00:10.066  1330  1391 D SharedPreferencesImpl: Time required to fsync /data/user_de/0/com.android.settings/shared_prefs/battery_usage_shared_prefs.xml: [<1: 0, <2: 0, <4: 0, <8: 0, <16: 1, <32: 0, <64: 0, <128: 0, <256: 0, <512: 1, <1024: 0, <2048: 0, <4096: 0, <8192: 0, <16384: 0, >=16384: 0]
+12-25 01:00:10.074   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:10.078  1330  4415 D BatteryUsageContentProvider: getLastFullChargeTimestampMs() in 14/ms
+12-25 01:00:10.079  1330  4415 D DatabaseUtils: getLastFullChargeTime() lastFullChargeTime=Jan 01, 1970, 00:00:00 in 15/ms
+12-25 01:00:10.079  1330  4415 D DatabaseUtils: getBatteryEvents for timestamp: 1797638400000
+12-25 01:00:10.081  1330  4415 D BatteryUsageContentProvider: getQueryBatteryEventTypes from uri: content://com.android.settings.battery.usage.provider/BatteryEvent?timestamp=1797638400000&batteryEventType=3%2C4
+12-25 01:00:10.081  1330  4415 D BatteryUsageContentProvider: getQueryTimestampMs from uri: content://com.android.settings.battery.usage.provider/BatteryEvent?timestamp=1797638400000&batteryEventType=3%2C4
+12-25 01:00:10.081  1330  4415 W BatteryUsageContentProvider: getBatteryEvents() in 0/ms
+12-25 01:00:10.081  1330  4415 D DatabaseUtils: getBatteryEvents size=0 in 2/ms
+12-25 01:00:10.082  1330  4415 D DataProcessManager: getPeriodBatteryLevelData() startTimestamp=Jan 01, 1970, 00:00:00
+12-25 01:00:10.082  1330  4415 D DatabaseUtils: sixDaysAgoTimestamp: Dec 19, 2026, 00:00:00
+12-25 01:00:10.082  1330  4415 D BatteryUsageContentProvider: getQueryTimestampMs from uri: content://com.android.settings.battery.usage.provider/BatteryState?timestamp=1797638400000
+12-25 01:00:10.082  1330  4415 D BatteryUsageContentProvider: getBatteryStates() after 1797638400000 in 0/ms
+12-25 01:00:10.090   671  1323 W libbinder.Binder: Binder transaction to android.window.ITaskSnapshotManager, function: UNKNOWN_FUNCTION_NAME, code: 1, took 2051ms. Data bytes: 104 Reply bytes: 488 Flags: 18
+12-25 01:00:10.091   671  1013 D InetDiagMessage: Destroyed 0 sockets, proto=IPPROTO_TCP, family=AF_INET, states=14
+12-25 01:00:10.091  1330  4415 D DatabaseUtils: getBatteryHistoryMap() size=1 in 9/ms
+12-25 01:00:10.091  1330  4415 D DataProcessor: getHistoryMapWithExpectedTimestamps() size=2 in 0/ms
+12-25 01:00:10.093   671  1013 D InetDiagMessage: Destroyed 0 sockets, proto=IPPROTO_TCP, family=AF_INET6, states=14
+12-25 01:00:10.093   671  1013 D InetDiagMessage: Destroyed live tcp sockets for uids={10163} in 2ms
+12-25 01:00:10.093  1330  4415 D DataProcessManager: getBatteryLevelData() returns null
+12-25 01:00:10.093  1330  4415 D DataProcessManager: execute getBatteryLevelData in 29/ms, batteryLevelRecordEvents.size=0
+12-25 01:00:10.093  1330  4415 D BatteryUsageDataLoader: preprocessBatteryUsageSlots() no new battery usage data.
+12-25 01:00:10.093  1330  4415 D BatteryUsageDataLoader: loadUsageDataSafely() in 9027/ms
+12-25 01:00:10.102  2613  5105 I AiAiEcho: Settings changed for uri: content://settings/secure/accessibility_enabled
+12-25 01:00:10.104  2613  2810 I AiAiEcho: Predicting[0]:  [CONTEXT sampling_count=5 ]
+12-25 01:00:10.104  2613  2810 I AiAiEcho: EchoTargets: 
+12-25 01:00:10.104  2613  2810 I AiAiEcho: Filtered by AiAi flag check: 
+12-25 01:00:10.104  2613  2810 I AiAiEcho: [CONTEXT ratelimit_period="10 SECONDS" ]
+12-25 01:00:10.105  2613  2810 I AiAiEcho: #remoteViewsTwiddler: feature disabled.
+12-25 01:00:10.105  2613  2810 I AiAiEcho: Predicting[0]:  [CONTEXT sampling_count=5 ]
+12-25 01:00:10.105  2613  2810 I AiAiEcho: EchoTargets: 
+12-25 01:00:10.105  2613  2810 I AiAiEcho: Filtered by AiAi flag check: 
+12-25 01:00:10.105  2613  2810 I AiAiEcho: [CONTEXT ratelimit_period="10 SECONDS" ]
+12-25 01:00:10.114  2613  2810 I AiAiEcho: #remoteViewsTwiddler: feature disabled.
+12-25 01:00:10.114  2613  2810 I AiAiEcho: Predicting[0]:  [CONTEXT sampling_count=5 ]
+12-25 01:00:10.114  2613  2810 I AiAiEcho: EchoTargets: 
+12-25 01:00:10.114  2613  2810 I AiAiEcho: Filtered by AiAi flag check: 
+12-25 01:00:10.114  2613  2810 I AiAiEcho: [CONTEXT ratelimit_period="10 SECONDS" ]
+12-25 01:00:10.114  2613  2810 I AiAiEcho: #remoteViewsTwiddler: feature disabled.
+12-25 01:00:10.114  2613  2810 I AiAiEcho: #postPredictionTargets: Sending updates to UISurface home with targets# 0 (types=[])
+12-25 01:00:10.114  6117  6190 V UiAutomation: Init UiAutomation@b3ba7fa[id=2, displayId=0, flags=0]
+12-25 01:00:10.114  2613  2810 I AiAiEcho: #postPredictionTargets: Sending updates to UISurface ambientcue with targets# 0 (types=[])
+12-25 01:00:10.122   671  1910 D PermissionMonitor: setUidsPermissionBits in PermissionBpfMap took 162 microseconds.
+12-25 01:00:10.122   671   671 W libbinder.IPCThreadState: Sending oneway calls to frozen process.
+12-25 01:00:10.122   671   671 W libbinder.IPCThreadState: Sending oneway calls to frozen process.
+12-25 01:00:10.127   671   671 W libbinder.IPCThreadState: Sending oneway calls to frozen process.
+12-25 01:00:10.127   671   671 W libbinder.IPCThreadState: Sending oneway calls to frozen process.
+12-25 01:00:10.129   671   671 W libbinder.IPCThreadState: Sending oneway calls to frozen process.
+12-25 01:00:10.131   671   671 W libbinder.IPCThreadState: Sending oneway calls to frozen process.
+12-25 01:00:10.131   671   671 W libbinder.IPCThreadState: Sending oneway calls to frozen process.
+12-25 01:00:10.131   671   671 W libbinder.IPCThreadState: Sending oneway calls to frozen process.
+12-25 01:00:10.131   671   671 W libbinder.IPCThreadState: Sending oneway calls to frozen process.
+12-25 01:00:10.131   671   671 W libbinder.IPCThreadState: Sending oneway calls to frozen process.
+12-25 01:00:10.131   671   671 W libbinder.IPCThreadState: Sending oneway calls to frozen process.
+12-25 01:00:10.134   671   671 W libbinder.IPCThreadState: Sending oneway calls to frozen process.
+12-25 01:00:10.134   671   671 W libbinder.IPCThreadState: Sending oneway calls to frozen process.
+12-25 01:00:10.134   671   671 W libbinder.IPCThreadState: Sending oneway calls to frozen process.
+12-25 01:00:10.134   671   671 W libbinder.IPCThreadState: Sending oneway calls to frozen process.
+12-25 01:00:10.134   671   671 W libbinder.IPCThreadState: Sending oneway calls to frozen process.
+12-25 01:00:10.134   671   671 W libbinder.IPCThreadState: Sending oneway calls to frozen process.
+12-25 01:00:10.135   671   671 W libbinder.IPCThreadState: Sending oneway calls to frozen process.
+12-25 01:00:10.210  2613  2810 I AiAiEcho: #postPredictionTargets: Sending updates to UISurface lockscreen with targets# 0 (types=[])
+12-25 01:00:10.355   671  1007 D WifiClientModeImpl[72675:wlan0]: updateLinkLayerStatsRssiSpeedFrequencyCapabilities rssi=-50 TxLinkspeed=36 freq=2437 RxLinkSpeed=2
+12-25 01:00:10.357   671  1007 D WifiClientModeImpl[72675:wlan0]: reported txKbps 12000 rxKbps 30000
+12-25 01:00:10.357   671  1007 D WifiDataStall: tx tput in kbps: 37000
+12-25 01:00:10.357   671  1007 D WifiDataStall: rx tput in kbps: 37000
+12-25 01:00:10.357   671  1007 V WifiConfigManager: Updating scan detail cache freq=2437 BSSID=02:15:b2:00:00:01 RSSI=-50 for "AndroidWifi"NONE
+12-25 01:00:10.358   671  1007 D WifiThroughputPredictor:  utilization (LLS) 80 isBluetoothConnected: false final utilization: 80
+12-25 01:00:10.358   671  1007 D WifiThroughputPredictor:  BW: 0 RSSI: -50 Nss: 1 Mode: 1 symDur: 4000 snrDb 30 bitPerTone: 4500 rate: 54 throughput: 37
+12-25 01:00:10.358   671  1007 D WifiThroughputPredictor:  utilization (LLS) 80 isBluetoothConnected: false final utilization: 80
+12-25 01:00:10.358   671  1007 D WifiThroughputPredictor:  BW: 0 RSSI: -50 Nss: 1 Mode: 1 symDur: 4000 snrDb 30 bitPerTone: 4500 rate: 54 throughput: 37
+12-25 01:00:10.358   671  1007 D WifiThroughputPredictor:  utilization (LLS) 80 isBluetoothConnected: false final utilization: 80
+12-25 01:00:10.358   671  1007 D WifiThroughputPredictor:  BW: 0 RSSI: -50 Nss: 1 Mode: 1 symDur: 4000 snrDb 30 bitPerTone: 4500 rate: 54 throughput: 37
+12-25 01:00:10.358   671  1007 D WifiThroughputPredictor:  utilization (LLS) 80 isBluetoothConnected: false final utilization: 80
+12-25 01:00:10.358   671  1007 D WifiThroughputPredictor:  BW: 0 RSSI: -50 Nss: 1 Mode: 1 symDur: 4000 snrDb 30 bitPerTone: 4500 rate: 54 throughput: 37
+12-25 01:00:10.416  4030  4030 W JobService: onNetworkChanged() not implemented in androidx.work.impl.background.systemjob.SystemJobService. Must override in a subclass.
+12-25 01:00:10.433   671  1007 I HalDevMgr: bestIfaceCreationProposal is null, requestIface=STA, existingIface=[name=wlan0 type=STA]
+12-25 01:00:10.434   671  1007 D WifiScoreCard: BSSID update SIGNAL_POLL ID: 2056953477 SSID: "AndroidWifi", BSSID: 02:15:b2:00:00:01, MAC: 02:15:b2:00:00:00, IP: /10.0.2.16, Security type: 0, Supplicant state: COMPLETED, Wi-Fi standard: legacy, RSSI: -50, Link speed: 36Mbps, Tx Link speed: 36Mbps, Max Supported Tx Link speed: 54Mbps, Calculated Tx : 0Mbps, Rx Link speed: 2Mbps, Max Supported Rx Link speed: 54Mbps, Calculated Rx : 0Mbps, Frequency: 2437MHz, Net ID: 0, Metered hint: false, score: 100, isUsable: true, CarrierMerged: false, SubscriptionId: -1, IsPrimary: 1, Trusted: true, Restricted: false, Ephemeral: false, OEM paid: false, OEM private: false, OSU AP: false, FQDN: <none>, Provider friendly name: <none>, Requesting package name: <none>"AndroidWifi"openMLO Information: , Is TID-To-Link negotiation supported by the AP: false, AP MLD Address: <none>, AP MLO Link Id: <none>, AP MLO Affiliated links: <none>, Vendor Data: <none>
+12-25 01:00:10.434   671  1007 D WifiScoreCard: txRate: 1 txSpeed: 36
+12-25 01:00:10.434   671  1007 D WifiScoreCard: network update SIGNAL_POLL "AndroidWifi" ID: 868369915 RSSI -50 txSpeed -1
+12-25 01:00:10.434   671  1007 D WifiClientModeImpl[72675:wlan0]:  ClientModeImpl$L2ConnectedState screen=on 2 0 "AndroidWifi" 02:15:b2:00:00:01 rssi=-50 f=2437 sc=100 link=36 tx=0.0, 0.0, 0.0 rx=0.0 bcn=0 [on:0 tx:0 rx:0 period:3086] from screen [on:0 period:-1430886590] score=100
+12-25 01:00:10.467  1111  1250 I AmbientCueRepository: Receiving SmartSpace targets # 0
+12-25 01:00:10.471   671  1013 W libbinder.IPCThreadState: Sending oneway calls to frozen process.
+12-25 01:00:10.471   671  1013 W libbinder.IPCThreadState: Sending oneway calls to frozen process.
+12-25 01:00:10.471   671  1013 W libbinder.IPCThreadState: Sending oneway calls to frozen process.
+12-25 01:00:10.477   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:10.601   671  1908 I WifiService: getWifiEnabledState uid=10189 state=3
+12-25 01:00:10.620   671  1405 I WifiService: getConnectionInfo uid=10222
+12-25 01:00:10.620   671  1405 V WifiService: Clearing REDACT_FOR_LOCAL_MAC_ADDRESS for com.google.android.gms(uid=10222)
+12-25 01:00:10.621   671  1405 V WifiPermissionsUtil: checkCallersLocationPermission(com.google.android.gms): ok because uid 10222 has app-op android:fine_location
+12-25 01:00:10.621   671  1405 V WifiService: Clearing REDACT_FOR_ACCESS_FINE_LOCATION for com.google.android.gms(uid=10222)
+12-25 01:00:10.643   671  1013 W libbinder.IPCThreadState: Sending oneway calls to frozen process.
+12-25 01:00:10.644   671  1013 W libbinder.IPCThreadState: Sending oneway calls to frozen process.
+12-25 01:00:10.676  4737  4861 I NullBinder: NullBinder for android.net.action.RECOMMEND_NETWORKS triggering remote TransactionTooLargeException due to Service without Chimera impl, calling uid: 1000, calling pid: 0
+12-25 01:00:10.678  4737  4861 W libbinder.Binder: Large reply transaction of 1056768 bytes, interface descriptor , function: UNKNOWN_FUNCTION_NAME, code: 1, flags: 17
+12-25 01:00:10.697   671  2097 D TelephonyManager: requestModemActivityInfo: Sending result to app: ModemActivityInfo{ mTimestamp=561588 mSleepTimeMs=168 mIdleTimeMs=56 mActivityStatsTechSpecificInfo=[{mRat=UNKNOWN,mFrequencyRange=UNKNOWN,mTxTimeMs[]=[4, 12, 24, 32, 36],mRxTimeMs=36}]}
+12-25 01:00:10.706   449   474 I netd    : tetherGetStats() -> {[]} <0.32ms>
+12-25 01:00:10.748   449   474 I netd    : tetherGetStats() -> {[]} <17.18ms>
+12-25 01:00:10.759   671   713 I WifiService: isFeatureSupported uid=1000 returns [WIFI_FEATURE_INFRA, WIFI_FEATURE_P2P, WIFI_FEATURE_MOBILE_HOTSPOT, WIFI_FEATURE_WPA3_SAE, WIFI_FEATURE_WPA3_SUITE_B, WIFI_FEATURE_OWE, WIFI_FEATURE_DPP, WIFI_FEATURE_AP_RAND_MAC, WIFI_FEATURE_MBO, WIFI_FEATURE_FILS_SHA256, WIFI_FEATURE_FILS_SHA384, WIFI_FEATURE_SAE_PK, WIFI_FEATURE_DPP_ENROLLEE_RESPONDER, WIFI_FEATURE_PASSPOINT_TERMS_AND_CONDITIONS, WIFI_FEATURE_WFD_R2, WIFI_FEATURE_DECORATED_IDENTITY, WIFI_FEATURE_TRUST_ON_FIRST_USE, WIFI_FEATURE_SET_TLS_MINIMUM_VERSION, WIFI_FEATURE_TLS_V1_3, WIFI_FEATURE_WEP, WIFI_FEATURE_WPA_PERSONAL]
+12-25 01:00:10.798   671  2097 D TelephonyManager: requestModemActivityInfo: Sending result to app: ModemActivityInfo{ mTimestamp=561694 mSleepTimeMs=210 mIdleTimeMs=70 mActivityStatsTechSpecificInfo=[{mRat=UNKNOWN,mFrequencyRange=UNKNOWN,mTxTimeMs[]=[5, 15, 30, 40, 45],mRxTimeMs=45}]}
+12-25 01:00:10.806  1418  1425 W mapper.ranchu: freeBuffer:503: 1 read locks leaked, id=448
+12-25 01:00:10.811  1418  1426 W System  : A resource failed to call release. 
+12-25 01:00:10.811   449   474 I netd    : tetherGetStats() -> {[]} <0.48ms>
+12-25 01:00:10.813  1418  1426 W System  : A resource failed to call release. 
+12-25 01:00:10.815  1418  1426 W System  : A resource failed to call release. 
+12-25 01:00:10.824   449   474 I netd    : tetherGetStats() -> {[]} <0.36ms>
+12-25 01:00:10.862  1330  4415 D DataProcessor: getBatteryUsageStats() from BatteryStatsManager in 254/ms, maxStatsAgeMs=0
+12-25 01:00:10.862  1330  4415 W DataProcessor: shouldShowBatteryAttributionList(): 0.1
+12-25 01:00:10.862  1330  4415 W DataProcessor: batteryEntryList is null or empty in convertToBatteryHistEntry()
+12-25 01:00:10.862  1330  4415 W DataProcessor: batteryHistEntryList is null or empty in generateBatteryDiffData()
+12-25 01:00:10.871  1330  4415 D DataProcessManager: execute loadAndApplyBatteryMapFromServiceOnly size=1 in 764/ms
+12-25 01:00:10.877  1330  6192 E SmsApplication: com.google.android.apps.messaging lost android:read_cell_broadcasts:  (fixing)
+12-25 01:00:10.885  1330  6192 D BatteryUsageContentProvider: init mBatteryUsageSlotDao
+12-25 01:00:10.889  1330  6192 D DatabaseUtils: insert() battery usage slots data into database
+12-25 01:00:10.889  1330  6192 D DatabaseUtils: sendBatteryUsageSlotData() size=1 in 6/ms
+12-25 01:00:11.044   671  1323 W InputChannel-JNI: Channel already disposed.
+12-25 01:00:11.049  6117  6117 D WindowOnBackDispatcher: setTopOnBackInvokedCallback (unwrapped): android.app.Dialog$$ExternalSyntheticLambda2@8f81496
+12-25 01:00:11.078  6117  6139 I HWUI    : Davey! duration=832ms; Flags=0, FrameTimelineVsyncId=27053, IntendedVsync=561063895454, Vsync=561213895448, InputEventId=0, HandleInputStart=561222780766, AnimationStart=561222782639, PerformTraversalsStart=561222783160, DrawStart=561294174455, FrameDeadline=561080562120, FrameStartTime=561220999442, FrameInterval=16666666, WorkloadTarget=16666666, AnimationTime=561213895448, SyncQueued=561318086258, SyncStart=561370875340, IssueDrawCommandsStart=561370917729, SwapBuffers=561735891445, FrameCompleted=561948828201, DequeueBufferDuration=3566, QueueBufferDuration=515432, GpuCompleted=561948828201, SwapBuffersCompleted=561938343275, DisplayPresentTime=8310836104201390539, CommandSubmissionCompleted=561735891445, 
+12-25 01:00:11.093   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:11.117  6117  6117 I Surface : Creating surface for consumer unnamed-6117-3 with slotExpansion=1 for 64 slots
+12-25 01:00:11.118  6117  6117 I Surface : Creating surface for consumer VRI[ComponentActivity]#3(BLAST Consumer)3 with slotExpansion=1 for 64 slots
+12-25 01:00:11.244  6117  6117 D WindowOnBackDispatcher: setTopOnBackInvokedCallback (unwrapped): androidx.navigationevent.OnBackInvokedInput$createOnBackAnimationCallback$1@b91dc6f
+12-25 01:00:11.377   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:11.377   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:11.487   510   604 D AudioFlinger: mixer(0x79a7100fb790) throttle end: throttle time(1)
+12-25 01:00:11.489   671  1190 W AS.PlaybackActivityMon: No piid assigned for invalid/internal port id 15
+12-25 01:00:11.491   671  1906 W AS.PlaybackActivityMon: No piid assigned for invalid/internal port id 15
+12-25 01:00:11.499   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:11.499   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:11.701   510   558 I APM_AudioPolicyManager: getNewOutputDevices io 13 recent device override {AUDIO_DEVICE_OUT_SPEAKER, @:}
+12-25 01:00:11.753   467  6196 W android.hardware.audio@7.1-impl.ranchu: consumeThread: timeout waiting for tinyalsa, error: ''
+12-25 01:00:12.067  6117  6117 I Choreographer: Skipped 35 frames!  The application may be doing too much work on its main thread.
+12-25 01:00:12.085   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:12.085   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:12.086  6117  6125 I HWUI    : Davey! duration=863ms; Flags=0, FrameTimelineVsyncId=27509, IntendedVsync=562097228746, Vsync=562263895406, InputEventId=0, HandleInputStart=562279364733, AnimationStart=562279367939, PerformTraversalsStart=562279368460, DrawStart=562283266363, FrameDeadline=562113895412, FrameStartTime=562279127149, FrameInterval=16666666, WorkloadTarget=16666666, AnimationTime=562263895406, SyncQueued=562284844919, SyncStart=562284873803, IssueDrawCommandsStart=562285194391, SwapBuffers=562837896982, FrameCompleted=562961006898, DequeueBufferDuration=4277, QueueBufferDuration=1197545, GpuCompleted=562960942188, SwapBuffersCompleted=562961006898, DisplayPresentTime=0, CommandSubmissionCompleted=562837896982, 
+12-25 01:00:12.091  6117  6197 D nativeloader: Load /data/app/~~zFov3zJW2TGf4i0VVN8wvw==/app.tether.phone-MYK3OCHkLzcPjuXlujKFHw==/base.apk!/lib/x86_64/libtether_jni.so using class loader ns clns-9 (caller=/data/app/~~zFov3zJW2TGf4i0VVN8wvw==/app.tether.phone-MYK3OCHkLzcPjuXlujKFHw==/base.apk!classes3.dex): ok
+12-25 01:00:12.468  6117  6117 D WindowOnBackDispatcher: setTopOnBackInvokedCallback (unwrapped): null
+12-25 01:00:12.633   467  6196 W android.hardware.audio@7.1-impl.ranchu: consumeThread: timeout waiting for tinyalsa, error: ''
+12-25 01:00:12.673  6117  6131 D HWUI    : endAllActiveAnimators on 0x7a692ba4c610 (UnprojectedRipple) with handle 0x7a686ba4b9a0
+12-25 01:00:12.678  6117  6117 D WindowOnBackDispatcher: setTopOnBackInvokedCallback (unwrapped): androidx.navigationevent.OnBackInvokedInput$createOnBackAnimationCallback$1@79fa9d3
+12-25 01:00:12.694  6117  6117 I Choreographer: Skipped 37 frames!  The application may be doing too much work on its main thread.
+12-25 01:00:12.755   467  6196 W android.hardware.audio@7.1-impl.ranchu: consumeThread: timeout waiting for tinyalsa, error: ''
+12-25 01:00:12.878   467  6196 W android.hardware.audio@7.1-impl.ranchu: consumeThread: timeout waiting for tinyalsa, error: ''
+12-25 01:00:12.995   467  6196 W android.hardware.audio@7.1-impl.ranchu: consumeThread: timeout waiting for tinyalsa, error: ''
+12-25 01:00:13.007   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:13.183   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:13.276   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:13.416   467  6196 W android.hardware.audio@7.1-impl.ranchu: consumeThread: timeout waiting for tinyalsa, error: ''
+12-25 01:00:13.435   671  1007 D WifiClientModeImpl[72675:wlan0]: updateLinkLayerStatsRssiSpeedFrequencyCapabilities rssi=-50 TxLinkspeed=2 freq=2437 RxLinkSpeed=2
+12-25 01:00:13.436   671  1007 D WifiClientModeImpl[72675:wlan0]: reported txKbps 12000 rxKbps 30000
+12-25 01:00:13.436   671  1007 D WifiDataStall: tx tput in kbps: 37000
+12-25 01:00:13.436   671  1007 D WifiDataStall: rx tput in kbps: 37000
+12-25 01:00:13.436   671  1007 V WifiConfigManager: Updating scan detail cache freq=2437 BSSID=02:15:b2:00:00:01 RSSI=-50 for "AndroidWifi"NONE
+12-25 01:00:13.436   671  1007 D WifiThroughputPredictor:  utilization (LLS) 80 isBluetoothConnected: false final utilization: 80
+12-25 01:00:13.436   671  1007 D WifiThroughputPredictor:  BW: 0 RSSI: -50 Nss: 1 Mode: 1 symDur: 4000 snrDb 30 bitPerTone: 4500 rate: 54 throughput: 37
+12-25 01:00:13.436   671  1007 D WifiThroughputPredictor:  utilization (LLS) 80 isBluetoothConnected: false final utilization: 80
+12-25 01:00:13.436   671  1007 D WifiThroughputPredictor:  BW: 0 RSSI: -50 Nss: 1 Mode: 1 symDur: 4000 snrDb 30 bitPerTone: 4500 rate: 54 throughput: 37
+12-25 01:00:13.436   671  1007 D WifiThroughputPredictor:  utilization (LLS) 80 isBluetoothConnected: false final utilization: 80
+12-25 01:00:13.436   671  1007 D WifiThroughputPredictor:  BW: 0 RSSI: -50 Nss: 1 Mode: 1 symDur: 4000 snrDb 30 bitPerTone: 4500 rate: 54 throughput: 37
+12-25 01:00:13.436   671  1007 D WifiThroughputPredictor:  utilization (LLS) 80 isBluetoothConnected: false final utilization: 80
+12-25 01:00:13.436   671  1007 D WifiThroughputPredictor:  BW: 0 RSSI: -50 Nss: 1 Mode: 1 symDur: 4000 snrDb 30 bitPerTone: 4500 rate: 54 throughput: 37
+12-25 01:00:13.440  4030  4030 W JobService: onNetworkChanged() not implemented in androidx.work.impl.background.systemjob.SystemJobService. Must override in a subclass.
+12-25 01:00:13.445   671  1007 I HalDevMgr: bestIfaceCreationProposal is null, requestIface=STA, existingIface=[name=wlan0 type=STA]
+12-25 01:00:13.446   671  1007 D WifiScoreCard: BSSID update SIGNAL_POLL ID: 2056953477 SSID: "AndroidWifi", BSSID: 02:15:b2:00:00:01, MAC: 02:15:b2:00:00:00, IP: /10.0.2.16, Security type: 0, Supplicant state: COMPLETED, Wi-Fi standard: legacy, RSSI: -50, Link speed: 2Mbps, Tx Link speed: 2Mbps, Max Supported Tx Link speed: 54Mbps, Calculated Tx : 0Mbps, Rx Link speed: 2Mbps, Max Supported Rx Link speed: 54Mbps, Calculated Rx : 0Mbps, Frequency: 2437MHz, Net ID: 0, Metered hint: false, score: 100, isUsable: true, CarrierMerged: false, SubscriptionId: -1, IsPrimary: 1, Trusted: true, Restricted: false, Ephemeral: false, OEM paid: false, OEM private: false, OSU AP: false, FQDN: <none>, Provider friendly name: <none>, Requesting package name: <none>"AndroidWifi"openMLO Information: , Is TID-To-Link negotiation supported by the AP: false, AP MLD Address: <none>, AP MLO Link Id: <none>, AP MLO Affiliated links: <none>, Vendor Data: <none>
+12-25 01:00:13.455   671  1007 D WifiScoreCard: txRate: 1 txSpeed: 2
+12-25 01:00:13.455   671  1007 D WifiScoreCard: network update SIGNAL_POLL "AndroidWifi" ID: 868369915 RSSI -50 txSpeed -1
+12-25 01:00:13.455   671  1007 D WifiClientModeImpl[72675:wlan0]:  ClientModeImpl$L2ConnectedState screen=on 2 0 "AndroidWifi" 02:15:b2:00:00:01 rssi=-50 f=2437 sc=100 link=2 tx=0.6, 0.0, 0.0 rx=0.4 bcn=0 [on:0 tx:0 rx:0 period:3021] from screen [on:0 period:-1430883569] score=100
+12-25 01:00:13.459   671  1013 W libbinder.IPCThreadState: Sending oneway calls to frozen process.
+12-25 01:00:13.459   671  1013 W libbinder.IPCThreadState: Sending oneway calls to frozen process.
+12-25 01:00:13.459   671  1013 W libbinder.IPCThreadState: Sending oneway calls to frozen process.
+12-25 01:00:13.467   671  1013 W libbinder.IPCThreadState: Sending oneway calls to frozen process.
+12-25 01:00:13.467   671  1013 W libbinder.IPCThreadState: Sending oneway calls to frozen process.
+12-25 01:00:13.473   671  1405 I WifiService: getConnectionInfo uid=10222
+12-25 01:00:13.480   671  2097 I WifiService: getWifiEnabledState uid=10189 state=3
+12-25 01:00:13.482   671  1405 V WifiService: Clearing REDACT_FOR_LOCAL_MAC_ADDRESS for com.google.android.gms(uid=10222)
+12-25 01:00:13.484   671  1405 V WifiPermissionsUtil: checkCallersLocationPermission(com.google.android.gms): ok because uid 10222 has app-op android:fine_location
+12-25 01:00:13.486   671  1405 V WifiService: Clearing REDACT_FOR_ACCESS_FINE_LOCATION for com.google.android.gms(uid=10222)
+12-25 01:00:13.498  4737  4861 I NullBinder: NullBinder for android.net.action.RECOMMEND_NETWORKS triggering remote TransactionTooLargeException due to Service without Chimera impl, calling uid: 1000, calling pid: 0
+12-25 01:00:13.498  4737  4861 W libbinder.Binder: Large reply transaction of 1056768 bytes, interface descriptor , function: UNKNOWN_FUNCTION_NAME, code: 1, flags: 17
+12-25 01:00:13.508  6117  6126 I HWUI    : Davey! duration=1301ms; Flags=0, FrameTimelineVsyncId=27904, IntendedVsync=562963895378, Vsync=563580562020, InputEventId=0, HandleInputStart=563592528976, AnimationStart=563592564673, PerformTraversalsStart=563592666353, DrawStart=563600002122, FrameDeadline=562980562044, FrameStartTime=563591575807, FrameInterval=16666665, WorkloadTarget=16666666, AnimationTime=563580562020, SyncQueued=563601389742, SyncStart=563715687285, IssueDrawCommandsStart=563715750542, SwapBuffers=564128906834, FrameCompleted=564379853981, DequeueBufferDuration=4227, QueueBufferDuration=7791388, GpuCompleted=564377227570, SwapBuffersCompleted=564379853981, DisplayPresentTime=1935005603, CommandSubmissionCompleted=564128906834, 
+12-25 01:00:13.509   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:13.579   467  6196 W android.hardware.audio@7.1-impl.ranchu: consumeThread: timeout waiting for tinyalsa, error: ''
+12-25 01:00:14.134  6117  6117 D WindowOnBackDispatcher: setTopOnBackInvokedCallback (unwrapped): android.app.Activity$$ExternalSyntheticLambda0@2165a6d
+12-25 01:00:14.240   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:14.281   671  1878 W AS.PlaybackActivityMon: No piid assigned for invalid/internal port id 15
+12-25 01:00:14.281   671  1461 W AS.PlaybackActivityMon: No piid assigned for invalid/internal port id 15
+12-25 01:00:14.310   510   604 D AudioFlinger: mixer(0x79a7100fb790) throttle end: throttle time(32)
+12-25 01:00:14.337  6117  6121 W pp.tether.phone: Cleared Reference was only reachable from finalizer (only reported once)
+12-25 01:00:14.380  6117  6121 I pp.tether.phone: Background young concurrent mark compact GC freed 2324KB AllocSpace bytes, 5(168KB) LOS objects, 33% free, 4944KB/7403KB, paused 168us,8.221ms total 121.173ms
+12-25 01:00:14.515   510   558 I APM_AudioPolicyManager: getNewOutputDevices io 13 recent device override {AUDIO_DEVICE_OUT_SPEAKER, @:}
+12-25 01:00:14.579   671  1013 D InetDiagMessage: Destroyed 0 sockets, proto=IPPROTO_TCP, family=AF_INET, states=14
+12-25 01:00:14.587   671  1013 D InetDiagMessage: Destroyed 0 sockets, proto=IPPROTO_TCP, family=AF_INET6, states=14
+12-25 01:00:14.587   671  1013 D InetDiagMessage: Destroyed live tcp sockets for uids={10111} in 11ms
+12-25 01:00:15.003   671   682 I system_server: Background young concurrent mark compact GC freed 20MB AllocSpace bytes, 27(840KB) LOS objects, 41% free, 33MB/57MB, paused 1.238ms,4.598ms total 178.202ms
+12-25 01:00:15.617  6117  6139 I HWUI    : Davey! duration=1454ms; Flags=0, FrameTimelineVsyncId=28703, IntendedVsync=564980561964, Vsync=565080561960, InputEventId=0, HandleInputStart=565093417199, AnimationStart=565093418992, PerformTraversalsStart=565093419583, DrawStart=565094023039, FrameDeadline=564997228630, FrameStartTime=565093231582, FrameInterval=16666666, WorkloadTarget=16666666, AnimationTime=565080561960, SyncQueued=565124599609, SyncStart=565124620626, IssueDrawCommandsStart=565124730231, SwapBuffers=566318945844, FrameCompleted=566434662656, DequeueBufferDuration=4608, QueueBufferDuration=189133, GpuCompleted=566434662656, SwapBuffersCompleted=566427734035, DisplayPresentTime=1935002508, CommandSubmissionCompleted=566318945844, 
+12-25 01:00:15.622   671  1405 W InputChannel-JNI: Channel already disposed.
+12-25 01:00:15.626  6117  6117 I Choreographer: Skipped 79 frames!  The application may be doing too much work on its main thread.
+12-25 01:00:15.626  6117  6117 D WindowOnBackDispatcher: setTopOnBackInvokedCallback (unwrapped): android.app.Dialog$$ExternalSyntheticLambda2@90e5d64
+12-25 01:00:15.735   467  6196 W android.hardware.audio@7.1-impl.ranchu: consumeThread: timeout waiting for tinyalsa, error: ''
+12-25 01:00:15.852   467  6196 W android.hardware.audio@7.1-impl.ranchu: consumeThread: timeout waiting for tinyalsa, error: ''
+12-25 01:00:15.909   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:15.912   671  1013 D InetDiagMessage: Destroyed 0 sockets, proto=IPPROTO_TCP, family=AF_INET, states=14
+12-25 01:00:15.917  6117  6117 I Surface : Creating surface for consumer unnamed-6117-4 with slotExpansion=1 for 64 slots
+12-25 01:00:15.918  6117  6117 I Surface : Creating surface for consumer VRI[ComponentActivity]#4(BLAST Consumer)4 with slotExpansion=1 for 64 slots
+12-25 01:00:16.063   671  1013 D InetDiagMessage: Destroyed 0 sockets, proto=IPPROTO_TCP, family=AF_INET6, states=14
+12-25 01:00:16.064   671  1013 D InetDiagMessage: Destroyed live tcp sockets for uids={10237} in 152ms
+12-25 01:00:16.070   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:16.089   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:16.171   467  6196 W android.hardware.audio@7.1-impl.ranchu: consumeThread: timeout waiting for tinyalsa, error: ''
+12-25 01:00:16.180   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:16.360   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:16.431  6117  6204 I HWUI    : Davey! duration=1959ms; Flags=1, FrameTimelineVsyncId=28837, IntendedVsync=565197228622, Vsync=566513895236, InputEventId=0, HandleInputStart=566523627384, AnimationStart=566523631752, PerformTraversalsStart=566523774038, DrawStart=566981840055, FrameDeadline=565213895288, FrameStartTime=566523481231, FrameInterval=16666666, WorkloadTarget=16666666, AnimationTime=566513895236, SyncQueued=567094872670, SyncStart=567193840274, IssueDrawCommandsStart=567197779806, SwapBuffers=567197879331, FrameCompleted=567255653405, DequeueBufferDuration=2976, QueueBufferDuration=5600621, GpuCompleted=567255596058, SwapBuffersCompleted=567255653405, DisplayPresentTime=0, CommandSubmissionCompleted=567197879331, 
+12-25 01:00:16.455   671  1007 D WifiClientModeImpl[72675:wlan0]: updateLinkLayerStatsRssiSpeedFrequencyCapabilities rssi=-50 TxLinkspeed=24 freq=2437 RxLinkSpeed=2
+12-25 01:00:16.455   671  1007 D WifiClientModeImpl[72675:wlan0]: reported txKbps 12000 rxKbps 30000
+12-25 01:00:16.455   671  1007 D WifiDataStall: tx tput in kbps: 37000
+12-25 01:00:16.455   671  1007 D WifiDataStall: rx tput in kbps: 37000
+12-25 01:00:16.456   671  1007 V WifiConfigManager: Updating scan detail cache freq=2437 BSSID=02:15:b2:00:00:01 RSSI=-50 for "AndroidWifi"NONE
+12-25 01:00:16.456   671  1007 D WifiThroughputPredictor:  utilization (LLS) 80 isBluetoothConnected: false final utilization: 80
+12-25 01:00:16.456   671  1007 D WifiThroughputPredictor:  BW: 0 RSSI: -50 Nss: 1 Mode: 1 symDur: 4000 snrDb 30 bitPerTone: 4500 rate: 54 throughput: 37
+12-25 01:00:16.456   671  1007 D WifiThroughputPredictor:  utilization (LLS) 80 isBluetoothConnected: false final utilization: 80
+12-25 01:00:16.456   671  1007 D WifiThroughputPredictor:  BW: 0 RSSI: -50 Nss: 1 Mode: 1 symDur: 4000 snrDb 30 bitPerTone: 4500 rate: 54 throughput: 37
+12-25 01:00:16.456   671  1007 D WifiThroughputPredictor:  utilization (LLS) 80 isBluetoothConnected: false final utilization: 80
+12-25 01:00:16.456   671  1007 D WifiThroughputPredictor:  BW: 0 RSSI: -50 Nss: 1 Mode: 1 symDur: 4000 snrDb 30 bitPerTone: 4500 rate: 54 throughput: 37
+12-25 01:00:16.456   671  1007 D WifiThroughputPredictor:  utilization (LLS) 80 isBluetoothConnected: false final utilization: 80
+12-25 01:00:16.456   671  1007 D WifiThroughputPredictor:  BW: 0 RSSI: -50 Nss: 1 Mode: 1 symDur: 4000 snrDb 30 bitPerTone: 4500 rate: 54 throughput: 37
+12-25 01:00:16.464  4030  4030 W JobService: onNetworkChanged() not implemented in androidx.work.impl.background.systemjob.SystemJobService. Must override in a subclass.
+12-25 01:00:16.467   671  1007 I HalDevMgr: bestIfaceCreationProposal is null, requestIface=STA, existingIface=[name=wlan0 type=STA]
+12-25 01:00:16.469   671  1007 D WifiScoreCard: BSSID update SIGNAL_POLL ID: 2056953477 SSID: "AndroidWifi", BSSID: 02:15:b2:00:00:01, MAC: 02:15:b2:00:00:00, IP: /10.0.2.16, Security type: 0, Supplicant state: COMPLETED, Wi-Fi standard: legacy, RSSI: -50, Link speed: 24Mbps, Tx Link speed: 24Mbps, Max Supported Tx Link speed: 54Mbps, Calculated Tx : 0Mbps, Rx Link speed: 2Mbps, Max Supported Rx Link speed: 54Mbps, Calculated Rx : 0Mbps, Frequency: 2437MHz, Net ID: 0, Metered hint: false, score: 100, isUsable: true, CarrierMerged: false, SubscriptionId: -1, IsPrimary: 1, Trusted: true, Restricted: false, Ephemeral: false, OEM paid: false, OEM private: false, OSU AP: false, FQDN: <none>, Provider friendly name: <none>, Requesting package name: <none>"AndroidWifi"openMLO Information: , Is TID-To-Link negotiation supported by the AP: false, AP MLD Address: <none>, AP MLO Link Id: <none>, AP MLO Affiliated links: <none>, Vendor Data: <none>
+12-25 01:00:16.471   467  6196 W android.hardware.audio@7.1-impl.ranchu: consumeThread: timeout waiting for tinyalsa, error: ''
+12-25 01:00:16.471   671  1007 D WifiScoreCard: txRate: 5 txSpeed: 24
+12-25 01:00:16.471   671  1007 D WifiScoreCard: network update SIGNAL_POLL "AndroidWifi" ID: 868369915 RSSI -50 txSpeed 24
+12-25 01:00:16.471   671  1007 D WifiClientModeImpl[72675:wlan0]:  ClientModeImpl$L2ConnectedState screen=on 2 0 "AndroidWifi" 02:15:b2:00:00:01 rssi=-50 f=2437 sc=100 link=24 tx=4.8, 0.0, 0.0 rx=4.7 bcn=0 [on:0 tx:0 rx:0 period:3015] from screen [on:0 period:-1430880553] score=100
+12-25 01:00:16.477   671  1013 W libbinder.IPCThreadState: Sending oneway calls to frozen process.
+12-25 01:00:16.479   671  1013 W libbinder.IPCThreadState: Sending oneway calls to frozen process.
+12-25 01:00:16.479   671  1013 W libbinder.IPCThreadState: Sending oneway calls to frozen process.
+12-25 01:00:16.482   671  1405 I WifiService: getWifiEnabledState uid=10189 state=3
+12-25 01:00:16.488   671  1013 W libbinder.IPCThreadState: Sending oneway calls to frozen process.
+12-25 01:00:16.488   671  1013 W libbinder.IPCThreadState: Sending oneway calls to frozen process.
+12-25 01:00:16.491   671  1405 I WifiService: getConnectionInfo uid=10222
+12-25 01:00:16.491   671  1405 V WifiService: Clearing REDACT_FOR_LOCAL_MAC_ADDRESS for com.google.android.gms(uid=10222)
+12-25 01:00:16.491   671  1405 V WifiPermissionsUtil: checkCallersLocationPermission(com.google.android.gms): ok because uid 10222 has app-op android:fine_location
+12-25 01:00:16.491   671  1405 V WifiService: Clearing REDACT_FOR_ACCESS_FINE_LOCATION for com.google.android.gms(uid=10222)
+12-25 01:00:16.497  4737  4866 I NullBinder: NullBinder for android.net.action.RECOMMEND_NETWORKS triggering remote TransactionTooLargeException due to Service without Chimera impl, calling uid: 1000, calling pid: 0
+12-25 01:00:16.498  4737  4866 W libbinder.Binder: Large reply transaction of 1056768 bytes, interface descriptor , function: UNKNOWN_FUNCTION_NAME, code: 1, flags: 17
+12-25 01:00:16.577   467  6196 W android.hardware.audio@7.1-impl.ranchu: consumeThread: timeout waiting for tinyalsa, error: ''
+12-25 01:00:16.711   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:16.711   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:16.786   467  6196 W android.hardware.audio@7.1-impl.ranchu: consumeThread: timeout waiting for tinyalsa, error: ''
+12-25 01:00:16.794   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:16.794   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:16.830  6117  6117 I Choreographer: Skipped 71 frames!  The application may be doing too much work on its main thread.
+12-25 01:00:16.952   467  6196 W android.hardware.audio@7.1-impl.ranchu: consumeThread: timeout waiting for tinyalsa, error: ''
+12-25 01:00:17.116   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:17.116   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:17.159  6117  6204 I HWUI    : Davey! duration=2213ms; Flags=1, FrameTimelineVsyncId=28837, IntendedVsync=565197228622, Vsync=566513895236, InputEventId=0, HandleInputStart=566523627384, AnimationStart=566523631752, PerformTraversalsStart=566523774038, DrawStart=567275244524, FrameDeadline=567630561858, FrameStartTime=566523481231, FrameInterval=16666665, WorkloadTarget=16666666, AnimationTime=566513895236, SyncQueued=567276140085, SyncStart=567592814318, IssueDrawCommandsStart=567592902693, SwapBuffers=567659844956, FrameCompleted=567726983935, DequeueBufferDuration=2936, QueueBufferDuration=2400480, GpuCompleted=567726917381, SwapBuffersCompleted=567726983935, DisplayPresentTime=0, CommandSubmissionCompleted=567659844956, 
+12-25 01:00:17.162   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:17.163   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:17.263   467  6196 W android.hardware.audio@7.1-impl.ranchu: consumeThread: timeout waiting for tinyalsa, error: ''
+12-25 01:00:17.389   467  5581 D android.hardware.audio@7.1-impl.ranchu: threadLoop: entering standby, frames: 807296
+12-25 01:00:17.389   467  5581 D android.hardware.audio@7.1-impl.ranchu: ~TinyalsaSink: joining consumeThread
+12-25 01:00:17.390   467  6196 D android.hardware.audio@7.1-impl.ranchu: consumeThread: exiting
+12-25 01:00:17.392  6117  6117 D WindowOnBackDispatcher: setTopOnBackInvokedCallback (unwrapped): androidx.navigationevent.OnBackInvokedInput$createOnBackAnimationCallback$1@333063f
+12-25 01:00:17.419   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:17.423   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:17.436  6117  6139 I HWUI    : Davey! duration=1302ms; Flags=0, FrameTimelineVsyncId=29240, IntendedVsync=566530575527, Vsync=567713908742, InputEventId=0, HandleInputStart=567732810929, AnimationStart=567732815387, PerformTraversalsStart=567732831066, DrawStart=567736919816, FrameDeadline=567747228447, FrameStartTime=567727445066, FrameInterval=16666666, WorkloadTarget=16666666, AnimationTime=567713908742, SyncQueued=567745128294, SyncStart=568062363325, IssueDrawCommandsStart=568062453604, SwapBuffers=568076958411, FrameCompleted=568150140408, DequeueBufferDuration=2825, QueueBufferDuration=284531, GpuCompleted=568150140408, SwapBuffersCompleted=568141143900, DisplayPresentTime=8310577431237894646, CommandSubmissionCompleted=568076958411, 
+12-25 01:00:17.524  3165  3273 D SatelliteController: isInCarrierRoamingNbIotNtn: satellite is disabled
+12-25 01:00:17.525  3165  3273 D SatelliteController: getCarrierRoamingNtnConnectType: Checking connect type from PLMN config for subId: 1
+12-25 01:00:17.525  3165  3273 D TelephonyConfigUpdateInstallReceiver: getConfigParser: domain=satellite
+12-25 01:00:17.525  3165  3273 V SatelliteController: satelliteConfigParser is not ready
+12-25 01:00:17.525  3165  3273 D SatelliteController: isSatelliteAttachSupportedViaConfigupdater: return null (satelliteConfig is null)
+12-25 01:00:17.527  3165  3273 D SatelliteController: getSatellitePerPlmnConfiguration: invalid subId or not supported via carrier.
+12-25 01:00:17.527  3165  3273 D SatelliteController: getCarrierRoamingNtnConnectType: config: null
+12-25 01:00:17.527  3165  3273 D TelephonyConfigUpdateInstallReceiver: getConfigParser: domain=satellite
+12-25 01:00:17.527  3165  3273 V SatelliteController: satelliteConfigParser is not ready
+12-25 01:00:17.527  3165  3273 D SatelliteController: getCarrierRoamingNtnConnectTypeViaConfigUpdater: return null (satelliteConfig is null)
+12-25 01:00:17.528  3165  3273 D SatelliteController: getCarrierRoamingNtnConnectType: Falling back to global carrier config connect type: 0
+12-25 01:00:17.528  3165  3273 D TelephonyConfigUpdateInstallReceiver: getConfigParser: domain=satellite
+12-25 01:00:17.528  3165  3273 V SatelliteController: satelliteConfigParser is not ready
+12-25 01:00:17.528  3165  3273 D SatelliteController: isSatelliteAttachSupportedViaConfigupdater: return null (satelliteConfig is null)
+12-25 01:00:17.528  3165  3273 D SatelliteController: getCarrierRoamingNtnConnectType: Checking connect type from PLMN config for subId: 1
+12-25 01:00:17.528  3165  3273 D TelephonyConfigUpdateInstallReceiver: getConfigParser: domain=satellite
+12-25 01:00:17.528  3165  3273 V SatelliteController: satelliteConfigParser is not ready
+12-25 01:00:17.528  3165  3273 D SatelliteController: isSatelliteAttachSupportedViaConfigupdater: return null (satelliteConfig is null)
+12-25 01:00:17.528  3165  3273 D SatelliteController: getSatellitePerPlmnConfiguration: invalid subId or not supported via carrier.
+12-25 01:00:17.528  3165  3273 D SatelliteController: getCarrierRoamingNtnConnectType: config: null
+12-25 01:00:17.528  3165  3273 D TelephonyConfigUpdateInstallReceiver: getConfigParser: domain=satellite
+12-25 01:00:17.528  3165  3273 V SatelliteController: satelliteConfigParser is not ready
+12-25 01:00:17.528  3165  3273 D SatelliteController: getCarrierRoamingNtnConnectTypeViaConfigUpdater: return null (satelliteConfig is null)
+12-25 01:00:17.528  3165  3273 D SatelliteController: getCarrierRoamingNtnConnectType: Falling back to global carrier config connect type: 0
+12-25 01:00:17.528  3165  3273 D TelephonyConfigUpdateInstallReceiver: getConfigParser: domain=satellite
+12-25 01:00:17.528  3165  3273 V SatelliteController: satelliteConfigParser is not ready
+12-25 01:00:17.528  3165  3273 D SatelliteController: isSatelliteAttachSupportedViaConfigupdater: return null (satelliteConfig is null)
+12-25 01:00:17.530   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:17.530   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:17.731   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:17.731   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:18.117  6117  6117 I Choreographer: Skipped 76 frames!  The application may be doing too much work on its main thread.
+12-25 01:00:18.391   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:18.391   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:18.506   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:18.506   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:18.688  6117  6204 I HWUI    : Davey! duration=1499ms; Flags=0, FrameTimelineVsyncId=29346, IntendedVsync=567747228520, Vsync=569013895136, InputEventId=0, HandleInputStart=569015114175, AnimationStart=569015118012, PerformTraversalsStart=569015310311, DrawStart=569015354944, FrameDeadline=569330561790, FrameStartTime=569014294666, FrameInterval=16666666, WorkloadTarget=16666666, AnimationTime=569013895136, SyncQueued=569020711320, SyncStart=569285787043, IssueDrawCommandsStart=569285876591, SwapBuffers=569405707340, FrameCompleted=569511729789, DequeueBufferDuration=2975, QueueBufferDuration=291054, GpuCompleted=569511729789, SwapBuffersCompleted=569495260596, DisplayPresentTime=0, CommandSubmissionCompleted=569405707340, 
+12-25 01:00:18.689   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:18.689   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:18.844   671   776 W DeveloperVerifierController$Injector$1: mayInterruptIfRunning not supported - ignoring
+12-25 01:00:18.918  6117  6139 I HWUI    : Davey! duration=1712ms; Flags=0, FrameTimelineVsyncId=29346, IntendedVsync=567747228520, Vsync=569013895136, InputEventId=0, HandleInputStart=569015114175, AnimationStart=569015118012, PerformTraversalsStart=569015310311, DrawStart=569295504157, FrameDeadline=567763895186, FrameStartTime=569014294666, FrameInterval=16666666, WorkloadTarget=16666666, AnimationTime=569013895136, SyncQueued=569296068029, SyncStart=569502058741, IssueDrawCommandsStart=569502280676, SwapBuffers=569592323727, FrameCompleted=569665675861, DequeueBufferDuration=3296, QueueBufferDuration=337119, GpuCompleted=569665675861, SwapBuffersCompleted=569648713268, DisplayPresentTime=0, CommandSubmissionCompleted=569592323727, 
+12-25 01:00:18.948   449   474 I netd    : tetherGetStats() -> {[]} <0.36ms>
+12-25 01:00:18.975   671  1461 W AS.PlaybackActivityMon: No piid assigned for invalid/internal port id 15
+12-25 01:00:18.977   671  1908 W AS.PlaybackActivityMon: No piid assigned for invalid/internal port id 15
+12-25 01:00:19.125   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:19.125   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:19.165  6117  6117 D WindowOnBackDispatcher: setTopOnBackInvokedCallback (unwrapped): null
+12-25 01:00:19.183   510   558 I APM_AudioPolicyManager: getNewOutputDevices io 13 recent device override {AUDIO_DEVICE_OUT_SPEAKER, @:}
+12-25 01:00:19.462   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:19.462   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:19.466  6117  6131 D HWUI    : endAllActiveAnimators on 0x7a692ba71cc0 (UnprojectedRipple) with handle 0x7a686ba4c930
+12-25 01:00:19.479   671  1007 D WifiClientModeImpl[72675:wlan0]: updateLinkLayerStatsRssiSpeedFrequencyCapabilities rssi=-50 TxLinkspeed=6 freq=2437 RxLinkSpeed=2
+12-25 01:00:19.479   671  1007 D WifiClientModeImpl[72675:wlan0]: reported txKbps 12000 rxKbps 30000
+12-25 01:00:19.482   671  1007 D WifiDataStall: tx tput in kbps: 37000
+12-25 01:00:19.483   671  1007 D WifiDataStall: rx tput in kbps: 37000
+12-25 01:00:19.483   671  1007 V WifiConfigManager: Updating scan detail cache freq=2437 BSSID=02:15:b2:00:00:01 RSSI=-50 for "AndroidWifi"NONE
+12-25 01:00:19.483   671  1007 D WifiThroughputPredictor:  utilization (LLS) 80 isBluetoothConnected: false final utilization: 80
+12-25 01:00:19.483  4030  4030 W JobService: onNetworkChanged() not implemented in androidx.work.impl.background.systemjob.SystemJobService. Must override in a subclass.
+12-25 01:00:19.483   671  1007 D WifiThroughputPredictor:  BW: 0 RSSI: -50 Nss: 1 Mode: 1 symDur: 4000 snrDb 30 bitPerTone: 4500 rate: 54 throughput: 37
+12-25 01:00:19.483   671  1007 D WifiThroughputPredictor:  utilization (LLS) 80 isBluetoothConnected: false final utilization: 80
+12-25 01:00:19.483   671  1007 D WifiThroughputPredictor:  BW: 0 RSSI: -50 Nss: 1 Mode: 1 symDur: 4000 snrDb 30 bitPerTone: 4500 rate: 54 throughput: 37
+12-25 01:00:19.483   671  1007 D WifiThroughputPredictor:  utilization (LLS) 80 isBluetoothConnected: false final utilization: 80
+12-25 01:00:19.483   671  1007 D WifiThroughputPredictor:  BW: 0 RSSI: -50 Nss: 1 Mode: 1 symDur: 4000 snrDb 30 bitPerTone: 4500 rate: 54 throughput: 37
+12-25 01:00:19.484   671  1007 D WifiThroughputPredictor:  utilization (LLS) 80 isBluetoothConnected: false final utilization: 80
+12-25 01:00:19.484   671  1007 D WifiThroughputPredictor:  BW: 0 RSSI: -50 Nss: 1 Mode: 1 symDur: 4000 snrDb 30 bitPerTone: 4500 rate: 54 throughput: 37
+12-25 01:00:19.489   671  1007 I HalDevMgr: bestIfaceCreationProposal is null, requestIface=STA, existingIface=[name=wlan0 type=STA]
+12-25 01:00:19.490   671  1007 D WifiScoreCard: BSSID update SIGNAL_POLL ID: 2056953477 SSID: "AndroidWifi", BSSID: 02:15:b2:00:00:01, MAC: 02:15:b2:00:00:00, IP: /10.0.2.16, Security type: 0, Supplicant state: COMPLETED, Wi-Fi standard: legacy, RSSI: -50, Link speed: 6Mbps, Tx Link speed: 6Mbps, Max Supported Tx Link speed: 54Mbps, Calculated Tx : 0Mbps, Rx Link speed: 2Mbps, Max Supported Rx Link speed: 54Mbps, Calculated Rx : 0Mbps, Frequency: 2437MHz, Net ID: 0, Metered hint: false, score: 100, isUsable: true, CarrierMerged: false, SubscriptionId: -1, IsPrimary: 1, Trusted: true, Restricted: false, Ephemeral: false, OEM paid: false, OEM private: false, OSU AP: false, FQDN: <none>, Provider friendly name: <none>, Requesting package name: <none>"AndroidWifi"openMLO Information: , Is TID-To-Link negotiation supported by the AP: false, AP MLD Address: <none>, AP MLO Link Id: <none>, AP MLO Affiliated links: <none>, Vendor Data: <none>
+12-25 01:00:19.490   671  1007 D WifiScoreCard: txRate: 3 txSpeed: 6
+12-25 01:00:19.490   671  1007 D WifiScoreCard: network update SIGNAL_POLL "AndroidWifi" ID: 868369915 RSSI -50 txSpeed -1
+12-25 01:00:19.491   671  1007 D WifiClientModeImpl[72675:wlan0]:  ClientModeImpl$L2ConnectedState screen=on 2 0 "AndroidWifi" 02:15:b2:00:00:01 rssi=-50 f=2437 sc=100 link=6 tx=2.1, 0.0, 0.0 rx=2.1 bcn=0 [on:0 tx:0 rx:0 period:3020] from screen [on:0 period:-1430877533] score=100
+12-25 01:00:19.491   671  1013 W libbinder.IPCThreadState: Sending oneway calls to frozen process.
+12-25 01:00:19.491   671  1013 W libbinder.IPCThreadState: Sending oneway calls to frozen process.
+12-25 01:00:19.491   671  1013 W libbinder.IPCThreadState: Sending oneway calls to frozen process.
+12-25 01:00:19.495   671  2097 I WifiService: getConnectionInfo uid=10222
+12-25 01:00:19.495   671  2097 V WifiService: Clearing REDACT_FOR_LOCAL_MAC_ADDRESS for com.google.android.gms(uid=10222)
+12-25 01:00:19.497   671  2097 V WifiPermissionsUtil: checkCallersLocationPermission(com.google.android.gms): ok because uid 10222 has app-op android:fine_location
+12-25 01:00:19.497   671  2097 V WifiService: Clearing REDACT_FOR_ACCESS_FINE_LOCATION for com.google.android.gms(uid=10222)
+12-25 01:00:19.498   671  1013 W libbinder.IPCThreadState: Sending oneway calls to frozen process.
+12-25 01:00:19.498   671  1013 W libbinder.IPCThreadState: Sending oneway calls to frozen process.
+12-25 01:00:19.510   671  2097 I WifiService: getWifiEnabledState uid=10189 state=3
+12-25 01:00:19.514  4737  4866 I NullBinder: NullBinder for android.net.action.RECOMMEND_NETWORKS triggering remote TransactionTooLargeException due to Service without Chimera impl, calling uid: 1000, calling pid: 0
+12-25 01:00:19.515  4737  4866 W libbinder.Binder: Large reply transaction of 1056768 bytes, interface descriptor , function: UNKNOWN_FUNCTION_NAME, code: 1, flags: 17
+12-25 01:00:19.591   671  1405 W AS.PlaybackActivityMon: No piid assigned for invalid/internal port id 15
+12-25 01:00:19.591   671  1405 W AS.PlaybackActivityMon: No piid assigned for invalid/internal port id 15
+12-25 01:00:19.622   510   604 D AudioFlinger: mixer(0x79a7100fb790) throttle end: throttle time(50)
+12-25 01:00:19.653   467  6206 W android.hardware.audio@7.1-impl.ranchu: consumeThread: timeout waiting for tinyalsa, error: ''
+12-25 01:00:19.778   510   558 I APM_AudioPolicyManager: getNewOutputDevices io 13 recent device override {AUDIO_DEVICE_OUT_SPEAKER, @:}
+12-25 01:00:19.962   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:19.987   671  1878 W InputChannel-JNI: Channel already disposed.
+12-25 01:00:20.027   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:20.114   671   702 W libbinder.IPCThreadState: Sending oneway calls to frozen process.
+12-25 01:00:20.126  6117  6117 I Choreographer: Skipped 31 frames!  The application may be doing too much work on its main thread.
+12-25 01:00:20.129   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:20.135  6117  6117 D WindowOnBackDispatcher: setTopOnBackInvokedCallback (unwrapped): android.app.Dialog$$ExternalSyntheticLambda2@7091b9c
+12-25 01:00:20.224   467  6206 W android.hardware.audio@7.1-impl.ranchu: consumeThread: timeout waiting for tinyalsa, error: ''
+12-25 01:00:20.486  6117  6117 I Surface : Creating surface for consumer unnamed-6117-5 with slotExpansion=1 for 64 slots
+12-25 01:00:20.488   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:20.556  6117  6117 I Surface : Creating surface for consumer VRI[ComponentActivity]#5(BLAST Consumer)5 with slotExpansion=1 for 64 slots
+12-25 01:00:20.655   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:20.735   467  6206 W android.hardware.audio@7.1-impl.ranchu: consumeThread: timeout waiting for tinyalsa, error: ''
+12-25 01:00:20.832   671  1013 D InetDiagMessage: Destroyed 0 sockets, proto=IPPROTO_TCP, family=AF_INET, states=14
+12-25 01:00:20.832   671  1013 D InetDiagMessage: Destroyed 0 sockets, proto=IPPROTO_TCP, family=AF_INET6, states=14
+12-25 01:00:20.840   671  1013 D InetDiagMessage: Destroyed live tcp sockets for uids={10155} in 23ms
+12-25 01:00:20.863   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:20.927   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:21.056  6117  6125 I HWUI    : Davey! duration=1244ms; Flags=1, FrameTimelineVsyncId=29583, IntendedVsync=570497239512, Vsync=571013906158, InputEventId=0, HandleInputStart=571028721461, AnimationStart=571028726881, PerformTraversalsStart=571032330045, DrawStart=571636811882, FrameDeadline=570513906178, FrameStartTime=571023321153, FrameInterval=16666666, WorkloadTarget=16666666, AnimationTime=571013906158, SyncQueued=571704784027, SyncStart=571828730556, IssueDrawCommandsStart=571828789817, SwapBuffers=571831361877, FrameCompleted=571865712799, DequeueBufferDuration=2816, QueueBufferDuration=162864, GpuCompleted=571865712799, SwapBuffersCompleted=571847125193, DisplayPresentTime=134587290534664, CommandSubmissionCompleted=571831361877, 
+12-25 01:00:21.057   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:21.253   467  6206 W android.hardware.audio@7.1-impl.ranchu: consumeThread: timeout waiting for tinyalsa, error: ''
+12-25 01:00:21.255   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:21.255   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:21.317  6117  6117 I Choreographer: Skipped 71 frames!  The application may be doing too much work on its main thread.
+12-25 01:00:21.414   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:21.415   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:21.449  6117  6204 I HWUI    : Davey! duration=1724ms; Flags=1, FrameTimelineVsyncId=29583, IntendedVsync=570497239512, Vsync=571013906158, InputEventId=0, HandleInputStart=571028721461, AnimationStart=571028726881, PerformTraversalsStart=571032330045, DrawStart=571960652809, FrameDeadline=571997235483, FrameStartTime=571023321153, FrameInterval=16666665, WorkloadTarget=16666666, AnimationTime=571013906158, SyncQueued=571961419340, SyncStart=571964922647, IssueDrawCommandsStart=571965012605, SwapBuffers=572058150662, FrameCompleted=572225402725, DequeueBufferDuration=4377, QueueBufferDuration=817926, GpuCompleted=572225402725, SwapBuffersCompleted=572211212514, DisplayPresentTime=8141203948516396019, CommandSubmissionCompleted=572058150662, 
+12-25 01:00:21.549   467  6206 W android.hardware.audio@7.1-impl.ranchu: consumeThread: timeout waiting for tinyalsa, error: ''
+12-25 01:00:21.594  6117  6204 I HWUI    : Davey! duration=1283ms; Flags=0, FrameTimelineVsyncId=29635, IntendedVsync=571030569119, Vsync=572213902334, InputEventId=0, HandleInputStart=572216054820, AnimationStart=572216059359, PerformTraversalsStart=572216232662, DrawStart=572216270283, FrameDeadline=571897239456, FrameStartTime=572214576602, FrameInterval=16666665, WorkloadTarget=16666666, AnimationTime=572213902334, SyncQueued=572216276594, SyncStart=572219826138, IssueDrawCommandsStart=572219868918, SwapBuffers=572219983001, FrameCompleted=572317706415, DequeueBufferDuration=5611, QueueBufferDuration=41593770, GpuCompleted=572315654796, SwapBuffersCompleted=572317706415, DisplayPresentTime=60129542145, CommandSubmissionCompleted=572219983001, 
+12-25 01:00:21.595   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:21.595   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:21.807   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:21.807   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:21.830  6117  6117 D WindowOnBackDispatcher: setTopOnBackInvokedCallback (unwrapped): androidx.navigationevent.OnBackInvokedInput$createOnBackAnimationCallback$1@5c9ae13
+12-25 01:00:21.871   467  6206 W android.hardware.audio@7.1-impl.ranchu: consumeThread: timeout waiting for tinyalsa, error: ''
+12-25 01:00:21.983   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:21.983   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:21.994  6117  6125 I HWUI    : Davey! duration=1452ms; Flags=0, FrameTimelineVsyncId=29635, IntendedVsync=571030569119, Vsync=572213902334, InputEventId=0, HandleInputStart=572216054820, AnimationStart=572216059359, PerformTraversalsStart=572216232662, DrawStart=572224165266, FrameDeadline=572597239402, FrameStartTime=572214576602, FrameInterval=16666666, WorkloadTarget=16666666, AnimationTime=572213902334, SyncQueued=572225197943, SyncStart=572562558198, IssueDrawCommandsStart=572562701245, SwapBuffers=572701315416, FrameCompleted=572820716673, DequeueBufferDuration=3286, QueueBufferDuration=262220, GpuCompleted=572820716673, SwapBuffersCompleted=572802521609, DisplayPresentTime=8309315333623353479, CommandSubmissionCompleted=572701315416, 
+12-25 01:00:22.245   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:22.245   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:22.351   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:22.351   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:22.471   467  6206 W android.hardware.audio@7.1-impl.ranchu: consumeThread: timeout waiting for tinyalsa, error: ''
+12-25 01:00:22.497   671  1007 D WifiClientModeImpl[72675:wlan0]: updateLinkLayerStatsRssiSpeedFrequencyCapabilities rssi=-50 TxLinkspeed=48 freq=2437 RxLinkSpeed=2
+12-25 01:00:22.497   671  1007 D WifiClientModeImpl[72675:wlan0]: reported txKbps 12000 rxKbps 30000
+12-25 01:00:22.498   671  1007 D WifiDataStall: tx tput in kbps: 37000
+12-25 01:00:22.498   671  1007 D WifiDataStall: rx tput in kbps: 37000
+12-25 01:00:22.498   671  1007 V WifiConfigManager: Updating scan detail cache freq=2437 BSSID=02:15:b2:00:00:01 RSSI=-50 for "AndroidWifi"NONE
+12-25 01:00:22.498   671  1007 D WifiThroughputPredictor:  utilization (LLS) 80 isBluetoothConnected: false final utilization: 80
+12-25 01:00:22.498   671  1007 D WifiThroughputPredictor:  BW: 0 RSSI: -50 Nss: 1 Mode: 1 symDur: 4000 snrDb 30 bitPerTone: 4500 rate: 54 throughput: 37
+12-25 01:00:22.498   671  1007 D WifiThroughputPredictor:  utilization (LLS) 80 isBluetoothConnected: false final utilization: 80
+12-25 01:00:22.498   671  1007 D WifiThroughputPredictor:  BW: 0 RSSI: -50 Nss: 1 Mode: 1 symDur: 4000 snrDb 30 bitPerTone: 4500 rate: 54 throughput: 37
+12-25 01:00:22.498   671  1007 D WifiThroughputPredictor:  utilization (LLS) 80 isBluetoothConnected: false final utilization: 80
+12-25 01:00:22.498   671  1007 D WifiThroughputPredictor:  BW: 0 RSSI: -50 Nss: 1 Mode: 1 symDur: 4000 snrDb 30 bitPerTone: 4500 rate: 54 throughput: 37
+12-25 01:00:22.498   671  1007 D WifiThroughputPredictor:  utilization (LLS) 80 isBluetoothConnected: false final utilization: 80
+12-25 01:00:22.498   671  1007 D WifiThroughputPredictor:  BW: 0 RSSI: -50 Nss: 1 Mode: 1 symDur: 4000 snrDb 30 bitPerTone: 4500 rate: 54 throughput: 37
+12-25 01:00:22.502   671  1013 W libbinder.IPCThreadState: Sending oneway calls to frozen process.
+12-25 01:00:22.504   671  1013 W libbinder.IPCThreadState: Sending oneway calls to frozen process.
+12-25 01:00:22.506   671  1013 W libbinder.IPCThreadState: Sending oneway calls to frozen process.
+12-25 01:00:22.507   671  1878 I WifiService: getConnectionInfo uid=10222
+12-25 01:00:22.507   671  1878 V WifiService: Clearing REDACT_FOR_LOCAL_MAC_ADDRESS for com.google.android.gms(uid=10222)
+12-25 01:00:22.507   671  1878 V WifiPermissionsUtil: checkCallersLocationPermission(com.google.android.gms): ok because uid 10222 has app-op android:fine_location
+12-25 01:00:22.507   671  1878 V WifiService: Clearing REDACT_FOR_ACCESS_FINE_LOCATION for com.google.android.gms(uid=10222)
+12-25 01:00:22.508   671  1013 W libbinder.IPCThreadState: Sending oneway calls to frozen process.
+12-25 01:00:22.508   671  1013 W libbinder.IPCThreadState: Sending oneway calls to frozen process.
+12-25 01:00:22.517   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:22.517   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:22.526  4030  4030 W JobService: onNetworkChanged() not implemented in androidx.work.impl.background.systemjob.SystemJobService. Must override in a subclass.
+12-25 01:00:22.529   671  1007 I HalDevMgr: bestIfaceCreationProposal is null, requestIface=STA, existingIface=[name=wlan0 type=STA]
+12-25 01:00:22.533   671  1007 D WifiScoreCard: BSSID update SIGNAL_POLL ID: 2056953477 SSID: "AndroidWifi", BSSID: 02:15:b2:00:00:01, MAC: 02:15:b2:00:00:00, IP: /10.0.2.16, Security type: 0, Supplicant state: COMPLETED, Wi-Fi standard: legacy, RSSI: -50, Link speed: 48Mbps, Tx Link speed: 48Mbps, Max Supported Tx Link speed: 54Mbps, Calculated Tx : 0Mbps, Rx Link speed: 2Mbps, Max Supported Rx Link speed: 54Mbps, Calculated Rx : 0Mbps, Frequency: 2437MHz, Net ID: 0, Metered hint: false, score: 100, isUsable: true, CarrierMerged: false, SubscriptionId: -1, IsPrimary: 1, Trusted: true, Restricted: false, Ephemeral: false, OEM paid: false, OEM private: false, OSU AP: false, FQDN: <none>, Provider friendly name: <none>, Requesting package name: <none>"AndroidWifi"openMLO Information: , Is TID-To-Link negotiation supported by the AP: false, AP MLD Address: <none>, AP MLO Link Id: <none>, AP MLO Affiliated links: <none>, Vendor Data: <none>
+12-25 01:00:22.533   671  1007 D WifiScoreCard: txRate: 2 txSpeed: 48
+12-25 01:00:22.533   671  1007 D WifiScoreCard: network update SIGNAL_POLL "AndroidWifi" ID: 868369915 RSSI -50 txSpeed -1
+12-25 01:00:22.533   671  1007 D WifiClientModeImpl[72675:wlan0]:  ClientModeImpl$L2ConnectedState screen=on 2 0 "AndroidWifi" 02:15:b2:00:00:01 rssi=-50 f=2437 sc=100 link=48 tx=1.2, 0.0, 0.0 rx=1.2 bcn=0 [on:0 tx:0 rx:0 period:3042] from screen [on:0 period:-1430874491] score=100
+12-25 01:00:22.540   671  1908 I WifiService: getWifiEnabledState uid=10189 state=3
+12-25 01:00:22.549  4737  4861 I NullBinder: NullBinder for android.net.action.RECOMMEND_NETWORKS triggering remote TransactionTooLargeException due to Service without Chimera impl, calling uid: 1000, calling pid: 0
+12-25 01:00:22.556  4737  4861 W libbinder.Binder: Large reply transaction of 1056768 bytes, interface descriptor , function: UNKNOWN_FUNCTION_NAME, code: 1, flags: 17
+12-25 01:00:22.680   467  6206 W android.hardware.audio@7.1-impl.ranchu: consumeThread: timeout waiting for tinyalsa, error: ''
+12-25 01:00:22.683   467  5581 D android.hardware.audio@7.1-impl.ranchu: threadLoop: entering standby, frames: 938944
+12-25 01:00:22.683   467  5581 D android.hardware.audio@7.1-impl.ranchu: ~TinyalsaSink: joining consumeThread
+12-25 01:00:22.683   467  6206 D android.hardware.audio@7.1-impl.ranchu: consumeThread: exiting
+12-25 01:00:22.684   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:22.684   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:22.913   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:22.913   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:23.199   671  1461 W AS.PlaybackActivityMon: No piid assigned for invalid/internal port id 15
+12-25 01:00:23.200   671  1906 W AS.PlaybackActivityMon: No piid assigned for invalid/internal port id 15
+12-25 01:00:23.202   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:23.203   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:23.264   510   604 D AudioFlinger: mixer(0x79a7100fb790) throttle end: throttle time(22)
+12-25 01:00:23.294   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:23.295   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:23.412   510   558 I APM_AudioPolicyManager: getNewOutputDevices io 13 recent device override {AUDIO_DEVICE_OUT_SPEAKER, @:}
+12-25 01:00:23.487   467  6208 W android.hardware.audio@7.1-impl.ranchu: consumeThread: timeout waiting for tinyalsa, error: ''
+12-25 01:00:23.507  6117  6117 D WindowOnBackDispatcher: setTopOnBackInvokedCallback (unwrapped): null
+12-25 01:00:23.773   467  6208 W android.hardware.audio@7.1-impl.ranchu: consumeThread: timeout waiting for tinyalsa, error: ''
+12-25 01:00:23.787   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:23.787   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:23.932  6117  6131 D HWUI    : endAllActiveAnimators on 0x7a692ba7bdb0 (UnprojectedRipple) with handle 0x7a686ba4b340
+12-25 01:00:23.933   467  6208 W android.hardware.audio@7.1-impl.ranchu: consumeThread: timeout waiting for tinyalsa, error: ''
+12-25 01:00:23.944   671  1013 D InetDiagMessage: Destroyed 0 sockets, proto=IPPROTO_TCP, family=AF_INET, states=14
+12-25 01:00:23.950  6117  6117 I Choreographer: Skipped 36 frames!  The application may be doing too much work on its main thread.
+12-25 01:00:23.952   671  1013 D InetDiagMessage: Destroyed 0 sockets, proto=IPPROTO_TCP, family=AF_INET6, states=14
+12-25 01:00:23.952   671  1013 D InetDiagMessage: Destroyed live tcp sockets for uids={10157} in 14ms
+12-25 01:00:23.955   671  1013 D InetDiagMessage: Destroyed 0 sockets, proto=IPPROTO_TCP, family=AF_INET, states=14
+12-25 01:00:23.956   671  1013 D InetDiagMessage: Destroyed 0 sockets, proto=IPPROTO_TCP, family=AF_INET6, states=14
+12-25 01:00:23.956   671  1013 D InetDiagMessage: Destroyed live tcp sockets for uids={20157} in 4ms
+12-25 01:00:24.193   671  2097 W AS.PlaybackActivityMon: No piid assigned for invalid/internal port id 15
+12-25 01:00:24.197   510   604 D AudioFlinger: mixer(0x79a7100fb790) throttle end: throttle time(8)
+12-25 01:00:24.203   671  1405 W AS.PlaybackActivityMon: No piid assigned for invalid/internal port id 15
+12-25 01:00:24.220   467  6208 W android.hardware.audio@7.1-impl.ranchu: consumeThread: timeout waiting for tinyalsa, error: ''
+12-25 01:00:24.307   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:24.313  6117  6139 I HWUI    : Davey! duration=791ms; Flags=0, FrameTimelineVsyncId=29888, IntendedVsync=574230561594, Vsync=574830561570, InputEventId=0, HandleInputStart=574847177627, AnimationStart=574847181735, PerformTraversalsStart=574847391958, DrawStart=574847424749, FrameDeadline=574247228260, FrameStartTime=574847090245, FrameInterval=16666666, WorkloadTarget=16666666, AnimationTime=574830561570, SyncQueued=574850900805, SyncStart=574854102229, IssueDrawCommandsStart=574854752603, SwapBuffers=574859538574, FrameCompleted=575025351441, DequeueBufferDuration=3095, QueueBufferDuration=489464, GpuCompleted=575025351441, SwapBuffersCompleted=575015917316, DisplayPresentTime=1934823969, CommandSubmissionCompleted=574859538574, 
+12-25 01:00:24.359  6117  6121 I pp.tether.phone: Background concurrent mark compact GC freed 2482KB AllocSpace bytes, 1(20KB) LOS objects, 49% free, 4926KB/9853KB, paused 149us,2.464ms total 231.453ms
+12-25 01:00:24.389   510   558 I APM_AudioPolicyManager: getNewOutputDevices io 13 recent device override {AUDIO_DEVICE_OUT_SPEAKER, @:}
+12-25 01:00:24.393   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:24.456   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:24.810   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:24.913   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:24.958   467  6208 W android.hardware.audio@7.1-impl.ranchu: consumeThread: timeout waiting for tinyalsa, error: ''
+12-25 01:00:25.051   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:25.141   671  1405 V GrammaticalInflectionUtils: AttributionSource: AttributionSource { uid = 10237, packageName = null, attributionTag = null, token = android.os.Binder@c62c191, deviceId = 0, next = null } does not have READ_SYSTEM_GRAMMATICAL_GENDER permission.
+12-25 01:00:25.238  1418  1418 D RecentsView: onTaskDisplayChanged: 16, new displayId = 0
+12-25 01:00:25.276   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:25.321  1111  1159 W DisconnectHandler: No disconnect change found in the transition, not handling request.
+12-25 01:00:25.383   467  6208 W android.hardware.audio@7.1-impl.ranchu: consumeThread: timeout waiting for tinyalsa, error: ''
+12-25 01:00:25.395  1111  1242 D SplashScreenView: Build android.window.SplashScreenView{488d0da V.E...... ......ID 0,0-0,0}
+12-25 01:00:25.395  1111  1242 D SplashScreenView: Icon: view: null drawable: null size: 0
+12-25 01:00:25.395  1111  1242 D SplashScreenView: Branding: view: android.view.View{7f890b G.ED..... ......I. 0,0-0,0 #1020574 android:id/splashscreen_branding_view} drawable: null size w: 0 h: 0
+12-25 01:00:25.425   671  1461 W InputChannel-JNI: Channel already disposed.
+12-25 01:00:25.479  1111  1241 I Surface : Creating surface for consumer unnamed-1111-14 with slotExpansion=1 for 64 slots
+12-25 01:00:25.479  1111  1241 I Surface : Creating surface for consumer VRI[test]#14(BLAST Consumer)14 with slotExpansion=1 for 64 slots
+12-25 01:00:25.543   671  1007 D WifiClientModeImpl[72675:wlan0]: updateLinkLayerStatsRssiSpeedFrequencyCapabilities rssi=-50 TxLinkspeed=2 freq=2437 RxLinkSpeed=2
+12-25 01:00:25.543   671  1007 D WifiClientModeImpl[72675:wlan0]: reported txKbps 12000 rxKbps 30000
+12-25 01:00:25.559   671  1007 D WifiDataStall: tx tput in kbps: 37000
+12-25 01:00:25.560   671  1007 D WifiDataStall: rx tput in kbps: 37000
+12-25 01:00:25.560   671  1007 V WifiConfigManager: Updating scan detail cache freq=2437 BSSID=02:15:b2:00:00:01 RSSI=-50 for "AndroidWifi"NONE
+12-25 01:00:25.560   671  1007 D WifiThroughputPredictor:  utilization (LLS) 80 isBluetoothConnected: false final utilization: 80
+12-25 01:00:25.560   671  1007 D WifiThroughputPredictor:  BW: 0 RSSI: -50 Nss: 1 Mode: 1 symDur: 4000 snrDb 30 bitPerTone: 4500 rate: 54 throughput: 37
+12-25 01:00:25.560   671  1007 D WifiThroughputPredictor:  utilization (LLS) 80 isBluetoothConnected: false final utilization: 80
+12-25 01:00:25.560   671  1007 D WifiThroughputPredictor:  BW: 0 RSSI: -50 Nss: 1 Mode: 1 symDur: 4000 snrDb 30 bitPerTone: 4500 rate: 54 throughput: 37
+12-25 01:00:25.560   671  1007 D WifiThroughputPredictor:  utilization (LLS) 80 isBluetoothConnected: false final utilization: 80
+12-25 01:00:25.560   671  1007 D WifiThroughputPredictor:  BW: 0 RSSI: -50 Nss: 1 Mode: 1 symDur: 4000 snrDb 30 bitPerTone: 4500 rate: 54 throughput: 37
+12-25 01:00:25.560   671  1007 D WifiThroughputPredictor:  utilization (LLS) 80 isBluetoothConnected: false final utilization: 80
+12-25 01:00:25.560   671  1007 D WifiThroughputPredictor:  BW: 0 RSSI: -50 Nss: 1 Mode: 1 symDur: 4000 snrDb 30 bitPerTone: 4500 rate: 54 throughput: 37
+12-25 01:00:25.615   449   474 I netd    : tetherGetStats() -> {[]} <6.94ms>
+12-25 01:00:25.651   514   605 I libbinder.BpBinder: onLastStrongRef automatically unlinking death recipients for binder (0x744e6e03a270) with descriptor: '(not cached)'
+12-25 01:00:25.659  1418  1418 D RecentTasksList: invalidateLoadedTasks - previous requestLoadId: -1
+12-25 01:00:25.659  1418  1418 D RecentTasksList: invalidateLoadedTasks - previous requestLoadId: -1
+12-25 01:00:25.683   671  1007 I HalDevMgr: bestIfaceCreationProposal is null, requestIface=STA, existingIface=[name=wlan0 type=STA]
+12-25 01:00:25.694   671  1007 D WifiScoreCard: BSSID update SIGNAL_POLL ID: 2056953477 SSID: "AndroidWifi", BSSID: 02:15:b2:00:00:01, MAC: 02:15:b2:00:00:00, IP: /10.0.2.16, Security type: 0, Supplicant state: COMPLETED, Wi-Fi standard: legacy, RSSI: -50, Link speed: 2Mbps, Tx Link speed: 2Mbps, Max Supported Tx Link speed: 54Mbps, Calculated Tx : 0Mbps, Rx Link speed: 2Mbps, Max Supported Rx Link speed: 54Mbps, Calculated Rx : 0Mbps, Frequency: 2437MHz, Net ID: 0, Metered hint: false, score: 100, isUsable: true, CarrierMerged: false, SubscriptionId: -1, IsPrimary: 1, Trusted: true, Restricted: false, Ephemeral: false, OEM paid: false, OEM private: false, OSU AP: false, FQDN: <none>, Provider friendly name: <none>, Requesting package name: <none>"AndroidWifi"openMLO Information: , Is TID-To-Link negotiation supported by the AP: false, AP MLD Address: <none>, AP MLO Link Id: <none>, AP MLO Affiliated links: <none>, Vendor Data: <none>
+12-25 01:00:25.700   671  1007 D WifiScoreCard: txRate: 3 txSpeed: 2
+12-25 01:00:25.700   671  1007 D WifiScoreCard: network update SIGNAL_POLL "AndroidWifi" ID: 868369915 RSSI -50 txSpeed -1
+12-25 01:00:25.707   671  1007 D WifiClientModeImpl[72675:wlan0]:  ClientModeImpl$L2ConnectedState screen=on 2 0 "AndroidWifi" 02:15:b2:00:00:01 rssi=-50 f=2437 sc=100 link=2 tx=2.1, 0.0, 0.0 rx=2.1 bcn=0 [on:0 tx:0 rx:0 period:3174] from screen [on:0 period:-1430871317] score=100
+12-25 01:00:25.712   449   474 I netd    : setProcSysNet(4, 2, wlan0, retrans_time_ms, 750) <0.10ms>
+12-25 01:00:25.717   449   474 I netd    : setProcSysNet(4, 2, wlan0, ucast_solicit, 5) <0.06ms>
+12-25 01:00:25.720   449   474 I netd    : setProcSysNet(6, 2, wlan0, retrans_time_ms, 750) <0.06ms>
+12-25 01:00:25.721   449   474 I netd    : setProcSysNet(6, 2, wlan0, ucast_solicit, 5) <0.02ms>
+12-25 01:00:25.724   671  1013 W libbinder.IPCThreadState: Sending oneway calls to frozen process.
+12-25 01:00:25.724   671  1013 W libbinder.IPCThreadState: Sending oneway calls to frozen process.
+12-25 01:00:25.724   671  1013 W libbinder.IPCThreadState: Sending oneway calls to frozen process.
+12-25 01:00:25.738  6117  6117 D LifecycleMonitor: Lifecycle status change: androidx.activity.ComponentActivity@62b8fa7 in: PAUSED
+12-25 01:00:25.738  6117  6117 V ActivityScenario: Update currentActivityStage to PAUSED, currentActivity=androidx.activity.ComponentActivity@62b8fa7
+12-25 01:00:25.800  4030  4030 W JobService: onNetworkChanged() not implemented in androidx.work.impl.background.systemjob.SystemJobService. Must override in a subclass.
+12-25 01:00:25.835   671  1461 W libbinder.IPCThreadState: Sending oneway calls to frozen process.
+12-25 01:00:25.962  1111  1241 I Choreographer: Skipped 30 frames!  The application may be doing too much work on its main thread.
+12-25 01:00:25.954  6146  6159 I GFXSTREAM: [eglDisplay.cpp(297)] Opening libGLESv1_CM_emulation.so
+12-25 01:00:25.973   671  1190 I WifiService: getWifiEnabledState uid=10189 state=3
+12-25 01:00:25.982  6146  6159 I GFXSTREAM: [eglDisplay.cpp(297)] Opening libGLESv2_emulation.so
+12-25 01:00:25.983  6146  6159 W libc    : Access denied finding property "vendor.mesa.virtgpu.kumquat"
+12-25 01:00:26.053   671  2097 I WifiService: getConnectionInfo uid=10222
+12-25 01:00:26.053   671  2097 V WifiService: Clearing REDACT_FOR_LOCAL_MAC_ADDRESS for com.google.android.gms(uid=10222)
+12-25 01:00:26.053   671  2097 V WifiPermissionsUtil: checkCallersLocationPermission(com.google.android.gms): ok because uid 10222 has app-op android:fine_location
+12-25 01:00:26.053   671  2097 V WifiService: Clearing REDACT_FOR_ACCESS_FINE_LOCATION for com.google.android.gms(uid=10222)
+12-25 01:00:26.056  1219  1380 D IpClient/wlan0: interfaceLinkStateChanged: ifindex 16 up
+12-25 01:00:26.056   671  1013 W libbinder.IPCThreadState: Sending oneway calls to frozen process.
+12-25 01:00:26.056   671  1013 W libbinder.IPCThreadState: Sending oneway calls to frozen process.
+12-25 01:00:26.056   671  1013 W libbinder.IPCThreadState: Sending oneway calls to frozen process.
+12-25 01:00:26.056   671  1013 W libbinder.IPCThreadState: Sending oneway calls to frozen process.
+12-25 01:00:26.057   449   474 I netd    : setProcSysNet(4, 2, wlan0, retrans_time_ms, 750) <0.04ms>
+12-25 01:00:26.062   467  6208 W android.hardware.audio@7.1-impl.ranchu: consumeThread: timeout waiting for tinyalsa, error: ''
+12-25 01:00:26.076  1418  1418 D RecentTasksList: invalidateLoadedTasks - previous requestLoadId: -1
+12-25 01:00:26.076   449   474 I netd    : setProcSysNet(4, 2, wlan0, ucast_solicit, 10) <0.04ms>
+12-25 01:00:26.076   449   474 I netd    : setProcSysNet(6, 2, wlan0, retrans_time_ms, 750) <0.02ms>
+12-25 01:00:26.076   449   474 I netd    : setProcSysNet(6, 2, wlan0, ucast_solicit, 10) <0.01ms>
+12-25 01:00:26.079  1219  1380 D IpClient/wlan0: interfaceLinkStateChanged: ifindex 16 up
+12-25 01:00:26.168   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:26.254  4737  4779 I NullBinder: NullBinder for android.net.action.RECOMMEND_NETWORKS triggering remote TransactionTooLargeException due to Service without Chimera impl, calling uid: 1000, calling pid: 0
+12-25 01:00:26.259   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:26.311   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:26.313  4737  4779 W libbinder.Binder: Large reply transaction of 1056768 bytes, interface descriptor , function: UNKNOWN_FUNCTION_NAME, code: 1, flags: 17
+12-25 01:00:26.327   671  1190 W system_server: Long monitor contention with owner android.anim (698) at void com.android.server.wm.AbsAppSnapshotController.lambda$recordSnapshotInner$0(com.android.server.wm.WindowContainer, java.util.function.Consumer, android.window.TaskSnapshot)(AbsAppSnapshotController.java:204) waiters=0 in void com.android.server.wm.ActivityClientController.setTaskDescription(android.os.IBinder, android.app.ActivityManager$TaskDescription) for 288ms
+12-25 01:00:26.329   671   693 W system_server: Long monitor contention with owner android.anim (698) at void com.android.server.wm.AbsAppSnapshotController.lambda$recordSnapshotInner$0(com.android.server.wm.WindowContainer, java.util.function.Consumer, android.window.TaskSnapshot)(AbsAppSnapshotController.java:204) waiters=1 in void com.android.server.wm.WindowManagerService.monitor() for 274ms
+12-25 01:00:26.338   467  6208 W android.hardware.audio@7.1-impl.ranchu: consumeThread: timeout waiting for tinyalsa, error: ''
+12-25 01:00:26.344  6146  6159 W HWUI    : Failed to initialize 101010-2 format, error = EGL_SUCCESS
+12-25 01:00:26.346  1418  1446 D PreloadThumbnailUseCase: Preloading thumbnails for task ids: [[id=15 windowingMode=1 user=0 lastActiveTime=576195] null, [id=16 windowingMode=1 user=0 lastActiveTime=576732] null]
+12-25 01:00:26.451  1418  1418 D RecentTasksList: invalidateLoadedTasks - previous requestLoadId: -1
+12-25 01:00:26.484  6146  6146 D AutofillManager: Fill dialog is enabled:false, hints=[]
+12-25 01:00:26.676  6146  6150 I ther.phone.test: Background concurrent mark compact GC freed 1241KB AllocSpace bytes, 0(0B) LOS objects, 49% free, 1960KB/3920KB, paused 3.945ms,2.702ms total 480.810ms
+12-25 01:00:26.762   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:26.880   467  6208 W android.hardware.audio@7.1-impl.ranchu: consumeThread: timeout waiting for tinyalsa, error: ''
+12-25 01:00:26.899   671  2097 W InputChannel-JNI: Channel already disposed.
+12-25 01:00:26.926  6146  6146 D WindowOnBackDispatcher: setTopOnBackInvokedCallback (unwrapped): android.app.Activity$$ExternalSyntheticLambda0@9d6346a
+12-25 01:00:26.926  6146  6146 D VRI[InstrumentationActivityInvoker$EmptyActivity]: WindowInsets changed: 1080x2400 statusBars:[0,63,0,0] navigationBars:[0,0,0,63] mandatorySystemGestures:[0,168,0,84] 
+12-25 01:00:26.947  6146  6146 I Surface : Creating surface for consumer unnamed-6146-1 with slotExpansion=1 for 64 slots
+12-25 01:00:26.948  6146  6146 I Surface : Creating surface for consumer VRI[InstrumentationActivityInvoker$EmptyActivity]#1(BLAST Consumer)1 with slotExpansion=1 for 64 slots
+12-25 01:00:26.981   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:27.095  1111  1159 W DisconnectHandler: No disconnect change found in the transition, not handling request.
+12-25 01:00:27.097   514  1307 I libbinder.BpBinder: onLastStrongRef automatically unlinking death recipients for binder (0x744e6e038d20) with descriptor: '(not cached)'
+12-25 01:00:27.192   467  6208 W android.hardware.audio@7.1-impl.ranchu: consumeThread: timeout waiting for tinyalsa, error: ''
+12-25 01:00:27.229  6117  6117 D VRI[ComponentActivity]: visibilityChanged oldVisibility=true newVisibility=false
+12-25 01:00:27.266   467  5581 D android.hardware.audio@7.1-impl.ranchu: threadLoop: entering standby, frames: 1118464
+12-25 01:00:27.275   467  5581 D android.hardware.audio@7.1-impl.ranchu: ~TinyalsaSink: joining consumeThread
+12-25 01:00:27.275   467  6208 D android.hardware.audio@7.1-impl.ranchu: consumeThread: exiting
+12-25 01:00:27.412  6117  6117 D LifecycleMonitor: Lifecycle status change: androidx.activity.ComponentActivity@62b8fa7 in: STOPPED
+12-25 01:00:27.412  6117  6117 V ActivityScenario: Update currentActivityStage to STOPPED, currentActivity=androidx.activity.ComponentActivity@62b8fa7
+12-25 01:00:27.497  6117  6117 D WindowOnBackDispatcher: setTopOnBackInvokedCallback (unwrapped): null
+12-25 01:00:27.515   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:27.637  3165  3273 D SatelliteController: isInCarrierRoamingNbIotNtn: satellite is disabled
+12-25 01:00:27.664  3165  3273 D SatelliteController: getCarrierRoamingNtnConnectType: Checking connect type from PLMN config for subId: 1
+12-25 01:00:27.664  3165  3273 D TelephonyConfigUpdateInstallReceiver: getConfigParser: domain=satellite
+12-25 01:00:27.664  3165  3273 V SatelliteController: satelliteConfigParser is not ready
+12-25 01:00:27.664  3165  3273 D SatelliteController: isSatelliteAttachSupportedViaConfigupdater: return null (satelliteConfig is null)
+12-25 01:00:27.665  3165  3273 D SatelliteController: getSatellitePerPlmnConfiguration: invalid subId or not supported via carrier.
+12-25 01:00:27.665  3165  3273 D SatelliteController: getCarrierRoamingNtnConnectType: config: null
+12-25 01:00:27.665  3165  3273 D TelephonyConfigUpdateInstallReceiver: getConfigParser: domain=satellite
+12-25 01:00:27.665  3165  3273 V SatelliteController: satelliteConfigParser is not ready
+12-25 01:00:27.665  3165  3273 D SatelliteController: getCarrierRoamingNtnConnectTypeViaConfigUpdater: return null (satelliteConfig is null)
+12-25 01:00:27.665  3165  3273 D SatelliteController: getCarrierRoamingNtnConnectType: Falling back to global carrier config connect type: 0
+12-25 01:00:27.665  3165  3273 D TelephonyConfigUpdateInstallReceiver: getConfigParser: domain=satellite
+12-25 01:00:27.665  3165  3273 V SatelliteController: satelliteConfigParser is not ready
+12-25 01:00:27.665  3165  3273 D SatelliteController: isSatelliteAttachSupportedViaConfigupdater: return null (satelliteConfig is null)
+12-25 01:00:27.665  3165  3273 D SatelliteController: getCarrierRoamingNtnConnectType: Checking connect type from PLMN config for subId: 1
+12-25 01:00:27.665  3165  3273 D TelephonyConfigUpdateInstallReceiver: getConfigParser: domain=satellite
+12-25 01:00:27.665  3165  3273 V SatelliteController: satelliteConfigParser is not ready
+12-25 01:00:27.665  3165  3273 D SatelliteController: isSatelliteAttachSupportedViaConfigupdater: return null (satelliteConfig is null)
+12-25 01:00:27.665  3165  3273 D SatelliteController: getSatellitePerPlmnConfiguration: invalid subId or not supported via carrier.
+12-25 01:00:27.665  3165  3273 D SatelliteController: getCarrierRoamingNtnConnectType: config: null
+12-25 01:00:27.665  3165  3273 D TelephonyConfigUpdateInstallReceiver: getConfigParser: domain=satellite
+12-25 01:00:27.665  3165  3273 V SatelliteController: satelliteConfigParser is not ready
+12-25 01:00:27.665  3165  3273 D SatelliteController: getCarrierRoamingNtnConnectTypeViaConfigUpdater: return null (satelliteConfig is null)
+12-25 01:00:27.665  3165  3273 D SatelliteController: getCarrierRoamingNtnConnectType: Falling back to global carrier config connect type: 0
+12-25 01:00:27.665  3165  3273 D TelephonyConfigUpdateInstallReceiver: getConfigParser: domain=satellite
+12-25 01:00:27.665  3165  3273 V SatelliteController: satelliteConfigParser is not ready
+12-25 01:00:27.665  3165  3273 D SatelliteController: isSatelliteAttachSupportedViaConfigupdater: return null (satelliteConfig is null)
+12-25 01:00:27.672  6117  6117 D LifecycleMonitor: Lifecycle status change: androidx.activity.ComponentActivity@62b8fa7 in: DESTROYED
+12-25 01:00:27.696  6117  6117 V ActivityScenario: Update currentActivityStage to DESTROYED, currentActivity=null
+12-25 01:00:27.735   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:27.757  6146  6210 I HWUI    : Davey! duration=710ms; Flags=1, FrameTimelineVsyncId=30395, IntendedVsync=577797228118, Vsync=577813894783, InputEventId=0, HandleInputStart=577822935967, AnimationStart=577822938933, PerformTraversalsStart=577822939513, DrawStart=578004751729, FrameDeadline=577813894784, FrameStartTime=577822932080, FrameInterval=16666665, WorkloadTarget=16666666, AnimationTime=577813894783, SyncQueued=578004930061, SyncStart=578128933226, IssueDrawCommandsStart=578129239859, SwapBuffers=578395729130, FrameCompleted=578631897818, DequeueBufferDuration=3537, QueueBufferDuration=382314, GpuCompleted=578631897818, SwapBuffersCompleted=578625187616, DisplayPresentTime=0, CommandSubmissionCompleted=578395729130, 
+12-25 01:00:27.765   671  1910 W system_server: Long monitor contention with owner android.display (697) at void com.android.server.wm.ActivityRecord$1.run()(ActivityRecord.java:915) waiters=2 in int com.android.server.wm.WindowManagerService.relayoutWindow(com.android.server.wm.Session, android.view.IWindow, android.view.WindowManager$LayoutParams, int, int, int, int, int, int, android.view.WindowRelayoutResult, android.view.SurfaceControl) for 436ms
+12-25 01:00:27.795  1418  1418 D BaseActivity: Launcher flags updated: [state_started] +[state_started]
+12-25 01:00:27.799  1418  1418 D BaseActivity: Launcher flags updated: [state_started|state_resumed|state_user_active] +[state_resumed|state_user_active]
+12-25 01:00:27.808  1418  1418 D BaseActivity: Launcher flags updated: [state_started|state_resumed|state_user_active] +[]
+12-25 01:00:27.810  1418  1418 D RecentTasksList: invalidateLoadedTasks - previous requestLoadId: -1
+12-25 01:00:27.819   449   474 I netd    : tetherGetStats() -> {[]} <3.02ms>
+12-25 01:00:27.830  1418  1418 D SmartspaceInteractor: notifySmartspaceEvent: SmartspaceTargetEvent{mSmartspaceTarget=null, mSmartspaceActionId='null', mEventType=6}
+12-25 01:00:27.831   514   561 W skia    : AGTM parsing failed flags.readFromStream(s) at 159
+12-25 01:00:27.837  1418  1418 I Surface : Creating surface for consumer unnamed-1418-158 with slotExpansion=1 for 64 slots
+12-25 01:00:27.843  1418  1418 I Surface : Creating surface for consumer VRI[NexusLauncherActivity]#9(BLAST Consumer)9 with slotExpansion=1 for 64 slots
+12-25 01:00:27.863  6117  6129 D IdlingRegistry: Unregistering idling resources: [androidx.compose.ui.test.EspressoLink@cd6f678]
+12-25 01:00:27.899  1418  1418 D SsBaseTemplateCard: Passed-in item info is null
+12-25 01:00:27.899  1418  1418 D SsBaseTemplateCard: Passed-in item info is null
+12-25 01:00:27.899  1418  1418 D SsBaseTemplateCard: Passed-in item info is null
+12-25 01:00:27.899  1418  1418 D SsBaseTemplateCard: Passed-in item info is null
+12-25 01:00:27.899  1418  1418 I SsBaseTemplateCard: Secondary card pane is null
+12-25 01:00:27.902  6117  6117 D ViewRootImpl: Skipping stats log for color mode
+12-25 01:00:27.904  1418  1418 D BaseDepthController: setSurface:
+12-25 01:00:27.904  1418  1418 D BaseDepthController: 	mWaitingOnSurfaceValidity: false
+12-25 01:00:27.904  1418  1418 D BaseDepthController: 	mBaseSurface: Surface(name=VRI-com.google.android.apps.nexuslauncher/com.google.android.apps.nexuslauncher.NexusLauncherActivity#247)/@0x518a3cc
+12-25 01:00:27.915  1418  1418 V BaseDepthController: Applying blur: 0 to Surface(name=VRI-com.google.android.apps.nexuslauncher/com.google.android.apps.nexuslauncher.NexusLauncherActivity#247)/@0x518a3cc applyImmediately: false
+12-25 01:00:27.915  1418  1418 D BaseDepthController: shouldBlurWorkspace: false targetState: Normal currentStableState: Normal mCurrentBlur: 0 mLauncher.getDepthBlurTargets(): [com.android.launcher3.Workspace{1db7df1 V.ED..... ......ID 0,0-1080,2400 #7f0a0486 app:id/workspace}, com.android.launcher3.Hotseat{43a3dd6 V.ED..... .......D 0,1905-1080,2400 #7f0a01f6 app:id/hotseat}]
+12-25 01:00:27.915  1418  1446 D PreloadThumbnailUseCase: Preloading thumbnails for task ids: [[id=15 windowingMode=1 user=0 lastActiveTime=576195] null, [id=16 windowingMode=1 user=0 lastActiveTime=577811] null]
+12-25 01:00:27.975  1111  1413 D WallpaperService: onVisibilityChanged(true): com.android.systemui.wallpapers.ImageWallpaper$CanvasEngine@175c41c
+12-25 01:00:27.996  6117  6117 I Choreographer: Skipped 34 frames!  The application may be doing too much work on its main thread.
+12-25 01:00:28.086  6117  6129 I TestRunner: finished: pairs_controls_and_confirms_before_shutting_down(app.tether.phone.LinkInstrumentedTest)
