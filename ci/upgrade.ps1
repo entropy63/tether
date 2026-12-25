@@ -3,6 +3,8 @@
 # installer while the old app runs.
 param([Parameter(Mandatory)][string]$Old, [Parameter(Mandatory)][string]$New, [Parameter(Mandatory)][string]$Out)
 $ErrorActionPreference = 'Stop'
+# This script deletes Tether's data and stops every Tether. Only for a throwaway machine.
+if ($env:GITHUB_ACTIONS -ne 'true') { throw 'Not for a PC in use: this would delete real Tether data. Use ci/local/run.ps1.' }
 New-Item -ItemType Directory -Force $Out | Out-Null
 $report = Join-Path $Out 'upgrade.txt'
 $script:failed = @()
