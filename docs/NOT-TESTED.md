@@ -89,6 +89,12 @@ whether its state really follows the sound is itself untested.
 - Never used with a real phone: how quickly a change shows, and whether the names
   match what Windows' own mixer shows.
 
+## Held keys from the phone (0.8.0)
+
+- The rules are tested with a pretend PC. No real key is pressed by any test: that
+  Windows takes the shortcuts, that the key that means nothing stops the Start menu,
+  and that Ctrl+C works with the Arabic layout are all untried.
+
 ## Phone control (PC half)
 
 The rules are tested against a pretend PC, over the real encrypted link on one machine.

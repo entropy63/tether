@@ -13,7 +13,7 @@ use tether_control::net::Adapter;
 use tether_control::{Controller, Hooks, Machine, Options, SoundSession};
 use tether_link::client::{self, LinkError, PcRecord};
 use tether_link::server::{Server, ServerOptions};
-use tether_link::types::{AudioOutput, Blocked, Key, MouseButton, Stats};
+use tether_link::types::{AudioOutput, Blocked, Key, Modifier, MouseButton, Stats};
 use tether_link::{Command, CommandError, Fingerprint, Identity, PhoneStore, Projection, Session};
 
 pub struct Pc {
@@ -212,6 +212,12 @@ impl Machine for FakeMachine {
     }
     fn key(&self, key: Key) -> Result<(), CommandError> {
         self.press(format!("key {key:?}"))
+    }
+    fn modifier(&self, modifier: Modifier, down: bool) -> Result<(), CommandError> {
+        self.press(format!("{modifier:?} {}", if down { "down" } else { "up" }))
+    }
+    fn mask_tap(&self) -> Result<(), CommandError> {
+        self.press("mask")
     }
     fn type_text(&self, text: &str) -> Result<(), CommandError> {
         self.press(format!("text {text}"))
