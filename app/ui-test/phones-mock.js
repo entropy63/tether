@@ -37,6 +37,9 @@
     public_network: !!config.publicNetwork,
     question: null,
     refuse: !!config.refuse,
+    // "Find my phone": whether a rung phone picks up, and what the tray left to say.
+    picksUp: config.picksUp !== false,
+    notice: config.notice || null,
   };
 
   const view = (needRule = false) => copy({
@@ -82,6 +85,16 @@
       if (allow) state.phones.push(phone({ name: asked.name }));
       return view();
     },
+    phones_ring({ id }) {
+      const rung = state.phones.find((p) => p.id === id);
+      if (!rung || !rung.connected) throw "This phone is not connected.";
+      return state.picksUp;
+    },
+    ring_notice() {
+      const notice = state.notice;
+      state.notice = null;
+      return notice;
+    },
     phones_remove({ id }) {
       state.phones = state.phones.filter((p) => p.id !== id);
       return view();
@@ -106,6 +119,16 @@
   // What a phone would do.
   let questions = 0;
   window.__phones = {
+    // "Find my phone" was pressed in the tray and nothing picked up.
+    unanswered(text) {
+      state.notice = text;
+      window.__mock.emit("ring-notice", null);
+    },
+    // A paired phone leaves without the page asking for it.
+    disconnect() {
+      for (const p of state.phones) p.connected = false;
+      window.__mock.emit("phones", null);
+    },
     // A phone has shown the right code and waits for the person.
     ask(name) {
       state.code = null;

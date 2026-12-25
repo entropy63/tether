@@ -1,4 +1,5 @@
-//! Phone control: pairing, the list of paired phones, and the listener.
+//! Phone control: pairing, the list of paired phones, the listener, and "Find my
+//! phone".
 //!
 //! The listener exists only while a pairing code is showing or being answered, or a
 //! phone is paired and the firewall rule is there (without the rule Windows would
@@ -22,10 +23,14 @@ use tether_control::{firewall, net, public_network, Controller, Hooks, LightsSet
 use tether_link::{CommandError, Fingerprint, Identity, PhoneStore, Server, ServerOptions};
 use tether_win::Dpapi;
 
-use crate::{commands, popup, window, App};
+use crate::{commands, popup, tray, window, App};
 
 /// Tells the settings page to look again.
 const EVENT: &str = "phones";
+/// Tells the settings page to ask for `ring_notice`.
+const NOTICE: &str = "ring-notice";
+/// Why a phone may not hear a call.
+const UNREACHABLE: &str = "A phone can be rung only while its clipboard sync is on or Tether is open on it.";
 /// After a code is used or a question answered, the listener stays this long before
 /// it may close, so that the phone still gets its reply.
 const LINGER: Duration = Duration::from_secs(3);
@@ -63,8 +68,9 @@ impl Hooks for AppHooks {
             if let Some(phones) = app.try_state::<Phones>() {
                 phones.settle(&mut phones.link());
                 changed(&app);
-                // "Phone connected" in the popup.
+                // "Phone connected" in the popup, and "Find my phone" in the tray.
                 popup::history_changed(&app);
+                phones.update_tray();
             }
         });
     }
@@ -98,6 +104,10 @@ pub struct Phones {
     key_path: PathBuf,
     link: Mutex<Link>,
     approval: Approval,
+    /// Why "Find my phone" in the tray rang nothing, until the window shows it.
+    notice: Mutex<Option<String>>,
+    /// Held while the tray item is set, so an older answer cannot come last.
+    tray: Mutex<()>,
     /// What `links` last saw.
     seen_paired: AtomicBool,
     seen_connected: AtomicBool,
@@ -218,6 +228,33 @@ impl Phones {
 
     fn store(&self) -> MutexGuard<'_, PhoneStore> {
         self.store.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// The paired phones that are connected now: only these can be rung.
+    fn connected(&self) -> Vec<(Fingerprint, String)> {
+        let link = self.link();
+        let Some(server) = &link.server else { return Vec::new() };
+        self.store()
+            .phones()
+            .iter()
+            .filter(|p| server.is_connected(p.fingerprint))
+            .map(|p| (p.fingerprint, p.name.clone()))
+            .collect()
+    }
+
+    fn update_tray(&self) {
+        let _one = self.tray.lock().unwrap_or_else(|p| p.into_inner());
+        let connected = !self.connected().is_empty();
+        tray::set_find(&self.app, connected);
+    }
+
+    fn notice(&self) -> MutexGuard<'_, Option<String>> {
+        self.notice.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Tether is ending: no mouse button may stay held.
+    pub fn stop(&self) {
+        self.controller.stop();
     }
 
     fn listen(&self, link: &mut Link) -> Result<(), String> {
@@ -428,6 +465,8 @@ pub fn start(app: &AppHandle, data: &Path, local: &Path) {
         key_path,
         link: Mutex::new(link),
         approval: Approval::default(),
+        notice: Mutex::default(),
+        tray: Mutex::default(),
         seen_paired: AtomicBool::new(false),
         seen_connected: AtomicBool::new(false),
     });
@@ -441,6 +480,38 @@ fn settle_aside(app: &AppHandle) {
         if let Some(phones) = app.try_state::<Phones>() {
             phones.settle(&mut phones.link());
         }
+    });
+}
+
+fn no_answer(name: &str) -> String {
+    format!("{name} did not answer. {UNREACHABLE}")
+}
+
+/// "Find my phone" in the tray menu: ring every connected phone. If none picks up,
+/// the settings window opens and says so.
+pub fn find(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let Some(phones) = app.try_state::<Phones>() else { return };
+        let targets = phones.connected();
+        let controller = &phones.controller;
+        let picked_up = std::thread::scope(|scope| {
+            let calls: Vec<_> = targets.iter().map(|(id, _)| scope.spawn(move || controller.ring(*id))).collect();
+            // Every call is waited for, not only the first that is picked up.
+            calls.into_iter().filter_map(|call| call.join().ok()).fold(false, |any, one| any | one)
+        });
+        if picked_up {
+            return;
+        }
+        *phones.notice() = Some(match targets.as_slice() {
+            [] => format!("No phone is connected. {UNREACHABLE}"),
+            [(_, name)] => no_answer(name),
+            _ => format!("No phone answered. {UNREACHABLE}"),
+        });
+        phones.update_tray();
+        // A window that is still being made asks by itself once its page runs.
+        window::open(&app);
+        let _ = app.emit_to(window::LABEL, NOTICE, ());
     });
 }
 
@@ -531,6 +602,22 @@ pub fn phones_cancel(phones: State<'_, Phones>) -> PhonesView {
     phones.view(false)
 }
 
+/// The Ring button: `true` when the phone picked the call up within a few seconds.
+#[tauri::command(async)]
+pub fn phones_ring(phones: State<'_, Phones>, id: String) -> Result<bool, String> {
+    let phone = Fingerprint::from_hex(&id).ok_or("Unknown phone")?;
+    if !phones.connected().iter().any(|(connected, _)| *connected == phone) {
+        return Err(format!("This phone is not connected. {UNREACHABLE}"));
+    }
+    Ok(phones.controller.ring(phone))
+}
+
+/// What the tray's "Find my phone" has to say, once.
+#[tauri::command(async)]
+pub fn ring_notice(phones: State<'_, Phones>) -> Option<String> {
+    phones.notice().take()
+}
+
 #[tauri::command(async)]
 pub fn phones_remove(phones: State<'_, Phones>, id: String) -> Result<PhonesView, String> {
     let phone = Fingerprint::from_hex(&id).ok_or("Unknown phone")?;
@@ -542,6 +629,8 @@ pub fn phones_remove(phones: State<'_, Phones>, id: String) -> Result<PhonesView
         };
         // A timer may be that phone's doing.
         phones.controller.cancel_timer();
+        // Nothing of it stays pressed, and no call waits for it.
+        phones.controller.forget_phone(phone);
         phones.settle(&mut link);
         removed
     };
