@@ -396,6 +396,12 @@ Stop-Tether
 Start-Process $exe -ArgumentList '--autostart'; Start-Sleep 10
 Start-Process $exe; Start-Sleep 10
 if (Invoke-Ui 'Phones') {
+  # A click right after the window opens can land before the page listens: click again.
+  foreach ($i in 1..3) {
+    if (Select-String -Path $log -Pattern 'phones: page shown' -Quiet) { break }
+    Start-Sleep 5
+    [void](Invoke-Ui 'Phones')
+  }
   Shot 'phones-dark'
   Check 'the Phones page opens' ([bool](Select-String -Path $log -Pattern 'phones: page shown' -Quiet))
   Check 'looking at the Phones page opens no socket' (@(Sockets).Count -eq 0)
