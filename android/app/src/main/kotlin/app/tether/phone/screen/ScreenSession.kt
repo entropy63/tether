@@ -52,6 +52,9 @@ enum class ScreenPhase {
 
     /** The connection or the capture failed. */
     Lost,
+
+    /** The PC gave up before its first picture. */
+    NoPicture,
 }
 
 data class ScreenUi(
@@ -93,13 +96,21 @@ class ScreenSession(
         sink.sizes(opened.info.width, opened.info.height)
         state.update { it.copy(info = opened.info) }
         var asked = false
+        var shown = false
         while (true) {
             val packet = ScreenPacket.parse(port.next(opened.handle))
             if (synchronized(lock) { closed }) return
             when (packet) {
                 null -> return ended(ScreenPhase.Lost)
-                is ScreenPacket.End -> return ended(if (packet.stopped) ScreenPhase.Stopped else ScreenPhase.Lost)
+                is ScreenPacket.End -> return ended(
+                    when {
+                        packet.stopped -> ScreenPhase.Stopped
+                        shown -> ScreenPhase.Lost
+                        else -> ScreenPhase.NoPicture
+                    },
+                )
                 is ScreenPacket.Picture -> {
+                    shown = true
                     if (sink.picture(packet.data, 1, packet.key)) {
                         asked = false
                         state.update { it.copy(phase = ScreenPhase.Showing) }

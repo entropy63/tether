@@ -136,6 +136,13 @@ class ScreenPreviewTest {
     }
 
     @Test
+    fun a_pc_that_gives_up_before_its_first_picture_is_said_to_have_none() {
+        val failed = bytes(5, 'f'.code)
+        assertEquals(ScreenPhase.NoPicture, session(FakeScreenPort(null, failed)).ui.value.phase)
+        assertEquals(ScreenPhase.Lost, session(FakeScreenPort(null, bytes(2, 9), failed)).ui.value.phase)
+    }
+
+    @Test
     fun a_stream_that_breaks_off_is_said_to_be_lost() {
         assertEquals(ScreenPhase.Lost, session(FakeScreenPort()).ui.value.phase)
     }

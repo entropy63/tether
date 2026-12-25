@@ -17,6 +17,40 @@ pub(super) struct Unit {
     pub data: Vec<u8>,
 }
 
+/// What an encoder has done, for the watchdog and for the probe.
+#[derive(Default)]
+pub(super) struct Tally {
+    pub need_input: u32,
+    pub have_output: u32,
+    pub given: u32,
+    pub received: u32,
+    pub stream_changes: u32,
+    pub need_more: u32,
+    pub other_events: u32,
+    /// The first failure of each call.
+    pub errors: Vec<(&'static str, windows::core::Error)>,
+}
+
+impl Tally {
+    fn note<T>(&mut self, call: &'static str, result: Result<T>) -> Result<T> {
+        if let Err(e) = &result {
+            if !self.errors.iter().any(|(c, _)| *c == call) {
+                self.errors.push((call, e.clone()));
+            }
+        }
+        result
+    }
+}
+
+/// Which encoders to try.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Which {
+    /// The graphics card's, then Windows' own.
+    Any,
+    Card,
+    Windows,
+}
+
 pub(super) struct Encoder {
     transform: IMFTransform,
     /// Hardware encoders say when they want a picture and when they have one.
@@ -35,6 +69,8 @@ pub(super) struct Encoder {
     /// The stream's settings (SPS and PPS), for encoders that give them apart.
     header: Vec<u8>,
     pub name: String,
+    pub hardware: bool,
+    pub tally: Tally,
 }
 
 fn pack(high: u32, low: u32) -> u64 {
@@ -110,38 +146,74 @@ fn friendly_name(activate: &IMFActivate) -> String {
     }
 }
 
+/// The graphics cards' H.264 encoders Windows lists, with their maker.
+pub(super) fn card_encoders() -> Vec<String> {
+    listed(true)
+        .iter()
+        .map(|activate| {
+            let (mut text, mut length) = (PWSTR::null(), 0);
+            // SAFETY: Windows allocates the string; it is freed after copying.
+            let vendor = unsafe {
+                match activate.GetAllocatedString(&MFT_ENUM_HARDWARE_VENDOR_ID_Attribute, &mut text, &mut length) {
+                    Ok(()) => {
+                        let vendor = text.to_string().unwrap_or_default();
+                        CoTaskMemFree(Some(text.0 as *const _));
+                        vendor
+                    }
+                    Err(_) => "unknown maker".into(),
+                }
+            };
+            format!("{} ({vendor})", friendly_name(activate))
+        })
+        .collect()
+}
+
 impl Encoder {
+    /// `refused` is told why each encoder that was passed over could not be used.
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
+        which: Which,
         device: &ID3D11Device,
         context: &ID3D11DeviceContext,
         width: u32,
         height: u32,
         fps: u32,
         bitrate: u32,
+        refused: &mut Vec<String>,
     ) -> Result<Self> {
         let mut last = windows::core::Error::from(E_FAIL);
-        for activate in listed(true) {
+        let card = if which == Which::Windows { Vec::new() } else { listed(true) };
+        for activate in card {
             // SAFETY: activating a listed encoder.
             let made = unsafe { activate.ActivateObject::<IMFTransform>() };
             let name = friendly_name(&activate);
-            match made.and_then(|t| Self::set_up(t, name.clone(), true, device, context, width, height, fps, bitrate)) {
+            let set_up = made
+                .map_err(|e| ("ActivateObject", e))
+                .and_then(|t| Self::set_up(t, name.clone(), true, device, context, width, height, fps, bitrate));
+            match set_up {
                 Ok(e) => return Ok(e),
                 // Another card's encoder, on a PC with two.
-                Err(e) => {
-                    log::warn!("screen: {name} not used: {e}");
+                Err((call, e)) => {
+                    log::warn!("screen: {name} not used: {call}: {e}");
+                    refused.push(format!("{name}: {call}: {e}"));
                     last = e;
                 }
             }
         }
+        if which == Which::Card {
+            return Err(last);
+        }
         // SAFETY: Windows' own H.264 encoder.
         let own = unsafe { CoCreateInstance::<_, IMFTransform>(&CMSH264EncoderMFT, None, CLSCTX_INPROC_SERVER) };
-        match own.and_then(|t| {
+        let set_up = own.map_err(|e| ("CoCreateInstance", e)).and_then(|t| {
             Self::set_up(t, "Windows H.264".into(), false, device, context, width, height, fps, bitrate)
-        }) {
+        });
+        match set_up {
             Ok(e) => Ok(e),
-            Err(e) => {
-                log::warn!("screen: no encoder: {e}");
-                Err(last)
+            Err((call, e)) => {
+                log::warn!("screen: no encoder: {call}: {e}");
+                refused.push(format!("Windows H.264: {call}: {e}"));
+                Err(e)
             }
         }
     }
@@ -157,23 +229,28 @@ impl Encoder {
         height: u32,
         fps: u32,
         bitrate: u32,
-    ) -> Result<Self> {
+    ) -> std::result::Result<Self, (&'static str, windows::core::Error)> {
+        fn at(call: &'static str) -> impl Fn(windows::core::Error) -> (&'static str, windows::core::Error) {
+            move |e| (call, e)
+        }
         // SAFETY: COM calls on a new transform, in the order Media Foundation asks.
         unsafe {
             let (mut events, mut manager) = (None, None);
             if hardware {
-                let attributes = transform.GetAttributes()?;
-                attributes.SetUINT32(&MF_TRANSFORM_ASYNC_UNLOCK, 1)?;
+                let attributes = transform.GetAttributes().map_err(at("GetAttributes"))?;
+                attributes.SetUINT32(&MF_TRANSFORM_ASYNC_UNLOCK, 1).map_err(at("unlock"))?;
                 if attributes.GetUINT32(&MF_SA_D3D11_AWARE).unwrap_or(0) != 0 {
                     let mut token = 0;
                     let mut made: Option<IMFDXGIDeviceManager> = None;
-                    MFCreateDXGIDeviceManager(&mut token, &mut made)?;
-                    let made = made.ok_or(windows::core::Error::from(E_FAIL))?;
-                    made.ResetDevice(device, token)?;
-                    transform.ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER, made.as_raw() as usize)?;
+                    MFCreateDXGIDeviceManager(&mut token, &mut made).map_err(at("MFCreateDXGIDeviceManager"))?;
+                    let made = made.ok_or(("MFCreateDXGIDeviceManager", E_FAIL.into()))?;
+                    made.ResetDevice(device, token).map_err(at("ResetDevice"))?;
+                    transform
+                        .ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER, made.as_raw() as usize)
+                        .map_err(at("SET_D3D_MANAGER"))?;
                     manager = Some(made);
                 }
-                events = Some(transform.cast::<IMFMediaEventGenerator>()?);
+                events = Some(transform.cast::<IMFMediaEventGenerator>().map_err(at("event generator"))?);
             }
             let codec = transform.cast::<ICodecAPI>().ok();
             set(&codec, &CODECAPI_AVLowLatencyMode, VARIANT::from(true));
@@ -186,9 +263,9 @@ impl Encoder {
             set(&codec, &CODECAPI_AVEncCommonMaxBitRate, VARIANT::from(bitrate));
             set(&codec, &CODECAPI_AVEncMPVDefaultBPictureCount, VARIANT::from(0u32));
             set(&codec, &CODECAPI_AVEncMPVGOPSize, VARIANT::from(fps * 10));
-            types(&transform, width, height, fps, bitrate)?;
-            transform.ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0)?;
-            transform.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0)?;
+            types(&transform, width, height, fps, bitrate).map_err(at("set media types"))?;
+            transform.ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0).map_err(at("BEGIN_STREAMING"))?;
+            transform.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0).map_err(at("START_OF_STREAM"))?;
             Ok(Self {
                 transform,
                 events,
@@ -203,6 +280,8 @@ impl Encoder {
                 wanted: 0,
                 header: Vec::new(),
                 name,
+                hardware,
+                tally: Tally::default(),
             })
         }
     }
@@ -249,6 +328,16 @@ impl Encoder {
     }
 
     fn give(&mut self, picture: &ID3D11Texture2D, time: i64, length: i64) -> Result<()> {
+        let sample = self.sample(picture, time, length);
+        let sample = self.tally.note("make the input sample", sample)?;
+        // SAFETY: a complete sample for the only input.
+        let taken = unsafe { self.transform.ProcessInput(0, &sample, 0) };
+        self.tally.note("ProcessInput", taken)?;
+        self.tally.given += 1;
+        Ok(())
+    }
+
+    fn sample(&mut self, picture: &ID3D11Texture2D, time: i64, length: i64) -> Result<IMFSample> {
         // SAFETY: the sample holds its own reference to the buffer.
         unsafe {
             let buffer = if self.on_card {
@@ -264,12 +353,19 @@ impl Encoder {
             sample.AddBuffer(&buffer)?;
             sample.SetSampleTime(time)?;
             sample.SetSampleDuration(length)?;
-            self.transform.ProcessInput(0, &sample, 0)
+            Ok(sample)
         }
     }
 
     /// One encoded picture, if the encoder has one ready.
     fn take(&mut self) -> Result<Option<Unit>> {
+        let unit = self.output();
+        let unit = self.tally.note("ProcessOutput", unit)?;
+        self.tally.received += u32::from(unit.is_some());
+        Ok(unit)
+    }
+
+    fn output(&mut self) -> Result<Option<Unit>> {
         // SAFETY: the output structure's sample and events are released here.
         unsafe {
             let stream = self.transform.GetOutputStreamInfo(0)?;
@@ -293,8 +389,12 @@ impl Encoder {
             drop(ManuallyDrop::take(&mut out[0].pEvents));
             match done {
                 Ok(()) => {}
-                Err(e) if e.code() == MF_E_TRANSFORM_NEED_MORE_INPUT => return Ok(None),
+                Err(e) if e.code() == MF_E_TRANSFORM_NEED_MORE_INPUT => {
+                    self.tally.need_more += 1;
+                    return Ok(None);
+                }
                 Err(e) if e.code() == MF_E_TRANSFORM_STREAM_CHANGE => {
+                    self.tally.stream_changes += 1;
                     let new = self.transform.GetOutputAvailableType(0, 0)?;
                     self.transform.SetOutputType(0, &new, 0)?;
                     return Ok(None);
@@ -337,16 +437,29 @@ impl Encoder {
     fn listen(&mut self, out: &mut Vec<Unit>) -> Result<()> {
         let Some(events) = self.events.clone() else { return Ok(()) };
         // SAFETY: asks without waiting.
-        while let Ok(event) = unsafe { events.GetEvent(MF_EVENT_FLAG_NO_WAIT) } {
-            // SAFETY: reading the kind of a received event.
-            let kind = unsafe { event.GetType()? };
+        loop {
+            // SAFETY: asks without waiting.
+            let event = match unsafe { events.GetEvent(MF_EVENT_FLAG_NO_WAIT) } {
+                Ok(event) => event,
+                Err(e) if e.code() == MF_E_NO_EVENTS_AVAILABLE => return Ok(()),
+                Err(e) => return self.tally.note("GetEvent", Err(e)),
+            };
+            // SAFETY: reading what a received event says.
+            let (kind, status) = unsafe { (event.GetType()?, event.GetStatus()?) };
+            // A hardware encoder's failures come as events.
+            self.tally.note("encoder event", status.ok())?;
             if kind == METransformNeedInput.0 as u32 {
+                self.tally.need_input += 1;
                 self.wanted += 1;
             } else if kind == METransformHaveOutput.0 as u32 {
+                self.tally.have_output += 1;
                 out.extend(self.take()?);
+            } else if kind == MEError.0 as u32 {
+                return self.tally.note("MEError event", Err(E_FAIL.into()));
+            } else {
+                self.tally.other_events += 1;
             }
         }
-        Ok(())
     }
 
     /// What became ready since the last call.
@@ -367,18 +480,22 @@ impl Encoder {
             while self.wanted == 0 {
                 self.listen(&mut out)?;
                 if Instant::now() > until {
-                    return Err(E_FAIL.into());
+                    return self.tally.note("wait for need-input", Err(E_FAIL.into()));
                 }
                 std::thread::sleep(Duration::from_millis(1));
             }
             self.wanted -= 1;
             self.give(picture, time, length)?;
-            // In low-latency mode the picture comes out at once.
-            let until = Instant::now() + Duration::from_millis(100);
+            // In low-latency mode the picture comes out at once. One that holds
+            // pictures back asks for the next instead: no use waiting then.
+            let gave = Instant::now();
             let had = out.len();
-            while out.len() == had && Instant::now() < until {
+            while out.len() == had && gave.elapsed() < Duration::from_millis(100) {
                 std::thread::sleep(Duration::from_millis(1));
                 self.listen(&mut out)?;
+                if self.wanted > 0 && gave.elapsed() > Duration::from_millis(20) {
+                    break;
+                }
             }
         } else {
             self.give(picture, time, length)?;

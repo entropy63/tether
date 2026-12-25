@@ -6,19 +6,20 @@ mod capture;
 mod encode;
 mod outputs;
 
-use std::io::{Read, Write};
+use std::io::Read;
 use std::sync::mpsc::{channel, TryRecvError};
 use std::time::{Duration, Instant};
 
-use tether_link::screen::{self, Notice, Packet, Screen, ScreenAsk, ScreenInfo, ScreenNo};
-use windows::core::Result;
+use tether_link::screen::{self, End, Notice, Packet, Screen, ScreenAsk, ScreenInfo, ScreenNo};
+use windows::core::{Interface, Result};
 use windows::Win32::Media::MediaFoundation::{MFStartup, MFSTARTUP_LITE, MF_VERSION};
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
 use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
 use windows::Win32::UI::WindowsAndMessaging::{GetCursorInfo, CURSORINFO, CURSOR_SHOWING};
 
 use capture::Capture;
-use encode::{Encoder, Unit};
+use encode::{Encoder, Unit, Which};
+use windows::Win32::Graphics::Dxgi::{IDXGIAdapter1, IDXGIDevice};
 use outputs::Output;
 
 /// How often the pointer is looked at, whatever the frame rate.
@@ -28,6 +29,11 @@ const SHARPEN: u32 = 2;
 const SHARPEN_GAP: Duration = Duration::from_millis(200);
 /// Between two tries to see a screen that cannot be seen.
 const RETRY: Duration = Duration::from_millis(500);
+/// An encoder that has given nothing for this long is given up.
+const PATIENCE: Duration = Duration::from_secs(2);
+/// Pictures given after the last change, at most, to get it out of an encoder that
+/// holds some back.
+const FLUSH: u32 = 8;
 
 struct Pipeline {
     capture: Capture,
@@ -37,6 +43,11 @@ struct Pipeline {
     top: i32,
     screen_width: u32,
     screen_height: u32,
+    opened: Instant,
+    /// When the encoder was first given a picture.
+    fed: Option<Instant>,
+    /// It has given one back.
+    delivered: bool,
 }
 
 /// The pictures keep the screen's shape and are never larger than it.
@@ -49,7 +60,7 @@ fn size(screen: &Output, height: u16) -> (u32, u32) {
 }
 
 impl Pipeline {
-    fn open(ask: &ScreenAsk) -> std::result::Result<Self, ScreenNo> {
+    fn open(ask: &ScreenAsk, which: Which) -> std::result::Result<Self, ScreenNo> {
         let all = outputs::list();
         let id = ask.screen.filter(|&id| (id as usize) < all.len()).unwrap_or(0);
         let screen = all.get(id as usize).ok_or(ScreenNo::Unavailable)?;
@@ -57,7 +68,7 @@ impl Pipeline {
         let fps = u32::from(ask.fps);
         let made = || -> Result<(Capture, Encoder)> {
             let capture = Capture::new(screen, width, height, fps)?;
-            let encoder = Encoder::new(&capture.device, &capture.context, width, height, fps, ask.bitrate())?;
+            let encoder = encoder(&capture, which, width, height, ask)?;
             Ok((capture, encoder))
         };
         let (capture, encoder) = made().map_err(|e| {
@@ -85,7 +96,23 @@ impl Pipeline {
             top: screen.top,
             screen_width: screen.width,
             screen_height: screen.height,
+            opened: Instant::now(),
+            fed: None,
+            delivered: false,
         })
+    }
+
+    /// Give up the card's encoder for Windows' own. False when there is none.
+    fn without_the_card(&mut self, ask: &ScreenAsk) -> bool {
+        match encoder(&self.capture, Which::Windows, self.info.width, self.info.height, ask) {
+            Ok(new) => {
+                log::warn!("screen: {} gave no picture; using {}", self.encoder.name, new.name);
+                self.encoder = new;
+                (self.opened, self.fed, self.delivered) = (Instant::now(), None, false);
+                true
+            }
+            Err(_) => false,
+        }
     }
 
     /// Where the pointer is on this screen, in 65535ths.
@@ -102,6 +129,11 @@ impl Pipeline {
         };
         Some((part(x, self.screen_width)?, part(y, self.screen_height)?))
     }
+}
+
+fn encoder(capture: &Capture, which: Which, width: u32, height: u32, ask: &ScreenAsk) -> Result<Encoder> {
+    let fps = u32::from(ask.fps);
+    Encoder::new(which, &capture.device, &capture.context, width, height, fps, ask.bitrate(), &mut Vec::new())
 }
 
 /// Once for the process.
@@ -140,7 +172,7 @@ pub fn serve_screen(args: &[String]) -> i32 {
         return 1;
     };
     let pipeline = match prepare() {
-        Ok(()) => Pipeline::open(&ask),
+        Ok(()) => Pipeline::open(&ask, Which::Any),
         Err(_) => Err(ScreenNo::Failed),
     };
     let pipeline = match pipeline {
@@ -164,13 +196,13 @@ pub fn serve_screen(args: &[String]) -> i32 {
     i32::from(run(ask, pipeline, listen, send).is_err())
 }
 
-/// An error: the other side is gone.
+/// The name of the encoder in use at the end; an error: the other side is gone.
 fn run(
     ask: ScreenAsk,
     pipeline: Pipeline,
     mut listen: impl FnMut() -> std::result::Result<u8, TryRecvError>,
     mut send: impl FnMut(&Packet) -> bool,
-) -> std::result::Result<(), ()> {
+) -> std::result::Result<String, ()> {
     let mut send = move |p: Packet| if send(&p) { Ok(()) } else { Err(()) };
     send(Packet::Info(pipeline.info.clone()))?;
     let interval = Duration::from_secs(1) / u32::from(ask.fps);
@@ -184,6 +216,9 @@ fn run(
     let (mut next_frame, mut next_pointer, mut next_try) = (started, started, started);
     let mut sent_at = started;
     let mut pointer = None;
+    let mut which = Which::Any;
+    let mut flush = 0;
+    let mut name = String::new();
     loop {
         loop {
             match listen() {
@@ -191,14 +226,14 @@ fn run(
                 Ok(screen::WANT_KEY) => want_key = true,
                 Ok(_) => {}
                 Err(TryRecvError::Empty) => break,
-                Err(TryRecvError::Disconnected) => return Ok(()),
+                Err(TryRecvError::Disconnected) => return Ok(name),
             }
         }
         let now = Instant::now();
         let Some(p) = pipeline.as_mut() else {
             if now >= next_try {
                 next_try = now + RETRY;
-                if let Ok(new) = Pipeline::open(&ask) {
+                if let Ok(new) = Pipeline::open(&ask, which) {
                     send(Packet::Notice(Notice::Visible))?;
                     send(Packet::Info(new.info.clone()))?;
                     pipeline = Some(new);
@@ -216,13 +251,15 @@ fn run(
                 send(Packet::Pointer(at))?;
             }
         }
+        name.clone_from(&p.encoder.name);
         let mut units: Vec<Unit> = Vec::new();
-        let mut lost = false;
+        // The screen is gone for now; the encoder failed.
+        let (mut lost, mut failed) = (false, false);
         match p.encoder.ready() {
             Ok(ready) => units = ready,
-            Err(_) => lost = true,
+            Err(_) => failed = true,
         }
-        if now >= next_frame && !lost {
+        if now >= next_frame && !failed {
             // A late round does not bring a burst after it.
             next_frame = (next_frame + interval).max(now);
             match p.capture.grab() {
@@ -230,7 +267,13 @@ fn run(
                 Err(_) => lost = true,
             }
             let again = sharpen > 0 && now.duration_since(sent_at) >= SHARPEN_GAP;
-            if !lost && credit > 0 && p.capture.seen_anything() && (changed || want_key || again) {
+            // An encoder may hold pictures back: the same one is given again
+            // until something comes out, and a few times more for the last change.
+            let held = p.encoder.tally.given > p.encoder.tally.received;
+            let push = !p.delivered || (held && flush > 0);
+            if !lost && credit > 0 && p.capture.seen_anything() && (changed || want_key || again || push) {
+                flush = if changed || want_key { FLUSH } else { flush.saturating_sub(1) };
+                p.fed.get_or_insert(now);
                 let time = now.duration_since(started).as_nanos() as i64 / 100;
                 let encoded =
                     p.capture.picture().and_then(|picture| p.encoder.encode(&picture, time, length, want_key));
@@ -238,13 +281,16 @@ fn run(
                     Ok(mut new) => units.append(&mut new),
                     Err(e) => {
                         log::warn!("screen: encoding failed: {e}");
-                        lost = true;
+                        failed = true;
                     }
                 }
-                sharpen = if changed { SHARPEN } else { sharpen.saturating_sub(1) };
+                if changed || again {
+                    sharpen = if changed { SHARPEN } else { sharpen.saturating_sub(1) };
+                }
                 (changed, want_key, sent_at) = (false, false, now);
             }
         }
+        p.delivered |= !units.is_empty();
         for unit in units {
             credit = credit.saturating_sub(1);
             send(Packet::Video { key: unit.key, data: unit.data })?;
@@ -256,70 +302,208 @@ fn run(
             next_try = now + RETRY;
             continue;
         }
+        let silent = !p.delivered && p.fed.is_some_and(|at| at.elapsed() > PATIENCE);
+        let blind = !p.capture.seen_anything() && p.opened.elapsed() > PATIENCE;
+        if failed || silent || blind {
+            if !blind && p.encoder.hardware && p.without_the_card(&ask) {
+                (which, want_key, credit) = (Which::Windows, true, ask.window());
+                continue;
+            }
+            log::warn!("screen: no picture can be made");
+            send(Packet::End(End::Failed))?;
+            return Ok(name);
+        }
         let wake = next_frame.min(next_pointer);
         std::thread::sleep(wake.saturating_duration_since(Instant::now()).max(Duration::from_millis(1)));
     }
 }
 
-/// For trying it on a PC without Tether: show the screen to nobody for `secs`
-/// seconds, keep the video, and say what happened.
-pub fn probe(height: u16, fps: u8, secs: u64, video: &mut impl Write, say: &mut impl FnMut(String)) -> i32 {
+/// The card a D3D device is on.
+fn card_of(capture: &Capture) -> String {
+    let card: Result<IDXGIAdapter1> = capture
+        .device
+        .cast::<IDXGIDevice>()
+        // SAFETY: asks which card the device is on.
+        .and_then(|d| unsafe { d.GetAdapter() })
+        .and_then(|a| a.cast());
+    card.map_or_else(|e| format!("unknown: {e}"), |a| outputs::describe(&a))
+}
+
+fn failures(say: &mut impl FnMut(String), errors: &[(&'static str, windows::core::Error)]) {
+    for (call, e) in errors {
+        say(format!("  first failure of {call}: {:#010x} {}", e.code().0 as u32, e.message()));
+    }
+}
+
+/// Stage 1: the screen alone, scaled, nothing encoded.
+fn try_capture(capture: &mut Capture, secs: u64, say: &mut impl FnMut(String)) -> bool {
+    let until = Instant::now() + Duration::from_secs(secs);
+    while Instant::now() < until {
+        if capture.grab().is_err() || (capture.seen_anything() && capture.picture().is_err()) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(33));
+    }
+    let seen = &capture.seen;
+    say(format!(
+        "  asked {}, nothing new {}, frames {}, with a new image {}, pointer only {}, scaled {}",
+        seen.tries, seen.nothing_new, seen.frames, seen.new_images, seen.pointer_only, seen.scaled
+    ));
+    failures(say, &seen.errors);
+    let pass = seen.frames > 0 && seen.scaled > 0 && seen.errors.is_empty();
+    say(format!("{} capture and scaling", if pass { "PASS" } else { "FAIL" }));
+    pass
+}
+
+/// Stages 2 and 3: one encoder, given the same picture at the frame rate.
+fn try_encoder(
+    label: &str,
+    which: Which,
+    capture: &mut Capture,
+    info: &ScreenInfo,
+    ask: &ScreenAsk,
+    say: &mut impl FnMut(String),
+) -> bool {
+    let fps = u32::from(ask.fps);
+    let mut refused = Vec::new();
+    let made = Encoder::new(
+        which, &capture.device, &capture.context, info.width, info.height, fps, ask.bitrate(), &mut refused,
+    );
+    for line in refused {
+        say(format!("  refused: {line}"));
+    }
+    let Ok(mut encoder) = made else {
+        say(format!("FAIL {label}: none could be set up"));
+        return false;
+    };
+    say(format!("  {label}: {} (takes textures: {})", encoder.name, encoder.on_card()));
+    let interval = Duration::from_secs(1) / fps;
+    let length = interval.as_nanos() as i64 / 100;
+    let begun = Instant::now();
+    let (mut bytes, mut keys, mut first) = (0, 0, None);
+    for i in 0..fps * 3 {
+        let Ok(picture) = capture.picture() else {
+            say("  no picture to give it".into());
+            break;
+        };
+        let made = encoder
+            .encode(&picture, i64::from(i) * length, length, i == 0)
+            .and_then(|mut units| encoder.ready().map(|more| {
+                units.extend(more);
+                units
+            }));
+        let Ok(units) = made else { break };
+        for unit in units {
+            if first.is_none() {
+                let kinds = kinds(&unit.data);
+                first = Some((encoder.tally.given, begun.elapsed().as_millis(), unit.key, kinds));
+            }
+            bytes += unit.data.len();
+            keys += u32::from(unit.key);
+        }
+        std::thread::sleep(interval);
+    }
+    let t = &encoder.tally;
+    say(format!(
+        "  given {}, received {}, need-input events {}, have-output events {}, stream changes {}, need-more answers {}, other events {}",
+        t.given, t.received, t.need_input, t.have_output, t.stream_changes, t.need_more, t.other_events
+    ));
+    failures(say, &t.errors);
+    if let Some((given, ms, key, kinds)) = &first {
+        say(format!("  first picture after {given} given, {ms} ms: key {key}, Annex B kinds {kinds:?}"));
+    }
+    say(format!("  {bytes} bytes, {keys} key pictures"));
+    let whole = first.as_ref().is_some_and(|f| f.2 && f.3.contains(&7));
+    let pass = whole && t.errors.is_empty();
+    say(format!("{} {label}", if pass { "PASS" } else { "FAIL" }));
+    pass
+}
+
+/// For trying it on a PC without Tether: each stage by itself, then the whole way
+/// as the app goes, to nobody. Nothing is written anywhere.
+pub fn probe(height: u16, fps: u8, say: &mut impl FnMut(String)) -> i32 {
     let ask = ScreenAsk { screen: None, height, fps };
     if let Err(e) = prepare() {
         say(format!("FAIL start: {e}"));
         return 1;
     }
-    for (i, o) in outputs::list().iter().enumerate() {
-        say(format!("screen {i}: {} {}x{} at {},{}", o.name, o.width, o.height, o.left, o.top));
+    for (i, a) in outputs::adapters().iter().enumerate() {
+        say(format!("card {i}: {}", outputs::describe(a)));
     }
-    let pipeline = match Pipeline::open(&ask) {
-        Ok(p) => p,
-        Err(why) => {
-            say(format!("FAIL open: {why:?}"));
+    let all = outputs::list();
+    for (i, o) in all.iter().enumerate() {
+        let on = outputs::describe(&o.adapter);
+        say(format!("screen {i}: {} {}x{} at {},{}, on {on}", o.name, o.width, o.height, o.left, o.top));
+    }
+    for name in encode::card_encoders() {
+        say(format!("card encoder listed: {name}"));
+    }
+    let Some(screen) = all.first() else {
+        say("FAIL: no screen".into());
+        return 1;
+    };
+    let (width, height) = size(screen, ask.height);
+    say(format!("video: {width}x{height} at {fps} fps, at most {} bit/s", ask.bitrate()));
+    let mut capture = match Capture::new(screen, width, height, u32::from(fps)) {
+        Ok(c) => c,
+        Err(e) => {
+            say(format!("FAIL capture and scaling: cannot start: {e}"));
             return 1;
         }
     };
-    say(format!("encoder: {} (textures: {})", pipeline.encoder.name, pipeline.encoder.on_card()));
-    say(format!("video: {}x{} at {} fps, at most {} bit/s", pipeline.info.width, pipeline.info.height, fps, ask.bitrate()));
-    let until = Instant::now() + Duration::from_secs(secs);
+    say(format!("D3D device on {}", card_of(&capture)));
+    let captured = try_capture(&mut capture, 3, say);
+    let info = ScreenInfo { screens: Vec::new(), screen: 0, width, height, fps };
+    let card = try_encoder("card encoder", Which::Card, &mut capture, &info, &ask, say);
+    let own = try_encoder("Windows encoder", Which::Windows, &mut capture, &info, &ask, say);
+    // Only one duplication of a screen may be open in a process.
+    drop(capture);
+
+    let pipeline = match Pipeline::open(&ask, Which::Any) {
+        Ok(p) => p,
+        Err(why) => {
+            say(format!("FAIL whole way: open: {why:?}"));
+            return 1;
+        }
+    };
+    let until = Instant::now() + Duration::from_secs(6);
     let (mut pictures, mut keys, mut bytes, mut pointers, mut hidden, mut first) = (0, 0, 0usize, 0, 0, None);
+    let mut gave_up = false;
     let begun = Instant::now();
     // Every picture is "shown" at once.
-    let mut owed = 0;
-    let owed_cell = std::cell::Cell::new(0);
+    let owed = std::cell::Cell::new(0);
     let listen = || {
         if Instant::now() >= until {
             return Err(TryRecvError::Disconnected);
         }
-        if owed_cell.get() > 0 {
-            owed_cell.set(owed_cell.get() - 1);
+        if owed.get() > 0 {
+            owed.set(owed.get() - 1);
             return Ok(screen::SHOWN);
         }
         Err(TryRecvError::Empty)
     };
-    let _ = run(ask, pipeline, listen, |packet| {
+    let used = run(ask, pipeline, listen, |packet| {
         match packet {
             Packet::Video { key, data } => {
                 first.get_or_insert_with(|| begun.elapsed());
-                if pictures == 0 {
-                    say(format!("first picture: key {key}, Annex B kinds {:?}", kinds(data)));
-                }
                 pictures += 1;
                 keys += usize::from(*key);
                 bytes += data.len();
-                owed += 1;
-                owed_cell.set(owed_cell.get() + 1);
-                let _ = video.write_all(data);
+                owed.set(owed.get() + 1);
             }
             Packet::Pointer(_) => pointers += 1,
             Packet::Notice(Notice::Hidden) => hidden += 1,
+            Packet::End(_) => gave_up = true,
             _ => {}
         }
         true
     });
-    say(format!("pictures: {pictures} ({keys} key), {bytes} bytes, first after {first:?}"));
-    say(format!("pointer moves: {pointers}, times hidden: {hidden}"));
-    i32::from(pictures == 0 || keys == 0)
+    say(format!("  encoder used: {}", used.unwrap_or_default()));
+    say(format!("  pictures {pictures} ({keys} key), {bytes} bytes, first after {first:?}"));
+    say(format!("  pointer moves {pointers}, times hidden {hidden}, gave up: {gave_up}"));
+    let whole = pictures > 0 && keys > 0 && !gave_up;
+    say(format!("{} whole way", if whole { "PASS" } else { "FAIL" }));
+    i32::from(!(captured && (card || own) && whole))
 }
 
 /// The kinds of the parts of an H.264 picture: a first one needs 7, 8 and 5.

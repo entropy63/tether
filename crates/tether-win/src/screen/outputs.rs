@@ -78,6 +78,28 @@ fn monitor_names() -> Vec<(String, String)> {
     names
 }
 
+/// The card's name and maker, for the probe.
+pub(super) fn describe(adapter: &IDXGIAdapter1) -> String {
+    // SAFETY: fills in a description.
+    match unsafe { adapter.GetDesc1() } {
+        Ok(d) => format!("{} (vendor {:04X}, id {:x})", text(&d.Description), d.VendorId, d.AdapterLuid.LowPart),
+        Err(e) => format!("unknown card: {e}"),
+    }
+}
+
+/// Every card Windows lists, also those with no screen.
+pub(super) fn adapters() -> Vec<IDXGIAdapter1> {
+    let mut all = Vec::new();
+    // SAFETY: plain COM calls; enumeration ends at the first error.
+    unsafe {
+        let Ok(factory) = CreateDXGIFactory1::<IDXGIFactory1>() else { return all };
+        while let Ok(adapter) = factory.EnumAdapters1(all.len() as u32) {
+            all.push(adapter);
+        }
+    }
+    all
+}
+
 /// Every screen, the main one first.
 pub(super) fn list() -> Vec<Output> {
     let names = monitor_names();

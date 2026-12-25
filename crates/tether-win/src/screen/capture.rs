@@ -16,6 +16,30 @@ use super::outputs::Output;
 /// Pictures the encoder may still be reading while the next one is made.
 const RING: usize = 4;
 
+/// What the duplication has done, for the watchdog and for the probe.
+#[derive(Default)]
+pub(super) struct Seen {
+    pub tries: u32,
+    pub nothing_new: u32,
+    pub frames: u32,
+    pub new_images: u32,
+    pub pointer_only: u32,
+    pub scaled: u32,
+    /// The first failure of each call.
+    pub errors: Vec<(&'static str, windows::core::Error)>,
+}
+
+impl Seen {
+    fn note<T>(&mut self, call: &'static str, result: Result<T>) -> Result<T> {
+        if let Err(e) = &result {
+            if !self.errors.iter().any(|(c, _)| *c == call) {
+                self.errors.push((call, e.clone()));
+            }
+        }
+        result
+    }
+}
+
 pub(super) struct Capture {
     pub device: ID3D11Device,
     pub context: ID3D11DeviceContext,
@@ -29,6 +53,7 @@ pub(super) struct Capture {
     next: usize,
     /// Nothing has been seen yet.
     empty: bool,
+    pub seen: Seen,
 }
 
 fn missing() -> windows::core::Error {
@@ -160,6 +185,7 @@ impl Capture {
                 out,
                 next: 0,
                 empty: true,
+                seen: Seen::default(),
             })
         }
     }
@@ -172,19 +198,27 @@ impl Capture {
         unsafe {
             let mut info = DXGI_OUTDUPL_FRAME_INFO::default();
             let mut resource: Option<IDXGIResource> = None;
+            self.seen.tries += 1;
             match self.duplication.AcquireNextFrame(0, &mut info, &mut resource) {
                 Ok(()) => {}
-                Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => return Ok(false),
-                Err(e) => return Err(e),
+                Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => {
+                    self.seen.nothing_new += 1;
+                    return Ok(false);
+                }
+                Err(e) => return self.seen.note("AcquireNextFrame", Err(e)),
             }
+            self.seen.frames += 1;
+            self.seen.new_images += u32::from(info.LastPresentTime != 0);
+            self.seen.pointer_only += u32::from(info.LastPresentTime == 0);
             // Zero: only the pointer moved.
             let changed = info.LastPresentTime != 0 || self.empty;
             let copied = match resource {
                 Some(r) if changed => r.cast::<ID3D11Texture2D>().map(|t| self.context.CopyResource(&self.last, &t)),
                 _ => Ok(()),
             };
-            self.duplication.ReleaseFrame()?;
-            copied?;
+            let released = self.duplication.ReleaseFrame();
+            self.seen.note("ReleaseFrame", released)?;
+            self.seen.note("frame as texture", copied)?;
             self.empty &= !changed;
             Ok(changed)
         }
@@ -208,7 +242,8 @@ impl Capture {
             };
             let done = self.video.VideoProcessorBlt(&self.processor, view, 0, std::slice::from_ref(&stream));
             std::mem::ManuallyDrop::drop(&mut stream.pInputSurface);
-            done?;
+            self.seen.note("VideoProcessorBlt", done)?;
+            self.seen.scaled += 1;
         }
         Ok(picture.clone())
     }
