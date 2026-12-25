@@ -1,0 +1,141 @@
+Windows: Microsoft Windows Server 2025 Datacenter 10.0.26100. No Bluetooth hardware here.
+Installer: Tether_0.5.0_x64-setup.exe, 2.05 MB
+PASS  silent per-user install puts the app in LocalAppData
+PASS  running after 30 s
+PASS  no window at sign-in start
+PASS  no phone paired: Tether holds no listening socket
+PASS  settings file written
+PASS  start-with-Windows entry written for this user
+PASS  no machine-wide start entry
+MEM   no window, fresh start: 7 process(es), private working set 44.5 MB, working set 236.6 MB, commit 93.9 MB
+PASS  waiting (popup prepared, asleep): under 60 MB private working set
+PASS  the prepared popup was put to sleep
+CPU   no window, 120 s of waiting: 0.000 s of processor time (0.000% of one core)
+PASS  no window: close to 0% processor
+PASS  second launch opens the settings window
+PASS  still a single Tether
+MEM   settings window open: 8 process(es), private working set 55.9 MB, working set 237.5 MB, commit 126.8 MB
+PASS  closing destroys the window
+PASS  app keeps running after the window closes
+MEM   window closed again: 7 process(es), private working set 4.8 MB, working set 29.6 MB, commit 99.7 MB
+PASS  closed again: under 60 MB private working set
+PASS  survives trying to connect to a phone that is not there
+MEM   no window, retrying a missing phone: 7 process(es), private working set 8.7 MB, working set 51.9 MB, commit 95.3 MB
+PASS  log written
+PASS  log holds no device name or id
+TIME  first popup, shortcut to window on screen: 47 ms
+PASS  the shortcut opens the popup
+PASS  the popup has the keyboard
+PASS  Enter pastes the chosen item into the window that was in front
+PASS  the popup closes after pasting
+PASS  a password marked private is kept, and pasting did not reorder the list
+PASS  two ticked items paste together; the repeated copy moved up and is listed once
+PASS  typing searches
+PASS  Esc closes the popup
+NOTE  after the click the target is in front: True
+PASS  clicking elsewhere closes the popup
+PASS  Save writes the picture to Pictures\Tether
+PASS  a picture goes back on the clipboard
+PASS  copied files go back on the clipboard
+PASS  the process that reads pictures has ended
+PASS  typing a word that is in a picture finds the picture
+MEM   after reading pictures: 7 process(es), private working set 35.3 MB, working set 147.4 MB, commit 104.7 MB
+PASS  the history is still there after a restart
+DISK  searched 886 files in the app folders and TEMP
+PASS  no copied text or file name readable on disk
+PASS  history files exist
+SEED  5000 items
+MEM   5,000 items, waiting: 7 process(es), private working set 12.7 MB, working set 54.2 MB, commit 100.0 MB
+PASS  5,000 items waiting: under 60 MB private working set
+CPU   5,000 items, 120 s of waiting, all Tether processes: 0.031 s (0.026% of one core)
+PASS  5,000 items waiting: close to 0% processor
+TIME  5,000 items, shortcut to window on screen: 76, 1, 7, 20, 7, 6, 38 ms
+TIME  5,000 items, window asked for to fresh list drawn: 333, 64, 60, 65, 64, 57, 75 ms
+PASS  5,000 items: popup on screen in under 150 ms every time
+FAIL  5,000 items: list drawn in under 150 ms every time
+PASS  5,000 items: search finds one and pastes it
+MEM   5,000 items, after use: 7 process(es), private working set 45.6 MB, working set 136.2 MB, commit 114.4 MB
+PASS  Win+V on: V is added where there was no value
+PASS  Win+V off: a value Tether made is deleted
+PASS  Win+V on: other letters are kept
+PASS  Explorer restarts and the taskbar comes back
+PASS  after the restart, Win+V opens Tether
+PASS  log holds nothing that was copied
+PASS  the settings window is shown before it is clicked
+NOTE  the Phones page did not open on the click: clicking again
+PASS  the Phones page opens
+PASS  looking at the Phones page opens no socket
+PASS  no firewall rule is added by itself
+PASS  the rule is explained first: still no rule and no socket
+
+Rule Name:                            Tether phone link
+----------------------------------------------------------------------
+Enabled:                              Yes
+Direction:                            In
+Profiles:                             Private
+Grouping:                             
+LocalIP:                              Any
+RemoteIP:                             LocalSubnet
+Protocol:                             UDP
+LocalPort:                            Any
+RemotePort:                           Any
+Edge traversal:                       No
+Program:                              C:\Users\runneradmin\AppData\Local\Tether\tether.exe
+InterfaceTypes:                       Any
+Security:                             NotRequired
+Rule source:                          Local Setting
+Action:                               Allow
+
+Rule Name:                            Tether phone link
+----------------------------------------------------------------------
+Enabled:                              Yes
+Direction:                            In
+Profiles:                             Private
+Grouping:                             
+LocalIP:                              Any
+RemoteIP:                             LocalSubnet
+Protocol:                             TCP
+LocalPort:                            Any
+RemotePort:                           Any
+Edge traversal:                       No
+Program:                              C:\Users\runneradmin\AppData\Local\Tether\tether.exe
+InterfaceTypes:                       Any
+Security:                             NotRequired
+Rule source:                          Local Setting
+Action:                               Allow
+Ok.
+
+PASS  the rule is for this program, private networks, the same network, TCP and UDP
+PASS  while the code shows, the PC listens
+PASS  leaving the Phones page ends pairing and closes the socket
+PASS  a new code can be shown after coming back
+PASS  minimizing the window ends pairing and closes the socket
+PASS  the code can be shown once more
+PASS  closing the window closes pairing and the socket
+PASS  with no phone paired, the button removes the rule
+PASS  log holds no pairing code
+PASS  sync: a test phone is paired
+PASS  sync: with a paired phone the PC listens
+PASS  sync: the phone connects and sends a copy
+PASS  sync: the phone copy is the PC clipboard
+PASS  sync: the popup opens
+PASS  sync: the phone copy pastes on the PC
+item away=false from_phone=false sync-from-pc-456
+item away=false from_phone=true sync-from-phone-123
+PASS  sync: the PC copy arrives on the phone
+PASS  sync: nothing was sent back as a new item
+PASS  sync: a phone file is not fetched by itself
+PASS  sync: Transfer fetches the file into Downloads\Tether, unchanged
+PASS  sync: the fetched file is marked as coming from outside
+PASS  sync: no half-written file is left
+PASS  sync: the phone saw the transfer finish
+PASS  sync: the phone fetches a PC file, unchanged
+MEM   after sync with a phone: 7 process(es), private working set 59.0 MB, working set 289.7 MB, commit 99.8 MB
+MEM   after sync, waiting: 7 process(es), private working set 8.3 MB, working set 46.1 MB, commit 97.1 MB
+PASS  sync, then waiting: under 60 MB private working set
+PASS  log holds nothing that was synced
+PASS  no synced text or file name readable in the history files
+PASS  uninstall removes the app
+PASS  silent uninstall leaves the firewall rule and asks nothing
+PASS  uninstall removes the start-with-Windows entry
+PASS  uninstall gives Win+V back and keeps other letters
