@@ -1,5 +1,14 @@
 package app.tether.phone
 
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.padding
+import app.tether.phone.ui.settings.QuickSettingsTile
+import app.tether.phone.link.TvSound
+import app.tether.phone.link.TvSettings
+import app.tether.phone.link.GpuStats
+import app.tether.phone.link.DiskStats
+import app.tether.phone.link.AudioOutput
 import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
@@ -254,6 +263,90 @@ class ScreenshotTest(private val theme: String) {
     @Composable
     private fun WithBar(tab: Tab, content: @Composable () -> Unit) {
         WithBottomBar(tab, {}, content = content)
+    }
+
+    /** What 0.5.0 adds, also with large text. */
+    private fun large(content: @Composable () -> Unit): @Composable () -> Unit = {
+        val density = LocalDensity.current
+        CompositionLocalProvider(LocalDensity provides Density(density.density, 2f), content = content)
+    }
+
+    private val tv = PcState(
+        tvMode = false, lights = true,
+        outputs = listOf(AudioOutput("a", "Speakers", true), AudioOutput("b", "Headset", false)),
+        tvSettings = TvSettings(sound = TvSound("tv", "Living room TV")),
+    )
+
+    @Test
+    fun home_tv_options() {
+        show { WithBar(Tab.Home) { Home(Phase.Online, SampleState.copy(tvSettings = TvSettings(), tvSoundMissing = true)) } }
+        compose.onNodeWithTag("TV mode options").performScrollTo()
+        shot("home-tv-options")
+    }
+
+    @Test
+    fun tv_sheet() {
+        show { Home(Phase.Online, tv) }
+        compose.onNodeWithTag("TV mode options").performScrollTo().performClick()
+        shot("tv-sheet")
+    }
+
+    private val rig = PcStats(
+        cpuPercent = 12, cpuMhz = 3800, memory = Usage(12L shl 30, 32L shl 30),
+        gpus = listOf(
+            GpuStats("NVIDIA GeForce RTX 4070", 41, 58, Usage(3L shl 30, 12L shl 30)),
+            GpuStats("Intel UHD Graphics 770", 2),
+        ),
+        disks = listOf(
+            DiskStats("C:", Usage(305L shl 30, 500L shl 30), 7, 1_200_000, 40_000),
+            DiskStats("D:", Usage(1700L shl 30, 1863L shl 30), 0, 0, 0),
+            DiskStats("E:"),
+        ),
+        netDown = 2_200_000, netUp = 300_000, uptimeSecs = 5 * 3600 + 12 * 60,
+    )
+
+    private fun stats(fresh: Boolean): @Composable () -> Unit = {
+        WithBar(Tab.Stats) {
+            StatsScreen(
+                StatsUi(stats = rig, readAt = 14 * 3_600_000L + 5 * 60_000L, fresh = fresh),
+                online = fresh, needsUpdate = false,
+            )
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w412dp-h1400dp-xhdpi")
+    fun stats_full() {
+        show(stats(fresh = true))
+        shot("stats-full")
+    }
+
+    @Test
+    fun stats_old() {
+        show(stats(fresh = false))
+        shot("stats-old")
+    }
+
+    @Test
+    fun stats_large() {
+        show(large(stats(fresh = true)))
+        shot("stats-large")
+    }
+
+    @Test
+    fun settings_quick() {
+        show {
+            WithBar(Tab.Settings) {
+                Box(Modifier.padding(14.dp)) { QuickSettingsTile(null) {} }
+            }
+        }
+        shot("settings-quick")
+    }
+
+    @Test
+    fun bar_large() {
+        show(large { WithBar(Tab.Settings) { Box(Modifier.padding(14.dp)) { QuickSettingsTile("Phone audio added.") {} } } })
+        shot("bar-large")
     }
 
     @Test

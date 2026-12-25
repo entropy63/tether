@@ -73,7 +73,7 @@ class AppRootTest {
         back()
         compose.onNodeWithText("Power").assertExists()
         click("Stats")
-        compose.onNodeWithText("Read again").assertExists()
+        compose.onNodeWithText("Live only while this screen is open.").assertExists()
         back()
         compose.onNodeWithText("Power").assertExists()
     }
