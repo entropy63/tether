@@ -1,0 +1,46 @@
+PASS  the test window is in front
+PASS  the state says this PC takes input and tells its readings
+NOTE  a move of (40, 25) went (57, 35); answer: ok none
+PASS  the pointer moves right and down
+NOTE  a move of (-40, -25) went (-91, -56); answer: ok none
+PASS  and back up and left
+PASS  left click: nothing in the way of a normal window
+PASS  left click arrives
+PASS  right click arrives
+PASS  with swapped buttons, left is still the primary button
+PASS  the wheel turns two notches down
+NOTE  drag from [down Left 100 60] to [up Left 290 155]
+PASS  a drag arrives: down, moved while held, up further on
+PASS  typing is not blocked
+PASS  typed text arrives: Latin, Arabic and an emoji
+PASS  Enter, Tab and Backspace do their work
+PASS  Delete removes the character after the caret
+PASS  the (Return|Enter) key arrives
+PASS  the Tab key arrives
+PASS  the Back key arrives
+PASS  the Delete key arrives
+PASS  the Escape key arrives
+PASS  holding: the button goes down and stays
+NOTE  released 2 ms after the connection was dropped
+PASS  a held button is let go when the connection drops
+PASS  the probe connects again
+PASS  the button stays held while the phone says it is there
+NOTE  released 3007 ms after the phone went silent
+PASS  a held button is let go after 3 s of silence
+NOTE  from the low-rights probe: click 'ok admin_window', typing 'ok admin_window'
+PASS  input to a window with more rights is reported as blocked
+PASS  and Windows indeed lets nothing in
+PASS  the PC answers with its readings
+STATS {"cpu_percent":0,"cpu_mhz":2986,"cpu_celsius":null,"memory":{"used":2740051968,"total":8584425472},"gpu_name":null,"gpu_percent":null,"gpu_celsius":null,"disk":{"used":131675484160,"total":160939618304},"disk_name":"C:","net_down":0,"net_up":0,"uptime_secs":1673}
+TIME  one reading through the link: 848 ms
+PASS  the reading takes a few seconds at most
+PASS  processor use is a percentage
+PASS  processor speed is plausible
+PASS  no processor temperature is made up
+PASS  memory is plausible
+PASS  the system drive is the right one, with its real size
+PASS  network speeds are there
+PASS  time since Windows started matches
+NOTE  graphics: Windows lists [Microsoft Hyper-V Video]; the reading has name [], use [], temperature []
+PASS  graphics readings, where there are any, are plausible
+all passed

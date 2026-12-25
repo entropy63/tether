@@ -1,0 +1,114 @@
+2026-12-25T05:56:42Z INFO  Tether 0.4.1 starting
+2026-12-25T05:56:42Z INFO  settings: Missing
+2026-12-25T05:56:42Z INFO  history: 0 items, 0 unreadable records
+2026-12-25T05:56:50Z INFO  shortcut: set true, win+v waiting false
+2026-12-25T05:56:51Z INFO  popup asleep: true
+2026-12-25T06:00:07Z INFO  Tether 0.4.1 starting
+2026-12-25T06:00:07Z INFO  settings: Loaded
+2026-12-25T06:00:07Z INFO  history: 0 items, 0 unreadable records
+2026-12-25T06:00:07Z INFO  audio: Connecting, try 0, last failure None
+2026-12-25T06:00:08Z INFO  shortcut: set true, win+v waiting false
+2026-12-25T06:00:08Z INFO  popup asleep: true
+2026-12-25T06:00:08Z INFO  audio: Waiting, try 1, last failure Some(NotFound)
+2026-12-25T06:00:10Z INFO  audio: Connecting, try 1, last failure Some(NotFound)
+2026-12-25T06:00:10Z INFO  audio: Waiting, try 2, last failure Some(NotFound)
+2026-12-25T06:00:14Z INFO  audio: Connecting, try 2, last failure Some(NotFound)
+2026-12-25T06:00:14Z INFO  audio: Waiting, try 3, last failure Some(NotFound)
+2026-12-25T06:00:22Z INFO  audio: Connecting, try 3, last failure Some(NotFound)
+2026-12-25T06:00:22Z INFO  audio: Waiting, try 4, last failure Some(NotFound)
+2026-12-25T06:00:38Z INFO  audio: Connecting, try 4, last failure Some(NotFound)
+2026-12-25T06:00:38Z INFO  audio: Waiting, try 5, last failure Some(NotFound)
+2026-12-25T06:01:09Z INFO  Tether 0.4.1 starting
+2026-12-25T06:01:09Z INFO  settings: Loaded
+2026-12-25T06:01:09Z INFO  history: 0 items, 0 unreadable records
+2026-12-25T06:01:10Z INFO  shortcut: set true, win+v waiting false
+2026-12-25T06:01:10Z INFO  popup asleep: true
+2026-12-25T06:01:39Z INFO  popup drawn in 132 ms
+2026-12-25T06:01:41Z INFO  popup asleep: true
+2026-12-25T06:01:46Z INFO  popup drawn in 66 ms
+2026-12-25T06:01:46Z INFO  popup asleep: true
+2026-12-25T06:01:51Z INFO  popup drawn in 55 ms
+2026-12-25T06:01:53Z INFO  popup asleep: true
+2026-12-25T06:01:58Z INFO  popup drawn in 67 ms
+2026-12-25T06:02:02Z INFO  popup asleep: true
+2026-12-25T06:02:05Z INFO  popup drawn in 60 ms
+2026-12-25T06:02:05Z INFO  popup asleep: true
+2026-12-25T06:02:06Z INFO  popup drawn in 66 ms
+2026-12-25T06:02:08Z INFO  popup asleep: true
+2026-12-25T06:02:14Z INFO  popup drawn in 89 ms
+2026-12-25T06:02:19Z INFO  popup asleep: true
+2026-12-25T06:02:22Z INFO  popup drawn in 74 ms
+2026-12-25T06:02:23Z INFO  popup asleep: true
+2026-12-25T06:02:29Z INFO  popup drawn in 67 ms
+2026-12-25T06:02:31Z INFO  popup asleep: true
+2026-12-25T06:02:37Z INFO  Tether 0.4.1 starting
+2026-12-25T06:02:37Z INFO  settings: Loaded
+2026-12-25T06:02:37Z INFO  history: 5 items, 0 unreadable records
+2026-12-25T06:02:37Z INFO  shortcut: set true, win+v waiting false
+2026-12-25T06:02:37Z INFO  popup asleep: true
+2026-12-25T06:02:54Z INFO  popup drawn in 138 ms
+2026-12-25T06:02:56Z INFO  popup asleep: true
+2026-12-25T06:03:01Z INFO  Tether 0.4.1 starting
+2026-12-25T06:03:01Z INFO  settings: Loaded
+2026-12-25T06:03:01Z INFO  history: 5 items, 0 unreadable records
+2026-12-25T06:03:02Z INFO  shortcut: set true, win+v waiting false
+2026-12-25T06:03:02Z INFO  popup asleep: true
+2026-12-25T06:03:17Z INFO  popup drawn in 103 ms
+2026-12-25T06:03:19Z INFO  popup asleep: true
+2026-12-25T06:04:19Z INFO  Tether 0.4.1 starting
+2026-12-25T06:04:19Z INFO  settings: Loaded
+2026-12-25T06:04:19Z INFO  history: 5000 items, 0 unreadable records
+2026-12-25T06:04:19Z INFO  shortcut: set true, win+v waiting false
+2026-12-25T06:04:19Z INFO  popup asleep: true
+2026-12-25T06:07:08Z INFO  popup drawn in 140 ms
+2026-12-25T06:07:09Z INFO  popup asleep: true
+2026-12-25T06:07:12Z INFO  popup drawn in 60 ms
+2026-12-25T06:07:13Z INFO  popup asleep: true
+2026-12-25T06:07:17Z INFO  popup drawn in 58 ms
+2026-12-25T06:07:18Z INFO  popup asleep: true
+2026-12-25T06:07:22Z INFO  popup drawn in 60 ms
+2026-12-25T06:07:23Z INFO  popup asleep: true
+2026-12-25T06:07:26Z INFO  popup drawn in 54 ms
+2026-12-25T06:07:27Z INFO  popup asleep: true
+2026-12-25T06:07:31Z INFO  popup drawn in 55 ms
+2026-12-25T06:07:32Z INFO  popup asleep: true
+2026-12-25T06:07:36Z INFO  popup drawn in 72 ms
+2026-12-25T06:07:37Z INFO  popup asleep: true
+2026-12-25T06:07:42Z INFO  popup drawn in 77 ms
+2026-12-25T06:07:46Z INFO  popup asleep: true
+2026-12-25T06:08:04Z INFO  Tether 0.4.1 starting
+2026-12-25T06:08:04Z INFO  settings: Loaded
+2026-12-25T06:08:04Z INFO  history: 5000 items, 0 unreadable records
+2026-12-25T06:08:05Z INFO  shortcut: set true, win+v waiting false
+2026-12-25T06:08:05Z INFO  popup asleep: true
+2026-12-25T06:08:19Z INFO  popup drawn in 109 ms
+2026-12-25T06:08:21Z INFO  popup asleep: true
+2026-12-25T06:08:28Z INFO  Tether 0.4.1 starting
+2026-12-25T06:08:28Z INFO  settings: Loaded
+2026-12-25T06:08:28Z INFO  history: 5000 items, 0 unreadable records
+2026-12-25T06:08:28Z INFO  shortcut: set true, win+v waiting false
+2026-12-25T06:08:29Z INFO  popup asleep: true
+2026-12-25T06:08:42Z INFO  phones: page shown
+2026-12-25T06:08:52Z INFO  firewall: rule added
+2026-12-25T06:08:52Z INFO  link: listening on port 47820
+2026-12-25T06:08:52Z INFO  link: pairing code shown
+2026-12-25T06:09:01Z INFO  link: stopped
+2026-12-25T06:09:04Z INFO  phones: page shown
+2026-12-25T06:09:07Z INFO  link: listening on port 47820
+2026-12-25T06:09:07Z INFO  link: pairing code shown
+2026-12-25T06:09:10Z INFO  link: stopped
+2026-12-25T06:09:18Z INFO  link: listening on port 47820
+2026-12-25T06:09:18Z INFO  link: pairing code shown
+2026-12-25T06:09:21Z INFO  link: stopped
+2026-12-25T06:09:39Z INFO  phones: page shown
+2026-12-25T06:09:42Z INFO  firewall: rule removed
+2026-12-25T06:09:49Z INFO  Tether 0.4.1 starting
+2026-12-25T06:09:49Z INFO  settings: Loaded
+2026-12-25T06:09:49Z INFO  history: 0 items, 0 unreadable records
+2026-12-25T06:09:49Z INFO  shortcut: set true, win+v waiting false
+2026-12-25T06:09:49Z INFO  link: listening on port 47820
+2026-12-25T06:09:49Z INFO  popup asleep: true
+2026-12-25T06:10:09Z INFO  popup drawn in 104 ms
+2026-12-25T06:10:11Z INFO  popup asleep: true
+2026-12-25T06:10:18Z INFO  popup drawn in 61 ms
+2026-12-25T06:10:24Z INFO  popup asleep: true
