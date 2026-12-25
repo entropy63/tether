@@ -279,6 +279,7 @@ def main():
     if own and own.group(1) != "10.0.2":
         addresses.append(own.group(1) + ".1")
 
+    shell("settings put global hide_error_dialogs 1")
     adb("uninstall", APP)
     adb("uninstall", f"{APP}.test")
     report.say(adb("install", args.debug).strip())

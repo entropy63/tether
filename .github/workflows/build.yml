@@ -117,7 +117,8 @@ jobs:
           cargo build -p tether-jni --example fake-sync-pc --locked
           (cd android && ./gradlew --no-daemon assembleRelease -PemulatorAbi=true)
           cp $built/release/app-release-unsigned.apk "$RUNNER_TEMP/shipped-unsigned.apk"
-          (cd android && ./gradlew --no-daemon assembleReleaseAndroidTest -PemulatorAbi=true -PtestRelease=true)
+          (cd android && ./gradlew --no-daemon assembleRelease assembleReleaseAndroidTest -PemulatorAbi=true -PtestRelease=true)
+          cp $built/release/app-release.apk $built/androidTest/release/app-release-androidTest.apk "$RUNNER_TEMP/"
           (cd android && ./gradlew --no-daemon assembleDebug assembleDebugAndroidTest -PemulatorAbi=true)
           cp $built/debug/app-debug.apk $built/androidTest/debug/app-debug-androidTest.apk "$RUNNER_TEMP/"
           # Where Gradle keeps the debug key differs between machines.
@@ -147,28 +148,35 @@ jobs:
             [ "$i" = 120 ] && { echo "the emulator did not start in time"; tail -30 ci-android/emulator.log; exit 1; }
             sleep 5
           done
+          # A loaded emulator puts "isn't responding" boxes over whatever is being tested.
+          $adb shell settings put global hide_error_dialogs 1
           $adb shell input keyevent 82
+          sleep 45
       - name: Pair and control the pretend PC on the emulator (debug and release)
         shell: bash
         run: |
           exec > >(tee ci-android/2-emulator.log) 2>&1
-          target/debug/examples/fake-pc 10.0.2.2 "$RUNNER_TEMP/fake-pc" &
-          pc=$!
+          adb="$ANDROID_HOME/platform-tools/adb"
+          runner=app.tether.phone.test/androidx.test.runner.AndroidJUnitRunner
           status=0
-          for variant in Debug Release; do
-            extra=""; [ "$variant" = Release ] && extra="-PtestRelease=true"
-            rm -f "$RUNNER_TEMP/fake-pc/qr.txt" "$RUNNER_TEMP/fake-pc/commands.log"
-            kill $pc; wait $pc || true
+          # Run with adb and not with Gradle: a pairing code works for two minutes, and
+          # Gradle alone can take longer than that beside the emulator.
+          for variant in debug release; do
+            $adb uninstall app.tether.phone.test || true
+            $adb uninstall app.tether.phone || true
+            $adb install "$RUNNER_TEMP/app-$variant.apk"
+            $adb install "$RUNNER_TEMP/app-$variant-androidTest.apk"
+            rm -rf "$RUNNER_TEMP/fake-pc"
             target/debug/examples/fake-pc 10.0.2.2 "$RUNNER_TEMP/fake-pc" & pc=$!
             timeout 30 bash -c "until [ -s '$RUNNER_TEMP/fake-pc/qr.txt' ]; do sleep 1; done"
-            (cd android && ./gradlew --no-daemon connected${variant}AndroidTest -PemulatorAbi=true $extra \
-              -Pandroid.testInstrumentationRunnerArguments.qr="$(base64 -w0 "$RUNNER_TEMP/fake-pc/qr.txt")") || status=1
+            $adb logcat -c
+            $adb shell am instrument -w -e class app.tether.phone.LinkInstrumentedTest \
+              -e qr "$(base64 -w0 "$RUNNER_TEMP/fake-pc/qr.txt")" $runner | tee ci-android/instrument-$variant.log
+            grep -q "^OK (2 tests)" ci-android/instrument-$variant.log || status=1
+            $adb logcat -d > ci-android/logcat-$variant.txt
             cp "$RUNNER_TEMP/fake-pc/commands.log" "ci-android/commands-$variant.log" || true
-            mkdir -p "ci-android/tests-$variant"
-            cp -r android/app/build/outputs/androidTest-results/connected/. "ci-android/tests-$variant/" || true
-            rm -rf android/app/build/outputs/androidTest-results
+            kill $pc; wait $pc || true
           done
-          kill $pc || true
           exit $status
       # The release build exactly as it ships, signed with the throwaway debug key only
       # so that it installs here. The instrumented test above uses extra keep rules.
