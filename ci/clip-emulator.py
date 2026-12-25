@@ -191,10 +191,17 @@ def run(report, pc, args):
     time.sleep(3)
     shell("am start -W -a android.intent.action.SENDTO -d sms:5550100 --es sms_body background-copy-sample")
     time.sleep(5)
-    focused = shell("input keycombination 113 29; sleep 1; input keyevent 278")
-    if focused.strip():
-        report.say("      " + focused.strip()[:200])
+    # The field has to have the focus for the keys to reach it: Ctrl+A, then Ctrl+C.
+    tap("background-copy-sample")
+    time.sleep(2)
+    said = shell("input keycombination 113 29; sleep 1; input keycombination 113 31")
+    if said.strip():
+        report.say("      " + said.strip()[:200])
     arrived = pc.has("background-copy-sample", 30)
+    if not arrived:
+        # Was it the copying itself? Empty the field and paste.
+        shell("input keyevent 67; sleep 1; input keyevent 279")
+        report.say(f"NOTE  the other app really copied the text: {shows('background-copy-sample', 5)}")
     check("a copy made in another app reaches the PC with Tether in the background", arrived)
     denials = adb("logcat", "-d", "--uid=1000", "-s", "ClipboardService:E")
     report.say(f"NOTE  Android's refusal lines from uid 1000: {denials.count('Denying clipboard access')}")
