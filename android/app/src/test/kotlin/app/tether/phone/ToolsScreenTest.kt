@@ -1,0 +1,338 @@
+package app.tether.phone
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
+import app.tether.phone.input.InputEvent
+import app.tether.phone.input.InputEvent.Button
+import app.tether.phone.input.InputEvent.Click
+import app.tether.phone.input.InputEvent.Key
+import app.tether.phone.input.InputEvent.Move
+import app.tether.phone.input.InputEvent.Scroll
+import app.tether.phone.input.MouseButton
+import app.tether.phone.input.PcKey
+import app.tether.phone.link.Answer
+import app.tether.phone.link.Answers
+import app.tether.phone.link.Blocked
+import app.tether.phone.link.LinkCode
+import app.tether.phone.link.LinkUi
+import app.tether.phone.link.PcState
+import app.tether.phone.link.PcStats
+import app.tether.phone.link.Phase
+import app.tether.phone.link.Usage
+import app.tether.phone.ui.keys.KeysScreen
+import app.tether.phone.ui.keys.KeysUi
+import app.tether.phone.ui.stats.Gauge
+import app.tether.phone.ui.stats.StatsTab
+import app.tether.phone.ui.stats.gauges
+import app.tether.phone.ui.stats.speed
+import app.tether.phone.ui.stats.uptime
+import app.tether.phone.ui.theme.TetherTheme
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import app.tether.phone.input.Latch
+import app.tether.phone.input.PcModifier
+import app.tether.phone.ui.keys.KeysActions
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/** What a finger on "Keys & mouse" asks of the PC. */
+@RunWith(RobolectricTestRunner::class)
+@Config(qualifiers = "w412dp-h915dp-xhdpi")
+class KeysScreenTest {
+    @get:Rule val compose = createComposeRule()
+
+    private val sent = mutableListOf<InputEvent>()
+    private var ui by mutableStateOf(KeysUi("Ali-PC", enabled = true))
+
+    private fun show() {
+        compose.setContent { TetherTheme(dark = true) { KeysScreen(ui, { sent += it }) } }
+        compose.waitForIdle()
+    }
+
+    @Test
+    fun dragging_the_pad_moves_and_tapping_it_clicks() {
+        show()
+        compose.onNodeWithTag("touchpad").performTouchInput {
+            down(Offset(100f, 100f))
+            repeat(5) { moveBy(Offset(20f, 0f)) }
+            up()
+        }
+        compose.waitForIdle()
+        assertTrue(sent.isNotEmpty())
+        assertTrue(sent.all { it is Move && it.dx > 0 && it.dy == 0 })
+        sent.clear()
+        compose.onNodeWithTag("touchpad").performTouchInput {
+            down(Offset(100f, 100f))
+            up()
+        }
+        compose.mainClock.advanceTimeBy(500)
+        compose.waitForIdle()
+        assertEquals(listOf<InputEvent>(Click(MouseButton.Left)), sent)
+    }
+
+    @Test
+    fun a_click_button_is_down_while_held_also_while_the_pad_moves() {
+        show()
+        compose.onNodeWithText("Left click").performTouchInput { down(center) }
+        compose.waitForIdle()
+        assertEquals(listOf<InputEvent>(Button(MouseButton.Left, true)), sent)
+        compose.onNodeWithText("Left click").performTouchInput { up() }
+        compose.waitForIdle()
+        assertEquals(Button(MouseButton.Left, false), sent.last())
+        assertEquals(2, sent.size)
+    }
+
+    @Test
+    fun leaving_while_a_button_is_held_lets_go() {
+        show()
+        compose.onNodeWithText("Right click").performTouchInput { down(center) }
+        compose.waitForIdle()
+        ui = ui.copy(enabled = false)
+        compose.waitForIdle()
+        assertEquals(Button(MouseButton.Right, false), sent.last())
+    }
+
+    @Test
+    fun the_keys_and_the_scroll_arrows() {
+        show()
+        listOf("Esc", "Tab", "Enter", "Delete").forEach { compose.onNodeWithText(it).performClick() }
+        compose.onNodeWithTag("scroll").performTouchInput {
+            down(Offset(centerX, 40f))
+            up()
+            down(Offset(centerX, height - 40f))
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(
+            listOf(
+                Key(PcKey.Escape), Key(PcKey.Tab), Key(PcKey.Enter), Key(PcKey.Delete),
+                Scroll(120), Scroll(-120),
+            ),
+            sent,
+        )
+    }
+
+    @Test
+    fun the_toggles_the_start_key_and_the_lift_of_a_finger() {
+        val asked = mutableListOf<String>()
+        ui = ui.copy(modifiers = true)
+        compose.setContent {
+            TetherTheme(dark = true) {
+                KeysScreen(
+                    ui, { sent += it },
+                    actions = KeysActions({ asked += it.wire }, { asked += "start" }, { asked += "lifted" }),
+                )
+            }
+        }
+        listOf("Ctrl", "Win", "Alt", "Shift").forEach { compose.onNodeWithText(it).performClick() }
+        compose.onNodeWithText("Start").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("ctrl", "win", "alt", "shift", "start"), asked)
+        asked.clear()
+        compose.onNodeWithTag("scroll").performTouchInput {
+            down(Offset(centerX, 40f))
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(listOf<InputEvent>(Scroll(120)), sent)
+        assertEquals("lifted", asked.last())
+    }
+
+    @Test
+    fun once_and_locked_are_told_apart_by_words() {
+        ui = ui.copy(modifiers = true, mods = mapOf(PcModifier.Ctrl to Latch.Once, PcModifier.Alt to Latch.Locked))
+        show()
+        fun state(tag: String, said: String) = compose.onNodeWithTag(tag)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, said))
+        state("toggle-ctrl", "On for the next key")
+        state("toggle-alt", "Locked on")
+        state("toggle-win", "Off")
+        compose.onNodeWithText("once", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("locked", useUnmergedTree = true).assertExists()
+    }
+
+    @Test
+    fun an_older_pc_has_no_toggles_and_says_why() {
+        show()
+        compose.onNodeWithText("Ctrl").assertDoesNotExist()
+        compose.onNodeWithText("Start").assertDoesNotExist()
+        compose.onNodeWithText("Update Tether on the PC for Ctrl, Win, Alt and Shift.").assertExists()
+        compose.onNodeWithText("Esc").assertExists()
+    }
+
+    @Test
+    fun what_windows_refuses_is_said_plainly() {
+        show()
+        ui = ui.copy(blocked = Blocked.AdminWindow)
+        compose.onNodeWithText("Windows doesn't allow this on administrator windows").assertExists()
+        ui = ui.copy(blocked = Blocked.LockScreen)
+        compose.onNodeWithText("Windows doesn't allow this on the lock screen").assertExists()
+        ui = ui.copy(blocked = null, notice = "Did not reach the PC.")
+        compose.onNodeWithText("Did not reach the PC.").assertExists()
+    }
+
+    @Test
+    fun an_older_tether_on_the_pc_is_said_and_no_buttons_are_shown() {
+        ui = KeysUi("Ali-PC", enabled = false, needsUpdate = true)
+        show()
+        compose.onNodeWithText("Update Tether on the PC to use this phone as its mouse and keyboard.").assertExists()
+        compose.onNodeWithText("Left click").assertDoesNotExist()
+        compose.onNodeWithText("Show keyboard").assertDoesNotExist()
+    }
+
+    @Test
+    fun nothing_is_sent_while_the_pc_is_away() {
+        ui = KeysUi("Ali-PC", enabled = false)
+        show()
+        compose.onNodeWithText("Left click").performClick()
+        compose.onNodeWithText("Esc").performClick()
+        compose.onNodeWithTag("touchpad").performTouchInput {
+            down(center)
+            up()
+        }
+        compose.mainClock.advanceTimeBy(500)
+        compose.waitForIdle()
+        assertTrue(sent.isEmpty())
+    }
+}
+
+/** The Stats tab reads once, and leaves out what the PC cannot tell. */
+@RunWith(RobolectricTestRunner::class)
+@Config(qualifiers = "w412dp-h915dp-xhdpi")
+class StatsScreenTest {
+    @get:Rule val compose = createComposeRule()
+
+    private var reads = 0
+    private var answer: Answer<PcStats> = Answer.Ok(PcStats(cpuPercent = 12))
+    private var link by mutableStateOf(online())
+    private var shown by mutableStateOf(true)
+
+    private fun online(stats: Boolean = true) = LinkUi(Phase.Online, "Ali-PC", PcState(stats = stats))
+
+    private fun show() {
+        compose.setContent {
+            TetherTheme(dark = true) {
+                if (shown) {
+                    StatsTab(link, {
+                        reads++
+                        answer
+                    })
+                }
+            }
+        }
+        compose.waitForIdle()
+    }
+
+    private fun change(block: () -> Unit) {
+        compose.runOnUiThread(block)
+        compose.mainClock.advanceTimeBy(100)
+        compose.waitForIdle()
+    }
+
+    @Test
+    fun reads_once_when_opened_and_again_only_when_asked() {
+        show()
+        assertEquals(1, reads)
+        // Time passing, the state being polled and the link coming and going read nothing.
+        compose.mainClock.advanceTimeBy(60_000)
+        change { link = link.copy(state = PcState(stats = true, volume = 3)) }
+        change { link = LinkUi(Phase.Off, "Ali-PC") }
+        compose.onNodeWithText("12%").assertExists()
+        change { link = online() }
+        assertEquals(1, reads)
+        compose.onNodeWithText("Read again").performScrollTo().performClick()
+        compose.waitForIdle()
+        assertEquals(2, reads)
+        // Another visit to the tab reads again.
+        change { shown = false }
+        change { shown = true }
+        assertEquals(3, reads)
+    }
+
+    @Test
+    fun a_pc_that_comes_later_is_read_then() {
+        link = LinkUi(Phase.Connecting, "Ali-PC")
+        show()
+        assertEquals(0, reads)
+        change { link = online() }
+        assertEquals(1, reads)
+    }
+
+    @Test
+    fun a_reading_that_failed_is_said_and_not_repeated_by_itself() {
+        answer = Answer.Error(LinkCode.Failed)
+        show()
+        compose.onNodeWithText("Could not read the PC.").assertExists()
+        compose.mainClock.advanceTimeBy(60_000)
+        assertEquals(1, reads)
+    }
+
+    @Test
+    fun an_older_tether_on_the_pc_is_said_and_never_asked() {
+        link = online(stats = false)
+        show()
+        compose.onNodeWithText("Update Tether on the PC to see its stats here.").assertExists()
+        compose.onNodeWithText("Read again").assertDoesNotExist()
+        assertEquals(0, reads)
+    }
+
+    @Test
+    fun the_reading_is_parsed_and_what_is_missing_is_left_out() {
+        val full = Answers.stats(
+            """{"ok":{"cpu_percent":12,"cpu_mhz":3800,"cpu_celsius":54,
+            "memory":{"used":12240656793,"total":34359738368},"gpu_name":"RTX","gpu_percent":41,
+            "gpu_celsius":58,"disk":{"used":327491256320,"total":536870912000},"disk_name":"C:",
+            "net_down":2200000,"net_up":300000,"uptime_secs":18720}}""",
+        ) as Answer.Ok
+        assertEquals(
+            listOf(
+                Gauge("Processor", 12, "3.8 GHz · 54 °C"),
+                Gauge("Memory", 36, "11.4 of 32 GB used"),
+                Gauge("Graphics", 41, "RTX · 58 °C"),
+                Gauge("Disk C:", 61, "305 GB of 500 GB used"),
+            ),
+            gauges(full.value),
+        )
+        assertEquals("2.1 MB/s", speed(full.value.netDown!!))
+        assertEquals("0.3 MB/s", speed(full.value.netUp!!))
+        assertEquals("12 KB/s", speed(12_000))
+        assertEquals("5 h 12 min", uptime(full.value.uptimeSecs!!))
+        assertEquals("2 d 3 h", uptime(183_600))
+
+        val little = Answers.stats(
+            """{"ok":{"cpu_percent":null,"cpu_mhz":null,"cpu_celsius":null,
+            "memory":{"used":1073741824,"total":8589934592},"gpu_name":null,"gpu_percent":null}}""",
+        ) as Answer.Ok
+        assertEquals(PcStats(memory = Usage(1_073_741_824, 8_589_934_592)), little.value)
+        assertEquals(listOf(Gauge("Memory", 13, "1 of 8 GB used")), gauges(little.value))
+        assertEquals(emptyList<Gauge>(), gauges(PcStats()))
+        assertEquals(
+            listOf(Gauge("Processor", null, "54 °C")),
+            gauges(PcStats(cpuCelsius = 54)),
+        )
+    }
+
+    @Test
+    fun nothing_is_shown_as_zero_when_the_pc_cannot_tell() {
+        answer = Answer.Ok(PcStats(uptimeSecs = 600))
+        show()
+        compose.onNodeWithText("Uptime 10 min").assertExists()
+        listOf("Processor", "Memory", "Graphics", "Network", "0%").forEach {
+            compose.onNodeWithText(it).assertDoesNotExist()
+        }
+    }
+}

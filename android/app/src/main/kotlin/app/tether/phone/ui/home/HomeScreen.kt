@@ -1,0 +1,682 @@
+package app.tether.phone.ui.home
+
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
+import app.tether.phone.R
+import app.tether.phone.link.Command
+import app.tether.phone.link.Projection
+import app.tether.phone.link.TimerAction
+import app.tether.phone.link.TimerState
+import app.tether.phone.ui.Button
+import app.tether.phone.ui.BottomFade
+import app.tether.phone.ui.ButtonKind
+import app.tether.phone.ui.Choice
+import app.tether.phone.ui.ConfirmSheet
+import app.tether.phone.ui.Dot
+import app.tether.phone.ui.Glyph
+import app.tether.phone.ui.Label
+import app.tether.phone.ui.LocalBottomCover
+import app.tether.phone.ui.SwitchKnob
+import app.tether.phone.ui.TextUpTo
+import app.tether.phone.ui.Tile
+import app.tether.phone.ui.TileTitle
+import app.tether.phone.ui.dashedBorder
+import app.tether.phone.ui.theme.LocalColors
+import app.tether.phone.ui.theme.inter
+import java.text.DateFormat
+import java.util.Date
+import kotlinx.coroutines.delay
+
+class HomeActions(
+    val wake: () -> Unit = {},
+    val run: (Command) -> Unit = {},
+    val settings: () -> Unit = {},
+    val pairAgain: () -> Unit = {},
+    val allowLocalNetwork: () -> Unit = {},
+    /** The menu with each PC app's volume. */
+    val mixer: () -> Unit = {},
+)
+
+/** Opacity of anything that cannot be used now. */
+private const val FADED = 0.42f
+
+@Composable
+fun HomeScreen(
+    ui: HomeUi,
+    actions: HomeActions,
+    modifier: Modifier = Modifier,
+    /** The clock [HomeUi.timerAt] was taken from, in milliseconds. */
+    clock: () -> Long = { 0 },
+    /** Wall time, only to say when a timer was started. */
+    wallTime: () -> Long = System::currentTimeMillis,
+    phoneName: String = "",
+    notice: String? = null,
+    scroll: ScrollState = rememberScrollState(),
+) {
+    val colors = LocalColors.current
+    // The command waiting for "are you sure".
+    var asking by rememberSaveable { mutableStateOf<String?>(null) }
+    fun ask(command: Command) {
+        if (confirmationFor(command, ui.pcName) == null) {
+            actions.run(command)
+        } else {
+            asking = if (command == Command.ShutDown) "shut_down" else "restart"
+        }
+    }
+
+    val cover = LocalBottomCover.current
+    Box(modifier.fillMaxSize()) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .verticalScroll(scroll)
+                .padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 20.dp + cover),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Header(ui, actions.settings)
+            if (ui.offerPairAgain) {
+                Notice("Pair again to keep using it.", "Pair again", actions.pairAgain)
+            }
+            if (ui.offerLocalNetwork) {
+                Notice("Tether needs local network access to reach your PC.", "Allow", actions.allowLocalNetwork)
+            }
+            Power(ui, actions.wake, ::ask)
+            val dim = if (ui.enabled) 1f else FADED
+            Row(Modifier.height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Sound(ui, actions.run, actions.mixer, Modifier.weight(1f).fillMaxHeight().alpha(dim))
+                if (ui.outputs.isNotEmpty()) {
+                    Outputs(ui, actions.run, Modifier.weight(1f).fillMaxHeight().alpha(dim))
+                }
+            }
+            if (ui.projectionShown) Projections(ui, actions.run, Modifier.alpha(dim))
+            if (ui.lights != null || ui.tvMode != null) {
+                Row(Modifier.height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    ui.lights?.let { lights ->
+                        HalfSwitch(
+                            "Lights", R.drawable.ic_bulb, 22.dp, lights, ui.enabled, highlight = false,
+                            modifier = Modifier.weight(1f).fillMaxHeight().alpha(dim),
+                        ) { actions.run(Command.SetLights(it)) }
+                    }
+                    ui.tvMode?.let { tv ->
+                        HalfSwitch(
+                            "TV mode", R.drawable.ic_tv, 24.dp, tv, ui.enabled, highlight = tv.on == true,
+                            modifier = Modifier.weight(1f).fillMaxHeight().alpha(dim),
+                        ) { actions.run(Command.SetTvMode(it)) }
+                    }
+                }
+            }
+            ui.phoneSound?.let { sound ->
+                PhoneSound(sound, ui.enabled, phoneName, Modifier.alpha(dim)) {
+                    actions.run(Command.SetPhoneAudioPaused(it))
+                }
+            }
+            val timer = ui.timer
+            if (timer != null) {
+                TimerWaiting(timer, ui.timerAt, clock, wallTime) { actions.run(Command.CancelTimer) }
+            } else {
+                TimerSetup(ui.enabled, Modifier.alpha(dim), actions.run)
+            }
+        }
+
+        val headerGone = with(LocalDensity.current) { 56.dp.roundToPx() }
+        val compact by remember { derivedStateOf { scroll.value > headerGone } }
+        if (compact) SmallHeader(ui)
+
+        BottomFade()
+        if (notice != null) {
+            Row(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 16.dp + cover)
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(colors.text)
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+            ) { Label(notice, inter(14f, 600), color = colors.window) }
+        }
+    }
+
+    asking?.let { which ->
+        val command = if (which == "shut_down") Command.ShutDown else Command.Restart
+        val question = confirmationFor(command, ui.pcName) ?: return@let
+        // The PC may have gone away while the question was open.
+        if (!ui.enabled) {
+            LaunchedEffect(which) { asking = null }
+        } else {
+            ConfirmSheet(
+                question.icon, question.question, question.loss, question.action,
+                onCancel = { asking = null },
+                onConfirm = {
+                    asking = null
+                    actions.run(command)
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun statusColor(dot: StatusDot): Color = when (dot) {
+    StatusDot.Ok -> LocalColors.current.ok
+    StatusDot.Warn -> LocalColors.current.warn
+    StatusDot.Off -> LocalColors.current.muted
+}
+
+@Composable
+private fun Header(ui: HomeUi, settings: () -> Unit) {
+    val colors = LocalColors.current
+    Row(
+        Modifier.padding(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(Modifier.weight(1f)) {
+            Label(ui.pcName, inter(22f, 750), lines = 1)
+            Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                Dot(statusColor(ui.dot))
+                Label(ui.status, inter(13f, 450), Modifier.padding(start = 6.dp).testTag("status"), colors.muted)
+            }
+        }
+        Box(
+            Modifier
+                .size(42.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(colors.raise)
+                .clickable(role = Role.Button, onClick = settings),
+            contentAlignment = Alignment.Center,
+        ) { Glyph(R.drawable.ic_settings, 22.dp, colors.icon, "Settings") }
+    }
+}
+
+@Composable
+private fun SmallHeader(ui: HomeUi) {
+    val colors = LocalColors.current
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(colors.window)
+            .drawBehind { drawLine(colors.line, Offset(0f, size.height), Offset(size.width, size.height), 1.dp.toPx()) }
+            .padding(horizontal = 18.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Label(ui.pcName, inter(17f, 700), Modifier.weight(1f), lines = 1)
+        Dot(statusColor(ui.dot))
+        Label(ui.shortStatus, inter(12.5f, 550), Modifier.padding(start = 6.dp), colors.muted)
+    }
+}
+
+@Composable
+private fun Notice(text: String, action: String, onClick: () -> Unit) {
+    Tile(Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Label(text, inter(14f, 550), Modifier.weight(1f))
+            Button(onClick, kind = ButtonKind.Primary) { Label(action, inter(13f, 700)) }
+        }
+    }
+}
+
+@Composable
+private fun Power(ui: HomeUi, wake: () -> Unit, run: (Command) -> Unit) {
+    val colors = LocalColors.current
+    Tile(Modifier.fillMaxWidth()) {
+        TileTitle("Power")
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            val wakeFill = if (ui.wake == WakeStyle.Solid) colors.accent else Color.Transparent
+            val wakeInk = if (ui.wake == WakeStyle.Solid) colors.onAccent else colors.muted
+            PowerButton(
+                "Wake", R.drawable.ic_bolt, wakeFill, wakeInk, ui.wake != WakeStyle.Disabled,
+                Modifier
+                    .weight(1f)
+                    .then(if (ui.wake == WakeStyle.Solid) Modifier else Modifier.dashedBorder(colors.line, 12.dp)),
+                wake,
+            )
+            @Composable
+            fun other(label: String, icon: Int, command: Command, ink: Color = colors.text) {
+                PowerButton(label, icon, colors.raise, ink, ui.enabled, Modifier.weight(1f)) { run(command) }
+            }
+            other("Sleep", R.drawable.ic_sleep, Command.Sleep)
+            other("Restart", R.drawable.ic_restart, Command.Restart)
+            other("Shut down", R.drawable.ic_power, Command.ShutDown, colors.danger)
+            other("Lock", R.drawable.ic_lock, Command.Lock)
+        }
+    }
+}
+
+@Composable
+private fun PowerButton(
+    label: String,
+    icon: Int,
+    fill: Color,
+    ink: Color,
+    enabled: Boolean,
+    modifier: Modifier,
+    onClick: () -> Unit,
+) {
+    Column(
+        modifier
+            .alpha(if (enabled) 1f else FADED)
+            .clip(RoundedCornerShape(12.dp))
+            .background(fill)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(top = 12.dp, bottom = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Glyph(icon, 22.dp, ink)
+        TextUpTo { Label(label, inter(10.5f, 600), color = ink, lines = 2, align = TextAlign.Center) }
+    }
+}
+
+@Composable
+private fun Sound(ui: HomeUi, run: (Command) -> Unit, mixer: () -> Unit, modifier: Modifier) {
+    val colors = LocalColors.current
+    Tile(modifier) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Label("Sound", inter(12.5f, 650), Modifier.weight(1f), colors.muted)
+            if (ui.mixerShown) {
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(enabled = ui.enabled, role = Role.Button, onClickLabel = "App volume", onClick = mixer)
+                        .padding(horizontal = 6.dp)
+                        .testTag("mixer"),
+                ) { Label("Apps ›", inter(12.5f, 700), color = colors.accent) }
+            }
+        }
+        if (ui.volumeShown) {
+            VolumeSlider(ui.volume, ui.enabled) { run(Command.SetVolume(it)) }
+        } else {
+            Spacer(Modifier.height(10.dp))
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (ui.muteShown) {
+                MediaButton(
+                    R.drawable.ic_mute, if (ui.muted == true) "Unmute" else "Mute", ui.enabled,
+                    Modifier.weight(1f), selected = ui.muted == true,
+                ) { run(Command.SetMuted(ui.muted != true)) }
+            }
+            MediaButton(R.drawable.ic_pause, "Play or pause", ui.enabled, Modifier.weight(1f), primary = ui.enabled) {
+                run(Command.PlayPause)
+            }
+            MediaButton(R.drawable.ic_next, "Next track", ui.enabled, Modifier.weight(1f)) {
+                run(Command.NextTrack)
+            }
+        }
+    }
+}
+
+@Composable
+private fun MediaButton(
+    icon: Int,
+    description: String,
+    enabled: Boolean,
+    modifier: Modifier,
+    primary: Boolean = false,
+    selected: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val colors = LocalColors.current
+    val shape = RoundedCornerShape(11.dp)
+    val fill = when {
+        primary -> colors.accent
+        selected -> colors.selected
+        else -> colors.raise
+    }
+    val ink = when {
+        primary -> colors.onAccent
+        selected -> colors.onSelected
+        else -> colors.text
+    }
+    Box(
+        modifier
+            .height(40.dp)
+            .clip(shape)
+            .background(fill)
+            .then(if (selected) Modifier.border(1.5.dp, colors.accent, shape) else Modifier)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) { Glyph(icon, 20.dp, ink, description) }
+}
+
+private fun outputIcon(name: String): Int =
+    if (listOf("headphone", "headset", "buds", "airpods").any { name.contains(it, ignoreCase = true) }) {
+        R.drawable.ic_headphones
+    } else {
+        R.drawable.ic_speaker
+    }
+
+@Composable
+private fun Outputs(ui: HomeUi, run: (Command) -> Unit, modifier: Modifier) {
+    Tile(modifier) {
+        TileTitle("Output")
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            ui.outputs.forEach { output ->
+                Choice(
+                    selected = output.current,
+                    onClick = { run(Command.SetOutput(output.id)) },
+                    enabled = ui.enabled,
+                    modifier = Modifier.fillMaxWidth(),
+                    padding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(9.dp),
+                    ) {
+                        Glyph(outputIcon(output.name), 18.dp)
+                        TextUpTo(1.15f) { Label(output.name, inter(13f, 600), lines = 2) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private val projections = listOf(
+    Triple(Projection.PcOnly, "PC screen only", R.drawable.ic_monitor),
+    Triple(Projection.Duplicate, "Duplicate", R.drawable.ic_duplicate),
+    Triple(Projection.Extend, "Extend", R.drawable.ic_extend),
+    Triple(Projection.SecondOnly, "Second screen only", R.drawable.ic_second),
+)
+
+@Composable
+private fun Projections(ui: HomeUi, run: (Command) -> Unit, modifier: Modifier) {
+    Tile(modifier.fillMaxWidth()) {
+        TileTitle("Projection")
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            projections.chunked(2).forEach { pair ->
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    pair.forEach { (mode, label, icon) ->
+                        Choice(
+                            selected = ui.projection == mode,
+                            onClick = { run(Command.SetProjection(mode)) },
+                            enabled = ui.enabled,
+                            modifier = Modifier.weight(1f),
+                            padding = PaddingValues(horizontal = 4.dp, vertical = 10.dp),
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                Glyph(icon, 22.dp)
+                                Label(label, inter(11.5f, 600), align = TextAlign.Center)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HalfSwitch(
+    title: String,
+    icon: Int,
+    iconSize: Dp,
+    switch: Switch,
+    enabled: Boolean,
+    highlight: Boolean,
+    modifier: Modifier,
+    onChange: (Boolean) -> Unit,
+) {
+    val colors = LocalColors.current
+    Tile(modifier, selected = highlight, padding = PaddingValues(0.dp)) {
+        Row(
+            Modifier
+                .toggleable(
+                    value = switch.on == true,
+                    enabled = enabled && switch.on != null,
+                    role = Role.Switch,
+                    onValueChange = onChange,
+                )
+                .testTag(title)
+                .padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Glyph(icon, iconSize)
+            Column(Modifier.weight(1f)) {
+                TextUpTo {
+                    Label(
+                        title, inter(12.5f, 650),
+                        color = if (highlight) colors.onSelected else colors.muted, lines = 2,
+                    )
+                }
+                Label(
+                    when (switch.on) {
+                        true -> "On"
+                        false -> "Off"
+                        null -> "—"
+                    },
+                    inter(15f, 700), Modifier.padding(top = 3.dp),
+                )
+            }
+            SwitchKnob(switch.on == true)
+        }
+    }
+}
+
+@Composable
+private fun PhoneSound(
+    switch: Switch,
+    enabled: Boolean,
+    phoneName: String,
+    modifier: Modifier,
+    onChange: (Boolean) -> Unit,
+) {
+    val colors = LocalColors.current
+    Tile(modifier.fillMaxWidth(), padding = PaddingValues(0.dp)) {
+        Row(
+            Modifier
+                .toggleable(
+                    value = switch.on == true,
+                    enabled = enabled && switch.on != null,
+                    role = Role.Switch,
+                    onValueChange = onChange,
+                )
+                .padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Glyph(R.drawable.ic_phone, 24.dp)
+            Column(Modifier.weight(1f)) {
+                Label("Pause phone sound", inter(14f, 650))
+                val how = when (switch.on) {
+                    true -> "Paused on the PC"
+                    false -> "Playing through the PC"
+                    null -> "—"
+                }
+                val named = if (switch.on == false && phoneName.isNotBlank()) "$how · $phoneName" else how
+                Label(named, inter(12f, 450), Modifier.padding(top = 2.dp), colors.muted)
+            }
+            SwitchKnob(switch.on == true)
+        }
+    }
+}
+
+@Composable
+private fun TimerSetup(enabled: Boolean, modifier: Modifier, run: (Command) -> Unit) {
+    val colors = LocalColors.current
+    var minutes by rememberSaveable { mutableIntStateOf(60) }
+    var custom by rememberSaveable { mutableStateOf(false) }
+    var shutDown by rememberSaveable { mutableStateOf(false) }
+    var choosing by rememberSaveable { mutableStateOf(false) }
+
+    Tile(modifier.fillMaxWidth()) {
+        TileTitle("Timer")
+        Row(Modifier.padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf(30 to "30 min", 60 to "1 hour", 120 to "2 hours").forEach { (length, label) ->
+                Choice(
+                    selected = !custom && minutes == length,
+                    onClick = {
+                        minutes = length
+                        custom = false
+                    },
+                    enabled = enabled,
+                    modifier = Modifier.weight(1f),
+                ) { TextUpTo { Label(label, inter(11.5f, 600), lines = 2, align = TextAlign.Center) } }
+            }
+            Choice(
+                selected = custom,
+                onClick = { choosing = true },
+                enabled = enabled,
+                modifier = Modifier.weight(1f),
+            ) {
+                TextUpTo {
+                    Label(
+                        if (custom) durationText(minutes * 60L) else "Custom", inter(11.5f, 600),
+                        lines = 2, align = TextAlign.Center,
+                    )
+                }
+            }
+        }
+        Row(Modifier.padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            @Composable
+            fun then(forShutDown: Boolean, label: String, icon: Int) {
+                Choice(
+                    selected = shutDown == forShutDown,
+                    onClick = { shutDown = forShutDown },
+                    enabled = enabled,
+                    modifier = Modifier.weight(1f).testTag("then $label"),
+                    padding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                ) {
+                    val ink = if (forShutDown) colors.danger else LocalContentColor.current
+                    CompositionLocalProvider(LocalContentColor provides ink) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(9.dp),
+                        ) {
+                            Glyph(icon, 18.dp)
+                            Label(label, inter(13f, 600))
+                        }
+                    }
+                }
+            }
+            then(false, "Sleep", R.drawable.ic_sleep)
+            then(true, "Shut down", R.drawable.ic_power)
+        }
+        Button(
+            onClick = {
+                run(Command.StartTimer(minutes, if (shutDown) TimerAction.ShutDown else TimerAction.Sleep))
+            },
+            enabled = enabled,
+            kind = ButtonKind.Primary,
+            radius = 16.dp,
+            modifier = Modifier.fillMaxWidth().height(48.dp),
+        ) {
+            Glyph(R.drawable.ic_clock, 20.dp)
+            Label("Start timer", inter(15f, 800))
+        }
+    }
+
+    if (choosing) {
+        CustomTimerSheet(
+            start = minutes,
+            onCancel = { choosing = false },
+            onChoose = {
+                minutes = it
+                custom = true
+                choosing = false
+            },
+        )
+    }
+}
+
+@Composable
+private fun TimerWaiting(
+    timer: TimerState,
+    readAt: Long,
+    clock: () -> Long,
+    wallTime: () -> Long,
+    cancel: () -> Unit,
+) {
+    val colors = LocalColors.current
+    var now by remember { mutableLongStateOf(clock()) }
+    LaunchedEffect(timer, readAt) {
+        while (true) {
+            now = clock()
+            delay(500)
+        }
+    }
+    val left = remainingSeconds(timer, readAt, now)
+    // Fixed when the timer is first seen, so it does not wobble from read to read.
+    val startedAt = remember(timer.totalSecs, timer.then) {
+        wallTime() - (timer.totalSecs - timer.remainingSecs) * 1000
+    }
+    Tile(Modifier.fillMaxWidth().testTag("timer"), selected = true) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Glyph(R.drawable.ic_clock, 24.dp)
+            Column(Modifier.weight(1f)) {
+                Label(if (timer.then == TimerAction.Sleep) "Sleeping in" else "Shutting down in", inter(14f, 650))
+                val at = DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(startedAt))
+                Label(
+                    "Started at $at · ${durationText(timer.totalSecs)}",
+                    inter(12f, 450), Modifier.padding(top = 2.dp), colors.muted,
+                )
+            }
+            Button(cancel) { Label("Cancel", inter(13f, 700)) }
+        }
+        Label(
+            countdownText(left), inter(40f, 800, spacing = (-0.02).em),
+            Modifier.padding(top = 12.dp, bottom = 10.dp),
+        )
+        val done = if (timer.totalSecs > 0) 1f - left.toFloat() / timer.totalSecs else 0f
+        Box(Modifier.fillMaxWidth().height(8.dp).clip(CircleShape).background(colors.raise)) {
+            Box(
+                Modifier
+                    .fillMaxWidth(done.coerceIn(0.03f, 1f))
+                    .fillMaxHeight()
+                    .clip(CircleShape)
+                    .background(colors.accent),
+            )
+        }
+    }
+}

@@ -1,0 +1,488 @@
+package app.tether.phone.link
+
+import app.tether.phone.data.PcStore
+import java.io.IOException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+
+/** The home Wi-Fi as far as the link cares. */
+interface Network {
+    /** Is there a Wi-Fi network to use now? Also points the app's sockets at it. */
+    fun useWifi(): Boolean
+
+    /** Is one of these IPv4 addresses on the Wi-Fi's own subnet? */
+    fun near(addresses: List<String>): Boolean = true
+
+    /** Call [onChange] when Wi-Fi comes or goes, until [stopWatching]. */
+    fun watch(onChange: () -> Unit)
+
+    fun stopWatching()
+}
+
+enum class Phase {
+    NotPaired,
+    Connecting,
+    Online,
+    /** Off, asleep or not answering. */
+    Off,
+    NoWifi,
+    /** Android 17's local network permission is missing. */
+    NoPermission,
+    Waking,
+    /** The PC no longer knows this phone. */
+    Forgotten,
+    WrongPc,
+    /** The two apps are too different. */
+    Mismatch,
+}
+
+data class LinkUi(
+    val phase: Phase = Phase.NotPaired,
+    val pcName: String = "",
+    /** Live state, only while [Phase.Online]. */
+    val state: PcState? = null,
+    /** The last state seen, which says what this PC can do while it cannot be reached. */
+    val lastState: PcState? = null,
+    /** When [state] arrived, on the clock given to the repository. */
+    val stateAt: Long = 0,
+)
+
+/** What one widget tap came to. */
+sealed interface OnceResult {
+    data object Done : OnceResult
+    data object NotPaired : OnceResult
+    data object NoWifi : OnceResult
+    data object NoPermission : OnceResult
+    data object Forgotten : OnceResult
+    data object CannotDo : OnceResult
+    data object Unreachable : OnceResult
+}
+
+/**
+ * The one place that talks to the PC. At most one session, held only while the app is
+ * visible and on Wi-Fi; [once] makes a short connection for the widget.
+ */
+class PcRepository(
+    private val link: Link,
+    private val store: PcStore,
+    private val network: Network,
+    private val scope: CoroutineScope,
+    private val io: CoroutineDispatcher,
+    private val clock: () -> Long,
+    /** The state seen while the app is visible says the PC is looking for this phone. */
+    private val onRing: (Long) -> Unit = {},
+    private val localNetworkAllowed: () -> Boolean,
+) {
+    private val mutex = Mutex()
+    private val poke = Channel<Unit>(Channel.CONFLATED)
+    private var handle: Long? = null
+    private var loop: Job? = null
+
+    @Volatile private var visible = false
+    private var wakingUntil: Long? = null
+    /** The last call the PC was told this phone rang for. */
+    private var answered: Long? = null
+    private var forgotten = store.forgotten
+    /** Goes up with every pairing started or cancelled; only the newest may be kept. */
+    @Volatile private var pairing = 0
+
+    private val _ui = MutableStateFlow(initialUi())
+    val ui: StateFlow<LinkUi> = _ui.asStateFlow()
+
+    private val _problems = MutableSharedFlow<LinkCode>(extraBufferCapacity = 4)
+    /** Commands the person gave that did not work. */
+    val problems: SharedFlow<LinkCode> = _problems.asSharedFlow()
+
+    private fun initialUi(): LinkUi {
+        val record = store.record() ?: return LinkUi()
+        return LinkUi(
+            phase = if (store.forgotten) Phase.Forgotten else Phase.Connecting,
+            pcName = Answers.pcName(record).orEmpty(),
+            lastState = store.lastState(),
+        )
+    }
+
+    fun setVisible(now: Boolean) {
+        if (visible == now) return
+        visible = now
+        if (now) {
+            // What was on screen may be old by now.
+            _ui.update {
+                if (it.phase == Phase.Online) it.copy(phase = Phase.Connecting, state = null) else it
+            }
+            network.watch { poke.trySend(Unit) }
+            loop = scope.launch {
+                while (true) {
+                    mutex.withLock { step() }
+                    val wait = if (wakingUntil != null) WAKE_RETRY_MS else POLL_MS
+                    withTimeoutOrNull(wait) { poke.receive() }
+                }
+            }
+        } else {
+            loop?.cancel()
+            loop = null
+            network.stopWatching()
+            scope.launch { mutex.withLock { if (!visible) drop() } }
+        }
+    }
+
+    /** Look again at once, for example after a permission was given. */
+    fun refresh() {
+        poke.trySend(Unit)
+    }
+
+    // A blocking native call cannot be cancelled, so a step always runs to its end:
+    // otherwise a session opened while the app is being hidden would be lost.
+    private suspend fun step() = withContext(NonCancellable) {
+        if (store.record() == null) {
+            _ui.value = LinkUi()
+            return@withContext
+        }
+        if (forgotten) {
+            publish(Phase.Forgotten)
+            return@withContext
+        }
+        if (!localNetworkAllowed()) {
+            drop()
+            publish(Phase.NoPermission)
+            return@withContext
+        }
+        if (!network.useWifi()) {
+            drop()
+            publish(Phase.NoWifi)
+            return@withContext
+        }
+        val open = handle
+        if (open != null) {
+            when (val answer = onIo { Answers.state(link.state(open)) }) {
+                is Answer.Ok -> {
+                    online(answer.value)
+                    answerCall(open, answer.value)
+                }
+                is Answer.Error -> {
+                    drop()
+                    // One new try before calling it off: the PC may have just closed an idle session.
+                    if (answer.code == LinkCode.NotPaired) failed(answer.code) else connect()
+                }
+            }
+        } else {
+            connect()
+        }
+    }
+
+    private suspend fun connect() {
+        val identity = onIo { store.identity() }
+        val record = store.record()
+        if (identity == null || record == null) {
+            publish(Phase.NotPaired)
+            return
+        }
+        when (val opened = onIo { Answers.open(link.open(identity, record)) }) {
+            is Answer.Error -> failed(opened.code)
+            is Answer.Ok -> {
+                handle = opened.value.handle
+                remember(opened.value.record)
+                if (!visible) return
+                when (val answer = onIo { Answers.state(link.state(opened.value.handle)) }) {
+                    is Answer.Ok -> {
+                        online(answer.value)
+                        answerCall(opened.value.handle, answer.value)
+                    }
+                    is Answer.Error -> {
+                        drop()
+                        failed(answer.code)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun remember(record: String) {
+        // The PC may have a new address, name or network card.
+        store.saveRecord(record)
+        Answers.pcName(record)?.let { name -> _ui.update { it.copy(pcName = name) } }
+    }
+
+    private fun online(state: PcState) {
+        wakingUntil = null
+        store.saveLastState(state)
+        _ui.update { it.copy(phase = Phase.Online, state = state, lastState = state, stateAt = clock()) }
+        store.saveStatus(Phase.Online)
+    }
+
+    /**
+     * Ring if the state seen while the app is visible says the PC is looking for this
+     * phone, and tell the PC that it rang: a wait of no seconds naming the number.
+     */
+    private suspend fun answerCall(session: Long, state: PcState) {
+        val call = state.ring ?: return
+        if (!visible) return
+        onRing(call)
+        if (call == answered) return
+        answered = call
+        onIo { link.waitRing(session, 0, call) }
+    }
+
+    private fun failed(code: LinkCode) {
+        val phase = when (code) {
+            LinkCode.NotPaired -> {
+                forgotten = true
+                store.forgotten = true
+                Phase.Forgotten
+            }
+            LinkCode.WrongPc -> Phase.WrongPc
+            LinkCode.Protocol -> Phase.Mismatch
+            else -> Phase.Off
+        }
+        val waking = wakingUntil
+        if (waking != null && phase != Phase.Forgotten && clock() < waking) {
+            publish(Phase.Waking)
+        } else {
+            wakingUntil = null
+            publish(phase)
+        }
+    }
+
+    private fun publish(phase: Phase) {
+        _ui.update { it.copy(phase = phase, state = null) }
+        if (phase != Phase.Connecting) store.saveStatus(phase)
+    }
+
+    private suspend fun drop() {
+        val open = handle ?: return
+        handle = null
+        onIo { link.close(open) }
+    }
+
+    private suspend fun <T> onIo(block: () -> T): T = withContext(io) { block() }
+
+    /** Run a command on the open session and take the new state from the answer. */
+    suspend fun run(command: Command): Answer<PcState> = mutex.withLock {
+        withContext(NonCancellable) {
+            val open = handle ?: return@withContext Answer.Error(LinkCode.Unreachable)
+            val answer = onIo { Answers.state(link.run(open, command.json())) }
+            when (answer) {
+                is Answer.Ok -> online(answer.value)
+                is Answer.Error -> when (answer.code) {
+                    LinkCode.Unreachable, LinkCode.NotPaired, LinkCode.Protocol -> {
+                        // The core has dropped this session already.
+                        drop()
+                        failed(answer.code)
+                        refresh()
+                    }
+                    else -> Unit
+                }
+            }
+            answer
+        }
+    }
+
+    /** Read the PC once, on the open session. */
+    suspend fun stats(): Answer<PcStats> = mutex.withLock {
+        withContext(NonCancellable) {
+            val open = handle ?: return@withContext Answer.Error(LinkCode.Unreachable)
+            val answer = onIo { Answers.stats(link.stats(open)) }
+            if (answer is Answer.Error && answer.code in LOST) {
+                drop()
+                failed(answer.code)
+                refresh()
+            }
+            answer
+        }
+    }
+
+    /** [run] without waiting; failures go to [problems]. */
+    fun send(command: Command) {
+        scope.launch {
+            val answer = run(command)
+            if (answer is Answer.Error) _problems.tryEmit(answer.code)
+        }
+    }
+
+    /**
+     * As [send], without a word when the PC says no: a mixer row can name an app that
+     * has just closed, and the next list says so by itself.
+     */
+    fun sendQuietly(command: Command) {
+        scope.launch { run(command) }
+    }
+
+    /** Send the magic packet, then look for the PC every 2 s for up to 90 s. */
+    fun wake() {
+        scope.launch {
+            val record = store.record() ?: return@launch
+            if (!localNetworkAllowed() || !network.useWifi()) {
+                refresh()
+                return@launch
+            }
+            val sent = onIo { Answers.done(link.wake(record)) }
+            if (sent is Answer.Error) {
+                _problems.tryEmit(sent.code)
+                return@launch
+            }
+            mutex.withLock {
+                if (handle == null && !forgotten) {
+                    wakingUntil = clock() + WAKE_FOR_MS
+                    publish(Phase.Waking)
+                }
+            }
+            refresh()
+        }
+    }
+
+    /**
+     * Pair with the PC whose code was scanned. This waits for a person to press Allow on
+     * the PC, up to about 70 s, so the lock is not held meanwhile. `null`: it was
+     * cancelled, and whatever the PC answered is not kept.
+     */
+    suspend fun pair(qr: String, phoneName: String): Answer<Unit>? = withContext(NonCancellable) {
+        if (!localNetworkAllowed() || !network.useWifi()) return@withContext Answer.Error(LinkCode.Unreachable)
+        val attempt = ++pairing
+        val identity = try {
+            mutex.withLock {
+                onIo { store.identity() ?: link.newIdentity().also { if (it.isNotEmpty()) store.saveIdentity(it) } }
+            }
+        } catch (e: IOException) {
+            return@withContext Answer.Error(LinkCode.Failed)
+        }
+        if (identity.isEmpty()) return@withContext Answer.Error(LinkCode.Protocol)
+        val answer = onIo { Answers.record(link.pair(identity, qr, phoneName)) }
+        mutex.withLock {
+            when {
+                attempt != pairing -> null
+                answer is Answer.Error -> answer
+                else -> {
+                    val record = (answer as Answer.Ok).value
+                    drop()
+                    forgotten = false
+                    wakingUntil = null
+                    try {
+                        store.savePaired(record)
+                    } catch (e: IOException) {
+                        return@withLock Answer.Error(LinkCode.Failed)
+                    }
+                    _ui.value = LinkUi(phase = Phase.Connecting, pcName = Answers.pcName(record).orEmpty())
+                    refresh()
+                    Answer.Ok(Unit)
+                }
+            }
+        }
+    }
+
+    /** Stop waiting for a pairing: its answer will be thrown away. */
+    fun cancelPairing() {
+        pairing++
+    }
+
+    /** "Remove this PC": forget the PC and this phone's key. */
+    suspend fun forget() = mutex.withLock {
+        withContext(NonCancellable) {
+            cancelPairing()
+            drop()
+            forgotten = false
+            wakingUntil = null
+            store.clear()
+            _ui.value = LinkUi()
+        }
+    }
+
+    /**
+     * One short piece of work for the widget: connect, let [pick] choose a command from
+     * the current state, run it, close. `null` from [pick] means the PC cannot do it.
+     */
+    suspend fun once(pick: (PcState) -> Command?): OnceResult = mutex.withLock {
+        withContext(NonCancellable) {
+            val record = store.record()
+            val identity = onIo { store.identity() }
+            when {
+                record == null || identity == null -> OnceResult.NotPaired
+                forgotten -> OnceResult.Forgotten
+                !localNetworkAllowed() -> OnceResult.NoPermission
+                !network.useWifi() -> OnceResult.NoWifi
+                else -> {
+                    val borrowed = handle
+                    val opened = if (borrowed == null) onIo { Answers.open(link.open(identity, record)) } else null
+                    when {
+                        opened is Answer.Error -> onceFailed(opened.code)
+                        else -> {
+                            if (opened is Answer.Ok) remember(opened.value.record)
+                            val session = borrowed ?: (opened as Answer.Ok).value.handle
+                            try {
+                                runOnce(session, pick)
+                            } finally {
+                                if (borrowed == null) onIo { link.close(session) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun runOnce(session: Long, pick: (PcState) -> Command?): OnceResult {
+        val before = onIo { Answers.state(link.state(session)) }
+        if (before is Answer.Error) return onceFailed(before.code)
+        val command = pick((before as Answer.Ok).value) ?: run {
+            online(before.value)
+            return OnceResult.CannotDo
+        }
+        return when (val after = onIo { Answers.state(link.run(session, command.json())) }) {
+            is Answer.Error -> onceFailed(after.code)
+            is Answer.Ok -> {
+                online(after.value)
+                if (command == Command.Sleep || command == Command.Restart || command == Command.ShutDown) {
+                    store.saveStatus(Phase.Off)
+                }
+                OnceResult.Done
+            }
+        }
+    }
+
+    private fun onceFailed(code: LinkCode): OnceResult = when (code) {
+        LinkCode.Invalid, LinkCode.Unavailable, LinkCode.Failed -> OnceResult.CannotDo
+        LinkCode.NotPaired -> {
+            failed(code)
+            OnceResult.Forgotten
+        }
+        else -> {
+            failed(code)
+            OnceResult.Unreachable
+        }
+    }
+
+    /** The widget's Wake: only the magic packet, no connection. */
+    suspend fun wakeOnce(): OnceResult {
+        val record = store.record() ?: return OnceResult.NotPaired
+        if (!localNetworkAllowed()) return OnceResult.NoPermission
+        if (!network.useWifi()) return OnceResult.NoWifi
+        return if (onIo { Answers.done(link.wake(record)) } is Answer.Ok) {
+            store.saveStatus(Phase.Waking)
+            OnceResult.Done
+        } else {
+            OnceResult.Unreachable
+        }
+    }
+
+    companion object {
+        const val POLL_MS = 3_000L
+        const val WAKE_RETRY_MS = 2_000L
+        const val WAKE_FOR_MS = 90_000L
+        /** After these the core has dropped the session. */
+        private val LOST = setOf(LinkCode.Unreachable, LinkCode.NotPaired, LinkCode.Protocol)
+    }
+}

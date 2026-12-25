@@ -1,0 +1,181 @@
+//! The same calls in plain Rust, so they can be tested on any machine.
+//!
+//! Every answer is `{"ok": …}` or `{"error": "<code>"}`. The codes are
+//! [`LinkError::code`].
+//!
+//! All calls block on the network: call them off the UI thread.
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+
+use serde::Serialize;
+use serde_json::json;
+use tether_link::client::{self, Closer, LinkError, PcRecord};
+use tether_link::types::{InputEvent, PhoneMedia};
+use tether_link::{wol, Command, Identity, Session};
+
+type Sessions = Mutex<HashMap<i64, Arc<Mutex<Session>>>>;
+
+fn sessions() -> &'static Sessions {
+    static SESSIONS: OnceLock<Sessions> = OnceLock::new();
+    SESSIONS.get_or_init(Default::default)
+}
+
+fn ok(value: impl Serialize) -> String {
+    json!({ "ok": value }).to_string()
+}
+
+fn error(code: &str) -> String {
+    json!({ "error": code }).to_string()
+}
+
+fn answer<T: Serialize>(result: Result<T, LinkError>) -> String {
+    match result {
+        Ok(v) => ok(v),
+        Err(e) => error(e.code()),
+    }
+}
+
+/// A new key and certificate for this phone, or nothing if it could not be made.
+pub fn new_identity() -> Vec<u8> {
+    Identity::generate().map(|i| i.to_bytes()).unwrap_or_default()
+}
+
+/// `ok` is the record to store: `{pc, name, port, addresses, wake, last}`.
+pub fn pair(identity: &[u8], qr: &str, phone_name: &str) -> String {
+    let Some(identity) = Identity::from_bytes(identity) else { return error("protocol") };
+    answer(client::pair(&identity, qr, phone_name))
+}
+
+/// Connect. `ok` is `{handle, record}`: store the record again, it may have a new
+/// address, name or network card.
+pub fn open(identity: &[u8], record: &str) -> String {
+    let (Some(identity), Ok(mut record)) = (Identity::from_bytes(identity), serde_json::from_str::<PcRecord>(record))
+    else {
+        return error("protocol");
+    };
+    let connect = || -> Result<(Session, PcRecord), LinkError> {
+        let mut session = Session::open(&identity, &record)?;
+        let info = session.info()?;
+        record.name = info.pc_name;
+        if !info.wake.is_empty() {
+            record.wake = info.wake;
+        }
+        record.last = Some(session.address);
+        Ok((session, record))
+    };
+    match connect() {
+        Ok((session, record)) => {
+            static NEXT: AtomicI64 = AtomicI64::new(1);
+            let handle = NEXT.fetch_add(1, Ordering::SeqCst);
+            if let Some(closer) = session.closer() {
+                lock(closers()).insert(handle, closer);
+            }
+            lock(sessions()).insert(handle, Arc::new(Mutex::new(session)));
+            ok(json!({ "handle": handle, "record": record }))
+        }
+        Err(e) => error(e.code()),
+    }
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// Run `what` on a session, and drop the session if the connection is gone.
+fn with<T: Serialize>(handle: i64, what: impl FnOnce(&mut Session) -> Result<T, LinkError>) -> String {
+    let Some(session) = lock(sessions()).get(&handle).cloned() else { return error("unreachable") };
+    let result = what(&mut lock(&session));
+    if matches!(result, Err(LinkError::Unreachable | LinkError::NotPaired | LinkError::Protocol)) {
+        close(handle);
+    }
+    answer(result)
+}
+
+/// Run `what` on a session for the clipboard. A connection that answered with a
+/// broken link is dropped; the next round opens a new one.
+pub(crate) fn with_session(handle: i64, what: impl FnOnce(&mut Session) -> String) -> String {
+    let Some(session) = lock(sessions()).get(&handle).cloned() else { return error("unreachable") };
+    let answer = what(&mut lock(&session));
+    if ["unreachable", "not_paired", "protocol"].iter().any(|code| answer == error(code)) {
+        close(handle);
+    }
+    answer
+}
+
+/// `ok` is the PC's state.
+pub fn state(handle: i64) -> String {
+    with(handle, Session::state)
+}
+
+/// `command` is such as `{"do":"set_volume","percent":30}`. `ok` is the new state.
+pub fn run(handle: i64, command: &str) -> String {
+    let Ok(command) = serde_json::from_str::<Command>(command) else { return error("invalid") };
+    with(handle, |s| s.run(command))
+}
+
+/// `events` is such as `[{"do":"move","dx":3,"dy":-1}]`; empty only says "still
+/// here". `ok` is `{"blocked": null | "admin_window" | "lock_screen"}`.
+pub fn input(handle: i64, events: &str) -> String {
+    // The parse error could quote what was typed, so it is dropped.
+    let Ok(events) = serde_json::from_str::<Vec<InputEvent>>(events) else { return error("invalid") };
+    with(handle, |s| s.input(events).map(|blocked| json!({ "blocked": blocked })))
+}
+
+/// `ok` is one reading of the PC.
+pub fn stats(handle: i64) -> String {
+    with(handle, Session::stats)
+}
+
+/// Blocks up to `secs` seconds. `ok` is `{"ring": null | number}`.
+pub fn wait(handle: i64, secs: u32, seen: u64) -> String {
+    with(handle, |s| s.wait(secs, seen).map(|ring| json!({ "ring": ring })))
+}
+
+/// Tell the PC what the phone's media is doing. `media` is
+/// `{"volume":40,"muted":false,"playing":true}`; `ok` is `null`.
+pub fn media_report(handle: i64, media: &str) -> String {
+    let Ok(media) = serde_json::from_str::<PhoneMedia>(media) else { return error("invalid") };
+    with(handle, |s| s.media_report(media))
+}
+
+/// Blocks up to `secs` seconds. `ok` is a list such as `[{"do":"play_pause"}]`.
+pub fn media_wait(handle: i64, secs: u32) -> String {
+    with(handle, |s| s.media_wait(secs))
+}
+
+/// Blocks up to `secs` seconds. `ok` is the PC's volume mixer once it differs from
+/// the list `seen`, or `null` when nothing changed. Needs PC 0.8.0.
+pub fn mixer_wait(handle: i64, secs: u32, seen: u64) -> String {
+    with(handle, |s| s.mixer_wait(secs, seen))
+}
+
+pub fn close(handle: i64) {
+    lock(sessions()).remove(&handle);
+    lock(closers()).remove(&handle);
+}
+
+/// As [`close`], but also from under a call that is still waiting for the PC: the
+/// connection is shut, so the PC knows at once that nobody is there.
+pub fn cut(handle: i64) {
+    if let Some(closer) = lock(closers()).get(&handle) {
+        closer.close();
+    }
+    close(handle);
+}
+
+/// Kept apart from the sessions, which a waiting call holds locked.
+fn closers() -> &'static Mutex<HashMap<i64, Closer>> {
+    static CLOSERS: OnceLock<Mutex<HashMap<i64, Closer>>> = OnceLock::new();
+    CLOSERS.get_or_init(Mutex::default)
+}
+
+/// Send the wake packet to the PC in `record`.
+pub fn wake(record: &str) -> String {
+    let Ok(record) = serde_json::from_str::<PcRecord>(record) else { return error("protocol") };
+    match wol::wake(&record.wake) {
+        Ok(()) => ok(()),
+        Err(_) => error("unreachable"),
+    }
+}

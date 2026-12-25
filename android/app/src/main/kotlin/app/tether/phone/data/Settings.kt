@@ -1,0 +1,71 @@
+package app.tether.phone.data
+
+import android.content.Context
+import app.tether.phone.widget.WidgetButton
+import app.tether.phone.widget.WidgetButtons
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+enum class ThemeChoice { System, Dark, Light }
+
+data class Prefs(
+    val theme: ThemeChoice = ThemeChoice.System,
+    val widgetButtons: List<WidgetButton> = WidgetButtons.DEFAULT,
+    /** The permissions step has been seen. */
+    val setupSeen: Boolean = false,
+    /** Copies go to the PC and come from it. */
+    val sync: Boolean = true,
+    /** Private copies are shown as dots until asked for. */
+    val dots: Boolean = true,
+    /** The clipboard screen asks for the fingerprint (or screen lock) first. */
+    val lockHistory: Boolean = true,
+    /** The paired PC may play, pause, skip and set the volume here, while sync is on. */
+    val pcSound: Boolean = true,
+)
+
+class Settings(context: Context) {
+    private val store = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+    private val _prefs = MutableStateFlow(load())
+    val prefs: StateFlow<Prefs> = _prefs.asStateFlow()
+
+    private fun load() = Prefs(
+        theme = ThemeChoice.entries.firstOrNull { it.name == store.getString(THEME, null) } ?: ThemeChoice.System,
+        widgetButtons = WidgetButtons.decode(store.getString(WIDGET, null)),
+        setupSeen = store.getBoolean(SETUP, false),
+        sync = store.getBoolean(SYNC, true),
+        dots = store.getBoolean(DOTS, true),
+        lockHistory = store.getBoolean(LOCK, true),
+        pcSound = store.getBoolean(PC_SOUND, true),
+    )
+
+    fun setTheme(theme: ThemeChoice) = save { putString(THEME, theme.name) }
+
+    fun setWidgetButtons(buttons: List<WidgetButton>) =
+        save { putString(WIDGET, WidgetButtons.encode(buttons)) }
+
+    fun setSetupSeen() = save { putBoolean(SETUP, true) }
+
+    fun setSync(on: Boolean) = save { putBoolean(SYNC, on) }
+
+    fun setDots(on: Boolean) = save { putBoolean(DOTS, on) }
+
+    fun setLockHistory(on: Boolean) = save { putBoolean(LOCK, on) }
+
+    fun setPcSound(on: Boolean) = save { putBoolean(PC_SOUND, on) }
+
+    private fun save(edit: android.content.SharedPreferences.Editor.() -> Unit) {
+        store.edit().apply(edit).apply()
+        _prefs.value = load()
+    }
+
+    private companion object {
+        const val THEME = "theme"
+        const val WIDGET = "widget_buttons"
+        const val SETUP = "setup_seen"
+        const val SYNC = "clip_sync"
+        const val DOTS = "clip_dots"
+        const val LOCK = "clip_lock"
+        const val PC_SOUND = "pc_sound"
+    }
+}

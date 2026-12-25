@@ -1,0 +1,152 @@
+// The Phones page's part of the stand-in for window.__TAURI__ (loaded after
+// mock.js; other commands go on to it). Not part of the app.
+(() => {
+  "use strict";
+  const config = (window.__MOCK_CONFIG && window.__MOCK_CONFIG.phones) || {};
+  const copy = (v) => JSON.parse(JSON.stringify(v));
+
+  // A picture that looks like a code: fixed pattern, black on white.
+  function picture() {
+    let cells = "";
+    for (let y = 0; y < 33; y++) {
+      for (let x = 0; x < 33; x++) {
+        const corner = (cx, cy) => {
+          const d = Math.max(Math.abs(x - cx - 3), Math.abs(y - cy - 3));
+          return d <= 3 ? d !== 2 : d === 4 ? false : null;
+        };
+        const eye = corner(0, 0) ?? corner(26, 0) ?? corner(0, 26);
+        if (eye ?? (x * 7 + y * 13 + x * y) % 5 < 2) cells += `M${x + 4} ${y + 4}h1v1h-1z`;
+      }
+    }
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 41 41" width="200" height="200">` +
+      `<rect width="41" height="41" fill="#fff"/><path d="${cells}" fill="#000"/></svg>`;
+    return "data:image/svg+xml;base64," + btoa(svg);
+  }
+
+  const phone = (o) => Object.assign({
+    id: "ab".repeat(32), name: "Galaxy S23 Ultra", paired_at: Date.UTC(2026, 11, 24, 12) / 1000, connected: true,
+  }, o);
+
+  const state = {
+    phones: (config.phones || []).map(phone),
+    rule: !!config.rule,
+    code: null,
+    seconds: config.seconds || 120,
+    lights: config.noLights ? null : { effect: "Solid Color", color: "#F6000F" },
+    key_lost: !!config.keyLost,
+    public_network: !!config.publicNetwork,
+    question: null,
+    refuse: !!config.refuse,
+    // "Find my phone": whether a rung phone picks up, and what the tray left to say.
+    picksUp: config.picksUp !== false,
+    notice: config.notice || null,
+  };
+
+  const view = (needRule = false) => copy({
+    phones: state.phones,
+    code: state.code,
+    lights: state.lights,
+    key_lost: state.key_lost,
+    need_rule: needRule,
+    rule_missing: state.phones.length > 0 && !state.rule,
+    rule_left: !state.phones.length && !state.code && state.rule,
+    public_network: state.public_network,
+    question: state.question,
+  });
+
+  const show = () => {
+    state.code = { picture: picture(), seconds: state.seconds };
+    state.key_lost = false;
+  };
+
+  const commands = {
+    phones_state: () => view(),
+    phones_pair() {
+      if (!state.rule) return view(true);
+      show();
+      return view();
+    },
+    phones_allow() {
+      if (state.refuse) throw "Windows did not get permission to add the rule, so no code is shown.";
+      state.rule = true;
+      show();
+      return view();
+    },
+    phones_cancel() {
+      state.code = null;
+      state.question = null;
+      return view();
+    },
+    phones_leave: () => commands.phones_cancel(),
+    phones_answer({ id, allow }) {
+      const asked = state.question;
+      if (!asked || asked.id !== id) return view();
+      state.question = null;
+      if (allow) state.phones.push(phone({ name: asked.name }));
+      return view();
+    },
+    phones_ring({ id }) {
+      const rung = state.phones.find((p) => p.id === id);
+      if (!rung || !rung.connected) throw "This phone is not connected.";
+      return state.picksUp;
+    },
+    ring_notice() {
+      const notice = state.notice;
+      state.notice = null;
+      return notice;
+    },
+    phones_remove({ id }) {
+      state.phones = state.phones.filter((p) => p.id !== id);
+      return view();
+    },
+    phones_remove_rule() {
+      state.rule = false;
+      return view();
+    },
+    phones_set_lights({ effect, color }) {
+      if (!effect.trim()) throw "Type the name of an effect.";
+      state.lights = { effect: effect.trim(), color };
+      return view();
+    },
+  };
+
+  const inner = window.__TAURI__.core.invoke;
+  window.__TAURI__.core.invoke = async (cmd, args) => {
+    if (!commands[cmd]) return inner(cmd, args);
+    window.__mock.calls.push({ cmd, args: args === undefined ? undefined : copy(args), at: performance.now() });
+    return commands[cmd](args || {});
+  };
+  // What a phone would do.
+  let questions = 0;
+  window.__phones = {
+    // "Find my phone" was pressed in the tray and nothing picked up.
+    unanswered(text) {
+      state.notice = text;
+      window.__mock.emit("ring-notice", null);
+    },
+    // A paired phone leaves without the page asking for it.
+    disconnect() {
+      for (const p of state.phones) p.connected = false;
+      window.__mock.emit("phones", null);
+    },
+    // A phone has shown the right code and waits for the person.
+    ask(name) {
+      state.code = null;
+      state.question = { id: ++questions, name };
+      window.__mock.emit("phones", null);
+    },
+    // Nobody answered in time.
+    giveUp() {
+      state.question = null;
+      window.__mock.emit("phones", null);
+    },
+    pair(o) {
+      state.code = null;
+      state.phones.push(phone(o));
+      window.__mock.emit("phones", null);
+    },
+    expire() {
+      state.code = null;
+    },
+  };
+})();

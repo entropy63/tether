@@ -1,0 +1,17 @@
+/target/
+/app/gen/
+node_modules/
+/android/.gradle/
+/android/.kotlin/
+/android/build/
+/android/app/build/
+/android/local.properties
+
+# Signing keys and their passwords are kept outside the repository. Never commit them.
+*.p12
+*.pfx
+*.jks
+*.keystore
+signing/
+keystore.properties
+*password*.txt

@@ -1,0 +1,22 @@
+# Pastes through tether-win into a stand-in text box while another program opens
+# the clipboard, and counts pastes that were lost or arrived twice. See run.sh.
+[package]
+name = "paste-test"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+tether-win = { path = "../../crates/tether-win" }
+tether-clip = { path = "../../crates/tether-clip" }
+windows = { version = "0.101", features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Gdi",
+  "Win32_System_DataExchange",
+  "Win32_System_LibraryLoader",
+  "Win32_System_Memory",
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_WindowsAndMessaging",
+] }
+
+[workspace]

@@ -1,0 +1,116 @@
+package app.tether.phone
+
+import android.app.Application
+import android.app.UiModeManager
+import android.os.SystemClock
+import app.tether.phone.clip.Clipboard
+import app.tether.phone.clip.ClipboardEngine
+import app.tether.phone.data.KeystoreBox
+import app.tether.phone.find.AndroidRingDevice
+import app.tether.phone.find.PrefsRingMemory
+import app.tether.phone.find.Ringer
+import app.tether.phone.input.InputSession
+import app.tether.phone.input.LinkInputPort
+import app.tether.phone.data.PcStore
+import app.tether.phone.data.Settings
+import app.tether.phone.data.ThemeChoice
+import app.tether.phone.link.LinkMixerPort
+import app.tether.phone.link.MixerFeed
+import app.tether.phone.link.AndroidNetwork
+import app.tether.phone.link.Answer
+import app.tether.phone.link.NativeLink
+import app.tether.phone.link.PcRepository
+import app.tether.phone.ui.clip.HistoryLock
+import app.tether.phone.ui.hasLocalNetwork
+import app.tether.phone.ui.phoneName
+import app.tether.phone.ui.setup.PairingController
+import app.tether.phone.widget.TetherWidget
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import java.io.File
+
+/**
+ * Holds the one of each. Apart from clipboard sync, which has its own service, nothing
+ * here starts on its own: no work without a screen or a widget tap.
+ */
+class TetherApp : Application() {
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    val settings by lazy { Settings(this) }
+    val store by lazy {
+        PcStore(File(noBackupFilesDir, "pc"), KeystoreBox()).apply {
+            onStatusChanged = { TetherWidget.update(this@TetherApp) }
+        }
+    }
+    val repository by lazy {
+        PcRepository(
+            link = NativeLink(),
+            store = store,
+            network = AndroidNetwork(this),
+            scope = scope,
+            io = Dispatchers.IO,
+            clock = SystemClock::elapsedRealtime,
+            onRing = { ringer.ring(it) },
+            localNetworkAllowed = { hasLocalNetwork(this) },
+        )
+    }
+
+    /** "Find my phone". */
+    val ringer by lazy { Ringer(AndroidRingDevice(this), PrefsRingMemory(this)) }
+
+    /** For one opening of the PC's volume mixer. */
+    fun mixerFeed() = MixerFeed(
+        LinkMixerPort(NativeLink(), store, AndroidNetwork(this)) { hasLocalNetwork(this) },
+    )
+
+    /** For one visit to "Keys & mouse": input has a session of its own. */
+    fun inputSession() = InputSession(
+        LinkInputPort(NativeLink(), store, AndroidNetwork(this)) { hasLocalNetwork(this) },
+        scope,
+        Dispatchers.IO,
+        SystemClock::elapsedRealtime,
+    )
+
+    val pairing by lazy {
+        PairingController(
+            scope,
+            { qr ->
+                repository.pair(qr, phoneName(this)).also {
+                    if (it is Answer.Ok) {
+                        ringer.forget()
+                        clipboard.pairingChanged()
+                    }
+                }
+            },
+            { repository.cancelPairing() },
+        )
+    }
+
+    val clipboard: Clipboard by lazy { ClipboardEngine(this) }
+
+    /** Whether the clipboard history has been unlocked since the app came to the front. */
+    val historyLock = HistoryLock()
+
+    /** "Remove this PC". Not in a screen's scope: removing the PC takes the screen away. */
+    fun removePc() {
+        scope.launch {
+            ringer.forget()
+            repository.forget()
+            clipboard.pairingChanged()
+        }
+    }
+
+    fun setTheme(theme: ThemeChoice) {
+        settings.setTheme(theme)
+        // So the splash screen and window follow the choice too.
+        getSystemService(UiModeManager::class.java).setApplicationNightMode(
+            when (theme) {
+                ThemeChoice.System -> UiModeManager.MODE_NIGHT_AUTO
+                ThemeChoice.Dark -> UiModeManager.MODE_NIGHT_YES
+                ThemeChoice.Light -> UiModeManager.MODE_NIGHT_NO
+            },
+        )
+        TetherWidget.update(this)
+    }
+}

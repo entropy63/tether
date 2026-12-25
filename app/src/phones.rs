@@ -1,0 +1,758 @@
+//! Phone control: pairing, the list of paired phones, the listener, and "Find my
+//! phone".
+//!
+//! The listener exists only while a pairing code is showing or being answered, or a
+//! phone is paired and the firewall rule is there (without the rule Windows would
+//! ask with its own pop-up and could make a wider one). A code works only while the
+//! Phones page is on screen, and a phone that shows it still needs the person's yes.
+//! Nothing here logs a key, a secret or a code.
+
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+use base64::Engine;
+use serde::Serialize;
+use serde_json::Value;
+use tauri::{AppHandle, Emitter, Manager, State, Window, WindowEvent};
+use tether_clip::Protector;
+use tether_control::approval::{Approval, ANSWER_TIME};
+use tether_control::{
+    firewall, net, public_network, run_as_administrator, Controller, Hooks, LightsSetting, Machine, SystemMachine,
+};
+use tether_core::StatusKind;
+use tether_link::types::MediaAction;
+use tether_link::{CommandError, Fingerprint, Identity, PhoneStore, Server, ServerOptions};
+use tether_win::Dpapi;
+
+use crate::{commands, popup, tray, window, App};
+
+/// Tells the settings page to look again.
+const EVENT: &str = "phones";
+/// Tells the settings page to ask for `phone_sound` again.
+const SOUND: &str = "phone-sound";
+/// Sound needs this long to arrive after the phone starts playing.
+const CHECK_AFTER: Duration = Duration::from_secs(4);
+/// At most one such check in this time.
+const CHECK_GAP: Duration = Duration::from_secs(60);
+/// Tells the settings page to ask for `ring_notice`.
+const NOTICE: &str = "ring-notice";
+/// Why a phone may not hear a call.
+const UNREACHABLE: &str = "A phone can be rung only while its clipboard sync is on or Tether is open on it.";
+/// After a code is used or a question answered, the listener stays this long before
+/// it may close, so that the phone still gets its reply.
+const LINGER: Duration = Duration::from_secs(3);
+
+struct AppHooks(AppHandle);
+
+impl Hooks for AppHooks {
+    fn phone_audio_paused(&self) -> Option<bool> {
+        let audio = self.0.try_state::<App>()?.settings().audio;
+        audio.phone.is_some().then_some(audio.paused)
+    }
+
+    fn set_phone_audio_paused(&self, paused: bool) -> Result<(), CommandError> {
+        let app = self.0.try_state::<App>().ok_or(CommandError::Unavailable)?;
+        app.update(&self.0, |s| s.audio.paused = paused).map_err(|_| CommandError::Failed)?;
+        commands::push_state(&self.0);
+        Ok(())
+    }
+
+    fn input_allowed(&self) -> bool {
+        !run_as_administrator()
+    }
+
+    fn sync(&self, body: Value) -> Option<Value> {
+        crate::sync::handle(&self.0, body)
+    }
+
+    fn approve_pairing(&self, name: &str) -> bool {
+        let Some(phones) = self.0.try_state::<Phones>() else { return false };
+        let allowed = phones.approval.ask(name, ANSWER_TIME, || changed(&self.0));
+        changed(&self.0);
+        allowed
+    }
+
+    fn phone_sound_changed(&self) {
+        let app = self.0.clone();
+        std::thread::spawn(move || {
+            if let Some(phones) = app.try_state::<Phones>() {
+                phones.sound_changed();
+            }
+        });
+    }
+
+    fn phones_changed(&self) {
+        // The link may call this while `link` is locked here, so look from aside.
+        let app = self.0.clone();
+        std::thread::spawn(move || {
+            if let Some(phones) = app.try_state::<Phones>() {
+                phones.settle(&mut phones.link());
+                changed(&app);
+                // "Phone connected" in the popup, and "Find my phone" in the tray.
+                popup::history_changed(&app);
+                phones.update_tray();
+                phones.sound_changed();
+            }
+        });
+    }
+}
+
+fn changed(app: &AppHandle) {
+    if app.get_webview_window(window::LABEL).is_some() {
+        // The window may be gone by the time this runs; that is fine.
+        let _ = app.emit_to(window::LABEL, EVENT, ());
+    }
+}
+
+#[derive(Default)]
+struct Link {
+    server: Option<Server>,
+    identity: Option<Identity>,
+    /// The picture of the code while one is showing.
+    qr: Option<String>,
+    /// Counts codes, so the watcher of an older one leaves.
+    shown: u64,
+    /// The person has left the Phones page: no code may appear.
+    away: bool,
+    /// The stored key cannot be used: paired phones cannot connect.
+    key_lost: bool,
+}
+
+pub struct Phones {
+    app: AppHandle,
+    controller: Arc<Controller<SystemMachine>>,
+    store: Arc<Mutex<PhoneStore>>,
+    key_path: PathBuf,
+    link: Mutex<Link>,
+    approval: Approval,
+    /// Why "Find my phone" in the tray rang nothing, until the window shows it.
+    notice: Mutex<Option<String>>,
+    /// Held while the tray item is set, so an older answer cannot come last.
+    tray: Mutex<()>,
+    /// Whether the phone last said it was playing, and when the sound was last
+    /// checked for that.
+    playing: Mutex<(bool, Option<Instant>)>,
+    /// What `links` last saw.
+    seen_paired: AtomicBool,
+    seen_connected: AtomicBool,
+}
+
+#[derive(Serialize)]
+pub struct PhoneRow {
+    id: String,
+    name: String,
+    /// Seconds since 1970.
+    paired_at: u64,
+    connected: bool,
+}
+
+/// The phone whose media sound can be controlled from here.
+#[derive(Serialize)]
+pub struct SoundView {
+    name: String,
+    /// It is there to take what is pressed.
+    connected: bool,
+    volume: Option<u8>,
+    muted: Option<bool>,
+    playing: Option<bool>,
+}
+
+#[derive(Serialize)]
+pub struct CodeView {
+    picture: String,
+    seconds: u64,
+}
+
+#[derive(Serialize)]
+pub struct QuestionView {
+    id: u64,
+    name: String,
+}
+
+#[derive(Serialize)]
+pub struct PhonesView {
+    phones: Vec<PhoneRow>,
+    code: Option<CodeView>,
+    /// A phone showed the code and waits for the person.
+    question: Option<QuestionView>,
+    /// `None` without SignalRGB.
+    lights: Option<LightsSetting>,
+    key_lost: bool,
+    /// Asked for a code, but the firewall rule has to be allowed first.
+    need_rule: bool,
+    /// Phones are paired but the rule is gone, so nothing is listening for them.
+    rule_missing: bool,
+    /// No phone is paired and the rule is still there.
+    rule_left: bool,
+    public_network: bool,
+}
+
+enum KeyFile {
+    Ready(Identity),
+    Missing,
+    Unreadable,
+}
+
+fn read_key(path: &Path) -> KeyFile {
+    match std::fs::read(path) {
+        Ok(sealed) => match Dpapi.unprotect(&sealed).ok().and_then(|plain| Identity::from_bytes(&plain)) {
+            Some(identity) => KeyFile::Ready(identity),
+            None => KeyFile::Unreadable,
+        },
+        Err(e) if e.kind() == ErrorKind::NotFound => KeyFile::Missing,
+        Err(_) => KeyFile::Unreadable,
+    }
+}
+
+/// A new key, sealed to the Windows sign-in before it touches the disk.
+fn new_key(path: &Path) -> Result<Identity, String> {
+    let identity = Identity::generate()?;
+    let sealed = Dpapi.protect(&identity.to_bytes())?;
+    let save = || -> std::io::Result<()> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        // Flushed before it takes the name: a power cut must not leave an empty key,
+        // which would unpair every phone.
+        tether_core::files::replace(path, &sealed)
+    };
+    save().map_err(|e| {
+        log::error!("phones: key not saved: {}", e.kind());
+        "Could not save the pairing key. Is the disk full?".to_string()
+    })?;
+    Ok(identity)
+}
+
+fn picture(text: &str) -> Result<String, String> {
+    let code = qrcode::QrCode::new(text.as_bytes()).map_err(|_| "Could not draw the code".to_string())?;
+    let svg = code.render::<qrcode::render::svg::Color>().min_dimensions(200, 200).build();
+    Ok(format!("data:image/svg+xml;base64,{}", base64::engine::general_purpose::STANDARD.encode(svg)))
+}
+
+fn exe() -> Result<PathBuf, String> {
+    std::env::current_exe().map_err(|_| "Windows did not say where Tether is".to_string())
+}
+
+fn firewall_message(e: firewall::Error, refused: &str) -> String {
+    match e {
+        firewall::Error::Refused => refused.to_string(),
+        firewall::Error::Failed => "Windows Firewall could not be changed.".to_string(),
+    }
+}
+
+impl Phones {
+    fn link(&self) -> MutexGuard<'_, Link> {
+        self.link.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Whether a phone is paired, and whether one is connected now. The popup asks
+    /// while opening, so it never waits: while the link is being changed (the
+    /// firewall is slow to answer), the last answer stands.
+    pub fn links(&self) -> (bool, bool) {
+        let Ok(link) = self.link.try_lock() else {
+            return (self.seen_paired.load(Ordering::SeqCst), self.seen_connected.load(Ordering::SeqCst));
+        };
+        let store = self.store();
+        let paired = !store.phones().is_empty();
+        let server = link.server.as_ref();
+        let connected = store.phones().iter().any(|p| server.is_some_and(|s| s.is_connected(p.fingerprint)));
+        self.seen_paired.store(paired, Ordering::SeqCst);
+        self.seen_connected.store(connected, Ordering::SeqCst);
+        (paired, connected)
+    }
+
+    fn store(&self) -> MutexGuard<'_, PhoneStore> {
+        self.store.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// The paired phones that are connected now: only these can be rung.
+    fn connected(&self) -> Vec<(Fingerprint, String)> {
+        let link = self.link();
+        let Some(server) = &link.server else { return Vec::new() };
+        self.store()
+            .phones()
+            .iter()
+            .filter(|p| server.is_connected(p.fingerprint))
+            .map(|p| (p.fingerprint, p.name.clone()))
+            .collect()
+    }
+
+    fn update_tray(&self) {
+        let _one = self.tray.lock().unwrap_or_else(|p| p.into_inner());
+        let connected = !self.connected().is_empty();
+        tray::set_find(&self.app, connected);
+        let sound = self.sound();
+        tray::set_sound(&self.app, sound.as_ref().map(|s| (s.connected, s.muted == Some(true))));
+    }
+
+    /// `None` until a paired phone has said it can, so nothing is shown for one
+    /// that cannot.
+    fn sound(&self) -> Option<SoundView> {
+        let sound = self.controller.phone_sound()?;
+        let name = self.store().phones().iter().find(|p| p.fingerprint == sound.phone)?.name.clone();
+        Some(SoundView {
+            name,
+            connected: sound.reachable,
+            volume: sound.media.map(|m| m.volume),
+            muted: sound.media.map(|m| m.muted),
+            playing: sound.media.map(|m| m.playing),
+        })
+    }
+
+    /// The phone starting to play is the moment to note whether the PC hears it.
+    fn check_when_playing(&self) {
+        let playing = self
+            .sound()
+            .is_some_and(|s| s.connected && s.playing == Some(true) && s.muted == Some(false) && s.volume > Some(0));
+        let connected = self.app.try_state::<App>().is_some_and(|a| a.audio.status().kind == StatusKind::Connected);
+        let mut last = self.playing.lock().unwrap_or_else(|p| p.into_inner());
+        let started = playing && !std::mem::replace(&mut last.0, playing);
+        last.0 = playing;
+        if started && connected && last.1.is_none_or(|at| at.elapsed() >= CHECK_GAP) {
+            last.1 = Some(Instant::now());
+            tether_win::log_sound_check_later("the phone says it is playing", CHECK_AFTER);
+        }
+    }
+
+    fn sound_changed(&self) {
+        self.check_when_playing();
+        if self.app.get_webview_window(window::LABEL).is_some() {
+            // The window may be gone by the time this runs; that is fine.
+            let _ = self.app.emit_to(window::LABEL, SOUND, ());
+        }
+        self.update_tray();
+    }
+
+    fn notice(&self) -> MutexGuard<'_, Option<String>> {
+        self.notice.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Tether is ending: no mouse button may stay held.
+    pub fn stop(&self) {
+        self.controller.stop();
+    }
+
+    fn listen(&self, link: &mut Link) -> Result<(), String> {
+        if link.server.is_some() {
+            return Ok(());
+        }
+        let identity = link.identity.as_ref().ok_or("The pairing key is not ready")?;
+        let server = Server::start(ServerOptions::default(), identity, self.store.clone(), self.controller.clone())
+            .map_err(|e| {
+                log::error!("phones: {e}");
+                "Tether could not start listening for the phone.".to_string()
+            })?;
+        link.server = Some(server);
+        Ok(())
+    }
+
+    /// Open or close the listener to match what is allowed now.
+    fn settle(&self, link: &mut Link) {
+        let showing = link.server.as_ref().and_then(Server::pairing_remaining).is_some();
+        if !showing {
+            link.qr = None;
+        }
+        let paired = !self.store().phones().is_empty();
+        // Listening for paired phones needs the rule, read through the firewall's
+        // own interface, so the Windows language does not matter.
+        if paired && !link.key_lost && exe().is_ok_and(|exe| firewall::allows(&exe)) {
+            // Said in the log by `listen` if it fails.
+            let _ = self.listen(link);
+        } else if !showing && !self.approval.holding(LINGER) {
+            // Dropping the server closes its sockets.
+            link.server = None;
+        }
+    }
+
+    /// The stored key, or a new one. A key that cannot be used is put aside, and
+    /// the phones that trusted it are forgotten: they could never connect again.
+    fn ready_key(&self, link: &mut Link) -> Result<(), String> {
+        if link.identity.is_some() {
+            return Ok(());
+        }
+        let found = read_key(&self.key_path);
+        let identity = match found {
+            KeyFile::Ready(identity) => identity,
+            KeyFile::Missing | KeyFile::Unreadable => {
+                if matches!(found, KeyFile::Unreadable) {
+                    std::fs::rename(&self.key_path, self.key_path.with_extension("bad"))
+                        .map_err(|_| "The old pairing key could not be moved aside.".to_string())?;
+                }
+                let old: Vec<Fingerprint> = self.store().phones().iter().map(|p| p.fingerprint).collect();
+                for phone in old {
+                    self.store().remove(phone).map_err(|_| "Could not save. Is the disk full?".to_string())?;
+                }
+                new_key(&self.key_path)?
+            }
+        };
+        link.identity = Some(identity);
+        link.key_lost = false;
+        Ok(())
+    }
+
+    fn show_code(&self) -> Result<(), String> {
+        // Asked before locking: this waits for the main thread.
+        let visible = on_screen(&self.app);
+        let mut link = self.link();
+        // The person may have left while Windows was asking.
+        if !visible || link.away {
+            self.settle(&mut link);
+            return Ok(());
+        }
+        // A new code ends the old one, and whatever was asked about it.
+        self.approval.close();
+        let addresses = net::pairing_addresses(&self.controller.machine().adapters());
+        if addresses.is_empty() {
+            return Err("This PC is not on a home network.".into());
+        }
+        self.ready_key(&mut link)?;
+        self.listen(&mut link)?;
+        self.approval.open();
+        let shown = link.server.as_ref().ok_or("Not listening".to_string()).and_then(|s| {
+            let code = s.open_pairing(addresses)?;
+            picture(&code.to_text())
+        });
+        match shown {
+            Ok(qr) => link.qr = Some(qr),
+            Err(e) => {
+                self.close(&mut link);
+                return Err(e);
+            }
+        }
+        link.shown += 1;
+        watch(self.app.clone(), link.shown);
+        Ok(())
+    }
+
+    /// End pairing: no code works and an open question is answered "no".
+    fn close(&self, link: &mut Link) {
+        self.approval.close();
+        if let Some(server) = &link.server {
+            server.close_pairing();
+        }
+        self.settle(link);
+    }
+
+    fn view(&self, need_rule: bool) -> PhonesView {
+        let (phones, code, key_lost) = {
+            let link = self.link();
+            let server = link.server.as_ref();
+            let phones: Vec<PhoneRow> = self
+                .store()
+                .phones()
+                .iter()
+                .map(|p| PhoneRow {
+                    id: p.fingerprint.to_hex(),
+                    name: p.name.clone(),
+                    paired_at: p.paired_at,
+                    connected: server.is_some_and(|s| s.is_connected(p.fingerprint)),
+                })
+                .collect();
+            let seconds = server.and_then(Server::pairing_remaining);
+            let code = seconds.zip(link.qr.clone()).map(|(seconds, picture)| CodeView { picture, seconds });
+            (phones, code, link.key_lost)
+        };
+        let allowed = exe().is_ok_and(|exe| firewall::allows(&exe));
+        PhonesView {
+            need_rule,
+            rule_missing: !phones.is_empty() && !allowed,
+            rule_left: phones.is_empty() && code.is_none() && allowed,
+            public_network: public_network(),
+            lights: self.controller.lights_setting(),
+            question: self.approval.question().map(|q| QuestionView { id: q.id, name: q.name }),
+            phones,
+            code,
+            key_lost,
+        }
+    }
+}
+
+/// Whether the settings window can be seen. Waits for the main thread, so it is
+/// never called while `link` is locked.
+fn on_screen(app: &AppHandle) -> bool {
+    app.get_webview_window(window::LABEL)
+        .is_some_and(|w| w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(true))
+}
+
+/// Runs while a code or a question is open: ends pairing when the window is out of
+/// sight, and closes the listener again once nothing is left to do.
+fn watch(app: AppHandle, shown: u64) {
+    std::thread::spawn(move || {
+        let phones = app.state::<Phones>();
+        let mut quiet_since = None;
+        let mut was = (true, false);
+        loop {
+            std::thread::sleep(Duration::from_millis(500));
+            let visible = on_screen(&app);
+            let mut link = phones.link();
+            if link.shown != shown {
+                return;
+            }
+            let showing = |link: &Link| link.server.as_ref().and_then(Server::pairing_remaining).is_some();
+            if !visible && (showing(&link) || phones.approval.question().is_some()) {
+                phones.close(&mut link);
+            }
+            let now = (showing(&link), phones.approval.question().is_some());
+            let busy = now.0 || phones.approval.holding(LINGER);
+            drop(link);
+            // The code went, or a question came or went.
+            if now != was {
+                was = now;
+                changed(&app);
+            }
+            if busy {
+                quiet_since = None;
+                continue;
+            }
+            // A used code is gone a moment before its question appears.
+            if quiet_since.get_or_insert_with(Instant::now).elapsed() >= LINGER {
+                break;
+            }
+        }
+        let mut link = phones.link();
+        if link.shown == shown {
+            phones.settle(&mut link);
+        }
+        drop(link);
+        changed(&app);
+    });
+}
+
+/// Called once at start-up, after the app's own state is in place.
+pub fn start(app: &AppHandle, data: &Path, local: &Path) {
+    if run_as_administrator() {
+        log::warn!("phones: run as administrator, so the phone's mouse and keyboard are off");
+    }
+    let controller = Arc::new(Controller::new(SystemMachine, AppHooks(app.clone()), local.join("phone-control.json")));
+    let store = PhoneStore::load(data.join("phones.json"));
+    let paired = !store.phones().is_empty();
+    let key_path = local.join("phone-key.bin");
+    let mut link = Link::default();
+    match read_key(&key_path) {
+        KeyFile::Ready(identity) => link.identity = Some(identity),
+        KeyFile::Missing => link.key_lost = paired,
+        KeyFile::Unreadable => link.key_lost = true,
+    }
+    if link.key_lost {
+        log::error!("phones: the pairing key cannot be opened");
+    }
+    app.manage(Phones {
+        app: app.clone(),
+        controller,
+        store: Arc::new(Mutex::new(store)),
+        key_path,
+        link: Mutex::new(link),
+        approval: Approval::default(),
+        notice: Mutex::default(),
+        tray: Mutex::default(),
+        playing: Mutex::default(),
+        seen_paired: AtomicBool::new(false),
+        seen_connected: AtomicBool::new(false),
+    });
+    // Reading the firewall can take a moment and must not hold up the start.
+    settle_aside(app);
+}
+
+fn settle_aside(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        if let Some(phones) = app.try_state::<Phones>() {
+            phones.settle(&mut phones.link());
+        }
+    });
+}
+
+fn no_answer(name: &str) -> String {
+    format!("{name} did not answer. {UNREACHABLE}")
+}
+
+/// "Find my phone" in the tray menu: ring every connected phone. If none picks up,
+/// the settings window opens and says so.
+pub fn find(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let Some(phones) = app.try_state::<Phones>() else { return };
+        let targets = phones.connected();
+        let controller = &phones.controller;
+        let picked_up = std::thread::scope(|scope| {
+            let calls: Vec<_> = targets.iter().map(|(id, _)| scope.spawn(move || controller.ring(*id))).collect();
+            // Every call is waited for, not only the first that is picked up.
+            calls.into_iter().filter_map(|call| call.join().ok()).fold(false, |any, one| any | one)
+        });
+        if picked_up {
+            return;
+        }
+        *phones.notice() = Some(match targets.as_slice() {
+            [] => format!("No phone is connected. {UNREACHABLE}"),
+            [(_, name)] => no_answer(name),
+            _ => format!("No phone answered. {UNREACHABLE}"),
+        });
+        phones.update_tray();
+        // A window that is still being made asks by itself once its page runs.
+        window::open(&app);
+        let _ = app.emit_to(window::LABEL, NOTICE, ());
+    });
+}
+
+/// A code works only while it can be seen: closing, minimizing or hiding the
+/// settings window ends pairing.
+pub fn window_event(w: &Window, event: &WindowEvent) {
+    if w.label() != window::LABEL {
+        return;
+    }
+    let gone = match event {
+        WindowEvent::Destroyed => true,
+        // Minimizing and hiding have no event of their own.
+        WindowEvent::Resized(_) | WindowEvent::Focused(false) => {
+            w.is_minimized().unwrap_or(false) || !w.is_visible().unwrap_or(true)
+        }
+        _ => false,
+    };
+    if gone {
+        let app = w.app_handle().clone();
+        std::thread::spawn(move || {
+            if let Some(phones) = app.try_state::<Phones>() {
+                phones.close(&mut phones.link());
+                changed(&app);
+            }
+        });
+    }
+}
+
+// All of these run off the main thread: they ask Windows things and may wait.
+
+#[tauri::command(async)]
+pub fn phones_state(phones: State<'_, Phones>, opened: bool) -> PhonesView {
+    if opened {
+        log::info!("phones: page shown");
+        let mut link = phones.link();
+        link.away = false;
+        // The rule may have been added or removed since.
+        phones.settle(&mut link);
+    }
+    phones.view(false)
+}
+
+/// The person went to another page.
+#[tauri::command(async)]
+pub fn phones_leave(phones: State<'_, Phones>) -> PhonesView {
+    {
+        let mut link = phones.link();
+        link.away = true;
+        phones.close(&mut link);
+    }
+    phones.view(false)
+}
+
+#[tauri::command(async)]
+pub fn phones_answer(phones: State<'_, Phones>, id: u64, allow: bool) -> PhonesView {
+    phones.approval.answer(id, allow);
+    phones.view(false)
+}
+
+/// Show a new code, or say that the firewall rule has to be allowed first.
+#[tauri::command(async)]
+pub fn phones_pair(phones: State<'_, Phones>) -> Result<PhonesView, String> {
+    if !firewall::allows(&exe()?) {
+        return Ok(phones.view(true));
+    }
+    phones.show_code()?;
+    Ok(phones.view(false))
+}
+
+/// The person pressed "Allow and show the code".
+#[tauri::command(async)]
+pub fn phones_allow(phones: State<'_, Phones>) -> Result<PhonesView, String> {
+    let exe = exe()?;
+    if !firewall::allows(&exe) {
+        firewall::add(&exe)
+            .map_err(|e| firewall_message(e, "Windows did not get permission to add the rule, so no code is shown."))?;
+        // Paired phones are heard again even if no code can be shown now.
+        phones.settle(&mut phones.link());
+    }
+    // With phones already paired this restores the rule, and they are heard again.
+    phones.show_code()?;
+    Ok(phones.view(false))
+}
+
+#[tauri::command(async)]
+pub fn phones_cancel(phones: State<'_, Phones>) -> PhonesView {
+    phones.close(&mut phones.link());
+    phones.view(false)
+}
+
+/// The Ring button: `true` when the phone picked the call up within a few seconds.
+#[tauri::command(async)]
+pub fn phones_ring(phones: State<'_, Phones>, id: String) -> Result<bool, String> {
+    let phone = Fingerprint::from_hex(&id).ok_or("Unknown phone")?;
+    if !phones.connected().iter().any(|(connected, _)| *connected == phone) {
+        return Err(format!("This phone is not connected. {UNREACHABLE}"));
+    }
+    Ok(phones.controller.ring(phone))
+}
+
+#[tauri::command(async)]
+pub fn phone_sound(phones: State<'_, Phones>) -> Option<SoundView> {
+    phones.sound()
+}
+
+/// A button or the slider of "Phone sound". `false`: the phone is not there.
+#[tauri::command(async)]
+pub fn phone_sound_do(phones: State<'_, Phones>, action: MediaAction) -> bool {
+    let fine = !matches!(action, MediaAction::Unknown | MediaAction::SetVolume { percent: 101.. });
+    fine && phones.controller.phone_media_do(action)
+}
+
+/// The same from the tray menu. `None` is "mute or unmute".
+pub fn sound_from_tray(app: &AppHandle, action: Option<MediaAction>) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let Some(phones) = app.try_state::<Phones>() else { return };
+        let muted = phones.sound().is_some_and(|s| s.muted == Some(true));
+        phones.controller.phone_media_do(action.unwrap_or(MediaAction::SetMuted { muted: !muted }));
+    });
+}
+
+/// What the tray's "Find my phone" has to say, once.
+#[tauri::command(async)]
+pub fn ring_notice(phones: State<'_, Phones>) -> Option<String> {
+    phones.notice().take()
+}
+
+#[tauri::command(async)]
+pub fn phones_remove(phones: State<'_, Phones>, id: String) -> Result<PhonesView, String> {
+    let phone = Fingerprint::from_hex(&id).ok_or("Unknown phone")?;
+    let removed = {
+        let mut link = phones.link();
+        let removed = match &link.server {
+            Some(server) => server.remove_phone(phone),
+            None => phones.store().remove(phone),
+        };
+        // A timer may be that phone's doing.
+        phones.controller.cancel_timer();
+        // Nothing of it stays pressed, and no call waits for it.
+        phones.controller.forget_phone(phone);
+        phones.settle(&mut link);
+        removed
+    };
+    removed.map_err(|_| "The phone is removed for now, but that could not be saved. Is the disk full?".to_string())?;
+    log::info!("phones: a phone was removed");
+    phones.sound_changed();
+    Ok(phones.view(false))
+}
+
+#[tauri::command(async)]
+pub fn phones_remove_rule(phones: State<'_, Phones>) -> Result<PhonesView, String> {
+    firewall::remove()
+        .map_err(|e| firewall_message(e, "Windows did not get permission, so the rule is still there."))?;
+    Ok(phones.view(false))
+}
+
+#[tauri::command(async)]
+pub fn phones_set_lights(phones: State<'_, Phones>, effect: String, color: String) -> Result<PhonesView, String> {
+    phones.controller.set_lights_setting(&effect, &color)?;
+    Ok(phones.view(false))
+}

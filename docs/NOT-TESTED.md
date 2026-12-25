@@ -1,0 +1,136 @@
+# Not tested
+
+The Windows test run (`ci/smoke.ps1`, Windows Server 2025) installs the app, copies,
+opens the popup with real key presses, pastes into a real window, restarts Explorer,
+uses Win+V and uninstalls. What it cannot show:
+
+## Clipboard history
+
+- Windows 11, and copies from real programs (browsers, Office, password managers,
+  the Snipping Tool). The test copies with .NET.
+- Keeping formatting when pasting rich text, and "Plain text".
+- Where the popup appears next to the text caret in real programs, on two screens and
+  at other than 100% scale.
+- Pasting into a program that runs as administrator (Tether says so instead).
+- Changing the shortcut, the Win+V switch and "Save a text" through the real window.
+  The pages are tested in a browser with the app part faked; the Windows calls behind
+  Win+V are tested on their own.
+- Upgrading an installed 0.1.0. That its settings file is read is a unit test.
+- A damaged or locked history on real Windows (unit tests only).
+
+## Search inside pictures
+
+- Real screenshots and photos: the Windows test run reads one picture of plain printed words
+  in English. Handwriting, small print, photos and other languages are untried.
+- A PC whose language has no "optical character recognition" installed: pictures are left
+  unread, and search does not find them by their words.
+
+## Clipboard sync
+
+The rules run on two histories in one process and over the real encrypted link on one
+machine. The Windows test run drives the installed app with a pretend phone
+(`ci-tool`) on the same machine. What that cannot show:
+
+- A real phone: the Android app does not sync yet.
+- Home Wi-Fi: drops when the phone sleeps or changes network, and speed with large files.
+- Two clocks that really differ (tests fake this).
+- A full disk on real Windows.
+- Folders are not transferred, and only plain text crosses (no rich formatting).
+
+## Phone audio (needs the real PC and phone)
+
+- The phone's sound actually playing on the PC.
+- Listing the paired phone in the drop-down.
+- Connecting by itself after a restart, after sleep, and after walking out of range.
+- Whether Windows reports "phone nearby" (if not, the retry timer still reconnects,
+  at most 2 minutes late).
+- What Windows answers when another receiver app already holds the phone. Tether shows
+  the "close the other app" advice only when Windows says "denied".
+- Why the sound sometimes stops until disconnect and connect. The cause is not known.
+  0.7.0 adds Reconnect and log lines; the repair it does by itself covers only a link
+  that Windows closed without saying so, or that did not stay open.
+
+### Reading the log after silent sound
+
+Press **Reconnect** (or Disconnect) while it is silent, then read the lines before it:
+
+| Line | Points to |
+| --- | --- |
+| `audio check (Reconnect pressed): phone source unplugged` or `not present` | Windows says it is connected but the sound source is not there |
+| `... phone source active, PC output silent` | the link looks right, but the phone is not sending, or not to this PC |
+| `audio: the PC's sound output changed` shortly before the silence | the output switch |
+| `... PC output muted` | the PC is muted |
+| `audio: Windows says the link is closed`, `Windows answered the open with ...` | the link dropping and failing to reopen |
+
+`phone source` is Windows' recording source for the phone (`A2DP SNK` in its name);
+whether its state really follows the sound is itself untested.
+
+## Pasting while another program reads the clipboard (0.7.1)
+
+- Ctrl+V goes at least 250 ms after Tether's copy (150 in 0.7.1 and 0.8.0, which lost
+  2 of 310 to a remote desktop's second read). The times come from one laptop: 137
+  and 310 copies. `ci/paste-test/run.sh` repeats the pattern in the emulator; only a
+  real PC shows the real rate. A program on another PC with other timing can still
+  cost a paste.
+- A program that opens the clipboard just as the target reads it, at any later time,
+  still costs that paste. The keys are never sent twice, so the person presses again.
+- "popup: shown, in front ..." and "popup: Enter reached the page ..." in the log are
+  there to explain an Enter that does nothing. The laptop found one: the page heard a
+  new press as a held key ("repeat: yes"), probably because it missed the last
+  release. Such a press now pastes when let go. That is tried in the page tests only.
+
+## Phone sound controls (PC half of 0.7.0)
+
+- Never used with a real phone: that the buttons and slider do the right thing in the
+  phone's players, and that the phone reports back.
+
+## Volume mixer (PC half of 0.8.0)
+
+- The rows, the waiting and the commands are tested with a pretend PC. The part that
+  asks Windows for its sound sessions has only been compiled: Wine does not have the
+  session list. `mixer-probe.exe` (`crates/tether-control/examples/`) checks it on a
+  real Windows by playing silence and changing only its own volume.
+- Never used with a real phone: how quickly a change shows, and whether the names
+  match what Windows' own mixer shows.
+
+## Held keys from the phone (0.8.0)
+
+- The rules are tested with a pretend PC. `ci/keys-check.ps1` (with the input-probe
+  example) passed all 10 checks on a real Windows PC with 0.8.0: held keys, no menu
+  from Alt or Win let go alone, and release on silence and a lost connection.
+- Ctrl+C with the Arabic layout and the keys from a real phone are untried.
+
+## Memory on a real PC (open)
+
+- Tether 0.6.0 on Ali's main PC held 251 MB in 8 processes (tether 27 MB, 7 web view
+  helpers), at 0% processor. Whether a window was open is not known.
+- From the code: the popup's window lives as long as Tether, so its helpers always
+  do. The settings window is destroyed when closed, and nothing else makes a window.
+  On the test machine the count goes back from 8 to 7 after closing it.
+- `ci/memory.ps1` names each process; run it on a real PC to see which helper is the
+  extra one.
+
+## Phone control (PC half)
+
+The rules are tested against a pretend PC, over the real encrypted link on one machine.
+No test sleeps, shuts down, locks or changes anything. Only the real PC and phone can
+show that:
+
+- Pairing from the phone's camera over home Wi-Fi, and Windows Firewall letting it in.
+- The Windows question (UAC) when adding or removing the firewall rule, and saying no to it.
+- Whether Windows shows its own firewall pop-up when the network is Public.
+- The "network is Public" warning.
+- Sleep, restart, shut down and lock, including on a PC with "Modern Standby".
+- The answer reaching the phone before the PC sleeps or shuts down.
+- The timer across a real sleep: that one slept through is dropped.
+- Wake on LAN from the phone, after sleep and after shut down (the network card and BIOS decide).
+- Volume, mute, play/pause and next track on real players.
+- Choosing the sound output (an undocumented Windows interface).
+- The four screen choices and TV mode with the real TV, including a TV that is switched off.
+- SignalRGB lights off and on, without taking the focus from a full-screen game.
+- "Pause connection" of phone audio from the phone.
+- The "Allow this phone?" box with a real phone, including no answer for a minute.
+- Pairing ending when the settings window is minimized or hidden.
+- The uninstaller's offer to remove the firewall rule, and its permission prompt. A silent
+  or passive uninstall leaves the rule.
+

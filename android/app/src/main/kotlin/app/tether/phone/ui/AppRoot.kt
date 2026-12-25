@@ -1,0 +1,284 @@
+package app.tether.phone.ui
+
+import android.content.Context
+import android.os.Build
+import android.os.SystemClock
+import android.provider.Settings
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.tether.phone.BuildConfig
+import app.tether.phone.TetherApp
+import app.tether.phone.clip.Clipboard
+import app.tether.phone.link.LinkCode
+import app.tether.phone.link.Phase
+import app.tether.phone.ui.clip.CheckResult
+import app.tether.phone.ui.clip.ClipboardTab
+import app.tether.phone.ui.clip.PhoneCheck
+import app.tether.phone.ui.clip.rememberPhoneCheck
+import app.tether.phone.ui.clip.rememberSetupActions
+import app.tether.phone.ui.home.MixerMenu
+import app.tether.phone.ui.home.HomeActions
+import app.tether.phone.ui.home.HomeScreen
+import app.tether.phone.ui.home.homeUi
+import app.tether.phone.ui.keys.KeysTab
+import app.tether.phone.ui.settings.SettingsActions
+import app.tether.phone.ui.settings.SettingsScreen
+import app.tether.phone.ui.settings.SettingsUi
+import app.tether.phone.ui.setup.PairState
+import app.tether.phone.ui.setup.PairingFlow
+import app.tether.phone.ui.setup.Permission
+import app.tether.phone.ui.setup.PermissionsScreen
+import app.tether.phone.ui.setup.Scanner
+import app.tether.phone.ui.stats.StatsTab
+import app.tether.phone.ui.theme.LocalColors
+import app.tether.phone.widget.TetherWidget
+import app.tether.phone.widget.WidgetButtons
+import app.tether.phone.widget.requestWidget
+import app.tether.phone.widget.widgetsPlaced
+import kotlinx.coroutines.delay
+
+/** What the person calls this phone, for the PC's list of paired phones. */
+fun phoneName(context: Context): String =
+    Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME)
+        ?.takeIf { it.isNotBlank() } ?: Build.MODEL
+
+private enum class Screen { Home, Clipboard, Keys, Stats, Settings, PairAgain }
+
+@Composable
+fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCheck = rememberPhoneCheck()) {
+    val repository = app.repository
+    val prefs by app.settings.prefs.collectAsStateWithLifecycle()
+    val link by repository.ui.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val localNetwork = rememberLocalNetwork(onChange = repository::refresh)
+    val camera = rememberCamera()
+    val notifications = rememberNotifications()
+    // Looked at again whenever the window is back, for example from the "add widget" box.
+    var widgets by remember { mutableIntStateOf(widgetsPlaced(context)) }
+    val focused = LocalWindowInfo.current.isWindowFocused
+    LaunchedEffect(focused) { widgets = widgetsPlaced(context) }
+    var screenLock by remember { mutableStateOf(check.available) }
+    // It may have been set up or taken away in Android's settings.
+    LifecycleResumeEffect(check) {
+        screenLock = check.available
+        onPauseOrDispose {}
+    }
+    var screen by rememberSaveable { mutableStateOf(Screen.Home) }
+    var mixerOpen by rememberSaveable { mutableStateOf(false) }
+
+    // Here and not on the pairing screen: the first pairing takes that screen away.
+    val pairState by app.pairing.state.collectAsStateWithLifecycle()
+    LaunchedEffect(pairState) {
+        if (pairState == PairState.Paired) {
+            screen = Screen.Home
+            app.pairing.reset()
+        }
+    }
+
+    var notice by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(repository) {
+        repository.problems.collect {
+            notice = if (it == LinkCode.Unreachable) "Cannot reach the PC." else "The PC could not do that."
+        }
+    }
+    LaunchedEffect(notice) {
+        if (notice != null) {
+            delay(4_000)
+            notice = null
+        }
+    }
+
+    val unpaired = link.phase == Phase.NotPaired
+    val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    // The pages under the bar run to the bottom edge; everything else stays clear of it.
+    val underBar = !unpaired && screen != Screen.PairAgain && !typing
+    val sides = if (underBar) WindowInsetsSides.Horizontal + WindowInsetsSides.Top
+    else WindowInsetsSides.Horizontal + WindowInsetsSides.Vertical
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(LocalColors.current.window)
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(sides)),
+    ) {
+        when {
+            unpaired && !prefs.setupSeen -> PermissionsScreen(
+                localNetwork = localNetwork.state,
+                camera = camera.state,
+                allowLocalNetwork = localNetwork.allow,
+                allowCamera = camera.allow,
+                next = app.settings::setSetupSeen,
+                notifications = notifications.state,
+                allowNotifications = notifications.allow,
+            )
+
+            unpaired || screen == Screen.PairAgain -> PairingFlow(
+                controller = app.pairing,
+                currentPc = if (unpaired) null else link.pcName,
+                localNetwork = localNetwork.state,
+                camera = camera.state,
+                allowLocalNetwork = localNetwork.allow,
+                allowCamera = camera.allow,
+                back = if (unpaired) null else ({ screen = Screen.Home }),
+                preview = {
+                    Scanner { code ->
+                        if (localNetwork.state == Permission.Allowed) app.pairing.scanned(code)
+                    }
+                },
+            )
+
+            else -> {
+                BackHandler(screen != Screen.Home) { screen = Screen.Home }
+                val access by clipboard.access.collectAsStateWithLifecycle()
+                val copy by clipboard.copyCheck.collectAsStateWithLifecycle()
+                val setup = rememberSetupActions(logAgain = clipboard::allowLogs, changed = clipboard::refreshAccess)
+                // Turning a protection off asks first, or the lock could simply be switched away.
+                fun unlessOff(title: String, on: Boolean, apply: (Boolean) -> Unit) {
+                    if (on || !check.available) {
+                        apply(on)
+                    } else {
+                        check.ask(title) { if (it == CheckResult.Passed) apply(false) }
+                    }
+                }
+                // Whoever only holds the phone must not get the history sent to a PC of
+                // theirs, so with the lock on, another pairing starts with the lock.
+                fun ownerFirst(title: String, action: () -> Unit) {
+                    if (!prefs.lockHistory || !check.available) {
+                        action()
+                    } else {
+                        check.ask(title) { if (it == CheckResult.Passed) action() }
+                    }
+                }
+                fun setSync(on: Boolean) {
+                    app.settings.setSync(on)
+                    clipboard.setSync(on)
+                }
+
+                WithBottomBar(
+                    selected = when (screen) {
+                        Screen.Home -> Tab.Home
+                        Screen.Clipboard -> Tab.Clipboard
+                        Screen.Keys -> Tab.Keys
+                        Screen.Stats -> Tab.Stats
+                        else -> null
+                    },
+                    onSelect = {
+                        screen = when (it) {
+                            Tab.Home -> Screen.Home
+                            Tab.Clipboard -> Screen.Clipboard
+                            Tab.Keys -> Screen.Keys
+                            Tab.Stats -> Screen.Stats
+                        }
+                    },
+                    // The keyboard needs the room.
+                    bar = !typing,
+                ) {
+                    when (screen) {
+                        Screen.Settings -> SettingsScreen(
+                            SettingsUi(
+                                theme = prefs.theme,
+                                widgetButtons = prefs.widgetButtons,
+                                pcName = link.pcName,
+                                phase = link.phase,
+                                pairedAt = app.store.pairedAt(),
+                                version = BuildConfig.VERSION_NAME,
+                                localNetworkMissing = localNetwork.state != Permission.Allowed,
+                                sync = prefs.sync,
+                                dots = prefs.dots,
+                                lockHistory = prefs.lockHistory,
+                                screenLock = screenLock,
+                                access = access,
+                                copy = copy,
+                                widgetsPlaced = widgets,
+                                pcSound = prefs.pcSound,
+                            ),
+                            SettingsActions(
+                                checkCopies = clipboard::allowLogs,
+                                tryOtherWays = clipboard::tryOtherWays,
+                                addWidget = { requestWidget(context) },
+                                back = { screen = Screen.Home },
+                                theme = app::setTheme,
+                                toggleWidgetButton = {
+                                    app.settings.setWidgetButtons(WidgetButtons.toggle(prefs.widgetButtons, it))
+                                    TetherWidget.update(app)
+                                },
+                                removePc = {
+                                    ownerFirst("Remove this PC") {
+                                        screen = Screen.Home
+                                        app.pairing.reset()
+                                        app.removePc()
+                                    }
+                                },
+                                allowLocalNetwork = localNetwork.allow,
+                                sync = ::setSync,
+                                pcSound = { on ->
+                                    app.settings.setPcSound(on)
+                                    clipboard.setPcSound(on)
+                                },
+                                dots = { on -> unlessOff("Show passwords", on, app.settings::setDots) },
+                                lockHistory = { on -> unlessOff("Turn off the lock", on, app.settings::setLockHistory) },
+                                setup = setup,
+                            ),
+                        )
+
+                        Screen.Clipboard -> ClipboardTab(
+                            clipboard, app.historyLock, check,
+                            lockHistory = prefs.lockHistory,
+                            dots = prefs.dots,
+                            turnSyncOn = { setSync(true) },
+                            setup = setup,
+                        )
+
+                        Screen.Keys -> KeysTab(link, app::inputSession, lostLink = repository::refresh)
+
+                        Screen.Stats -> StatsTab(link, repository::stats)
+
+                        else -> HomeScreen(
+                            ui = homeUi(link),
+                            actions = HomeActions(
+                                wake = repository::wake,
+                                run = repository::send,
+                                settings = { screen = Screen.Settings },
+                                pairAgain = { ownerFirst("Pair again") { screen = Screen.PairAgain } },
+                                allowLocalNetwork = localNetwork.allow,
+                                mixer = { mixerOpen = true },
+                            ),
+                            clock = SystemClock::elapsedRealtime,
+                            phoneName = remember { phoneName(context) },
+                            notice = notice,
+                        )
+                    }
+                }
+            }
+        }
+    }
+    if (mixerOpen) {
+        // Out of reach, the menu says so itself; it goes only with the pairing or a PC without one.
+        if (screen != Screen.Home || link.phase == Phase.NotPaired || link.state?.mixer == false) {
+            LaunchedEffect(Unit) { mixerOpen = false }
+        } else {
+            MixerMenu(link.pcName, app::mixerFeed, repository::sendQuietly) { mixerOpen = false }
+        }
+    }
+}

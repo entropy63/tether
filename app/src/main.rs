@@ -1,0 +1,236 @@
+// No console window in release builds.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod clip_commands;
+mod commands;
+mod history;
+mod phones;
+mod popup;
+mod reading;
+mod sync;
+mod tray;
+mod window;
+
+use std::sync::Mutex;
+
+use tauri::{AppHandle, Emitter, Manager, RunEvent};
+use tether_core::logfile::FileLogger;
+use tether_core::settings::LoadNote;
+use tether_core::{AudioHandle, AudioRunner, Settings, SettingsStore, Status, Timing};
+use tether_win::WinAudio;
+
+/// Passed by the autostart entry, so a start at sign-in never pops up a window.
+const AUTOSTART_FLAG: &str = "--autostart";
+
+/// Everything the resident part holds. No window is part of it.
+pub struct App {
+    store: SettingsStore,
+    settings: Mutex<Settings>,
+    pub audio: AudioHandle,
+    _runner: Mutex<AudioRunner>,
+    _power: Option<tether_win::PowerWatch>,
+}
+
+impl App {
+    pub fn settings(&self) -> Settings {
+        self.settings.lock().unwrap_or_else(|p| p.into_inner()).clone()
+    }
+
+    /// Change settings, save them, then apply them. Nothing changes if saving fails.
+    pub fn update(&self, app: &AppHandle, change: impl FnOnce(&mut Settings)) -> Result<(), String> {
+        let (old, new) = {
+            let mut current = self.settings.lock().unwrap_or_else(|p| p.into_inner());
+            let old = current.clone();
+            let mut new = old.clone();
+            change(&mut new);
+            self.store.save(&new).map_err(|e| {
+                log::error!("settings not saved: {}", e.kind());
+                "Could not save the setting. Is the disk full?".to_string()
+            })?;
+            *current = new.clone();
+            (old, new)
+        };
+        if old.audio != new.audio {
+            self.audio.apply_settings(new.audio.clone());
+        }
+        if old.clipboard.sync != new.clipboard.sync {
+            sync::set_on(app, new.clipboard.sync);
+        }
+        if old.start_with_windows != new.start_with_windows {
+            apply_autostart(new.start_with_windows, true);
+        }
+        tray::refresh(app);
+        Ok(())
+    }
+}
+
+fn apply_autostart(on: bool, asked: bool) {
+    // A developer build must not register itself to start with Windows.
+    if cfg!(debug_assertions) {
+        return;
+    }
+    let result = std::env::current_exe()
+        .map_err(|e| e.kind().to_string())
+        .and_then(|exe| tether_win::set_autostart(&exe, AUTOSTART_FLAG, on, asked));
+    if let Err(e) = result {
+        log::warn!("could not set start with Windows: {e}");
+    }
+}
+
+fn on_status(app: &AppHandle, status: &Status) {
+    log::info!("audio: {:?}, try {}, last failure {:?}", status.kind, status.attempt, status.last_failure);
+    tray::refresh_with(app, status);
+    if app.get_webview_window(window::LABEL).is_some() {
+        // The window may be gone by the time this runs; that is fine.
+        let _ = app.emit_to(window::LABEL, "state", commands::state_with(app, status.clone()));
+    }
+}
+
+fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+    let handle = app.handle().clone();
+
+    let log_dir = app.path().app_log_dir()?;
+    let _ = FileLogger::install(log_dir.join("tether.log"));
+    std::panic::set_hook(Box::new(|info| {
+        // Only where it happened: a message could carry a path or a name.
+        let at = info.location().map(|l| format!("{}:{}", l.file(), l.line()));
+        log::error!("crashed at {}", at.unwrap_or_default());
+        log::logger().flush();
+    }));
+    log::info!("Tether {} starting", env!("CARGO_PKG_VERSION"));
+
+    let store = SettingsStore::new(app.path().app_config_dir()?.join("settings.json"));
+    let (settings, note) = store.load();
+    log::info!("settings: {note:?}");
+    if note != LoadNote::Loaded {
+        if let Err(e) = store.save(&settings) {
+            log::warn!("settings not saved: {}", e.kind());
+        }
+    }
+
+    tray::create(&handle)?;
+    app.manage(history::Clip::new(app.path().app_local_data_dir()?.join("clipboard")));
+    app.manage(popup::Popup::default());
+
+    let for_status = handle.clone();
+    let runner = AudioRunner::start(WinAudio::new, Timing::default(), move |s| on_status(&for_status, s));
+    let audio = runner.handle();
+    let power = tether_win::watch_power(audio.clone());
+
+    let audio_settings = settings.audio.clone();
+    let start_with_windows = settings.start_with_windows;
+    let needs_phone = settings.audio.phone.is_none();
+    let clipboard_settings = settings.clipboard.clone();
+    app.manage(App {
+        store,
+        settings: Mutex::new(settings),
+        audio: audio.clone(),
+        _runner: Mutex::new(runner),
+        _power: power,
+    });
+    // Only now, so the first status change finds the app state in place.
+    audio.apply_settings(audio_settings);
+    apply_autostart(start_with_windows, false);
+    tray::refresh(&handle);
+    popup::create(&handle);
+    history::start(&handle, &clipboard_settings);
+    reading::start(&handle);
+    // Without a Downloads folder, next to the history.
+    let downloads = app.path().download_dir().or_else(|_| app.path().app_local_data_dir())?;
+    sync::start(&handle, downloads.join("Tether"), clipboard_settings.sync);
+    phones::start(&handle, &app.path().app_data_dir()?, &app.path().app_local_data_dir()?);
+
+    // Started by hand with no phone chosen yet: show where to pick one.
+    if needs_phone && !std::env::args().any(|a| a == AUTOSTART_FLAG) {
+        window::open(&handle);
+    }
+    Ok(())
+}
+
+/// Run by the uninstaller: give Win+V back to Windows.
+const UNDO_WINV_FLAG: &str = "--undo-winv";
+
+fn main() {
+    if std::env::args().any(|a| a == UNDO_WINV_FLAG) {
+        std::process::exit(i32::from(tether_win::winv::disable().is_err()));
+    }
+    // Before anything of the app: this process only reads pictures for the running one.
+    if std::env::args().nth(1).as_deref() == Some(reading::FLAG) {
+        tether_win::serve_pictures();
+        return;
+    }
+    let result = tauri::Builder::default()
+        // Must be first: a second launch just shows the running one's settings.
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            if !args.iter().any(|a| a == AUTOSTART_FLAG) {
+                window::open(app);
+            }
+        }))
+        // A phone pairing code works only while the settings window can be seen.
+        .on_window_event(phones::window_event)
+        .invoke_handler(tauri::generate_handler![
+            commands::get_state,
+            commands::window_ready,
+            commands::list_phones,
+            commands::set_option,
+            commands::select_phone,
+            commands::connect_now,
+            commands::disconnect_now,
+            commands::reconnect_now,
+            commands::open_bluetooth_settings,
+            commands::open_log_folder,
+            clip_commands::clip_list,
+            clip_commands::clip_reveal,
+            clip_commands::clip_paste,
+            clip_commands::clip_pin,
+            clip_commands::clip_remove,
+            clip_commands::clip_add_saved,
+            clip_commands::clip_save_image,
+            clip_commands::clip_start_fresh,
+            clip_commands::popup_hide,
+            clip_commands::popup_ready,
+            clip_commands::popup_enter,
+            clip_commands::set_clipboard_option,
+            clip_commands::set_shortcut,
+            clip_commands::set_win_v,
+            clip_commands::restart_explorer,
+            clip_commands::clip_transfer,
+            clip_commands::clip_cancel_transfer,
+            phones::phones_state,
+            phones::phones_leave,
+            phones::phones_answer,
+            phones::phones_pair,
+            phones::phones_allow,
+            phones::phones_cancel,
+            phones::phones_ring,
+            phones::ring_notice,
+            phones::phone_sound,
+            phones::phone_sound_do,
+            phones::phones_remove,
+            phones::phones_remove_rule,
+            phones::phones_set_lights,
+        ])
+        .setup(setup)
+        .build(tauri::generate_context!());
+
+    match result {
+        Ok(app) => app.run(|app, event| match event {
+            // Closing the settings window must not end the app.
+            RunEvent::ExitRequested { code: None, api, .. } => api.prevent_exit(),
+            RunEvent::Exit => {
+                // A mouse button a phone holds would stay down.
+                if let Some(phones) = app.try_state::<phones::Phones>() {
+                    phones.stop();
+                }
+                // Windows closes the Bluetooth connection when the process ends.
+                log::info!("quitting");
+                log::logger().flush();
+            }
+            _ => {}
+        }),
+        Err(e) => {
+            log::error!("could not start: {e}");
+            std::process::exit(1);
+        }
+    }
+}

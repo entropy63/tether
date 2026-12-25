@@ -1,0 +1,283 @@
+package app.tether.phone.link
+
+import app.tether.phone.sound.MediaAction
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.addJsonObject
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
+
+/** The codes of `LinkError::code` in the shared core. */
+enum class LinkCode(val wire: String) {
+    Unreachable("unreachable"),
+    NotPaired("not_paired"),
+    BadCode("bad_code"),
+    CodeExpired("code_expired"),
+    /** The person at the PC did not allow this phone. */
+    Declined("declined"),
+    WrongPc("wrong_pc"),
+    Protocol("protocol"),
+    Invalid("invalid"),
+    Unavailable("unavailable"),
+    Failed("failed"),
+    ;
+
+    companion object {
+        fun of(wire: String): LinkCode = entries.firstOrNull { it.wire == wire } ?: Protocol
+    }
+}
+
+sealed interface Answer<out T> {
+    data class Ok<T>(val value: T) : Answer<T>
+    data class Error(val code: LinkCode) : Answer<Nothing>
+}
+
+data class AudioOutput(val id: String, val name: String, val current: Boolean)
+
+data class TimerState(val then: TimerAction, val totalSecs: Long, val remainingSecs: Long)
+
+/** One app in the PC's volume mixer. [id] is opaque. */
+data class MixerApp(
+    val id: String,
+    val name: String,
+    val volume: Int,
+    val muted: Boolean = false,
+    /** It is making sound now. */
+    val playing: Boolean = false,
+)
+
+/** The PC's volume mixer. [rev] only says which list this is. */
+data class Mixer(val rev: Long, val apps: List<MixerApp>)
+
+/** What the PC is like now. `null` means the PC cannot do or tell that. */
+data class PcState(
+    val volume: Int? = null,
+    val muted: Boolean? = null,
+    val outputs: List<AudioOutput> = emptyList(),
+    val projection: Projection? = null,
+    val lights: Boolean? = null,
+    val tvMode: Boolean? = null,
+    val timer: TimerState? = null,
+    val phoneAudioPaused: Boolean? = null,
+    /** The PC takes mouse and keyboard input. */
+    val input: Boolean = false,
+    /** The PC can be asked for its [PcStats]. */
+    val stats: Boolean = false,
+    /** The person at the PC is looking for this phone: a number for that one call. */
+    val ring: Long? = null,
+    /** The PC can list each app's volume. */
+    val mixer: Boolean = false,
+    /** The PC can hold Ctrl, Win, Alt and Shift, and press letters as keys. */
+    val modifiers: Boolean = false,
+) {
+    /** The same JSON the core sends, for remembering the last state. */
+    fun toJson(): String = buildJsonObject {
+        put("volume", volume)
+        put("muted", muted)
+        putJsonArray("outputs") {
+            outputs.forEach {
+                addJsonObject {
+                    put("id", it.id)
+                    put("name", it.name)
+                    put("current", it.current)
+                }
+            }
+        }
+        put("projection", projection?.wire)
+        put("lights", lights)
+        put("tv_mode", tvMode)
+        if (timer != null) {
+            putJsonObject("timer") {
+                put("then", timer.then.wire)
+                put("total_secs", timer.totalSecs)
+                put("remaining_secs", timer.remainingSecs)
+            }
+        }
+        put("phone_audio_paused", phoneAudioPaused)
+        put("input", input)
+        put("stats", stats)
+        put("ring", ring)
+        put("mixer", mixer)
+        put("modifiers", modifiers)
+    }.toString()
+}
+
+data class Opened(val handle: Long, val record: String)
+
+/** Why Windows will not take input from Tether right now. */
+enum class Blocked(val wire: String) {
+    AdminWindow("admin_window"),
+    LockScreen("lock_screen"),
+}
+
+/** Bytes used of bytes there are. */
+data class Usage(val used: Long, val total: Long)
+
+/** One reading of the PC. `null` means the PC cannot tell. */
+data class PcStats(
+    val cpuPercent: Int? = null,
+    val cpuMhz: Long? = null,
+    val cpuCelsius: Int? = null,
+    val memory: Usage? = null,
+    val gpuName: String? = null,
+    val gpuPercent: Int? = null,
+    val gpuCelsius: Int? = null,
+    /** The drive Windows is on. */
+    val disk: Usage? = null,
+    val diskName: String? = null,
+    /** Bytes a second. */
+    val netDown: Long? = null,
+    val netUp: Long? = null,
+    val uptimeSecs: Long? = null,
+)
+
+/** Reads the JSON answers of the core. Anything unreadable becomes [LinkCode.Protocol]. */
+object Answers {
+    fun state(text: String): Answer<PcState> = read(text) { stateOf(it as JsonObject) }
+
+    fun open(text: String): Answer<Opened> = read(text) {
+        val ok = it as JsonObject
+        Opened(
+            handle = (ok.getValue("handle") as JsonPrimitive).longOrNull!!,
+            record = (ok.getValue("record") as JsonObject).toString(),
+        )
+    }
+
+    /** What became of one batch of input. */
+    fun input(text: String): Answer<Blocked?> = read(text) {
+        val wire = (it as JsonObject).text("blocked")
+        wire?.let { code -> Blocked.entries.first { blocked -> blocked.wire == code } }
+    }
+
+    /** The call waiting for this phone, if any. */
+    fun ring(text: String): Answer<Long?> = read(text) { (it as JsonObject).number("ring") }
+
+    /** Whether the PC in this state answer takes the phone sound requests. */
+    fun phoneSound(text: String): Answer<Boolean> =
+        read(text) { (it as JsonObject).flag("phone_sound") == true }
+
+    /** What the PC asks of the phone's media. Anything not on the list is left out. */
+    fun media(text: String): Answer<List<MediaAction>> = read(text) {
+        (it as JsonArray).mapNotNull { one -> mediaAction(one as JsonObject) }
+    }
+
+    private fun mediaAction(o: JsonObject): MediaAction? = when (o.text("do")) {
+        "play_pause" -> MediaAction.PlayPause
+        "next" -> MediaAction.Next
+        "previous" -> MediaAction.Previous
+        "set_volume" -> o.number("percent")?.takeIf { it in 0..100 }?.let { MediaAction.SetVolume(it.toInt()) }
+        "set_muted" -> o.flag("muted")?.let { MediaAction.SetMuted(it) }
+        else -> null
+    }
+
+    /** The volume mixer, or `null` when it has not changed. */
+    fun mixer(text: String): Answer<Mixer?> = read(text) { ok ->
+        if (ok is JsonNull) return@read null
+        val o = ok as JsonObject
+        Mixer(
+            // All 64 bits of it: it is only ever handed back.
+            rev = o.primitive("rev")!!.content.toULong().toLong(),
+            apps = (o.getValue("apps") as JsonArray).map {
+                val app = it as JsonObject
+                MixerApp(
+                    id = app.text("id")!!,
+                    name = app.text("name")!!,
+                    volume = app.number("volume")!!.toInt().coerceIn(0, 100),
+                    muted = app.flag("muted") == true,
+                    playing = app.flag("playing") == true,
+                )
+            }.distinctBy { it.id },
+        )
+    }
+
+    fun stats(text: String): Answer<PcStats> = read(text) { statsOf(it as JsonObject) }
+
+    /** The record to store. */
+    fun record(text: String): Answer<String> = read(text) { (it as JsonObject).toString() }
+
+    fun done(text: String): Answer<Unit> = read(text) { }
+
+    fun pcName(record: String): String? = runCatching {
+        ((Json.parseToJsonElement(record) as JsonObject)["name"] as JsonPrimitive).contentOrNull
+    }.getOrNull()?.takeIf { it.isNotBlank() }
+
+    fun storedState(json: String): PcState? = runCatching {
+        stateOf(Json.parseToJsonElement(json) as JsonObject)
+    }.getOrNull()
+
+    private fun <T> read(text: String, ok: (JsonElement) -> T): Answer<T> = try {
+        val answer = Json.parseToJsonElement(text) as JsonObject
+        val error = answer["error"]
+        if (error != null) {
+            Answer.Error(LinkCode.of((error as JsonPrimitive).contentOrNull.orEmpty()))
+        } else {
+            Answer.Ok(ok(answer.getValue("ok")))
+        }
+    } catch (e: RuntimeException) {
+        Answer.Error(LinkCode.Protocol)
+    }
+
+    private fun JsonObject.primitive(key: String): JsonPrimitive? =
+        this[key]?.takeUnless { it is JsonNull } as? JsonPrimitive
+
+    private fun JsonObject.text(key: String) = primitive(key)?.contentOrNull
+    private fun JsonObject.flag(key: String) = primitive(key)?.booleanOrNull
+    private fun JsonObject.number(key: String) = primitive(key)?.longOrNull
+
+    private fun stateOf(o: JsonObject): PcState = PcState(
+        volume = o.primitive("volume")?.intOrNull?.coerceIn(0, 100),
+        muted = o.flag("muted"),
+        outputs = (o["outputs"] as? JsonArray).orEmpty().map {
+            val output = it as JsonObject
+            AudioOutput(output.text("id")!!, output.text("name")!!, output.flag("current") == true)
+        },
+        projection = o.text("projection")?.let { wire -> Projection.entries.firstOrNull { it.wire == wire } },
+        lights = o.flag("lights"),
+        tvMode = o.flag("tv_mode"),
+        timer = (o["timer"] as? JsonObject)?.let { timer ->
+            TimerState(
+                then = TimerAction.entries.first { it.wire == timer.text("then") },
+                totalSecs = timer.number("total_secs")!!,
+                remainingSecs = timer.number("remaining_secs")!!,
+            )
+        },
+        phoneAudioPaused = o.flag("phone_audio_paused"),
+        input = o.flag("input") == true,
+        stats = o.flag("stats") == true,
+        ring = o.number("ring"),
+        mixer = o.flag("mixer") == true,
+        modifiers = o.flag("modifiers") == true,
+    )
+
+    private fun JsonObject.percent(key: String) = number(key)?.coerceIn(0, 100)?.toInt()
+
+    private fun JsonObject.usage(key: String) = (this[key] as? JsonObject)?.let {
+        Usage(it.number("used")!!, it.number("total")!!)
+    }
+
+    private fun statsOf(o: JsonObject) = PcStats(
+        cpuPercent = o.percent("cpu_percent"),
+        cpuMhz = o.number("cpu_mhz"),
+        cpuCelsius = o.number("cpu_celsius")?.toInt(),
+        memory = o.usage("memory"),
+        gpuName = o.text("gpu_name")?.takeIf { it.isNotBlank() },
+        gpuPercent = o.percent("gpu_percent"),
+        gpuCelsius = o.number("gpu_celsius")?.toInt(),
+        disk = o.usage("disk"),
+        diskName = o.text("disk_name")?.takeIf { it.isNotBlank() },
+        netDown = o.number("net_down"),
+        netUp = o.number("net_up"),
+        uptimeSecs = o.number("uptime_secs"),
+    )
+}

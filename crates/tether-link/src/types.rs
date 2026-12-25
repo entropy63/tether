@@ -1,0 +1,553 @@
+//! Messages. Everything the phone can ask for is in [`Request`] and [`Command`];
+//! there is no message that carries text to be run.
+
+use serde::{Deserialize, Serialize};
+
+/// The fixed list of things the phone can make the PC do.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "do", rename_all = "snake_case")]
+pub enum Command {
+    Sleep,
+    Restart,
+    ShutDown,
+    Lock,
+    /// Sleep or shut down after `minutes` (1 to 1440). Replaces a running timer.
+    StartTimer {
+        minutes: u32,
+        then: TimerAction,
+    },
+    CancelTimer,
+    /// 0 to 100.
+    SetVolume {
+        percent: u8,
+    },
+    SetMuted {
+        muted: bool,
+    },
+    PlayPause,
+    NextTrack,
+    /// `id` must be one of the outputs the PC listed; anything else is refused.
+    SetOutput {
+        id: String,
+    },
+    SetProjection {
+        mode: Projection,
+    },
+    SetLights {
+        on: bool,
+    },
+    SetTvMode {
+        on: bool,
+    },
+    /// The PC stops (or resumes) playing the phone's Bluetooth sound.
+    SetPhoneAudioPaused {
+        paused: bool,
+    },
+    /// One app in the volume mixer. `id` must be one the PC listed.
+    SetAppVolume {
+        id: String,
+        percent: u8,
+    },
+    SetAppMuted {
+        id: String,
+        muted: bool,
+    },
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum MouseButton {
+    Left,
+    Right,
+}
+
+/// A key that is held while others are pressed ([`InputEvent::Hold`]).
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum Modifier {
+    Ctrl,
+    Alt,
+    Shift,
+    Win,
+}
+
+/// The keys that are not typed as text. Letters, digits and punctuation are here for
+/// shortcuts: they are the keys in their US places, whatever the PC types with them.
+/// A phone sends them only to a PC whose [`State::modifiers`] is true.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Key {
+    Escape,
+    Tab,
+    Enter,
+    Delete,
+    Backspace,
+    A,
+    B,
+    C,
+    D,
+    E,
+    F,
+    G,
+    H,
+    I,
+    J,
+    K,
+    L,
+    M,
+    N,
+    O,
+    P,
+    Q,
+    R,
+    S,
+    T,
+    U,
+    V,
+    W,
+    X,
+    Y,
+    Z,
+    #[serde(rename = "0")]
+    Digit0,
+    #[serde(rename = "1")]
+    Digit1,
+    #[serde(rename = "2")]
+    Digit2,
+    #[serde(rename = "3")]
+    Digit3,
+    #[serde(rename = "4")]
+    Digit4,
+    #[serde(rename = "5")]
+    Digit5,
+    #[serde(rename = "6")]
+    Digit6,
+    #[serde(rename = "7")]
+    Digit7,
+    #[serde(rename = "8")]
+    Digit8,
+    #[serde(rename = "9")]
+    Digit9,
+    Space,
+    Minus,
+    Equals,
+    LeftBracket,
+    RightBracket,
+    Backslash,
+    Semicolon,
+    Quote,
+    Comma,
+    Period,
+    Slash,
+    Backtick,
+}
+
+/// One thing the phone's touchpad or keyboard did. A fixed list, like [`Command`].
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
+#[serde(tag = "do", rename_all = "snake_case")]
+pub enum InputEvent {
+    /// Move the pointer by this much.
+    Move {
+        dx: i32,
+        dy: i32,
+    },
+    /// Turn the wheel: 120 is one notch, positive is away from the person (up).
+    Scroll {
+        dy: i32,
+    },
+    /// Hold or let go of a mouse button, for dragging. A held button is let go by
+    /// the PC when the phone falls silent or the connection ends.
+    Button {
+        button: MouseButton,
+        down: bool,
+    },
+    Click {
+        button: MouseButton,
+    },
+    /// Hold or let go of Ctrl, Alt, Shift or Win. Held like a mouse button. Win or
+    /// Alt pressed and let go in one message is a tap (the Start menu); let go in a
+    /// later message with no key in between, it does nothing.
+    Hold {
+        modifier: Modifier,
+        down: bool,
+    },
+    /// One press and release.
+    Key {
+        key: Key,
+    },
+    /// Typed into whatever has the keyboard on the PC. Never run and never logged.
+    Text {
+        text: String,
+    },
+}
+
+/// Most events in one message.
+pub const MAX_INPUT_EVENTS: usize = 128;
+/// Most typed characters in one message.
+pub const MAX_INPUT_TEXT: usize = 512;
+/// Farthest one pointer move goes, on each axis.
+pub const MAX_MOVE: i32 = 5_000;
+/// Most wheel travel in one event (20 notches).
+pub const MAX_SCROLL: i32 = 2_400;
+
+impl InputEvent {
+    pub fn is_valid(&self) -> bool {
+        match self {
+            InputEvent::Move { dx, dy } => dx.unsigned_abs() <= MAX_MOVE as u32 && dy.unsigned_abs() <= MAX_MOVE as u32,
+            InputEvent::Scroll { dy } => dy.unsigned_abs() <= MAX_SCROLL as u32,
+            // New lines and tabs are keys; no other control character is typed.
+            InputEvent::Text { text } => !text.is_empty() && !text.chars().any(char::is_control),
+            _ => true,
+        }
+    }
+
+    /// Whether a whole message is within bounds.
+    pub fn batch_is_valid(events: &[InputEvent]) -> bool {
+        let typed: usize = events
+            .iter()
+            .map(|e| match e {
+                InputEvent::Text { text } => text.chars().count(),
+                _ => 0,
+            })
+            .sum();
+        events.len() <= MAX_INPUT_EVENTS && typed <= MAX_INPUT_TEXT && events.iter().all(InputEvent::is_valid)
+    }
+}
+
+/// Never print what was typed, nor which keys.
+impl std::fmt::Debug for InputEvent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            InputEvent::Move { .. } => "Move",
+            InputEvent::Scroll { .. } => "Scroll",
+            InputEvent::Button { .. } => "Button",
+            InputEvent::Click { .. } => "Click",
+            InputEvent::Hold { .. } => "Hold",
+            InputEvent::Key { .. } => "Key",
+            InputEvent::Text { .. } => "Text",
+        })
+    }
+}
+
+/// Why Windows will not take input from Tether right now.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Blocked {
+    /// A window with administrator rights is in front.
+    AdminWindow,
+    /// The lock screen or a Windows permission question.
+    LockScreen,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Usage {
+    /// Bytes.
+    pub used: u64,
+    pub total: u64,
+}
+
+/// One reading of the PC, made only when the phone asks. `None` means the PC
+/// cannot tell.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct Stats {
+    pub cpu_percent: Option<u8>,
+    pub cpu_mhz: Option<u32>,
+    pub cpu_celsius: Option<i16>,
+    pub memory: Option<Usage>,
+    pub gpu_name: Option<String>,
+    pub gpu_percent: Option<u8>,
+    pub gpu_celsius: Option<i16>,
+    /// The drive Windows is on.
+    pub disk: Option<Usage>,
+    /// Such as `C:`.
+    pub disk_name: Option<String>,
+    /// Bytes a second.
+    pub net_down: Option<u64>,
+    pub net_up: Option<u64>,
+    pub uptime_secs: Option<u64>,
+}
+
+/// What the phone's media sound is doing, told to the PC when it changes.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PhoneMedia {
+    /// 0 to 100.
+    pub volume: u8,
+    pub muted: bool,
+    pub playing: bool,
+}
+
+/// One thing the person at the PC wants the phone's media to do.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(tag = "do", rename_all = "snake_case")]
+pub enum MediaAction {
+    PlayPause,
+    Next,
+    Previous,
+    SetVolume {
+        percent: u8,
+    },
+    SetMuted {
+        muted: bool,
+    },
+    /// From a newer PC. The phone's [`Session`](crate::Session) leaves it out.
+    #[serde(other)]
+    Unknown,
+}
+
+/// One app in the PC's volume mixer.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct MixerApp {
+    /// Opaque, and only good for the output in use.
+    pub id: String,
+    pub name: String,
+    /// 0 to 100.
+    pub volume: u8,
+    pub muted: bool,
+    /// It is making sound now.
+    pub playing: bool,
+    /// Windows' own system sounds.
+    pub system: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+pub struct Mixer {
+    /// Says whether the list is the same one; never 0.
+    pub rev: u64,
+    pub apps: Vec<MixerApp>,
+}
+
+/// Most rows in a [`Mixer`].
+pub const MAX_MIXER_APPS: usize = 32;
+/// Longest app id a command may carry.
+pub const MAX_APP_ID: usize = 200;
+/// Longest a phone may ask the PC to hold a [`Request::MixerWait`], in seconds:
+/// short, so that the PC soon stops looking once the menu is closed.
+pub const MAX_MIXER_WAIT_SECS: u32 = 30;
+
+/// Longest a phone may ask the PC to hold a [`Request::Wait`], in seconds.
+pub const MAX_WAIT_SECS: u32 = 120;
+
+/// Longest timer, one day.
+pub const MAX_TIMER_MINUTES: u32 = 24 * 60;
+
+impl Command {
+    /// Bounds that hold for every PC. The PC checks more (such as known outputs).
+    pub fn is_valid(&self) -> bool {
+        match self {
+            Command::StartTimer { minutes, .. } => (1..=MAX_TIMER_MINUTES).contains(minutes),
+            Command::SetVolume { percent } => *percent <= 100,
+            Command::SetOutput { id } => !id.is_empty() && id.len() <= 512,
+            Command::SetAppVolume { id, percent } => !id.is_empty() && id.len() <= MAX_APP_ID && *percent <= 100,
+            Command::SetAppMuted { id, .. } => !id.is_empty() && id.len() <= MAX_APP_ID,
+            _ => true,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TimerAction {
+    Sleep,
+    ShutDown,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Projection {
+    PcOnly,
+    Duplicate,
+    Extend,
+    SecondOnly,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct AudioOutput {
+    pub id: String,
+    pub name: String,
+    pub current: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TimerState {
+    pub then: TimerAction,
+    pub total_secs: u32,
+    pub remaining_secs: u32,
+}
+
+/// What the PC is like now. `None` means "this PC cannot do or tell that", and the
+/// phone then hides the control instead of showing a dead one.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct State {
+    pub volume: Option<u8>,
+    pub muted: Option<bool>,
+    pub outputs: Vec<AudioOutput>,
+    pub projection: Option<Projection>,
+    pub lights: Option<bool>,
+    pub tv_mode: Option<bool>,
+    pub timer: Option<TimerState>,
+    pub phone_audio_paused: Option<bool>,
+    /// The PC takes mouse and keyboard input ([`Request::Input`]).
+    pub input: bool,
+    /// The PC can be asked for [`Stats`].
+    pub stats: bool,
+    /// The person at the PC is looking for this phone: a number for this one call,
+    /// so it rings once.
+    pub ring: Option<u64>,
+    /// The PC can show and control the phone's media ([`Request::MediaReport`]).
+    pub phone_sound: bool,
+    /// The PC can list each app's volume ([`Request::MixerWait`]).
+    pub mixer: bool,
+    /// The PC can hold Ctrl, Alt, Shift and Win ([`InputEvent::Hold`]).
+    pub modifiers: bool,
+}
+
+/// How to wake the PC: read by the PC itself and stored on the phone.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct WakeTarget {
+    /// `aa:bb:cc:dd:ee:ff`
+    pub mac: String,
+    /// IPv4 broadcast address of that network adapter, such as `192.168.1.255`.
+    pub broadcast: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct PcInfo {
+    pub protocol: u32,
+    pub pc_name: String,
+    pub wake: Vec<WakeTarget>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum CommandError {
+    /// Outside the allowed bounds, or not one of the listed choices.
+    Invalid,
+    /// This PC cannot do that.
+    Unavailable,
+    /// Windows said no.
+    Failed,
+}
+
+/// Why the PC refused a request.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Refusal {
+    NotPaired,
+    /// Wrong secret, or the code was already used.
+    BadCode,
+    /// The PC is not showing a code (closed or timed out).
+    CodeExpired,
+    /// The person at the PC did not allow this phone.
+    Declined,
+    /// Message number not higher than the last one, or unreadable message.
+    BadMessage,
+    Command(CommandError),
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Request {
+    /// Only valid while the PC shows a pairing code.
+    Pair {
+        secret: String,
+        name: String,
+    },
+    Hello,
+    GetState,
+    Run {
+        command: Command,
+    },
+    /// Clipboard sync. The link does not look inside; the PC's [`Handler::sync`]
+    /// decides what it means.
+    ///
+    /// [`Handler::sync`]: crate::server::Handler::sync
+    Sync {
+        body: serde_json::Value,
+    },
+    /// Mouse and keyboard.
+    Input {
+        events: Vec<InputEvent>,
+    },
+    /// Read the PC once.
+    Stats,
+    /// Answered when the PC wants this phone to ring, or after `secs` seconds.
+    /// `seen` is the last call the phone already rang for.
+    Wait {
+        secs: u32,
+        seen: u64,
+    },
+    /// The phone's media sound changed. See `docs/phone-sound.md`.
+    MediaReport {
+        media: PhoneMedia,
+    },
+    /// Answered when the PC has something for the phone's media to do, or after
+    /// `secs` seconds.
+    MediaWait {
+        secs: u32,
+    },
+    /// Answered when the mixer differs from the list `seen`, or after `secs`.
+    MixerWait {
+        secs: u32,
+        seen: u64,
+    },
+}
+
+/// Never print the secret or what is being synced.
+impl std::fmt::Debug for Request {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Request::Pair { .. } => f.write_str("Pair"),
+            Request::Hello => f.write_str("Hello"),
+            Request::GetState => f.write_str("GetState"),
+            Request::Run { command } => write!(f, "Run {command:?}"),
+            Request::Sync { .. } => f.write_str("Sync"),
+            Request::Input { .. } => f.write_str("Input"),
+            Request::Stats => f.write_str("Stats"),
+            Request::Wait { .. } => f.write_str("Wait"),
+            Request::MediaReport { .. } => f.write_str("MediaReport"),
+            Request::MediaWait { .. } => f.write_str("MediaWait"),
+            Request::MixerWait { .. } => f.write_str("MixerWait"),
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Response {
+    Info { info: PcInfo },
+    State { state: State },
+    Refused { why: Refusal },
+    Sync { body: serde_json::Value },
+    Input { blocked: Option<Blocked> },
+    Stats { stats: Stats },
+    Wait { ring: Option<u64> },
+    Media { actions: Vec<MediaAction> },
+    Mixer { mixer: Option<Mixer> },
+}
+
+/// Never print what is being synced.
+impl std::fmt::Debug for Response {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Response::Info { info } => write!(f, "Info {info:?}"),
+            Response::State { state } => write!(f, "State {state:?}"),
+            Response::Refused { why } => write!(f, "Refused {why:?}"),
+            Response::Sync { .. } => f.write_str("Sync"),
+            Response::Input { blocked } => write!(f, "Input {blocked:?}"),
+            Response::Stats { .. } => f.write_str("Stats"),
+            Response::Wait { ring } => write!(f, "Wait {ring:?}"),
+            Response::Media { actions } => write!(f, "Media {actions:?}"),
+            Response::Mixer { .. } => f.write_str("Mixer"),
+        }
+    }
+}
+
+/// Every request carries a number that must go up on each connection.
+#[derive(Serialize, Deserialize, Debug)]
+pub struct Envelope<T> {
+    pub seq: u64,
+    pub body: T,
+}

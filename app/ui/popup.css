@@ -1,0 +1,95 @@
+/* The clipboard popup. Tokens and base rules come from style.css. */
+.sprite{display:none}
+.pop{flex:1;min-height:0;display:flex;flex-direction:column;position:relative;padding:12px;border:1px solid var(--line);background:var(--win)}
+
+.search{display:flex;gap:10px;align-items:center;flex:none;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:0 14px;height:42px;color:var(--mu)}
+.search input{flex:1;min-width:0;height:100%;outline:0;color:var(--tx);font-size:14px;font-weight:500}
+.search input::placeholder{color:var(--mu);font-weight:400}
+
+.tabs{display:flex;gap:6px;margin:12px 0 10px;align-items:center;flex:none}
+.tablist{display:flex;gap:6px}
+.sync{margin-left:auto;display:flex;gap:6px;align-items:center;font-size:12px;color:var(--mu);white-space:nowrap}
+.tabs button{padding:6px 14px;min-height:28px;border-radius:999px;font-size:13px;font-weight:600;color:var(--mu)}
+.tabs button:hover{background:var(--raise)}
+.tabs button[aria-selected="true"]{background:var(--acc);color:var(--onacc)}
+
+.note{font-size:12px;color:var(--mu);margin:0 2px 8px;flex:none}
+.banner{background:var(--warnbg);color:var(--warn);border-radius:12px;padding:10px 12px;margin-bottom:8px;font-size:13px;font-weight:600;flex:none}
+.banner.syncoff{display:flex;gap:10px;align-items:center}
+.syncoff span{flex:1;min-width:0}
+.syncoff .btn{background:var(--card)}
+.syncoff .btn:hover{background:var(--sel)}
+
+/* The scroll bar sits in the padding, so rows keep the full width. */
+.list{flex:1;min-height:0;overflow-y:auto;overflow-anchor:none;margin-right:-10px;padding-right:4px;scrollbar-gutter:stable}
+.list::-webkit-scrollbar,.add textarea::-webkit-scrollbar{width:6px}
+.list::-webkit-scrollbar-thumb,.add textarea::-webkit-scrollbar-thumb{background:var(--line);border-radius:6px}
+
+.row{display:flex;gap:12px;align-items:center;background:var(--card);border-radius:12px;padding:10px 12px;margin-bottom:6px;border:1.5px solid transparent}
+.row:last-child{margin-bottom:0}
+.row:hover,.row.focus{background:var(--raise)}
+.row.sel{background:var(--sel);border-color:var(--acc)}
+.row.focus{box-shadow:inset 0 0 0 2px var(--acc)}
+
+.ck{width:20px;height:20px;margin-right:-2px;border-radius:5px;border:1.8px solid var(--mu);display:none;place-items:center;flex:none;position:relative}
+.ck::after{content:"";position:absolute;inset:-6px}
+.ck svg{stroke-width:3;visibility:hidden}
+.row:hover .ck,.row.focus .ck,.list.ticking .ck{display:grid}
+.row.sel .ck{background:var(--acc);border-color:var(--acc);color:var(--onacc)}
+.row.sel .ck svg{visibility:visible}
+
+.ic,.thumb{width:44px;height:44px;border-radius:10px;flex:none}
+.ic{display:grid;place-items:center;background:var(--raise);color:var(--ic)}
+.row:hover .ic,.row.focus .ic{background:var(--raise)}
+.thumb{object-fit:cover;border-radius:9px;background:var(--raise)}
+
+.row .b{min-width:0;flex:1;position:relative}
+.row .t{display:flex;align-items:center;font-size:14px;font-weight:550;white-space:nowrap}
+.row .tt{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:pre}
+.row .m{font-size:12px;color:var(--mu);margin-top:3px;white-space:pre;overflow:hidden;text-overflow:ellipsis}
+.row .m.bad{color:var(--bad)}
+/* Under the second line, in the row's padding, so the row keeps its height. */
+.prog{position:absolute;left:0;right:0;bottom:-7px;height:3px;border-radius:3px;background:var(--line);overflow:hidden}
+.prog i{display:block;height:100%;background:var(--acc)}
+.row mark{background:none;color:var(--acc);font-weight:800;text-decoration:underline}
+.tag{flex:none;font-size:11px;font-weight:700;background:var(--raise);color:var(--seltx);border-radius:6px;padding:1px 6px;margin-left:6px}
+.row:hover .tag,.row.focus .tag,.row.sel .tag{background:var(--card)}
+.dots{letter-spacing:2px;font-weight:800}
+
+.btn{border-radius:9px;padding:7px 11px;min-height:30px;font-size:12px;font-weight:700;background:var(--raise);color:var(--tx);display:flex;gap:6px;align-items:center;white-space:nowrap;flex:none}
+.row:hover .btn,.row.focus .btn{background:var(--raise)}
+.btn:hover,.row .btn:hover{background:var(--sel)}
+.row.sel .btn{background:var(--card)}
+.btn.pin{display:none}
+.row:hover .btn.pin{display:flex}
+.n{width:22px;height:22px;border-radius:50%;background:var(--acc);color:var(--onacc);font-size:12px;font-weight:800;display:none;place-items:center;flex:none}
+.row.sel .n{display:grid}
+.enter{display:none;flex:none}
+.row.focus:not(.has-act) .enter{display:inline}
+.row.focus.can-pin:hover .enter,.list.ticking .row .enter{display:none}
+
+.foot{display:flex;gap:8px;align-items:stretch;margin-top:10px;flex:none}
+.foot .go,.pl{border-radius:12px;padding:11px 14px;min-height:40px;white-space:nowrap}
+.foot .go{flex:1;background:var(--acc);color:var(--onacc);font-weight:800;font-size:14.5px}
+.foot .go:hover:not(:disabled){filter:brightness(1.08)}
+.foot .go:disabled{opacity:.42}
+.pl{background:var(--raise);color:var(--tx);font-weight:700;font-size:13px}
+.pl:hover{background:var(--sel)}
+.pl.wide{flex:1;display:flex;gap:8px;justify-content:center;align-items:center}
+.hint{font-size:12px;color:var(--mu);text-align:center;margin-top:10px;flex:none}
+.hint .key{padding:2px 7px;font-size:11.5px}
+
+.empty{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;text-align:center;padding:0 28px;color:var(--mu)}
+.empty h1{margin:6px 0 0;font-size:16px;color:var(--tx)}
+.empty p{font-size:13px;line-height:1.5;overflow-wrap:anywhere}
+.empty .pl{margin-top:12px}
+
+.add{flex:1;min-height:0;display:flex;flex-direction:column}
+.add label{font-size:12.5px;font-weight:650;color:var(--mu);margin:0 2px 6px}
+.add input,.add textarea{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 14px;outline:0;font-size:14px}
+.add input{margin-bottom:12px}
+.add textarea{flex:1;min-height:0;resize:none;line-height:1.45}
+.add input:focus,.add textarea:focus{border-color:var(--acc)}
+
+.toast{position:absolute;left:12px;right:12px;bottom:64px;background:var(--tx);color:var(--win);border-radius:12px;padding:11px 14px;font-size:13px;font-weight:600;overflow-wrap:anywhere;box-shadow:0 8px 24px var(--sh)}
+.toast.err{background:var(--badbg);color:var(--bad)}

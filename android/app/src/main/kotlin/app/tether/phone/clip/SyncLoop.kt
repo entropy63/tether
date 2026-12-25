@@ -1,0 +1,438 @@
+package app.tether.phone.clip
+
+import java.io.File
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.Semaphore
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
+
+/** The paired PC as sync needs it. [stamp] changes with every new pairing. */
+class Pairing(val identity: ByteArray, val record: String, val stamp: String) {
+    override fun toString() = "Pairing"
+}
+
+/** What the loop asks of the app. All of it is called on the loop's own thread. */
+interface SyncHost {
+    fun conditions(): Conditions
+
+    /** `null` when no PC is paired. A new pairing also makes the history forget the old PC. */
+    fun pairing(): Pairing?
+
+    /** The PC was reached; [record] may hold a new address for it. */
+    fun connected(pairing: Pairing, record: String)
+
+    fun status(status: SyncStatus)
+
+    /** The history changed. */
+    fun changed()
+
+    /** Something just copied on the PC: it becomes the phone's clipboard. */
+    fun newest(id: String)
+
+    /** What changed on the phone has reached the PC. */
+    fun sent() {}
+
+    /** `null` takes the item off the list of transfers. */
+    fun transfer(id: String, transfer: Transfer?)
+
+    /** A transfer finished: move its files where the person finds them. */
+    fun downloaded(id: String)
+}
+
+/**
+ * Sync with the PC, as docs/sync-protocol.md describes: one thread does the sending,
+ * receiving and transfers on one connection, and another only waits for news on a
+ * second one. Nothing here polls: with nothing to do, both threads sleep.
+ */
+class SyncLoop(
+    private val store: ClipStore,
+    private val host: SyncHost,
+    private val incoming: File,
+    private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
+) {
+    private sealed interface Event {
+        /** Something was copied, pinned or deleted on the phone. */
+        data object Changed : Event
+        /** The screen, network, permissions or pairing may be different now. */
+        data object Poke : Event
+        data object Stop : Event
+        class Want(val id: String) : Event
+        class Cancel(val id: String) : Event
+        class Heard(val generation: Int, val news: News) : Event
+        class Broken(val generation: Int, val code: String) : Event
+    }
+
+    private class Run(val events: LinkedBlockingQueue<Event>) {
+        @Volatile var stopped = false
+    }
+
+    private var run: Run? = null
+
+    // Kept between runs, so that a transfer asked for just before the start is not lost.
+    private var events = LinkedBlockingQueue<Event>()
+
+    @Synchronized
+    fun start() {
+        if (run != null) return
+        val next = Run(events)
+        run = next
+        thread(name = "tether-clip-sync", isDaemon = true) { Worker(next).work() }
+    }
+
+    @Synchronized
+    fun stop() {
+        val old = run ?: return
+        run = null
+        old.stopped = true
+        old.events.put(Event.Stop)
+        // The old thread may still be in a call: it must not take the new one's events.
+        events = LinkedBlockingQueue()
+    }
+
+    @Synchronized
+    fun running() = run != null
+
+    @Synchronized
+    private fun send(event: Event) = events.put(event)
+
+    fun localChange() {
+        if (running()) send(Event.Changed)
+    }
+
+    fun poke() {
+        if (running()) send(Event.Poke)
+    }
+
+    fun want(id: String) = send(Event.Want(id))
+
+    fun cancel(id: String) = send(Event.Cancel(id))
+
+    /** The state of one run of the loop, used by its thread only. */
+    private inner class Worker(private val run: Run) {
+        /** For sync and transfers. */
+        private var work: Long? = null
+        /** For waiting. */
+        private var listen: Long? = null
+        @Volatile private var generation = 0
+        private var permit = Semaphore(0)
+        private var waiter: Thread? = null
+
+        private var check = true
+        private var needSync = false
+        /** A change made on the phone waits for the next sync. */
+        private var toSend = false
+        /** This connection has carried a sync, so losing it is worth one try at once. */
+        private var proven = false
+        private var retryAt = 0L
+        private val backoff = Backoff()
+        /** The pairing the connections and transfers belong to. */
+        private var current: String? = null
+        /** A pairing the PC no longer knows: left alone until there is another. */
+        private var refused: String? = null
+        private var shown: SyncStatus? = null
+        /** Read by the waiting thread: any answer then means "look again". */
+        @Volatile private var pcOff = false
+
+        /** Item id to the number of times its transfer has lost the connection. */
+        private val downloads = LinkedHashMap<String, Int>()
+        private val uploads = LinkedHashSet<String>()
+        private val sent = HashMap<String, Long>()
+
+        private val transferring get() = downloads.isNotEmpty() || uploads.isNotEmpty()
+
+        fun work() {
+            while (!run.stopped) {
+                try {
+                    turn()
+                } catch (e: InterruptedException) {
+                    break
+                } catch (e: Exception) {
+                    // Never crash the app over one round; try again later.
+                    runCatching {
+                        failed("unreachable")
+                        Thread.sleep(PAUSE_MS)
+                    }
+                }
+            }
+            disconnect()
+        }
+
+        private fun turn() {
+            while (true) take(run.events.poll() ?: break)
+            if (run.stopped) return
+            if (check && !allowed()) {
+                sleep(null)
+                return
+            }
+            if (work == null) {
+                val now = clock()
+                if (now < retryAt) sleep(retryAt - now) else connect()
+                return
+            }
+            when {
+                needSync -> sync()
+                downloads.isNotEmpty() -> downloadStep()
+                uploads.isNotEmpty() -> uploadStep()
+                else -> sleep(null)
+            }
+        }
+
+        private fun sleep(millis: Long?) {
+            val event = if (millis == null) run.events.take() else run.events.poll(millis, TimeUnit.MILLISECONDS)
+            event?.let(::take)
+        }
+
+        /** Look at the conditions; `false` (and disconnected) when the PC is not to be reached. */
+        private fun allowed(): Boolean {
+            val now = host.conditions()
+            val pairing = host.pairing()
+            if (pairing?.stamp != current) {
+                if (current != null) {
+                    disconnect()
+                    dropTransfers()
+                    restart()
+                }
+                current = pairing?.stamp
+            }
+            val paired = now.paired && pairing != null && pairing.stamp != refused
+            val idle = idleStatus(now.copy(paired = paired), transferring)
+            if (idle != null) {
+                disconnect()
+                dropTransfers()
+                show(idle)
+                // Looked at again with the next event.
+                return false
+            }
+            check = false
+            return true
+        }
+
+        private fun take(event: Event) {
+            when (event) {
+                Event.Changed -> {
+                    needSync = true
+                    toSend = true
+                }
+                Event.Poke -> {
+                    restart()
+                    needSync = true
+                }
+                Event.Stop -> Unit
+                is Event.Want -> {
+                    downloads[event.id] = 0
+                    restart()
+                }
+                is Event.Cancel -> {
+                    downloads.remove(event.id)
+                    store.cancelDownload(event.id, File(incoming, event.id))
+                    host.transfer(event.id, null)
+                    check = true
+                }
+                is Event.Heard -> if (event.generation == generation) heard(event.news)
+                is Event.Broken -> if (event.generation == generation) {
+                    if (event.code == "off") show(SyncStatus.OffOnPc) else failed(event.code)
+                }
+            }
+        }
+
+        /** Try again without waiting. */
+        private fun restart() {
+            check = true
+            retryAt = 0
+            backoff.reset()
+        }
+
+        private fun heard(news: News) {
+            if (news.changes) needSync = true
+            news.wanted.forEach { id ->
+                val last = sent[id]
+                if (last == null || clock() - last > RESEND_AFTER_MS) uploads.add(id)
+            }
+        }
+
+        private fun connect() {
+            val pairing = host.pairing()
+            if (pairing == null) {
+                check = true
+                return
+            }
+            show(SyncStatus.Connecting)
+            // One after the other, each proving itself with a request before the next.
+            val first = store.connect(pairing.identity, pairing.record)
+            if (first !is Reply.Ok) return failed((first as Reply.Failed).code, pairing)
+            val second = store.connect(pairing.identity, first.value.record)
+            if (second !is Reply.Ok) {
+                store.disconnect(first.value.handle)
+                return failed((second as Reply.Failed).code, pairing)
+            }
+            listen = first.value.handle
+            work = second.value.handle
+            host.connected(pairing, second.value.record)
+            needSync = true
+            proven = false
+            startWaiter(first.value.handle)
+        }
+
+        private fun failed(code: String, pairing: Pairing? = null) {
+            val atOnce = proven && code == "unreachable"
+            disconnect()
+            if (code == "not_paired") {
+                refused = (pairing ?: host.pairing())?.stamp
+                check = true
+            }
+            show(statusFor(code))
+            retryAt = if (atOnce) 0 else clock() + backoff.next()
+            // The PC asks again for what it still wants.
+            uploads.clear()
+            downloads.keys.toList().forEach { id ->
+                val lost = downloads.getValue(id) + 1
+                if (lost >= TRANSFER_TRIES || code != "unreachable") fail(id) else downloads[id] = lost
+            }
+        }
+
+        private fun disconnect() {
+            generation++
+            permit.release()
+            waiter?.interrupt()
+            waiter = null
+            listOfNotNull(work, listen).forEach(store::disconnect)
+            work = null
+            listen = null
+            proven = false
+        }
+
+        private fun show(status: SyncStatus) {
+            if (status == shown) return
+            shown = status
+            pcOff = status == SyncStatus.OffOnPc
+            host.status(status)
+        }
+
+        private fun sync() {
+            val handle = work ?: return
+            needSync = false
+            when (val answer = store.sync(handle)) {
+                is Reply.Ok -> {
+                    proven = true
+                    if (toSend) {
+                        toSend = false
+                        host.sent()
+                    }
+                    backoff.reset()
+                    show(SyncStatus.Synced)
+                    if (answer.value.changed > 0) host.changed()
+                    answer.value.newest?.let(host::newest)
+                    permit.release()
+                }
+                is Reply.Failed -> if (answer.code == "off") {
+                    // The connection stays: the waiting one hears when it is switched on.
+                    show(SyncStatus.OffOnPc)
+                    permit.release()
+                } else {
+                    needSync = true
+                    failed(answer.code)
+                }
+            }
+        }
+
+        private fun downloadStep() {
+            val handle = work ?: return
+            val id = downloads.keys.first()
+            // A folder for each item: two files of one name never get the same path. And
+            // the size the PC states is not trusted to say how much room this takes.
+            val into = File(incoming, id).apply { mkdirs() }
+            if (into.usableSpace < CaptureLimits.SPARE_BYTES) return fail(id)
+            when (val answer = store.download(handle, id, into)) {
+                is Reply.Ok -> when (answer.value.state) {
+                    "going" -> host.transfer(id, Transfer(answer.value.done, answer.value.total))
+                    "done" -> {
+                        downloads.remove(id)
+                        host.downloaded(id)
+                        host.changed()
+                        check = true
+                    }
+                    else -> fail(id)
+                }
+                is Reply.Failed -> when (answer.code) {
+                    "unreachable", "not_paired", "protocol" -> failed(answer.code)
+                    else -> fail(id)
+                }
+            }
+        }
+
+        private fun uploadStep() {
+            val handle = work ?: return
+            val id = uploads.first()
+            when (val answer = store.upload(handle, id)) {
+                is Reply.Ok -> if (answer.value.state != "going") {
+                    uploads.remove(id)
+                    sent[id] = clock()
+                    check = true
+                }
+                is Reply.Failed -> when (answer.code) {
+                    "unreachable", "not_paired", "protocol" -> failed(answer.code)
+                    else -> {
+                        uploads.remove(id)
+                        sent[id] = clock()
+                        check = true
+                    }
+                }
+            }
+        }
+
+        /** What has arrived stays, so that trying again goes on from there. */
+        private fun fail(id: String) {
+            downloads.remove(id)
+            host.transfer(id, Transfer(0, 0, failed = true))
+            check = true
+        }
+
+        private fun dropTransfers() {
+            downloads.keys.toList().forEach(::fail)
+            uploads.clear()
+        }
+
+        private fun startWaiter(handle: Long) {
+            val mine = ++generation
+            val next = Semaphore(0)
+            permit = next
+            waiter = thread(name = "tether-clip-wait", isDaemon = true) {
+                runCatching { wait(handle, mine, next) }
+            }
+        }
+
+        private fun wait(handle: Long, mine: Int, next: Semaphore) {
+            var off = false
+            while (mine == generation && !run.stopped) {
+                val answer = store.await(handle, WAIT_SECONDS)
+                if (mine != generation || run.stopped) return
+                when (answer) {
+                    is Reply.Ok -> if (answer.value.changes || off || pcOff) {
+                        off = false
+                        next.drainPermits()
+                        run.events.put(Event.Heard(mine, answer.value.copy(changes = true)))
+                        // Not again before the news has been taken in.
+                        next.acquire()
+                    } else if (answer.value.wanted.isNotEmpty()) {
+                        run.events.put(Event.Heard(mine, answer.value))
+                        // The PC answers at once while it still wants something.
+                        Thread.sleep(PAUSE_MS)
+                    }
+                    is Reply.Failed -> {
+                        run.events.put(Event.Broken(mine, answer.code))
+                        if (answer.code != "off") return
+                        off = true
+                        Thread.sleep(PAUSE_MS)
+                    }
+                }
+            }
+        }
+    }
+
+    private companion object {
+        const val WAIT_SECONDS = 55
+        const val PAUSE_MS = 2_000L
+        const val TRANSFER_TRIES = 3
+        const val RESEND_AFTER_MS = 10_000L
+    }
+}

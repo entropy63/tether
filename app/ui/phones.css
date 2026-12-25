@@ -1,0 +1,26 @@
+/* Settings: the Phones page. Colors come from style.css. */
+.ph-list{list-style:none}
+.ph-row .ph-icon{width:40px;height:40px;flex:none;display:grid;place-items:center;border-radius:10px;background:var(--raise);color:var(--ic)}
+.ph-row .ph-who{min-width:0;overflow-wrap:anywhere}
+.ph-empty{color:var(--mu);font-weight:450}
+
+.ph-ring,.ph-remove{display:flex;gap:7px;align-items:center}
+.ph-remove{background:var(--badbg);color:var(--bad)}
+.ph-remove:hover:not(:disabled){background:var(--badbg);filter:brightness(1.08)}
+
+.ph-card{display:flex;gap:18px;align-items:center;padding:16px}
+.ph-tile{width:96px;height:132px;flex:none;display:grid;place-items:center;border-radius:12px;background:var(--raise)}
+.ph-tile svg{stroke-width:1.9}
+/* A code is read by a camera: always black on white, whatever the theme. */
+.ph-tile.code{width:208px;height:208px;background:#fff;padding:4px}
+.ph-tile img{width:200px;height:200px;display:block}
+.ph-body{min-width:0;color:var(--mu);font-size:14px;line-height:1.55}
+.ph-body p+p{margin-top:8px}
+.ph-btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+
+/* The title bar stays usable: closing or minimizing also means "no". */
+.ph-ask{top:40px}
+.ph-ask h2{overflow-wrap:anywhere}
+.ph-text{width:220px;background:var(--raise);border:1px solid var(--line);border-radius:8px;padding:7px 12px;font-size:13px;font-weight:600}
+.ph-text.color{width:110px}
+#page-phones>.note.err{margin-top:12px}

@@ -1,0 +1,43 @@
+//! What a paired phone can make the PC do.
+//!
+//! [`Controller`] holds every rule (timer, TV mode, lights, what is shown or hidden)
+//! and answers [`tether_link::Handler`]. It reaches the PC only through [`Machine`],
+//! so the rules are tested with a pretend PC on any system, and no test changes
+//! anything. The real Windows calls are in [`SystemMachine`].
+//!
+//! The phone can only ask for the fixed commands of `tether-link`. No text from the
+//! phone is ever run, opened or put into a link. What it types with its keyboard is
+//! handed to Windows as characters, as a keyboard would, and is never logged.
+
+pub mod approval;
+mod controller;
+mod input;
+pub mod lights;
+mod machine;
+mod mixer;
+pub mod net;
+mod phone_media;
+mod ring;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod rules;
+mod saved;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod stats;
+mod timer;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod window_guard;
+
+pub use controller::{Controller, Hooks, Options};
+pub use lights::LightsSetting;
+pub use machine::{Machine, SoundSession};
+pub use phone_media::PhoneSound;
+
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+pub use windows::{firewall, public_network, run_as_administrator, SystemMachine};
+
+#[cfg(not(windows))]
+mod other;
+#[cfg(not(windows))]
+pub use other::{firewall, public_network, run_as_administrator, SystemMachine};
