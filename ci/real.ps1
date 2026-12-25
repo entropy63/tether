@@ -82,6 +82,16 @@ function Clip($op, $value) {
 }
 function PcCopy($op, $value) { Clip $op $value | Out-Null; Start-Sleep -Milliseconds 1500 }
 function PcText { (Clip 'get-text') -join '' }
+# Search the popup for letters and digits and paste what is found. With nothing found,
+# the clipboard keeps the marker.
+function Paste-Found($query) {
+  PcCopy 'set-text' 'nothing-found'
+  Open-Popup
+  foreach ($c in $query.ToUpper().ToCharArray()) { Press ([byte][char]$c) }
+  Start-Sleep 1; Press 13; Start-Sleep 2
+  if (PopupShown) { Press 27 }
+  PcText
+}
 
 $drv = (Resolve-Path 'target\release\examples\real-phone.exe').Path
 $phone = Join-Path $env:RUNNER_TEMP 'real-phone'
@@ -233,17 +243,22 @@ Start-Sleep 2
 if (PopupShown) { Press 27 }
 $said = Phone-Say upload $phone $row.id 200
 Check 'cut upload: it was under way' (($said -join ' ') -match '"going".*after 200 pieces')
+# The connection alone is lost (the phone's process has ended): a new one carries on.
+$said = Phone-Say upload $phone $row.id 100
+Check 'cut upload: a new connection carries on' (($said -join ' ') -match '"going","total":40000000\}\} after 100 pieces')
 Stop-Tether
 Check 'cut upload: no finished-looking file while the PC is down' (-not (Test-Path (Join-Path $downloads 'big-from-phone.bin')))
 Start-Tether
 $said = Phone-Say upload $phone $row.id 0
-if ((Err $said) -eq 'cancelled') {
+if (($said -join ' ') -match '"cancelled"') {
   # A restarted PC does not remember that Transfer was pressed: press it again.
   Say 'NOTE  after the restart Transfer had to be pressed again'
   Open-Popup; Press 13; Start-Sleep 2; if (PopupShown) { Press 27 }
   $said = Phone-Say upload $phone $row.id 0
 }
 Start-Sleep 3
+# 889 pieces in all: far fewer the second time means it went on from where it was.
+Say ("NOTE  pieces sent after the restart: {0}" -f (($said -join ' ') -replace '.*after (\d+) pieces.*', '$1'))
 Check 'cut upload: it ends unchanged in Downloads\Tether' (Same-File $big (Join-Path $downloads 'big-from-phone.bin'))
 Check 'cut upload: no half-written file is left' (-not (Get-ChildItem $downloads -Filter '*.part' -Force -ErrorAction SilentlyContinue))
 
@@ -269,6 +284,9 @@ Press 27
 PcCopy 'set-text' 'on-again-888'
 $said = Phone-Say sync $phone
 Check 'PC switch on again: new copies cross' (Has $said 'on-again-888')
+Say ("NOTE  the phone's copy made while the PC's switch was off is on the PC afterwards: {0}" -f ((Paste-Found '777') -ceq 'phone-while-pc-off-777'))
+Start-Process $exe
+foreach ($i in 1..60) { if ([Win]::IsWindowVisible((SettingsWindow))) { break }; Start-Sleep -Milliseconds 500 }
 [void][Win]::PostMessage((SettingsWindow), 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
 
 # 10. Sync switched off and on, on the phone.
@@ -282,6 +300,8 @@ Open-Popup
 Shot 'popup-phone-switch' (PopupWindow)
 Press 27
 Check 'phone switch on again: new copies cross' ((PcText) -ceq 'phone-on-again-bbb')
+Check 'phone switch: the search used below does find a phone copy' ((Paste-Found 'again') -match 'again')
+Check 'phone switch off: what was copied then never reaches the PC' ((Paste-Found '999') -ceq 'nothing-found')
 
 Stop-Tether
 Copy-Item $log (Join-Path $Out 'tether.log') -Force
