@@ -107,6 +107,23 @@ jobs:
           mkdir -p ../ci-android
           cp app/build/outputs/apk/debug/app-debug.apk ../ci-android/
           cp app/build/outputs/apk/release/app-release-unsigned.apk ../ci-android/
+      # Built before the emulator starts: with it running, Gradle and R8 together took
+      # more memory than the machine has, and the runner was shut down.
+      - name: Build what the emulator will run
+        shell: bash
+        run: |
+          built=android/app/build/outputs/apk
+          cargo build -p tether-link --example fake-pc --locked
+          cargo build -p tether-jni --example fake-sync-pc --locked
+          (cd android && ./gradlew --no-daemon assembleRelease -PemulatorAbi=true)
+          cp $built/release/app-release-unsigned.apk "$RUNNER_TEMP/shipped-unsigned.apk"
+          (cd android && ./gradlew --no-daemon assembleReleaseAndroidTest -PemulatorAbi=true -PtestRelease=true)
+          (cd android && ./gradlew --no-daemon assembleDebug assembleDebugAndroidTest -PemulatorAbi=true)
+          cp $built/debug/app-debug.apk $built/androidTest/debug/app-debug-androidTest.apk "$RUNNER_TEMP/"
+          # Where Gradle keeps the debug key differs between machines.
+          key=$(find "$HOME" -name debug.keystore | head -1)
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" sign --ks "$key" --ks-pass pass:android \
+            --out "$RUNNER_TEMP/shipped.apk" "$RUNNER_TEMP/shipped-unsigned.apk"
       - name: Start the emulator
         timeout-minutes: 12
         shell: bash
@@ -135,9 +152,6 @@ jobs:
         shell: bash
         run: |
           exec > >(tee ci-android/2-emulator.log) 2>&1
-          cargo build -p tether-link --example fake-pc --locked
-          (cd android && ./gradlew --no-daemon assembleDebugAndroidTest -PemulatorAbi=true)
-          (cd android && ./gradlew --no-daemon assembleReleaseAndroidTest -PemulatorAbi=true -PtestRelease=true)
           target/debug/examples/fake-pc 10.0.2.2 "$RUNNER_TEMP/fake-pc" &
           pc=$!
           status=0
@@ -162,13 +176,8 @@ jobs:
         if: always()
         run: |
           adb="$ANDROID_HOME/platform-tools/adb"
-          (cd android && ./gradlew --no-daemon assembleRelease -PemulatorAbi=true)
-          # Where Gradle keeps the debug key differs between machines.
-          key=$(find "$HOME" -name debug.keystore | head -1)
-          "$ANDROID_HOME/build-tools/37.0.0/apksigner" sign --ks "$key" --ks-pass pass:android \
-            --out "$RUNNER_TEMP/release.apk" android/app/build/outputs/apk/release/app-release-unsigned.apk
           $adb uninstall app.tether.phone || true
-          $adb install "$RUNNER_TEMP/release.apk"
+          $adb install "$RUNNER_TEMP/shipped.apk"
           $adb logcat -b crash -c
           $adb shell am start -W -n app.tether.phone/.MainActivity
           sleep 8
@@ -184,12 +193,8 @@ jobs:
         shell: bash
         run: |
           mkdir -p ci-android
-          cargo build -p tether-jni --example fake-sync-pc --locked
-          (cd android && ./gradlew --no-daemon assembleDebug assembleDebugAndroidTest assembleRelease -PemulatorAbi=true)
-          key=$(find "$HOME" -name debug.keystore | head -1)
-          "$ANDROID_HOME/build-tools/37.0.0/apksigner" sign --ks "$key" --ks-pass pass:android \
-            --out "$RUNNER_TEMP/clip-release.apk" android/app/build/outputs/apk/release/app-release-unsigned.apk
-          python3 ci/clip-emulator.py --out ci-android --release "$RUNNER_TEMP/clip-release.apk"
+          python3 ci/clip-emulator.py --out ci-android --release "$RUNNER_TEMP/shipped.apk" \
+            --debug "$RUNNER_TEMP/app-debug.apk" --test "$RUNNER_TEMP/app-debug-androidTest.apk"
       - name: Note the run
         if: always()
         run: |

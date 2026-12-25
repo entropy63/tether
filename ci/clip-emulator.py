@@ -8,7 +8,8 @@ killed and the phone restarting. Only sample texts are used.
 
     cargo build -p tether-jni --example fake-sync-pc --locked
     (cd android && ./gradlew assembleDebug assembleDebugAndroidTest assembleRelease -PemulatorAbi=true)
-    python3 ci/clip-emulator.py --out ci-android --release <signed release apk>
+    python3 ci/clip-emulator.py --out ci-android --release <release apk signed with the debug key> \
+        --debug <debug apk> --test <androidTest apk>
 """
 
 import argparse
@@ -260,6 +261,8 @@ def main():
     args = argparse.ArgumentParser()
     args.add_argument("--out", required=True)
     args.add_argument("--release", required=True, help="the release APK, signed with the debug key")
+    args.add_argument("--debug", required=True)
+    args.add_argument("--test", required=True, help="the debug build's androidTest APK")
     args.add_argument("--fake", default="target/debug/examples/fake-sync-pc")
     args = args.parse_args()
     out = pathlib.Path(args.out)
@@ -276,11 +279,10 @@ def main():
     if own and own.group(1) != "10.0.2":
         addresses.append(own.group(1) + ".1")
 
-    apks = pathlib.Path("android/app/build/outputs/apk")
     adb("uninstall", APP)
     adb("uninstall", f"{APP}.test")
-    report.say(adb("install", str(apks / "debug/app-debug.apk")).strip())
-    report.say(adb("install", str(apks / "androidTest/debug/app-debug-androidTest.apk")).strip())
+    report.say(adb("install", args.debug).strip())
+    report.say(adb("install", args.test).strip())
     shell(f"pm grant {APP} android.permission.ACCESS_LOCAL_NETWORK")
     shell(f"pm grant {APP} android.permission.POST_NOTIFICATIONS")
 
