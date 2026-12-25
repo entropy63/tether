@@ -109,7 +109,7 @@ function Upgrade($label, [bool]$autostart, [bool]$byHand) {
   # A new part: two copies, then the older one fetched back from the history.
   Start-Target
   if ($From -eq '0.1.0') { Copy-Text 'upgrade-first-copy' }
-  elseif ($Version -in '0.6.1', '0.6.2', '0.7.0', '0.7.1') { Check 'WebView2Loader.dll is beside the app' (Test-Path (Join-Path $script:dir 'WebView2Loader.dll')) }
+  elseif ($Version -in '0.6.1', '0.6.2', '0.7.0', '0.7.1', '0.8.0') { Check 'WebView2Loader.dll is beside the app' (Test-Path (Join-Path $script:dir 'WebView2Loader.dll')) }
   Copy-Text 'second-copy'
   Check "the clipboard popup opens" ((Open-Popup) -ge 0)
   Shot "$label-popup" (PopupWindow)
