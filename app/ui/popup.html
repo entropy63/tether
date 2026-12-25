@@ -6,6 +6,7 @@
 <title>Tether clipboard</title>
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="popup.css">
+<link rel="stylesheet" href="tray.css">
 </head>
 <body class="popup">
 <svg class="sprite" aria-hidden="true">
@@ -25,6 +26,16 @@
   <symbol id="i-sync" viewBox="0 0 24 24"><path d="M4 12a8 8 0 0 1 14-5.3M20 12a8 8 0 0 1-14 5.3"/><path d="M18.5 3v4h-4M5.5 21v-4h4"/></symbol>
   <symbol id="i-syncoff" viewBox="0 0 24 24"><path d="M4 12a8 8 0 0 1 14-5.3M20 12a8 8 0 0 1-14 5.3"/><path d="M18.5 3v4h-4M5.5 21v-4h4M4 4l16 16"/></symbol>
   <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24"><path d="M9.17 5.16 10.27 4.8 10.67 2.09h2.66l.4 2.71 1.1.36 1.04.53 2.2-1.64 1.88 1.88-1.64 2.2.53 1.04.36 1.1 2.71.4v2.66l-2.71.4-.36 1.1-.53 1.04 1.64 2.2-1.88 1.88-2.2-1.64-1.04.53-1.1.36-.4 2.71h-2.66l-.4-2.71-1.1-.36-1.04-.53-2.2 1.64-1.88-1.88 1.64-2.2-.53-1.04-.36-1.1-2.71-.4v-2.66l2.71-.4.36-1.1.53-1.04-1.64-2.2 1.88-1.88 2.2 1.64Z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="i-phone" viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="2.5"/><path d="M10.5 18h3"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5l11 6.5-11 6.5z"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M9 5.5v13M15 5.5v13"/></symbol>
+  <symbol id="i-prev" viewBox="0 0 24 24"><path d="M18 6v12l-9-6zM6.5 6v12"/></symbol>
+  <symbol id="i-next" viewBox="0 0 24 24"><path d="M6 6v12l9-6zM17.5 6v12"/></symbol>
+  <symbol id="i-sound" viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 6v12l-4.5-3.5H4zM15.5 9a4.5 4.5 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11"/></symbol>
+  <symbol id="i-muted" viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 6v12l-4.5-3.5H4zM16 9.5l5 5M21 9.5l-5 5"/></symbol>
+  <symbol id="i-ring" viewBox="0 0 24 24"><path d="M7 10a5 5 0 0 1 10 0c0 4.5 2 6 2 6H5s2-1.5 2-6M10 19.5a2 2 0 0 0 4 0"/></symbol>
+  <symbol id="i-send" viewBox="0 0 24 24"><path d="M12 15.5v-11M7.5 9L12 4.5 16.5 9M5 19.5h14"/></symbol>
   <symbol id="i-clipboard" viewBox="0 0 24 24"><rect x="6" y="4.5" width="12" height="16" rx="2"/><path d="M9.5 4.5V4a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1v.5"/></symbol>
 </svg>
 <main class="pop">
@@ -74,6 +85,47 @@
   <p class="hint" id="hint-mouse" hidden>Click an item to paste it. Tick items to paste them together.</p>
   <p class="hint" id="hint-keys" hidden><span class="key">&#8593;</span> <span class="key">&#8595;</span> move &#183; <span class="key">Enter</span> paste<span id="hint-space"> &#183; <span class="key">Space</span> tick</span></p>
 </main>
+<section class="tray" id="tray" aria-label="Phone controls" hidden>
+  <header>
+    <span class="badge" id="t-badge"><svg width="20" height="20"><use href="#i-phone"/></svg></span>
+    <div class="who">
+      <h1 id="t-name"></h1>
+      <p class="st"><span class="dot" id="t-dot"></span><span id="t-state" role="status"></span></p>
+    </div>
+    <button type="button" class="round" id="t-settings" aria-label="Settings" title="Settings"><svg class="gear" width="19" height="19"><use href="#i-gear"/></svg></button>
+  </header>
+  <div class="card media" role="group" aria-label="Phone media">
+    <div class="keys">
+      <button type="button" class="round" id="t-prev" aria-label="Previous"><svg width="20" height="20"><use href="#i-prev"/></svg></button>
+      <button type="button" class="round play" id="t-play" aria-label="Play"><svg width="22" height="22"><use id="t-play-icon" href="#i-play"/></svg></button>
+      <button type="button" class="round" id="t-next" aria-label="Next"><svg width="20" height="20"><use href="#i-next"/></svg></button>
+    </div>
+    <div class="volume">
+      <button type="button" class="round small" id="t-mute" aria-label="Mute" aria-pressed="false"><svg width="18" height="18"><use id="t-mute-icon" href="#i-sound"/></svg></button>
+      <input type="range" class="vol" id="t-vol" min="0" max="100" step="1" aria-label="Phone media volume">
+      <span class="pct" id="t-pct"></span>
+    </div>
+    <p class="why" id="t-why" hidden></p>
+  </div>
+  <div class="card">
+    <div class="fr audio">
+      <span id="t-l-audio">Phone audio on this PC</span>
+      <div class="r"><button type="button" class="sw" role="switch" id="t-audio" aria-labelledby="t-l-audio" aria-describedby="t-audio-state"></button></div>
+      <p><span id="t-audio-state"></span><button type="button" class="link" id="t-reconnect" hidden>Reconnect</button></p>
+    </div>
+    <div class="fr">
+      <span id="t-l-sync">Clipboard sync<small id="t-sync-state"></small></span>
+      <div class="r"><button type="button" class="sw" role="switch" id="t-sync" aria-labelledby="t-l-sync"></button></div>
+    </div>
+  </div>
+  <div class="pair">
+    <button type="button" class="tile" id="t-ring"><svg width="20" height="20"><use href="#i-ring"/></svg>Ring my phone</button>
+    <button type="button" class="tile" id="t-send"><svg width="20" height="20"><use href="#i-send"/></svg>Send a file</button>
+  </div>
+  <p class="why" id="t-note" role="status" hidden></p>
+  <button type="button" class="history" id="t-history"><svg width="17" height="17"><use href="#i-clipboard"/></svg>Clipboard history</button>
+</section>
 <script src="popup.js"></script>
+<script src="tray.js"></script>
 </body>
 </html>

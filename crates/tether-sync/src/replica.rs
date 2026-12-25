@@ -65,6 +65,9 @@ pub struct News {
     pub changes: bool,
     /// Call [`Replica::upload_step`] for each until it is done.
     pub wanted: Vec<String>,
+    /// Sent from the PC: after [`Replica::sync`], call
+    /// [`Replica::download_again_step`] for each until it is done.
+    pub offered: Vec<String>,
 }
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
@@ -97,17 +100,24 @@ struct Moving {
 pub struct Waiter {
     epoch: String,
     cursor: u64,
+    takes_files: bool,
 }
 
 impl Waiter {
+    /// Say that this app fetches what [`News::offered`] lists.
+    pub fn taking_files(self) -> Self {
+        Self { takes_files: true, ..self }
+    }
+
     /// Wait up to `secs` for the PC to have something.
     pub fn wait(&self, link: &mut dyn Channel, secs: u32, now: &dyn Fn() -> u64) -> Result<News, SyncError> {
         let secs = secs.min(wire::MAX_WAIT_SECS);
-        let ask = Ask::Wait { epoch: self.epoch.clone(), cursor: self.cursor, secs };
+        let ask = Ask::Wait { epoch: self.epoch.clone(), cursor: self.cursor, secs, takes_files: self.takes_files };
         match ask_on(link, ask, Duration::from_secs(u64::from(secs)), now)?.0 {
-            Reply::News { changes, mut wanted } => {
+            Reply::News { changes, mut wanted, mut offered } => {
                 wanted.retain(|id| wire::is_id(id));
-                Ok(News { changes, wanted })
+                offered.retain(|id| wire::is_id(id));
+                Ok(News { changes, wanted, offered })
             }
             _ => Err(SyncError::Protocol),
         }
@@ -182,7 +192,7 @@ impl Replica {
 
     /// How far this phone has got, for waiting on another thread.
     pub fn waiter(&self) -> Waiter {
-        Waiter { epoch: self.saved.epoch.clone(), cursor: self.saved.cursor }
+        Waiter { epoch: self.saved.epoch.clone(), cursor: self.saved.cursor, takes_files: false }
     }
 
     /// One full round: send, then receive.
@@ -529,6 +539,18 @@ impl Replica {
         self.stop_upload(link, id, now)
     }
 
+    /// Stop fetching a file the PC sent, and tell the PC.
+    pub fn refuse_offer(
+        &mut self,
+        link: &mut dyn Channel,
+        id: &str,
+        folder: &Path,
+        now: Clock,
+    ) -> Result<(), SyncError> {
+        self.cancel_download(id, folder);
+        self.ask(link, Ask::Cancel { id: id.to_owned() }, Duration::ZERO, now).map(|_| ())
+    }
+
     /// Fetch the next piece of an item whose content is on the PC (Transfer on the
     /// phone). Files go into `folder` and get their names when all are complete.
     pub fn download_step(
@@ -587,6 +609,10 @@ impl Replica {
             Err(SyncError::Refused(Why::Gone)) => {
                 files::discard(folder, id);
                 return Ok(Progress::Gone);
+            }
+            Err(SyncError::Refused(Why::Cancelled)) => {
+                files::discard(folder, id);
+                return Ok(Progress::Cancelled);
             }
             Err(e) => {
                 self.moving.insert(id.to_owned(), moving);

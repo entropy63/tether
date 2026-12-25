@@ -9,7 +9,7 @@ use common::*;
 use serde_json::{json, Value};
 use tether_clip::{Content, Store, Tab};
 use tether_link::LinkError;
-use tether_sync::{wire, Channel, Progress, SyncError, TransferState};
+use tether_sync::{wire, Channel, Progress, Sending, SyncError, TransferState};
 
 const MB: usize = 1024 * 1024;
 
@@ -421,4 +421,89 @@ fn a_file_far_bigger_than_announced_is_refused() {
         }
     }
     assert!(!rig.pc().item(&id).unwrap().away);
+}
+
+fn wait(rig: &mut Rig, link: &mut dyn Channel, takes_files: bool) -> tether_sync::News {
+    let time = rig.time.clone();
+    let clock = move || time.now();
+    let waiter = rig.phone.replica.waiter();
+    let waiter = if takes_files { waiter.taking_files() } else { waiter };
+    waiter.wait(link, 0, &clock).unwrap()
+}
+
+fn copy_to_send(rig: &mut Rig, path: &Path) -> String {
+    rig.copy_pc(files(std::slice::from_ref(&path.to_path_buf())))
+}
+
+#[test]
+fn a_sent_file_is_offered_and_counted_until_the_phone_has_it() {
+    let mut rig = rig();
+    let mut link = rig.channel();
+    let data = bytes(200_000, 7);
+    let path = write(&rig.dir.path().join("pc"), "holiday.bin", &data);
+    let id = copy_to_send(&mut rig, &path);
+    // An app that has not said it takes files is offered nothing.
+    wait(&mut rig, &mut link, false);
+    assert!(!rig.pc.hub.offer(&id));
+    wait(&mut rig, &mut link, true);
+    assert!(rig.pc.hub.offer(&id));
+    assert_eq!(wait(&mut rig, &mut link, true).offered, vec![id.clone()]);
+    // Told once, so a phone that is slow to start is not spun.
+    assert!(wait(&mut rig, &mut link, true).offered.is_empty());
+    rig.sync();
+    let folder = rig.dir.path().join("phone-downloads");
+    let time = rig.time.clone();
+    let clock = move || time.now();
+    let mut part_way = false;
+    loop {
+        let step = rig.phone.replica.download_again_step(&mut rig.phone.store, &mut link, &id, &folder, &clock);
+        if step.unwrap() == Progress::Done {
+            break;
+        }
+        let sent = rig.pc.hub.sending(&id).unwrap();
+        part_way |= sent.state == Sending::Moving && sent.done > 0 && sent.done < sent.total;
+    }
+    assert!(part_way);
+    let sent = rig.pc.hub.sending(&id).unwrap();
+    assert_eq!((sent.done, sent.total, sent.state), (200_000, 200_000, Sending::Done));
+    assert_eq!(fs::read(&paths_of(&rig.phone.store, &id)[0]).unwrap(), data);
+    // Sent again although the phone has it: it comes again, beside the first.
+    assert!(rig.pc.hub.offer(&id));
+    let time = rig.time.clone();
+    let clock = move || time.now();
+    while rig.phone.replica.download_again_step(&mut rig.phone.store, &mut link, &id, &folder, &clock).unwrap()
+        != Progress::Done
+    {}
+    assert_eq!(rig.pc.hub.sending(&id).unwrap().state, Sending::Done);
+}
+
+#[test]
+fn a_send_can_be_stopped_on_either_side() {
+    let mut rig = rig();
+    let mut link = rig.channel();
+    let path = write(&rig.dir.path().join("pc"), "long.bin", &bytes(200_000, 9));
+    let id = copy_to_send(&mut rig, &path);
+    wait(&mut rig, &mut link, true);
+    rig.sync();
+    let folder = rig.dir.path().join("phone-downloads");
+    // On the PC.
+    assert!(rig.pc.hub.offer(&id));
+    assert_eq!(download(&mut rig, &mut link, &id, &folder).unwrap(), Progress::Going { done: 45_000, total: 200_000 });
+    rig.pc.hub.withdraw(&id);
+    assert_eq!(download(&mut rig, &mut link, &id, &folder).unwrap(), Progress::Cancelled);
+    assert!(leftovers(&folder).is_empty());
+    assert!(rig.pc.hub.sending(&id).is_none());
+    // On the phone.
+    assert!(rig.pc.hub.offer(&id));
+    download(&mut rig, &mut link, &id, &folder).unwrap();
+    let time = rig.time.clone();
+    let clock = move || time.now();
+    rig.phone.replica.refuse_offer(&mut link, &id, &folder, &clock).unwrap();
+    assert_eq!(rig.pc.hub.sending(&id).unwrap().state, Sending::Cancelled);
+    assert!(leftovers(&folder).is_empty());
+    // A file that has gone from the PC.
+    assert!(rig.pc.hub.offer(&id));
+    fs::remove_file(&path).unwrap();
+    assert_eq!(download(&mut rig, &mut link, &id, &folder).unwrap(), Progress::Gone);
+    assert_eq!(rig.pc.hub.sending(&id).unwrap().state, Sending::Failed);
 }

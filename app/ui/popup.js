@@ -897,7 +897,10 @@
     else if (id !== null) paste([id], plain);
   }
 
-  document.addEventListener("keydown", onKey);
+  // With the phone controls showing, keys belong to them.
+  document.addEventListener("keydown", (e) => {
+    if (!document.body.classList.contains("tray-mode")) onKey(e);
+  });
   document.addEventListener("keyup", (e) => {
     if (e.key !== "Enter" || !lone) return;
     lone = false;

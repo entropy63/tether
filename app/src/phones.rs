@@ -24,7 +24,7 @@ use tether_control::{
 };
 use tether_core::StatusKind;
 use tether_link::types::{MediaAction, TvLights, TvNote, TvScreen, TvSound};
-use tether_link::{CommandError, Fingerprint, Identity, PhoneStore, Server, ServerOptions};
+use tether_link::{CommandError, Fingerprint, Handler, Identity, PhoneStore, Server, ServerOptions};
 use tether_win::Dpapi;
 
 use crate::{commands, popup, tray, window, App};
@@ -189,6 +189,8 @@ pub struct PhonesView {
     /// No phone is paired and the rule is still there.
     rule_left: bool,
     public_network: bool,
+    /// This PC is on Tailscale, but its firewall rules are from before 0.10.0.
+    away_missing: bool,
 }
 
 /// What TV mode does, and what it can be told to do.
@@ -481,6 +483,10 @@ impl Phones {
             rule_missing: !phones.is_empty() && !allowed,
             rule_left: phones.is_empty() && code.is_none() && allowed,
             public_network: public_network(),
+            away_missing: allowed
+                && !phones.is_empty()
+                && !self.controller.away_addresses().is_empty()
+                && !exe().is_ok_and(|exe| firewall::allows_away(&exe)),
             lights: self.controller.lights_setting(),
             tv: self.tv_view(),
             question: self.approval.question().map(|q| QuestionView { id: q.id, name: q.name }),
@@ -709,6 +715,19 @@ pub fn phones_allow(phones: State<'_, Phones>) -> Result<PhonesView, String> {
     }
     // With phones already paired this restores the rule, and they are heard again.
     phones.show_code()?;
+    Ok(phones.view(false))
+}
+
+/// "Allow Tailscale": write the rules again, with the one for away from home.
+#[tauri::command(async)]
+pub fn phones_allow_away(phones: State<'_, Phones>) -> Result<PhonesView, String> {
+    let exe = exe()?;
+    if !firewall::allows_away(&exe) {
+        firewall::add(&exe).map_err(|e| {
+            firewall_message(e, "Windows did not get permission, so the phone can reach this PC at home only.")
+        })?;
+    }
+    phones.settle(&mut phones.link());
     Ok(phones.view(false))
 }
 

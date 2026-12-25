@@ -137,6 +137,18 @@
 
   const commands = {
     reconnect_now: () => null,
+    tray_state: () => copy({ paired: phone.paired, id: "p1", name: phone.paired ? "Galaxy S23 Ultra" : "",
+      connected: phone.connected, battery: config.battery ?? null,
+      media: sound && { volume: sound.volume, muted: sound.muted, playing: sound.playing },
+      audio: { chosen: !!settings.audio.phone, paused: settings.audio.paused,
+        connected: !!settings.audio.phone && !settings.audio.paused,
+        text: settings.audio.paused ? "Off" : "Playing through this PC" },
+      sync: clipboard.sync }),
+    tray_settings: () => null,
+    tray_fit: () => null,
+    tray_history: () => null,
+    tray_send_file: () => true,
+    phones_ring: () => true,
     phone_sound: () => copy(sound),
     phone_sound_do: () => !!(sound && sound.connected),
     clip_list({ tab, query, offset, limit }) {
