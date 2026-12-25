@@ -7,6 +7,7 @@ mod history;
 mod phones;
 mod popup;
 mod reading;
+mod screen;
 mod sync;
 mod tray;
 mod window;
@@ -144,6 +145,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         repair::start(tether_win::PhoneEntry, RepairTiming::default(), move || reopen.send(AudioEvent::Reconnect));
     let power = tether_win::watch_power(audio.clone());
 
+    screen::set_allowed(settings.screen_share);
     let audio_settings = settings.audio.clone();
     let start_with_windows = settings.start_with_windows;
     let needs_phone = settings.audio.phone.is_none();
@@ -184,6 +186,11 @@ fn main() {
         std::process::exit(i32::from(tether_win::winv::disable().is_err()));
     }
     // Before anything of the app: this process only reads pictures for the running one.
+    #[cfg(windows)]
+    if std::env::args().nth(1).as_deref() == Some(screen::FLAG) {
+        let args: Vec<String> = std::env::args().skip(2).collect();
+        std::process::exit(tether_win::screen::serve_screen(&args));
+    }
     if std::env::args().nth(1).as_deref() == Some(reading::FLAG) {
         tether_win::serve_pictures();
         return;
@@ -240,6 +247,8 @@ fn main() {
             phones::phones_set_lights,
             phones::phones_set_tv,
             phones::phones_set_tv_color,
+            phones::phones_set_screen,
+            phones::screen_stop,
         ])
         .setup(setup)
         .build(tauri::generate_context!());

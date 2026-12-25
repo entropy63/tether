@@ -23,11 +23,12 @@ use tether_control::{
     firewall, net, public_network, run_as_administrator, Controller, Hooks, LightsSetting, Machine, SystemMachine,
 };
 use tether_core::StatusKind;
+use tether_link::screen::{ScreenAsk, ScreenNo, ScreenSource};
 use tether_link::types::{MediaAction, TvLights, TvNote, TvScreen, TvSound};
 use tether_link::{CommandError, Fingerprint, Identity, PhoneStore, Server, ServerOptions};
 use tether_win::Dpapi;
 
-use crate::{commands, popup, tray, window, App};
+use crate::{commands, popup, screen, tray, window, App};
 
 /// Tells the settings page to look again.
 const EVENT: &str = "phones";
@@ -62,6 +63,14 @@ impl Hooks for AppHooks {
 
     fn input_allowed(&self) -> bool {
         !run_as_administrator()
+    }
+
+    fn screen_allowed(&self) -> Option<bool> {
+        cfg!(windows).then(screen::allowed)
+    }
+
+    fn screen(&self, ask: &ScreenAsk) -> Result<Box<dyn ScreenSource>, ScreenNo> {
+        screen::open(&self.0, ask)
     }
 
     fn sync(&self, body: Value) -> Option<Value> {
@@ -182,6 +191,8 @@ pub struct PhonesView {
     lights: Option<LightsSetting>,
     tv: TvView,
     key_lost: bool,
+    /// The phone may watch the screen.
+    screen: bool,
     /// Asked for a code, but the firewall rule has to be allowed first.
     need_rule: bool,
     /// Phones are paired but the rule is gone, so nothing is listening for them.
@@ -483,6 +494,7 @@ impl Phones {
             public_network: public_network(),
             lights: self.controller.lights_setting(),
             tv: self.tv_view(),
+            screen: screen::allowed(),
             question: self.approval.question().map(|q| QuestionView { id: q.id, name: q.name }),
             phones,
             code,
@@ -783,6 +795,24 @@ pub fn phones_remove_rule(phones: State<'_, Phones>) -> Result<PhonesView, Strin
     firewall::remove()
         .map_err(|e| firewall_message(e, "Windows did not get permission, so the rule is still there."))?;
     Ok(phones.view(false))
+}
+
+/// The switch "Let the phone see this screen". Turning it off ends any viewing.
+#[tauri::command(async)]
+pub fn phones_set_screen(app: AppHandle, on: bool) -> Result<PhonesView, String> {
+    app.state::<App>().update(&app, |s| s.screen_share = on).map_err(|_| "Could not save the setting. Is the disk full?")?;
+    screen::set_allowed(on);
+    Ok(app.state::<Phones>().view(false))
+}
+
+/// "Stop" on the bar: the viewing ends and the switch goes off.
+#[tauri::command(async)]
+pub fn screen_stop(app: AppHandle) {
+    screen::set_allowed(false);
+    if app.state::<App>().update(&app, |s| s.screen_share = false).is_err() {
+        log::warn!("screen: stopped, but the switch could not be saved");
+    }
+    changed(&app);
 }
 
 #[tauri::command(async)]

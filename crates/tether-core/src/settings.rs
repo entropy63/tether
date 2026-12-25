@@ -101,6 +101,8 @@ pub struct Settings {
     pub start_with_windows: bool,
     pub audio: AudioSettings,
     pub clipboard: ClipboardSettings,
+    /// The paired phone may watch this PC's screen. Off until turned on here.
+    pub screen_share: bool,
 }
 
 impl Default for Settings {
@@ -110,6 +112,7 @@ impl Default for Settings {
             start_with_windows: true,
             audio: AudioSettings::default(),
             clipboard: ClipboardSettings::default(),
+            screen_share: false,
         }
     }
 }

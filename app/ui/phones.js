@@ -175,6 +175,10 @@
     }
   }
 
+  $("ph-screen").addEventListener("click", async () => {
+    await call("phones_set_screen", { on: $("ph-screen").getAttribute("aria-checked") !== "true" });
+  });
+
   let soundList = "";
 
   function renderTv() {
@@ -242,6 +246,7 @@
     renderCard();
     renderLights();
     renderTv();
+    $("ph-screen").setAttribute("aria-checked", String(!!view.screen));
     if (view.need_rule) $("ph-allow").focus();
     renderQuestion();
   }
