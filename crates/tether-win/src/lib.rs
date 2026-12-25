@@ -53,7 +53,7 @@ pub use paste::paste_into;
 #[cfg(windows)]
 pub use phone_sound::{finish_restart, PhoneEntry};
 #[cfg(windows)]
-pub use sound_check::{log_sound_check, log_sound_check_later};
+pub use sound_check::{list_sources, log_sound_check, log_sound_check_later};
 #[cfg(windows)]
 pub use target::{current_target, foreground_window};
 

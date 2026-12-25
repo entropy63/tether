@@ -60,10 +60,15 @@ machine. The Windows test run drives the installed app with a pretend phone
   tried: Tether doing it, and whether the switch or the time is what matters.
   Disconnect and then Connect does the same, so Connect then takes up to about ten
   seconds.
-- 0.9.3 does the same by itself when the phone says it is playing and nothing is heard
-  after the mute, once until sound is heard again. It needs the phone app 0.3.3 or
-  later. A phone playing to its own headphones while connected would look the same
-  and get that one reconnect. Android may pause the music when the link closes.
+- Seen on the main PC with 0.9.3 (one evening, few samples): a silent link showed the
+  phone's "A2DP SNK" source as unplugged and a working one as active; the mute did
+  nothing for the dead link, a plain reconnect in 250 ms stayed dead, and sound
+  followed both switches to the other device.
+- 0.9.4 therefore reconnects by itself, without muting, when the phone says it is
+  playing and the source is unplugged: once until sound is heard again. It needs the
+  phone app 0.3.3 or later. Not known: what Windows shows while a working link's phone
+  is paused, or plays to its own speaker or headphones (which might get that one
+  reconnect). Android may pause the music when the link closes.
 - If Tether is ended from Task Manager in that one second, the phone's entry stays
   muted in the volume mixer until it is unmuted there.
 

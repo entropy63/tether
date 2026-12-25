@@ -30,6 +30,9 @@ impl tether_core::PhoneSound for PhoneEntry {
     fn restart(&mut self) -> bool {
         false
     }
+    fn unplugged(&mut self) -> Option<bool> {
+        None
+    }
 }
 
 pub fn finish_restart() {}

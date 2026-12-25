@@ -1,11 +1,16 @@
 //! For phone sound that is not heard while the link says it is open.
 //!
-//! First the small step: stopping and restarting only the PC's side of the stream,
-//! which is harmless while nothing is heard. It is tried once after a connection and
-//! once when the phone starts to play, and no more after a few in a row that changed
-//! nothing. If the phone says it is playing and the step brings nothing, the link is
+//! It looks once after a connection and once when the phone starts to play. While the
+//! phone plays, Windows showing its source as unplugged means a dead link, and one
+//! showing it as active means a working one, whatever the meter says. A dead link is
 //! made anew (the Reconnect button's way), once, and not again until sound has been
-//! heard: a phone playing to its own headphones must not be reconnected over and over.
+//! heard: a phone playing to its own headphones may look the same and must not be
+//! reconnected over and over.
+//!
+//! Otherwise the small step is tried: stopping and restarting only the PC's side of
+//! the stream, which is harmless while nothing is heard, and no more after a few in a
+//! row that changed nothing. Where Windows does not list the source at all, a playing
+//! phone with nothing heard gets the new link once.
 
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
@@ -32,6 +37,9 @@ pub trait PhoneSound {
     fn listen(&mut self) -> Heard;
     /// Stops the PC's side of the stream and starts it again. False if it could not.
     fn restart(&mut self) -> bool;
+    /// Whether Windows shows the phone's source as unplugged. `None` if it does not
+    /// list one.
+    fn unplugged(&mut self) -> Option<bool>;
 }
 
 #[derive(Default)]
@@ -39,54 +47,68 @@ pub struct Repair {
     failed: u8,
     /// The link has been made anew by itself and no sound has been heard since.
     /// Kept from one connection to the next.
-    reopened: bool,
+    relinked: bool,
 }
 
 impl Repair {
-    /// Listens, and restarts the PC's side once if nothing is heard. True if the
-    /// link itself should now be made anew.
+    /// Looks, and restarts the PC's side once if that can help. True if the link
+    /// itself should now be made anew.
     #[must_use]
     pub fn check(&mut self, why: &str, playing: bool, sound: &mut impl PhoneSound) -> bool {
-        match sound.listen() {
+        let heard = sound.listen();
+        match heard {
             Heard::Sound => {
                 self.arrived();
                 log::info!("audio repair ({why}): sound is arriving");
                 return false;
             }
-            Heard::Nothing if self.failed >= LIMIT => {
-                log::info!("audio repair ({why}): nothing heard; {LIMIT} restarts did not help, not trying again");
-            }
-            Heard::Nothing => {
-                log::info!("audio repair ({why}): nothing heard, restarting the PC's side of the stream");
-                if self.restart(why, sound) {
-                    return false;
-                }
-                self.failed += 1;
-            }
             Heard::TurnedDown => {
                 log::info!("audio repair ({why}): the phone is muted or at zero on the PC, left alone");
                 return false;
             }
-            Heard::NotListed => log::info!("audio repair ({why}): the phone is not in the Windows mixer"),
+            Heard::Nothing | Heard::NotListed => {}
         }
-        if !playing || self.reopened {
+        // A paused phone says nothing about the link.
+        let unplugged = if playing { sound.unplugged() } else { None };
+        if unplugged == Some(true) {
+            return self.relink(why, "the phone is playing and its source is unplugged");
+        }
+        if heard == Heard::NotListed {
+            log::info!("audio repair ({why}): the phone is not in the Windows mixer");
+        } else if self.failed >= LIMIT {
+            log::info!("audio repair ({why}): nothing heard; {LIMIT} restarts did not help, not trying again");
+        } else {
+            log::info!("audio repair ({why}): nothing heard, restarting the PC's side of the stream");
+            if self.restart(why, sound) {
+                return false;
+            }
+            self.failed += 1;
+        }
+        playing && unplugged.is_none() && self.relink(why, "the phone is playing and nothing is heard")
+    }
+
+    /// Whether to make the link anew: once until sound is heard.
+    fn relink(&mut self, why: &str, seen: &str) -> bool {
+        if self.relinked {
+            log::info!("audio repair ({why}): {seen}; a new link did not help, not trying again");
             return false;
         }
-        self.reopened = true;
-        log::info!("audio repair ({why}): the phone is playing and nothing is heard, making the link anew");
+        self.relinked = true;
+        log::info!("audio repair ({why}): {seen}, making the link anew");
         true
     }
 
     fn arrived(&mut self) {
         self.failed = 0;
-        self.reopened = false;
+        self.relinked = false;
     }
 
     /// For the Reconnect button: whether the link still has to be reopened. With
     /// nothing heard the smaller step is tried first.
     pub fn reconnect_needed(&mut self, sound: &mut impl PhoneSound) -> bool {
         let why = "Reconnect pressed";
-        if sound.listen() != Heard::Nothing {
+        // With the source unplugged there is no stream to restart.
+        if sound.listen() != Heard::Nothing || sound.unplugged() == Some(true) {
             return true;
         }
         log::info!("audio repair ({why}): nothing heard, restarting the PC's side of the stream first");
@@ -120,7 +142,7 @@ pub struct RepairTiming {
 
 impl Default for RepairTiming {
     fn default() -> Self {
-        Self { after_connect: Duration::from_secs(4), after_playing: Duration::from_secs(2) }
+        Self { after_connect: Duration::from_secs(4), after_playing: Duration::from_secs(4) }
     }
 }
 
@@ -200,6 +222,8 @@ fn run(mut sound: impl PhoneSound, timing: RepairTiming, rx: Receiver<Msg>, reco
             Msg::Connected(_) => {}
             Msg::Playing(now) => {
                 playing = now;
+                let said = if now { "playing" } else { "not playing" };
+                log::info!("audio repair: the phone says it is {said}");
                 // A look already due sooner stays.
                 let at = Instant::now() + timing.after_playing;
                 if now && connected && due.is_none_or(|(sooner, _)| at < sooner) {
@@ -228,6 +252,7 @@ mod tests {
         heard: Arc<Mutex<VecDeque<Heard>>>,
         calls: Arc<Mutex<Vec<&'static str>>>,
         cannot_restart: bool,
+        unplugged: Arc<Mutex<Option<bool>>>,
     }
 
     impl Fake {
@@ -236,6 +261,10 @@ mod tests {
         }
         fn restarts(&self) -> usize {
             self.calls.lock().unwrap().iter().filter(|c| **c == "restart").count()
+        }
+        fn shows(self, unplugged: bool) -> Self {
+            *self.unplugged.lock().unwrap() = Some(unplugged);
+            self
         }
         fn listens(&self) -> usize {
             self.calls.lock().unwrap().iter().filter(|c| **c == "listen").count()
@@ -250,6 +279,9 @@ mod tests {
         fn restart(&mut self) -> bool {
             self.calls.lock().unwrap().push("restart");
             !self.cannot_restart
+        }
+        fn unplugged(&mut self) -> Option<bool> {
+            *self.unplugged.lock().unwrap()
         }
     }
 
@@ -441,5 +473,39 @@ mod tests {
             settle();
         }
         assert_eq!(*reopened.lock().unwrap(), 1);
+    }
+
+    #[test]
+    fn a_playing_phone_with_an_unplugged_source_gets_one_new_link() {
+        let mut fake = Fake::default().shows(true);
+        let mut repair = Repair::default();
+        assert!(repair.check("test", true, &mut fake));
+        assert!(!repair.check("test", true, &mut fake));
+        // Muting a stream that is not there does nothing for it.
+        assert_eq!(fake.restarts(), 0);
+        fake.heard.lock().unwrap().push_back(Heard::Sound);
+        assert!(!repair.check("test", true, &mut fake));
+        assert!(repair.check("test", true, &mut fake));
+    }
+
+    #[test]
+    fn an_active_source_is_a_working_link_whatever_the_meter_shows() {
+        let mut fake = Fake::default().shows(false);
+        assert!(!Repair::default().check("test", true, &mut fake));
+        assert_eq!(fake.restarts(), 1);
+    }
+
+    #[test]
+    fn an_unplugged_source_says_nothing_while_the_phone_is_paused() {
+        let mut fake = Fake::default().shows(true);
+        assert!(!Repair::default().check("test", false, &mut fake));
+        assert_eq!(fake.restarts(), 1);
+    }
+
+    #[test]
+    fn reconnect_goes_straight_to_the_link_when_the_source_is_unplugged() {
+        let mut fake = Fake::default().shows(true);
+        assert!(Repair::default().reconnect_needed(&mut fake));
+        assert_eq!(fake.restarts(), 0);
     }
 }

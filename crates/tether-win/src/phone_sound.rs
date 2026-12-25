@@ -91,6 +91,10 @@ fn entries() -> windows::core::Result<Vec<Entry>> {
 pub struct PhoneEntry;
 
 impl PhoneSound for PhoneEntry {
+    fn unplugged(&mut self) -> Option<bool> {
+        crate::sound_check::unplugged()
+    }
+
     fn listen(&mut self) -> Heard {
         let entries = match entries() {
             Ok(entries) => entries,

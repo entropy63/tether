@@ -91,7 +91,22 @@ mod probe {
         Ok(())
     }
 
+    /// Every recording source with the state Tether reads for it.
+    fn sources() {
+        let list = tether_win::list_sources();
+        for (name, state) in &list {
+            println!("      recording source: {state}: {name}");
+        }
+        let named = !list.is_empty() && list.iter().all(|(name, _)| !name.is_empty());
+        say("recording sources are listed with names", named, list.len());
+    }
+
     pub fn run() -> windows::core::Result<()> {
+        sources();
+        // Only the list, which reads and changes nothing.
+        if std::env::args().any(|a| a == "sources") {
+            std::process::exit(i32::from(FAILED.load(Ordering::SeqCst)));
+        }
         let mut sound = PhoneEntry;
         let before = sound.listen();
         say("with no phone, no entry", before == Heard::NotListed, before);
