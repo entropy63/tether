@@ -516,7 +516,14 @@ pub struct PcInfo {
     pub protocol: u32,
     pub pc_name: String,
     pub wake: Vec<WakeTarget>,
+    /// Addresses that also work away from home, on the same port: the PC's
+    /// Tailscale IPv4 (100.64.0.0/10) and, if known, its full MagicDNS name
+    /// (`pc.tailnet.ts.net`). At most [`MAX_AWAY`]; empty when the PC has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub away: Vec<String>,
 }
+
+pub const MAX_AWAY: usize = 4;
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
