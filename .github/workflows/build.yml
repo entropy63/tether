@@ -163,7 +163,9 @@ jobs:
         run: |
           adb="$ANDROID_HOME/platform-tools/adb"
           (cd android && ./gradlew --no-daemon assembleRelease -PemulatorAbi=true)
-          "$ANDROID_HOME/build-tools/37.0.0/apksigner" sign --ks "$HOME/.android/debug.keystore" --ks-pass pass:android \
+          # Where Gradle keeps the debug key differs between machines.
+          key=$(find "$HOME" -name debug.keystore | head -1)
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" sign --ks "$key" --ks-pass pass:android \
             --out "$RUNNER_TEMP/release.apk" android/app/build/outputs/apk/release/app-release-unsigned.apk
           $adb uninstall app.tether.phone || true
           $adb install "$RUNNER_TEMP/release.apk"
