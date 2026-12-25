@@ -328,3 +328,33 @@ fn an_item_that_is_only_local_is_never_served() {
     assert_eq!(page["changes"].as_array().unwrap().len(), 0);
     assert!(rig.pc().list(Tab::History, "", 0, 10).total == 1);
 }
+
+#[test]
+fn a_file_far_bigger_than_announced_is_refused() {
+    let mut rig = rig();
+    let source = rig.dir.path().join("phone-files");
+    let a = write(&source, "note.txt", b"small");
+    let id = rig.copy_phone(files(std::slice::from_ref(&a)));
+    rig.sync();
+    assert!(rig.pc.hub.want(&id));
+
+    // It grows by more than the slack before it is sent.
+    fs::write(&a, vec![1u8; 17 * MB]).unwrap();
+    let mut link = rig.channel();
+    let got = upload(&mut rig, &mut link, &id);
+    assert!(matches!(got, Ok(Progress::Gone)), "{got:?}");
+    assert!(rig.pc().item(&id).unwrap().away);
+    assert!(leftovers(&rig.dir.path().join("pc-downloads")).is_empty());
+
+    // A little growth is still fine.
+    fs::write(&a, b"small, and a line more").unwrap();
+    assert!(rig.pc.hub.want(&id));
+    loop {
+        match upload(&mut rig, &mut link, &id).unwrap() {
+            Progress::Done => break,
+            Progress::Going { .. } => {}
+            other => panic!("{other:?}"),
+        }
+    }
+    assert!(!rig.pc().item(&id).unwrap().away);
+}

@@ -75,10 +75,13 @@ first sync message.
 * Clocks: every message carries the sender's `now`; the receiver shifts all times by
   `own now − sender's now`, and nothing may be later than the receiver's now.
 * Cleaning by age or size is each device's own and never deletes on the other.
-* Copies made while the sync switch is off never leave their device.
+* Copies made while the sync switch is off never leave their device. Copying something
+  already shared again while off moves it up on that device only.
 * Text up to 4 MB and pictures up to 10 MB cross by themselves. Pictures up to 64 MB and
   files (up to 8 GB each, 100 per copy) show name and size and wait for Transfer. Only
   plain text crosses, not formatting. Folders cannot be transferred.
+* A file may arrive at most 16 MiB bigger than the size announced for it; more is refused
+  (`gone` from the PC, `Progress::Gone` on the phone).
 * A file arrives under a `.tether-….part` name and gets its own name only when complete,
   never over another file.
 

@@ -472,8 +472,13 @@ impl<L: Library> Hub<L> {
         let Some(names) = self.store(|s| s.away(id)).flatten() else { return no(Why::Gone) };
         let mut state = self.state();
         let Some(want) = state.wanted.get_mut(id).filter(|w| !w.failed) else { return no(Why::Cancelled) };
-        if n as usize >= names.len() {
-            return no(Why::Bad);
+        let Some(announced) = names.get(n as usize).map(|f| f.size) else { return no(Why::Bad) };
+        if total > announced.saturating_add(wire::GROWTH) {
+            want.failed = true;
+            want.files.clear();
+            files::discard(&self.folder, id);
+            effects.transfers = true;
+            return no(Why::Gone);
         }
         let path = files::staged(&self.folder, id, n, tag);
         if let Some(old) = want.files.get(&n).filter(|f| f.0 != path) {

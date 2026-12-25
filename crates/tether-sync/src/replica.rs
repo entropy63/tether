@@ -534,6 +534,10 @@ impl Replica {
         if moving.offset + piece.len() as u64 > total || (piece.is_empty() && total > moving.offset) {
             return Err(SyncError::Protocol);
         }
+        if names.get(moving.file as usize).is_some_and(|f| total > f.size.saturating_add(wire::GROWTH)) {
+            files::discard(folder, id);
+            return Ok(Progress::Gone);
+        }
         if names.is_empty() {
             moving.picture.extend_from_slice(&piece);
             moving.offset = moving.picture.len() as u64;

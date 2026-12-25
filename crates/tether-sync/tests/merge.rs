@@ -366,3 +366,19 @@ fn five_thousand_items_each_way_on_the_first_sync() {
     assert_eq!(rig.sync().changed, 0);
     println!("an idle round after it: {:?}", started.elapsed());
 }
+
+#[test]
+fn copying_a_shared_item_again_with_sync_off_is_not_told_later() {
+    let mut rig = rig();
+    let id = rig.copy_phone(text("seen by both"));
+    rig.sync();
+    rig.time.pass(1000);
+    rig.phone.store.set_sharing(false);
+    rig.copy_phone(text("seen by both"));
+    rig.phone.store.set_sharing(true);
+    assert!(rig.phone.store.unsent().is_empty());
+
+    let before = rig.pc().item(&id).unwrap().copied_ms;
+    rig.sync();
+    assert_eq!(rig.pc().item(&id).unwrap().copied_ms, before);
+}

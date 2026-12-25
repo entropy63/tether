@@ -363,9 +363,17 @@ impl Store {
         let created_ms = old.map_or(now_ms, |m| m.created_ms);
         // Later than what is there, even if the clock went back.
         let history_ms = old.map_or(now_ms, |m| now_ms.max(m.history_ms + 1));
-        let dirty = old.map_or(0, |m| m.sync.dirty) | DIRTY_HISTORY;
+        // With sync off, a repeat of something already shared moves it up here only:
+        // the other device is not told, now or later.
+        let quiet = !self.sharing && old.is_some_and(|m| !m.sync.local);
+        let dirty = old.map_or(0, |m| m.sync.dirty) | if quiet { 0 } else { DIRTY_HISTORY };
         let local = !self.sharing && old.is_none_or(|m| m.sync.local);
-        let sync = SyncMeta { rev: self.next_rev(now_ms), dirty, local };
+        let kept = old.filter(|_| quiet).map(|m| m.sync.rev);
+        let rev = match kept {
+            Some(rev) => rev,
+            None => self.next_rev(now_ms),
+        };
+        let sync = SyncMeta { rev, dirty, local };
         let id = match existing {
             Some(id) => id,
             None => random_id()?,

@@ -444,7 +444,7 @@ test("connected: the chip, and where each row came from", "popup.html", synced, 
   assert.equal(await page.getAttribute("#chip-dot", "class"), "dot ok");
   assert.ok(!(await visible(page, "#syncoff")));
   assert.deepEqual(await metas(page), ["PC \u00b7 2 min ago", "Phone \u00b7 2 min ago",
-    "On phone \u00b7 214 KB \u00b7 2 min ago", "On phone \u00b7 1.2 MB \u00b7 2 min ago"]);
+    "On phone \u00b7 214 KB", "On phone \u00b7 1.2 MB"]);
   await press(page, "Tab");
   assert.equal(await page.textContent("#chip"), "Phone connected");
   assert.equal((await metas(page))[0], "Flat 12, Al Olaya Street, Riyadh", "a named text shows the text");
@@ -518,8 +518,8 @@ test("an item on the phone: Transfer, and nothing that needs the content", "popu
       assert.equal(await row(page, n).locator(".btn").count(), 1);
       assert.equal(await row(page, n).locator(".get").count(), 1);
     }
-    assert.match((await metas(page))[5], /^On phone \u00b7 2 KB \u00b7 /);
-    assert.match((await metas(page))[6], /^On phone \u00b7 2 files \u00b7 3 KB \u00b7 /);
+    assert.equal((await metas(page))[5], "On phone \u00b7 2 KB");
+    assert.equal((await metas(page))[6], "On phone \u00b7 2 files \u00b7 3 KB");
     await row(page, 5).hover();
     assert.ok(!(await row(page, 5).locator(".pin").count()), "cannot keep a text that is not here");
   });
@@ -575,7 +575,7 @@ test("waiting, moving, failed: the words, the bar, Cancel and Try again", "popup
   await settle(page);
   assert.deepEqual(await calls(page, "clip_cancel_transfer"), [{ id }]);
   assert.equal(await row(page, 2).locator(".btn").textContent(), "Transfer");
-  assert.equal(await line(), "On phone \u00b7 214 KB \u00b7 2 min ago");
+  assert.equal(await line(), "On phone \u00b7 214 KB");
 
   await change(page, 2, { transfer: { state: "failed", done: 5, total: 219136 } });
   assert.equal(await line(), "Transfer failed");
