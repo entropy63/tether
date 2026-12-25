@@ -1,6 +1,6 @@
 name: build
 # Started by hand only: GitHub's build machines are not paid for. Checks run locally
-# (ci/local/README.md).
+# (ci/local/README.md on branch upgrade-check).
 on:
   workflow_dispatch:
 
