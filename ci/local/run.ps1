@@ -8,9 +8,9 @@ param(
   # Only say whether a run would start here. Changes nothing.
   [switch]$Look,
   # The new build to check. 0.6.1 crashes at start on Windows. 0.6.2 and later are built with LLVM's tools.
-  [ValidateSet('0.6.0', '0.6.1', '0.6.2', '0.7.0', '0.7.1', '0.8.0', '0.8.1', '0.9.0', '0.9.1', '0.9.2', '0.9.3')][string]$Version = '0.6.0',
+  [ValidateSet('0.6.0', '0.6.1', '0.6.2', '0.7.0', '0.7.1', '0.8.0', '0.8.1', '0.9.0', '0.9.1', '0.9.2', '0.9.3', '0.9.4')][string]$Version = '0.6.0',
   # For -Check upgrade: the version updated from.
-  [ValidateSet('0.1.0', '0.6.0', '0.6.2', '0.7.0', '0.7.1', '0.8.0', '0.8.1', '0.9.1', '0.9.2')][string]$From = '0.1.0'
+  [ValidateSet('0.1.0', '0.6.0', '0.6.2', '0.7.0', '0.7.1', '0.8.0', '0.8.1', '0.9.1', '0.9.2', '0.9.3')][string]$From = '0.1.0'
 )
 if ($PSVersionTable.PSVersion.Major -ne 5) { throw 'Use Windows PowerShell (powershell.exe), not pwsh.' }
 . (Join-Path $PSScriptRoot 'common.ps1')
@@ -48,7 +48,7 @@ try {
   if ($saved) { try { Restore-Clipboard $board } catch { Say "NOTE  the clipboard could not be put back: $($_.Exception.Message)" } }
 }
 # From 0.6.2 on a lost paste is a fault of Tether's, not a known one.
-if ($Version -in '0.6.2', '0.7.0', '0.7.1', '0.8.0', '0.8.1', '0.9.0', '0.9.1', '0.9.2', '0.9.3') { Check 'no paste was lost' ($script:lost.Count -eq 0) }
+if ($Version -in '0.6.2', '0.7.0', '0.7.1', '0.8.0', '0.8.1', '0.9.0', '0.9.1', '0.9.2', '0.9.3', '0.9.4') { Check 'no paste was lost' ($script:lost.Count -eq 0) }
 Say "DONE  failed: $($script:failed.Count), lost pastes: $($script:lost.Count)"
 Say "Results: $($script:out)"
 if ($script:failed.Count) { exit 1 }
