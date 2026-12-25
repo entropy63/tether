@@ -1,8 +1,7 @@
 # The installed PC app against the phone app's own code. Not for merging.
 name: real halves
 on:
-  push:
-    branches: [real-halves]
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:
