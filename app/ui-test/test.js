@@ -961,6 +961,19 @@ test("Audio and General still work", "index.html", {}, async (page) => {
 
 /* ---------- phone sound ---------- */
 
+test("Reconnect is offered while connected and asks for it", "index.html", {}, async (page) => {
+  await page.click('[data-page="audio"]');
+  await page.click("#reconnect");
+  assert.equal(await count(page, "reconnect_now"), 1);
+  await page.evaluate(() => {
+    const s = window.__mock.state();
+    s.status = { kind: "waiting", text: "Not connected", hint: null, attempt: 1, last_failure: "timed_out" };
+    window.__mock.emit("state", s);
+  });
+  await settle(page);
+  assert.ok(!(await visible(page, "#reconnect")));
+});
+
 const audioPage = (page) => page.click('[data-page="audio"]');
 const sent = async (page) => (await calls(page, "phone_sound_do")).map((c) => c.action);
 

@@ -313,6 +313,8 @@
       : ["waiting", "held", "auto_off", "idle"].includes(s.kind) ? "Connect" : "";
     action.hidden = !label;
     action.textContent = label;
+    // For sound that has stopped while the link still says it is open.
+    $("reconnect").hidden = s.kind !== "connected";
 
     const value = $("phone").value;
     if (document.activeElement !== $("phone") || value !== (a.phone ? a.phone.id : "")) renderPhones();
@@ -416,6 +418,7 @@
   $("action").addEventListener("click", () => {
     call($("action").textContent === "Disconnect" ? "disconnect_now" : "connect_now");
   });
+  $("reconnect").addEventListener("click", () => call("reconnect_now"));
   $("refresh").addEventListener("click", loadPhones);
   $("bt-settings").addEventListener("click", () => call("open_bluetooth_settings"));
   $("open-log").addEventListener("click", () => call("open_log_folder"));

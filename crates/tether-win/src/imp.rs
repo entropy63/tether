@@ -3,6 +3,7 @@
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use tether_core::settings::PhoneRef;
 use tether_core::{AudioBackend, AudioEvent, AudioHandle, Outcome};
@@ -12,13 +13,19 @@ use windows::Foundation::TypedEventHandler;
 use windows::Media::Audio::{
     AudioPlaybackConnection, AudioPlaybackConnectionOpenResultStatus, AudioPlaybackConnectionState,
 };
+use windows::Media::Devices::{AudioDeviceRole, DefaultAudioRenderDeviceChangedEventArgs, MediaDevice};
 use windows::Win32::Foundation::HANDLE;
 use windows::Win32::System::Power::{
     PowerRegisterSuspendResumeNotification, PowerUnregisterSuspendResumeNotification,
     DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS, HPOWERNOTIFY,
 };
 use windows::Win32::System::WinRT::{RoInitialize, RO_INIT_MULTITHREADED};
-use windows::Win32::UI::WindowsAndMessaging::{DEVICE_NOTIFY_CALLBACK, PBT_APMRESUMEAUTOMATIC};
+use windows::Win32::UI::WindowsAndMessaging::{DEVICE_NOTIFY_CALLBACK, PBT_APMRESUMEAUTOMATIC, PBT_APMSUSPEND};
+
+use crate::sound_check::log_sound_check_later;
+
+/// Long enough after a change for the sound to be moving again.
+const SETTLED: Duration = Duration::from_secs(3);
 
 /// Phone audio: Windows plays what the phone sends.
 pub struct WinAudio {
@@ -30,6 +37,8 @@ pub struct WinAudio {
     /// The phone we care about, for the nearby watcher.
     wanted: Arc<Mutex<Option<String>>>,
     _watch: Option<PhoneWatch>,
+    /// Kept so that it can be given back.
+    output_watch: Option<i64>,
 }
 
 struct Open {
@@ -45,7 +54,8 @@ impl WinAudio {
         let _ = unsafe { RoInitialize(RO_INIT_MULTITHREADED) };
         let wanted = Arc::new(Mutex::new(None));
         let watch = watch_phones(events.clone(), wanted.clone());
-        Self { events, conn: None, generation: Arc::new(AtomicU64::new(0)), wanted, _watch: watch }
+        let output_watch = watch_output();
+        Self { events, conn: None, generation: Arc::new(AtomicU64::new(0)), wanted, _watch: watch, output_watch }
     }
 
     fn close_current(&mut self) {
@@ -74,8 +84,12 @@ impl WinAudio {
         let token = connection.StateChanged(&TypedEventHandler::new(
             move |sender: windows::core::Ref<AudioPlaybackConnection>, _| {
                 if let Some(c) = sender.as_ref() {
-                    if c.State()? == AudioPlaybackConnectionState::Closed && current.load(Ordering::SeqCst) == gen {
-                        events.send(AudioEvent::Dropped);
+                    if current.load(Ordering::SeqCst) == gen {
+                        let closed = c.State()? == AudioPlaybackConnectionState::Closed;
+                        log::info!("audio: Windows says the link is {}", if closed { "closed" } else { "open" });
+                        if closed {
+                            events.send(AudioEvent::Dropped);
+                        }
                     }
                 }
                 Ok(())
@@ -84,14 +98,35 @@ impl WinAudio {
 
         // "Start" makes this PC visible to the phone as a speaker; "Open" connects.
         connection.StartAsync()?.join()?;
+        let started = Instant::now();
         let result = connection.OpenAsync()?.join()?;
-        let outcome = match result.Status()? {
+        let status = result.Status()?;
+        log::info!(
+            "audio: Windows answered the open with {} (code {:#x}) after {} ms",
+            status.0,
+            result.ExtendedError().map_or(0, |e| e.0),
+            started.elapsed().as_millis()
+        );
+        let mut outcome = match status {
             AudioPlaybackConnectionOpenResultStatus::Success => Outcome::Connected,
             AudioPlaybackConnectionOpenResultStatus::RequestTimedOut => Outcome::TimedOut,
             AudioPlaybackConnectionOpenResultStatus::DeniedBySystem => Outcome::Denied,
             _ => Outcome::Failed,
         };
+        // "Opened" and then not open is no connection: close it and try again.
         if outcome == Outcome::Connected {
+            let until = Instant::now() + Duration::from_secs(2);
+            while connection.State()? != AudioPlaybackConnectionState::Opened {
+                if Instant::now() >= until {
+                    log::warn!("audio: the link did not stay open");
+                    outcome = Outcome::Failed;
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        }
+        if outcome == Outcome::Connected {
+            log_sound_check_later("after connecting", SETTLED);
             self.conn = Some(Open { connection, token, phone_id: phone_id.to_string() });
         } else {
             self.generation.fetch_add(1, Ordering::SeqCst);
@@ -119,6 +154,35 @@ impl AudioBackend for WinAudio {
     fn disconnect(&mut self) {
         self.close_current();
     }
+
+    fn is_open(&mut self) -> bool {
+        // When Windows cannot say, the link is left alone.
+        self.conn
+            .as_ref()
+            .is_some_and(|open| open.connection.State().map_or(true, |s| s == AudioPlaybackConnectionState::Opened))
+    }
+}
+
+impl Drop for WinAudio {
+    fn drop(&mut self) {
+        if let Some(token) = self.output_watch.take() {
+            let _ = MediaDevice::RemoveDefaultAudioRenderDeviceChanged(token);
+        }
+    }
+}
+
+/// Note in the log when the PC moves its sound to another output.
+fn watch_output() -> Option<i64> {
+    let handler = TypedEventHandler::new(|_, args: windows::core::Ref<DefaultAudioRenderDeviceChangedEventArgs>| {
+        if args.as_ref().is_some_and(|a| a.Role().is_ok_and(|r| r == AudioDeviceRole::Default)) {
+            log::info!("audio: the PC's sound output changed");
+            log_sound_check_later("after the output changed", SETTLED);
+        }
+        Ok(())
+    });
+    MediaDevice::DefaultAudioRenderDeviceChanged(&handler)
+        .map_err(|e| log::warn!("sound output watcher not started, windows code {:#x}", e.code().0))
+        .ok()
 }
 
 // ---------------------------------------------------------------- paired phones
@@ -207,6 +271,10 @@ unsafe impl Send for PowerWatch {}
 unsafe impl Sync for PowerWatch {}
 
 unsafe extern "system" fn on_power(context: *const c_void, kind: u32, _setting: *const c_void) -> u32 {
+    if kind == PBT_APMSUSPEND {
+        log::info!("audio: the PC is going to sleep");
+        log::logger().flush();
+    }
     if is_wake(kind) {
         // SAFETY: `context` is the leaked `Box<AudioHandle>` made in `watch_power`;
         // it lives until `PowerWatch` is dropped, after unregistering.

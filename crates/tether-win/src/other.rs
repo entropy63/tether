@@ -21,6 +21,10 @@ impl AudioBackend for WinAudio {
     fn disconnect(&mut self) {}
 }
 
+pub fn log_sound_check(_why: &str) {}
+
+pub fn log_sound_check_later(_why: &'static str, _wait: std::time::Duration) {}
+
 pub fn list_phones() -> Result<Vec<PhoneRef>, String> {
     Err("Phone audio needs Windows".into())
 }

@@ -176,6 +176,7 @@ fn main() {
             commands::select_phone,
             commands::connect_now,
             commands::disconnect_now,
+            commands::reconnect_now,
             commands::open_bluetooth_settings,
             commands::open_log_folder,
             clip_commands::clip_list,

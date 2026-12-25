@@ -22,6 +22,7 @@ use tether_control::approval::{Approval, ANSWER_TIME};
 use tether_control::{
     firewall, net, public_network, run_as_administrator, Controller, Hooks, LightsSetting, Machine, SystemMachine,
 };
+use tether_core::StatusKind;
 use tether_link::types::MediaAction;
 use tether_link::{CommandError, Fingerprint, Identity, PhoneStore, Server, ServerOptions};
 use tether_win::Dpapi;
@@ -32,6 +33,10 @@ use crate::{commands, popup, tray, window, App};
 const EVENT: &str = "phones";
 /// Tells the settings page to ask for `phone_sound` again.
 const SOUND: &str = "phone-sound";
+/// Sound needs this long to arrive after the phone starts playing.
+const CHECK_AFTER: Duration = Duration::from_secs(4);
+/// At most one such check in this time.
+const CHECK_GAP: Duration = Duration::from_secs(60);
 /// Tells the settings page to ask for `ring_notice`.
 const NOTICE: &str = "ring-notice";
 /// Why a phone may not hear a call.
@@ -127,6 +132,9 @@ pub struct Phones {
     notice: Mutex<Option<String>>,
     /// Held while the tray item is set, so an older answer cannot come last.
     tray: Mutex<()>,
+    /// Whether the phone last said it was playing, and when the sound was last
+    /// checked for that.
+    playing: Mutex<(bool, Option<Instant>)>,
     /// What `links` last saw.
     seen_paired: AtomicBool,
     seen_connected: AtomicBool,
@@ -294,7 +302,23 @@ impl Phones {
         })
     }
 
+    /// The phone starting to play is the moment to note whether the PC hears it.
+    fn check_when_playing(&self) {
+        let playing = self
+            .sound()
+            .is_some_and(|s| s.connected && s.playing == Some(true) && s.muted == Some(false) && s.volume > Some(0));
+        let connected = self.app.try_state::<App>().is_some_and(|a| a.audio.status().kind == StatusKind::Connected);
+        let mut last = self.playing.lock().unwrap_or_else(|p| p.into_inner());
+        let started = playing && !std::mem::replace(&mut last.0, playing);
+        last.0 = playing;
+        if started && connected && last.1.is_none_or(|at| at.elapsed() >= CHECK_GAP) {
+            last.1 = Some(Instant::now());
+            tether_win::log_sound_check_later("the phone says it is playing", CHECK_AFTER);
+        }
+    }
+
     fn sound_changed(&self) {
+        self.check_when_playing();
         if self.app.get_webview_window(window::LABEL).is_some() {
             // The window may be gone by the time this runs; that is fine.
             let _ = self.app.emit_to(window::LABEL, SOUND, ());
@@ -524,6 +548,7 @@ pub fn start(app: &AppHandle, data: &Path, local: &Path) {
         approval: Approval::default(),
         notice: Mutex::default(),
         tray: Mutex::default(),
+        playing: Mutex::default(),
         seen_paired: AtomicBool::new(false),
         seen_connected: AtomicBool::new(false),
     });

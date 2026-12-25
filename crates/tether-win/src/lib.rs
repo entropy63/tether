@@ -29,6 +29,8 @@ mod ocr;
 #[cfg(windows)]
 mod paste;
 #[cfg(windows)]
+mod sound_check;
+#[cfg(windows)]
 mod target;
 #[cfg(windows)]
 pub mod winv;
@@ -46,6 +48,8 @@ pub use imp::{list_phones, watch_power, PowerWatch, WinAudio};
 pub use ocr::serve_pictures;
 #[cfg(windows)]
 pub use paste::paste_into;
+#[cfg(windows)]
+pub use sound_check::{log_sound_check, log_sound_check_later};
 #[cfg(windows)]
 pub use target::{current_target, foreground_window};
 
@@ -68,6 +72,6 @@ pub use pictures::{Reader, Reading};
 mod other;
 #[cfg(not(windows))]
 pub use other::{
-    current_target, foreground_window, list_phones, paste_into, serve_pictures, set_autostart, set_clipboard,
-    watch_power, winv, ClipHost, Dpapi, PowerWatch, WinAudio,
+    current_target, foreground_window, list_phones, log_sound_check, log_sound_check_later, paste_into, serve_pictures,
+    set_autostart, set_clipboard, watch_power, winv, ClipHost, Dpapi, PowerWatch, WinAudio,
 };

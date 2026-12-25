@@ -46,6 +46,29 @@ machine. The Windows test run drives the installed app with a pretend phone
   at most 2 minutes late).
 - What Windows answers when another receiver app already holds the phone. Tether shows
   the "close the other app" advice only when Windows says "denied".
+- Why the sound sometimes stops until disconnect and connect. The cause is not known.
+  0.7.0 adds Reconnect and log lines; the repair it does by itself covers only a link
+  that Windows closed without saying so, or that did not stay open.
+
+### Reading the log after silent sound
+
+Press **Reconnect** (or Disconnect) while it is silent, then read the lines before it:
+
+| Line | Points to |
+| --- | --- |
+| `audio check (Reconnect pressed): phone source unplugged` or `not present` | Windows says it is connected but the sound source is not there |
+| `... phone source active, PC output silent` | the link looks right, but the phone is not sending, or not to this PC |
+| `audio: the PC's sound output changed` shortly before the silence | the output switch |
+| `... PC output muted` | the PC is muted |
+| `audio: Windows says the link is closed`, `Windows answered the open with ...` | the link dropping and failing to reopen |
+
+`phone source` is Windows' recording source for the phone (`A2DP SNK` in its name);
+whether its state really follows the sound is itself untested.
+
+## Phone sound controls (PC half of 0.7.0)
+
+- Never used with a real phone: that the buttons and slider do the right thing in the
+  phone's players, and that the phone reports back.
 
 ## Phone control (PC half)
 
