@@ -428,14 +428,26 @@ impl Replica {
         id: &str,
         now: Clock,
     ) -> Result<Progress, SyncError> {
-        let content = if store.is_shared(id) { store.content(id).ok() } else { None };
-        let Some(content) = content else {
+        if !store.is_shared(id) {
             self.stop_upload(link, id, now)?;
             return Ok(Progress::Gone);
-        };
+        }
         let mut moving = self.moving.remove(id).unwrap_or_default();
-        let (part, piece, total, tag, whole_total) = match &content {
-            Content::Files { paths, bytes } => {
+        // A picture is read and decrypted once, not again for every piece of it.
+        let mut files = None;
+        if moving.picture.is_empty() {
+            match store.content(id).ok() {
+                Some(Content::Files { paths, bytes }) => files = Some((paths, bytes)),
+                Some(Content::Image { png, .. }) => moving.picture = png,
+                Some(Content::Text { .. }) => return Ok(Progress::Gone),
+                None => {
+                    self.stop_upload(link, id, now)?;
+                    return Ok(Progress::Gone);
+                }
+            }
+        }
+        let (part, piece, total, tag, whole_total) = match &files {
+            Some((paths, bytes)) => {
                 let Some(path) = paths.get(moving.file as usize) else { return Ok(Progress::Done) };
                 let Ok((total, tag, piece)) = read_piece(Path::new(path), moving.offset) else {
                     self.stop_upload(link, id, now)?;
@@ -451,12 +463,12 @@ impl Replica {
                 // The first piece of a file only asks how much the PC has.
                 (Part::File(moving.file), piece, total, tag, *bytes)
             }
-            Content::Image { png, .. } => {
+            None => {
+                let png = &moving.picture;
                 let from = (moving.offset as usize).min(png.len());
                 let piece = png[from..png.len().min(from + wire::CHUNK)].to_vec();
                 (Part::Image, piece, png.len() as u64, 0, png.len() as u64)
             }
-            Content::Text { .. } => return Ok(Progress::Gone),
         };
         let ask = Ask::Put { id: id.to_owned(), part, offset: moving.offset, total, tag, data: wire::encode(&piece) };
         let have = match self.ask(link, ask, NO_WAIT, now) {
@@ -472,13 +484,10 @@ impl Replica {
         moving.offset = have;
         let done = moving.done + have;
         if have == total {
-            let files = match &content {
-                Content::Files { paths, .. } => paths.len(),
-                _ => 1,
-            };
+            let count = files.as_ref().map_or(1, |(paths, _)| paths.len());
             moving.done += total;
             (moving.file, moving.offset, moving.tag) = (moving.file + 1, 0, 0);
-            if moving.file as usize >= files {
+            if moving.file as usize >= count {
                 return Ok(Progress::Done);
             }
         }
