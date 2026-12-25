@@ -73,6 +73,76 @@ pub fn gpu_percent<'a>(items: impl IntoIterator<Item = (&'a str, f64)>, luid: (u
     engines.values().copied().reduce(f64::max).map(|busiest| busiest.min(100.0).round() as u8)
 }
 
+/// One graphics card as Windows lists it.
+pub struct Card {
+    pub name: String,
+    /// Windows' (high, low) id of the card.
+    pub luid: (u32, u32),
+    /// Memory of its own, and the most of the PC's memory it may borrow.
+    pub dedicated: u64,
+    pub shared: u64,
+    pub celsius: Option<i16>,
+}
+
+/// With less memory of its own than this a card is part of the processor, and its
+/// memory is mostly borrowed.
+const OWN_MEMORY: u64 = 512 << 20;
+
+/// One counter's value per name.
+pub type Items = [(String, f64)];
+
+/// The bytes a card's memory counter says, over all its parts. Names are such as
+/// `luid_0x00000000_0x0000C2A3_phys_0`.
+fn card_bytes(items: &Items, luid: (u32, u32)) -> Option<u64> {
+    let card = format!("luid_0x{:08x}_0x{:08x}_", luid.0, luid.1);
+    items
+        .iter()
+        .filter(|(name, value)| name.to_ascii_lowercase().contains(&card) && value.is_finite() && *value >= 0.0)
+        .map(|(_, value)| *value as u64)
+        .reduce(u64::saturating_add)
+}
+
+/// Every graphics card, in Windows' order. `engines`, `own` and `borrowed` are the
+/// counters for how busy the cards are and how much memory of each kind is in use.
+pub fn gpu_list(cards: &[Card], engines: &Items, own: &Items, borrowed: &Items) -> Vec<GpuStats> {
+    cards
+        .iter()
+        .map(|card| {
+            let used_own = card_bytes(own, card.luid);
+            let (used, total) = if card.dedicated < OWN_MEMORY {
+                let used = used_own.zip(card_bytes(borrowed, card.luid)).map(|(a, b)| a.saturating_add(b));
+                (used, card.dedicated.saturating_add(card.shared))
+            } else {
+                (used_own, card.dedicated)
+            };
+            GpuStats {
+                name: card.name.clone(),
+                percent: gpu_percent(engines.iter().map(|(n, v)| (n.as_str(), *v)), card.luid),
+                celsius: card.celsius,
+                memory: used.filter(|_| total > 0).map(|used| Usage { used: used.min(total), total }),
+            }
+        })
+        .collect()
+}
+
+/// Every disk with a letter, such as `C:`, with its space. `idle`, `read` and
+/// `write` are Windows' counters per letter.
+pub fn disk_list(drives: Vec<(String, Option<Usage>)>, idle: &Items, read: &Items, write: &Items) -> Vec<DiskStats> {
+    let of = |items: &Items, name: &str| {
+        items.iter().find(|(n, v)| n.eq_ignore_ascii_case(name) && v.is_finite() && *v >= 0.0).map(|(_, v)| *v)
+    };
+    drives
+        .into_iter()
+        .map(|(name, space)| DiskStats {
+            active_percent: of(idle, &name).map(|idle| (100.0 - idle).clamp(0.0, 100.0).round() as u8),
+            read: of(read, &name).map(|bytes| bytes.round() as u64),
+            write: of(write, &name).map(|bytes| bytes.round() as u64),
+            name,
+            space,
+        })
+        .collect()
+}
+
 /// Bytes moved by one network card since it started.
 #[derive(Clone, Copy)]
 pub struct Traffic {
@@ -145,6 +215,58 @@ mod tests {
         assert_eq!(gpu_percent(items, (0, 0xFFFF)), Some(99));
         assert_eq!(gpu_percent(items, (0, 1)), None, "no counter for the card");
         assert_eq!(gpu_percent([(items[0].0, 80.0), (items[1].0, 80.0)], (0, 0xC2A3)), Some(100));
+    }
+
+    const GIB: u64 = 1 << 30;
+
+    fn card(name: &str, low: u32, dedicated: u64, celsius: Option<i16>) -> Card {
+        Card { name: name.into(), luid: (0, low), dedicated, shared: 8 * GIB, celsius }
+    }
+
+    fn items(list: &[(&str, f64)]) -> Vec<(String, f64)> {
+        list.iter().map(|(n, v)| (n.to_string(), *v)).collect()
+    }
+
+    #[test]
+    fn no_card_one_card_and_several() {
+        assert_eq!(gpu_list(&[], &[], &[], &[]), []);
+
+        let one = [card("GeForce", 0xA, 8 * GIB, Some(51))];
+        let engines = items(&[("pid_1_luid_0x00000000_0x0000000A_phys_0_eng_0_engtype_3D", 40.0)]);
+        let own = items(&[("luid_0x00000000_0x0000000A_phys_0", GIB as f64)]);
+        let list = gpu_list(&one, &engines, &own, &[]);
+        assert_eq!(list.len(), 1);
+        assert_eq!((list[0].percent, list[0].celsius), (Some(40), Some(51)));
+        assert_eq!(list[0].memory, Some(Usage { used: GIB, total: 8 * GIB }));
+
+        // A card in the processor counts what it borrows; one with no counters says nothing.
+        let two =
+            [card("Radeon", 0xA, 8 * GIB, None), card("Intel", 0xB, 128 << 20, None), card("Other", 0xC, 0, None)];
+        let own = items(&[("luid_0x00000000_0x0000000B_phys_0", (64 << 20) as f64)]);
+        let borrowed = items(&[("luid_0x00000000_0x0000000B_phys_0", GIB as f64)]);
+        let list = gpu_list(&two, &[], &own, &borrowed);
+        assert_eq!(list.iter().map(|g| g.name.as_str()).collect::<Vec<_>>(), ["Radeon", "Intel", "Other"]);
+        assert_eq!((list[0].percent, list[0].memory), (None, None));
+        assert_eq!(list[1].memory, Some(Usage { used: GIB + (64 << 20), total: 8 * GIB + (128 << 20) }));
+        assert_eq!(list[2].memory, None);
+    }
+
+    #[test]
+    fn no_disk_one_disk_and_several() {
+        assert_eq!(disk_list(Vec::new(), &[], &[], &[]), []);
+
+        let space = Some(Usage { used: 1, total: 2 });
+        let drives = vec![("C:".to_string(), space), ("D:".to_string(), None)];
+        let idle = items(&[("_Total", 50.0), ("C:", 75.4), ("HarddiskVolume3", 0.0)]);
+        let read = items(&[("C:", 1024.4)]);
+        let write = items(&[("C:", 0.0)]);
+        let list = disk_list(drives, &idle, &read, &write);
+        assert_eq!(
+            list[0],
+            DiskStats { name: "C:".into(), space, active_percent: Some(25), read: Some(1024), write: Some(0) }
+        );
+        assert_eq!(list[1], DiskStats { name: "D:".into(), ..DiskStats::default() });
+        assert_eq!(disk_list(vec![("C:".into(), None)], &idle, &[], &[]).len(), 1);
     }
 
     #[test]
