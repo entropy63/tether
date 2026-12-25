@@ -57,8 +57,13 @@ machine. The Windows test run drives the installed app with a pretend phone
 - Reconnect (when the mute brought nothing) closes the link, opens another paired
   device for a moment and opens the phone again ten seconds after the press. On the
   main PC the person's own fix was that switch, very likely to a paired watch. Not
-  tried: Tether doing it, and whether the switch or the time is what matters. It is
-  only done for the button, never by itself.
+  tried: Tether doing it, and whether the switch or the time is what matters.
+  Disconnect and then Connect does the same, so Connect then takes up to about ten
+  seconds.
+- 0.9.3 does the same by itself when the phone says it is playing and nothing is heard
+  after the mute, once until sound is heard again. It needs the phone app 0.3.3 or
+  later. A phone playing to its own headphones while connected would look the same
+  and get that one reconnect. Android may pause the music when the link closes.
 - If Tether is ended from Task Manager in that one second, the phone's entry stays
   muted in the volume mixer until it is unmuted there.
 

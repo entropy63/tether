@@ -1,10 +1,11 @@
 //! For phone sound that is not heard while the link says it is open.
 //!
-//! Closing the link and opening it again does not bring such sound back. Stopping
-//! and restarting only the PC's side of the stream is harmless while nothing is
-//! heard, so it is what gets tried: once after a connection and once when the phone
-//! says it starts to play, and no more after a few in a row that changed nothing.
-//! The link itself is only reopened by the Reconnect button.
+//! First the small step: stopping and restarting only the PC's side of the stream,
+//! which is harmless while nothing is heard. It is tried once after a connection and
+//! once when the phone starts to play, and no more after a few in a row that changed
+//! nothing. If the phone says it is playing and the step brings nothing, the link is
+//! made anew (the Reconnect button's way), once, and not again until sound has been
+//! heard: a phone playing to its own headphones must not be reconnected over and over.
 
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
@@ -36,30 +37,49 @@ pub trait PhoneSound {
 #[derive(Default)]
 pub struct Repair {
     failed: u8,
+    /// The link has been made anew by itself and no sound has been heard since.
+    /// Kept from one connection to the next.
+    reopened: bool,
 }
 
 impl Repair {
-    /// Listens, and restarts the PC's side once if nothing is heard.
-    pub fn check(&mut self, why: &str, sound: &mut impl PhoneSound) {
+    /// Listens, and restarts the PC's side once if nothing is heard. True if the
+    /// link itself should now be made anew.
+    #[must_use]
+    pub fn check(&mut self, why: &str, playing: bool, sound: &mut impl PhoneSound) -> bool {
         match sound.listen() {
             Heard::Sound => {
-                self.failed = 0;
+                self.arrived();
                 log::info!("audio repair ({why}): sound is arriving");
+                return false;
             }
             Heard::Nothing if self.failed >= LIMIT => {
                 log::info!("audio repair ({why}): nothing heard; {LIMIT} restarts did not help, not trying again");
             }
             Heard::Nothing => {
                 log::info!("audio repair ({why}): nothing heard, restarting the PC's side of the stream");
-                if !self.restart(why, sound) {
-                    self.failed += 1;
+                if self.restart(why, sound) {
+                    return false;
                 }
+                self.failed += 1;
             }
             Heard::TurnedDown => {
-                log::info!("audio repair ({why}): the phone is muted or at zero on the PC, left alone")
+                log::info!("audio repair ({why}): the phone is muted or at zero on the PC, left alone");
+                return false;
             }
             Heard::NotListed => log::info!("audio repair ({why}): the phone is not in the Windows mixer"),
         }
+        if !playing || self.reopened {
+            return false;
+        }
+        self.reopened = true;
+        log::info!("audio repair ({why}): the phone is playing and nothing is heard, making the link anew");
+        true
+    }
+
+    fn arrived(&mut self) {
+        self.failed = 0;
+        self.reopened = false;
     }
 
     /// For the Reconnect button: whether the link still has to be reopened. With
@@ -81,7 +101,7 @@ impl Repair {
         }
         let came = sound.listen() == Heard::Sound;
         if came {
-            self.failed = 0;
+            self.arrived();
             log::info!("audio repair ({why}): sound after the restart");
         } else {
             log::info!("audio repair ({why}): still nothing after the restart");
@@ -106,7 +126,7 @@ impl Default for RepairTiming {
 
 enum Msg {
     Connected(bool),
-    Playing,
+    Playing(bool),
     Reconnect,
 }
 
@@ -122,9 +142,9 @@ impl RepairHandle {
         let _ = self.tx.send(Msg::Connected(connected));
     }
 
-    /// The phone says it has started to play.
-    pub fn phone_playing(&self) {
-        let _ = self.tx.send(Msg::Playing);
+    /// The phone says it has started or stopped playing.
+    pub fn phone_playing(&self, playing: bool) {
+        let _ = self.tx.send(Msg::Playing(playing));
     }
 
     /// The Reconnect button, while connected.
@@ -151,6 +171,7 @@ pub fn start(
 fn run(mut sound: impl PhoneSound, timing: RepairTiming, rx: Receiver<Msg>, reconnect: impl Fn()) {
     let mut repair = Repair::default();
     let mut connected = false;
+    let mut playing = false;
     let mut due: Option<(Instant, &'static str)> = None;
     loop {
         let msg = match due {
@@ -158,7 +179,9 @@ fn run(mut sound: impl PhoneSound, timing: RepairTiming, rx: Receiver<Msg>, reco
                 Ok(msg) => msg,
                 Err(RecvTimeoutError::Timeout) => {
                     due = None;
-                    repair.check(why, &mut sound);
+                    if repair.check(why, playing, &mut sound) {
+                        reconnect();
+                    }
                     continue;
                 }
                 Err(RecvTimeoutError::Disconnected) => return,
@@ -171,18 +194,18 @@ fn run(mut sound: impl PhoneSound, timing: RepairTiming, rx: Receiver<Msg>, reco
         match msg {
             Msg::Connected(now) if now != connected => {
                 connected = now;
-                repair = Repair::default();
+                repair.failed = 0;
                 due = now.then(|| (Instant::now() + timing.after_connect, "after connecting"));
             }
             Msg::Connected(_) => {}
-            Msg::Playing if connected => {
+            Msg::Playing(now) => {
+                playing = now;
                 // A look already due sooner stays.
                 let at = Instant::now() + timing.after_playing;
-                if due.is_none_or(|(sooner, _)| at < sooner) {
+                if now && connected && due.is_none_or(|(sooner, _)| at < sooner) {
                     due = Some((at, "the phone says it is playing"));
                 }
             }
-            Msg::Playing => {}
             Msg::Reconnect => {
                 due = None;
                 if repair.reconnect_needed(&mut sound) {
@@ -233,14 +256,14 @@ mod tests {
     #[test]
     fn sound_that_arrives_is_left_alone() {
         let mut fake = Fake::hearing(&[Heard::Sound]);
-        Repair::default().check("test", &mut fake);
+        let _ = Repair::default().check("test", false, &mut fake);
         assert_eq!(fake.restarts(), 0);
     }
 
     #[test]
     fn nothing_heard_restarts_once_and_listens_again() {
         let mut fake = Fake::hearing(&[Heard::Nothing, Heard::Sound]);
-        Repair::default().check("test", &mut fake);
+        let _ = Repair::default().check("test", false, &mut fake);
         assert_eq!(*fake.calls.lock().unwrap(), ["listen", "restart", "listen"]);
     }
 
@@ -248,7 +271,7 @@ mod tests {
     fn a_muted_or_missing_phone_is_not_touched() {
         for heard in [Heard::TurnedDown, Heard::NotListed] {
             let mut fake = Fake::hearing(&[heard]);
-            Repair::default().check("test", &mut fake);
+            let _ = Repair::default().check("test", false, &mut fake);
             assert_eq!(fake.restarts(), 0, "{heard:?}");
         }
     }
@@ -258,13 +281,13 @@ mod tests {
         let mut fake = Fake::default();
         let mut repair = Repair::default();
         for _ in 0..10 {
-            repair.check("test", &mut fake);
+            let _ = repair.check("test", false, &mut fake);
         }
         assert_eq!(fake.restarts(), usize::from(LIMIT));
 
         fake.heard.lock().unwrap().push_back(Heard::Sound);
-        repair.check("test", &mut fake);
-        repair.check("test", &mut fake);
+        let _ = repair.check("test", false, &mut fake);
+        let _ = repair.check("test", false, &mut fake);
         assert_eq!(fake.restarts(), usize::from(LIMIT) + 1);
     }
 
@@ -273,7 +296,7 @@ mod tests {
         let mut fake = Fake { cannot_restart: true, ..Fake::default() };
         let mut repair = Repair::default();
         for _ in 0..10 {
-            repair.check("test", &mut fake);
+            let _ = repair.check("test", false, &mut fake);
         }
         assert_eq!(fake.restarts(), usize::from(LIMIT));
     }
@@ -331,7 +354,7 @@ mod tests {
         let handle = start(fake.clone(), quick(), || {});
         handle.connected(true);
         handle.connected(false);
-        handle.phone_playing();
+        handle.phone_playing(true);
         settle();
         assert_eq!(fake.listens(), 0);
     }
@@ -342,7 +365,7 @@ mod tests {
         let handle = start(fake.clone(), quick(), || {});
         handle.connected(true);
         until(|| fake.restarts() == 1);
-        handle.phone_playing();
+        handle.phone_playing(true);
         until(|| fake.restarts() == 2);
     }
 
@@ -353,7 +376,8 @@ mod tests {
         handle.connected(true);
         for n in 1..=usize::from(LIMIT) {
             until(|| fake.restarts() == n);
-            handle.phone_playing();
+            handle.phone_playing(false);
+            handle.phone_playing(true);
         }
         settle();
         assert_eq!(fake.restarts(), usize::from(LIMIT));
@@ -373,5 +397,49 @@ mod tests {
         handle.reconnect();
         until(|| *reopened.lock().unwrap() == 1);
         assert_eq!(fake.restarts(), 1);
+    }
+
+    #[test]
+    fn while_the_phone_plays_silence_makes_the_link_anew_once_until_sound_is_heard() {
+        let mut fake = Fake::default();
+        let mut repair = Repair::default();
+        assert!(repair.check("test", true, &mut fake));
+        assert_eq!(fake.restarts(), 1, "the smaller step comes first");
+        for _ in 0..5 {
+            assert!(!repair.check("test", true, &mut fake));
+        }
+        fake.heard.lock().unwrap().push_back(Heard::Sound);
+        assert!(!repair.check("test", true, &mut fake));
+        assert!(repair.check("test", true, &mut fake));
+    }
+
+    #[test]
+    fn the_link_is_not_made_anew_by_itself_for_a_paused_or_muted_phone() {
+        let mut fake = Fake::default();
+        assert!(!Repair::default().check("test", false, &mut fake));
+        let mut fake = Fake::hearing(&[Heard::TurnedDown]);
+        assert!(!Repair::default().check("test", true, &mut fake));
+        // Sound after the restart is enough.
+        let mut fake = Fake::hearing(&[Heard::Nothing, Heard::Sound]);
+        assert!(!Repair::default().check("test", true, &mut fake));
+        // No entry at all is silence too.
+        let mut fake = Fake::hearing(&[Heard::NotListed]);
+        assert!(Repair::default().check("test", true, &mut fake));
+    }
+
+    #[test]
+    fn a_playing_phone_gets_one_new_link_however_many_connections_follow() {
+        let fake = Fake::default();
+        let reopened = Arc::new(Mutex::new(0));
+        let count = reopened.clone();
+        let handle = start(fake.clone(), quick(), move || *count.lock().unwrap() += 1);
+        handle.phone_playing(true);
+        for n in 1..=4 {
+            handle.connected(false);
+            handle.connected(true);
+            until(|| fake.restarts() >= n.min(usize::from(LIMIT)));
+            settle();
+        }
+        assert_eq!(*reopened.lock().unwrap(), 1);
     }
 }

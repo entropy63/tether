@@ -177,7 +177,7 @@ fn name_of(event: &AudioEvent) -> Option<&'static str> {
         AudioEvent::InRange => Some("phone seen nearby"),
         AudioEvent::ConnectNow => Some("Connect pressed"),
         AudioEvent::DisconnectNow => Some("Disconnect pressed"),
-        AudioEvent::Reconnect => Some("Reconnect pressed"),
+        AudioEvent::Reconnect => Some("making the link anew"),
         AudioEvent::ConnectDone(_) | AudioEvent::Tick => None,
     }
 }

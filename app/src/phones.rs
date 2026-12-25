@@ -324,12 +324,11 @@ impl Phones {
             .is_some_and(|s| s.connected && s.playing == Some(true) && s.muted == Some(false) && s.volume > Some(0));
         let connected = self.app.try_state::<App>().is_some_and(|a| a.audio.status().kind == StatusKind::Connected);
         let mut last = self.playing.lock().unwrap_or_else(|p| p.into_inner());
-        let started = playing && !std::mem::replace(&mut last.0, playing);
-        last.0 = playing;
-        if started {
-            // It looks only while connected, and does nothing if the sound is there.
+        let changed = std::mem::replace(&mut last.0, playing) != playing;
+        let started = changed && playing;
+        if changed {
             if let Some(app) = self.app.try_state::<App>() {
-                app.repair.phone_playing();
+                app.repair.phone_playing(playing);
             }
         }
         if started && connected && last.1.is_none_or(|at| at.elapsed() >= CHECK_GAP) {
