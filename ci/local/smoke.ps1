@@ -11,7 +11,8 @@ $tool = Join-Path $script:root 'ci\fixtures\ci-tool.exe'
 $exe = $script:exe; $cfg = $script:cfg; $log = $script:log; $work = $script:work
 if ((Get-FileHash $tool).Hash -ne (Get-Content "$tool.sha256" -Raw).Trim().Split(' ')[0]) { throw 'ci-tool.exe is not the committed one' }
 # The helper crashes at start on some builds: then what needs it is skipped, not passed.
-$tp = Start-Process $tool -PassThru -Wait -WindowStyle Hidden; $toolWorks = $tp.ExitCode -ge 0 -and $tp.ExitCode -lt 256
+# Output to files: otherwise Windows may stop at a question nobody answers, for a downloaded copy.
+$tp = Start-Process $tool -PassThru -Wait -WindowStyle Hidden -RedirectStandardOutput (Join-Path $work 'tool-out.txt') -RedirectStandardError (Join-Path $work 'tool-err.txt'); $toolWorks = $tp.ExitCode -ge 0 -and $tp.ExitCode -lt 256
 
 function Tree {
   $all = @(Get-CimInstance Win32_Process)
