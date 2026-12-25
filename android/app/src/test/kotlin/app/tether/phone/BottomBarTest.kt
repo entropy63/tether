@@ -1,6 +1,13 @@
 package app.tether.phone
 
 import androidx.activity.ComponentActivity
+import org.junit.Assert.assertFalse
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -79,6 +86,28 @@ class BottomBarTest {
     private fun toTheEnd() {
         compose.onNode(hasScrollToIndexAction()).performScrollToIndex(many.size - 1)
         compose.waitForIdle()
+    }
+
+    /** Five tabs on a narrow phone with the largest text: no name may lose a letter. */
+    @Test
+    @Config(qualifiers = "w360dp-h780dp-xhdpi")
+    fun all_five_names_fit_with_large_text() {
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, 2f)) {
+                TetherTheme(dark = true) { WithBottomBar(Tab.Settings, {}) {} }
+            }
+        }
+        compose.waitForIdle()
+        assertEquals(5, Tab.entries.size)
+        for (tab in Tab.entries) {
+            val laid = mutableListOf<TextLayoutResult>()
+            compose.onNodeWithText(tab.label, useUnmergedTree = true)
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(laid) }
+            val text = laid.single()
+            assertEquals("${tab.label} is whole", tab.label.length, text.getLineEnd(0, visibleEnd = true))
+            assertFalse("${tab.label} is cut off", text.isLineEllipsized(0))
+        }
     }
 
     @Test

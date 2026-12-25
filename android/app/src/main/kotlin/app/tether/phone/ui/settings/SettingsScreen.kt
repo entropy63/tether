@@ -77,7 +77,6 @@ data class SettingsUi(
 )
 
 class SettingsActions(
-    val back: () -> Unit = {},
     val theme: (ThemeChoice) -> Unit = {},
     val toggleWidgetButton: (WidgetButton) -> Unit = {},
     val removePc: () -> Unit = {},
@@ -105,16 +104,7 @@ fun SettingsScreen(ui: SettingsUi, actions: SettingsActions, modifier: Modifier 
                 .padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 20.dp + LocalBottomCover.current),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable(role = Role.Button, onClick = actions.back),
-                    contentAlignment = Alignment.Center,
-                ) { Glyph(R.drawable.ic_back, 22.dp, description = "Back") }
-                Label("Settings", inter(22f, 750), Modifier.padding(start = 4.dp, top = 8.dp, bottom = 10.dp))
-            }
+            Label("Settings", inter(22f, 750), Modifier.padding(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 2.dp))
 
             if (ui.localNetworkMissing) {
                 Tile(Modifier.fillMaxWidth()) {

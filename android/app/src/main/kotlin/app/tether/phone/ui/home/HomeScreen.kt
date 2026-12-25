@@ -77,7 +77,6 @@ import kotlinx.coroutines.delay
 class HomeActions(
     val wake: () -> Unit = {},
     val run: (Command) -> Unit = {},
-    val settings: () -> Unit = {},
     val pairAgain: () -> Unit = {},
     val allowLocalNetwork: () -> Unit = {},
     /** The menu with each PC app's volume. */
@@ -120,7 +119,7 @@ fun HomeScreen(
                 .padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 20.dp + cover),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Header(ui, actions.settings)
+            Header(ui)
             if (ui.offerPairAgain) {
                 Notice("Pair again to keep using it.", "Pair again", actions.pairAgain)
             }
@@ -210,28 +209,14 @@ private fun statusColor(dot: StatusDot): Color = when (dot) {
 }
 
 @Composable
-private fun Header(ui: HomeUi, settings: () -> Unit) {
+private fun Header(ui: HomeUi) {
     val colors = LocalColors.current
-    Row(
-        Modifier.padding(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Column(Modifier.weight(1f)) {
-            Label(ui.pcName, inter(22f, 750), lines = 1)
-            Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                Dot(statusColor(ui.dot))
-                Label(ui.status, inter(13f, 450), Modifier.padding(start = 6.dp).testTag("status"), colors.muted)
-            }
+    Column(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 2.dp)) {
+        Label(ui.pcName, inter(22f, 750), lines = 1)
+        Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            Dot(statusColor(ui.dot))
+            Label(ui.status, inter(13f, 450), Modifier.padding(start = 6.dp).testTag("status"), colors.muted)
         }
-        Box(
-            Modifier
-                .size(42.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(colors.raise)
-                .clickable(role = Role.Button, onClick = settings),
-            contentAlignment = Alignment.Center,
-        ) { Glyph(R.drawable.ic_settings, 22.dp, colors.icon, "Settings") }
     }
 }
 

@@ -181,7 +181,8 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
                         Screen.Clipboard -> Tab.Clipboard
                         Screen.Keys -> Tab.Keys
                         Screen.Stats -> Tab.Stats
-                        else -> null
+                        Screen.Settings -> Tab.Settings
+                        Screen.PairAgain -> null
                     },
                     onSelect = {
                         screen = when (it) {
@@ -189,6 +190,7 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
                             Tab.Clipboard -> Screen.Clipboard
                             Tab.Keys -> Screen.Keys
                             Tab.Stats -> Screen.Stats
+                            Tab.Settings -> Screen.Settings
                         }
                     },
                     // The keyboard needs the room.
@@ -217,7 +219,6 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
                                 checkCopies = clipboard::allowLogs,
                                 tryOtherWays = clipboard::tryOtherWays,
                                 addWidget = { requestWidget(context) },
-                                back = { screen = Screen.Home },
                                 theme = app::setTheme,
                                 toggleWidgetButton = {
                                     app.settings.setWidgetButtons(WidgetButtons.toggle(prefs.widgetButtons, it))
@@ -259,7 +260,6 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
                             actions = HomeActions(
                                 wake = repository::wake,
                                 run = repository::send,
-                                settings = { screen = Screen.Settings },
                                 pairAgain = { ownerFirst("Pair again") { screen = Screen.PairAgain } },
                                 allowLocalNetwork = localNetwork.allow,
                                 mixer = { mixerOpen = true },
