@@ -11,10 +11,12 @@
 //! * Phone drops or a try fails: try again after 2 s, then 4, 8, 16 ... up to 2 min.
 //! * Phone seen in range again: try now, but not within 30 s of the last try, and
 //!   without restarting the slow-down (Windows may report this often).
-//! * "Reconnect": close, wait a moment, open again. For sound that has stopped
-//!   while the link still says it is open.
+//! * "Reconnect": close, open another paired device for a moment if there is one,
+//!   and open again ten seconds after the press. For sound that has stopped while
+//!   the link still says it is open. (The app first tries `repair`.)
 //! * "Disconnect" in the UI holds the connection off until "Connect" is pressed,
 //!   the app restarts, or a related setting changes.
+//! * "Connect" after a "Disconnect" of an open link does what "Reconnect" does.
 
 use crate::settings::AudioSettings;
 use serde::Serialize;
@@ -49,7 +51,7 @@ pub enum AudioEvent {
     ConnectNow,
     /// The user pressed Disconnect.
     DisconnectNow,
-    /// The user pressed Reconnect.
+    /// Make the link anew: the Reconnect button, or `repair` by itself.
     Reconnect,
     /// A timer the controller asked for has passed.
     Tick,
@@ -59,6 +61,8 @@ pub enum AudioEvent {
 pub enum Command {
     Connect(String),
     Disconnect,
+    /// Open another paired device for a moment and close it again.
+    Detour,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -77,8 +81,10 @@ impl Default for Timing {
     }
 }
 
-/// How long Reconnect leaves the link closed, so the phone notices.
-const RECONNECT_PAUSE_MS: Ms = 1_500;
+/// How long Reconnect leaves the link closed. Silent sound has come back after
+/// picking another device and then the phone again, which keeps the link closed for
+/// several seconds; whether the time is what helps is not known.
+const RECONNECT_PAUSE_MS: Ms = 10_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Phase {
@@ -180,6 +186,10 @@ pub struct Controller {
     phase: Phase,
     attempt: u32,
     held: bool,
+    /// When Disconnect closed a link that was open. The next Connect then makes the
+    /// link as Reconnect does: closing and opening it at once can give the same
+    /// silent sound back.
+    closed_at: Option<Ms>,
     /// The user asked for a connection while auto-connect is off: one try, no retries.
     manual_once: bool,
     last_failure: Option<Outcome>,
@@ -195,6 +205,7 @@ impl Controller {
             phase: Phase::Idle,
             attempt: 0,
             held: false,
+            closed_at: None,
             manual_once: false,
             last_failure: None,
             last_try_at: None,
@@ -233,6 +244,9 @@ impl Controller {
             AudioEvent::ConnectDone(res) => self.on_connect_done(res, now, &mut out),
             AudioEvent::Dropped => {
                 if self.phase == Phase::Connected || self.phase == Phase::Connecting {
+                    // Let the old object go now, so that the wait passes with
+                    // nothing held and the next try starts from nothing.
+                    out.push(Command::Disconnect);
                     self.phase = Phase::Idle;
                     self.manual_once = false;
                     if self.wanted() {
@@ -266,10 +280,21 @@ impl Controller {
                 if self.can_try() && matches!(self.phase, Phase::Idle | Phase::Waiting { .. }) {
                     self.manual_once = !self.cfg.auto_connect;
                     self.attempt = 0;
-                    self.start_connect(now, &mut out);
+                    match self.closed_at.take() {
+                        Some(closed) => {
+                            out.push(Command::Detour);
+                            self.last_try_at = Some(now);
+                            let until = now.max(closed + RECONNECT_PAUSE_MS);
+                            self.phase = Phase::Waiting { until };
+                        }
+                        None => self.start_connect(now, &mut out),
+                    }
                 }
             }
             AudioEvent::DisconnectNow => {
+                if self.phase == Phase::Connected {
+                    self.closed_at = Some(now);
+                }
                 if self.phase != Phase::Idle {
                     out.push(Command::Disconnect);
                 }
@@ -282,6 +307,7 @@ impl Controller {
                 if self.can_try() && self.phase != Phase::Connecting {
                     if self.phase == Phase::Connected {
                         out.push(Command::Disconnect);
+                        out.push(Command::Detour);
                     }
                     self.held = false;
                     self.manual_once = !self.cfg.auto_connect;
@@ -357,6 +383,7 @@ impl Controller {
         }
         match res {
             Outcome::Connected => {
+                self.closed_at = None;
                 self.phase = Phase::Connected;
                 self.attempt = 0;
                 self.last_failure = None;
@@ -502,7 +529,8 @@ mod tests {
     #[test]
     fn drop_retries_by_itself() {
         let mut c = connected();
-        assert!(c.handle(AudioEvent::Dropped, 60_000).is_empty());
+        // The old object is let go at once, so Windows has the wait to release it.
+        assert_eq!(c.handle(AudioEvent::Dropped, 60_000), vec![Command::Disconnect]);
         assert_eq!(c.status().kind, StatusKind::Waiting);
         assert_eq!(c.status().retry_in_s, Some(2));
         assert_eq!(c.handle(AudioEvent::Tick, 62_000), connect());
@@ -617,7 +645,33 @@ mod tests {
         assert_eq!(c.status().kind, StatusKind::Held);
         assert!(c.handle(AudioEvent::InRange, 20_000).is_empty());
         assert!(c.handle(AudioEvent::Resumed, 30_000).is_empty());
-        assert_eq!(c.handle(AudioEvent::ConnectNow, 40_000), connect());
+        // Connect after that makes the link as Reconnect does: the other paired
+        // device for a moment first.
+        assert_eq!(c.handle(AudioEvent::ConnectNow, 40_000), vec![Command::Detour]);
+        assert_eq!(c.handle(AudioEvent::Tick, 40_000), connect());
+    }
+
+    #[test]
+    fn a_quick_connect_after_disconnect_still_leaves_the_link_closed_long_enough() {
+        let mut c = connected();
+        c.handle(AudioEvent::DisconnectNow, 50_000);
+        assert_eq!(c.handle(AudioEvent::ConnectNow, 50_800), vec![Command::Detour]);
+        assert_eq!(c.next_wake(), Some(60_000));
+        assert!(c.handle(AudioEvent::InRange, 55_000).is_empty());
+        assert_eq!(c.handle(AudioEvent::Tick, 60_000), connect());
+        c.handle(AudioEvent::ConnectDone(Outcome::Connected), 61_000);
+        assert_eq!(c.status().kind, StatusKind::Connected);
+    }
+
+    #[test]
+    fn connect_without_an_open_link_before_it_tries_at_once() {
+        let mut c = ctl();
+        c.handle(AudioEvent::Settings(cfg(false, false)), 0);
+        assert_eq!(c.handle(AudioEvent::ConnectNow, 1_000), connect());
+        // Disconnect while still trying closed nothing that had worked.
+        c.handle(AudioEvent::DisconnectNow, 2_000);
+        c.handle(AudioEvent::ConnectDone(Outcome::TimedOut), 3_000);
+        assert_eq!(c.handle(AudioEvent::ConnectNow, 4_000), connect());
     }
 
     #[test]
@@ -685,12 +739,14 @@ mod tests {
     #[test]
     fn reconnect_closes_waits_a_moment_and_opens_again() {
         let mut c = connected();
-        assert_eq!(c.handle(AudioEvent::Reconnect, 50_000), vec![Command::Disconnect]);
-        assert_eq!(c.next_wake(), Some(51_500));
-        // Nothing hurries it: the phone needs the moment.
-        assert!(c.handle(AudioEvent::InRange, 50_500).is_empty());
-        assert_eq!(c.handle(AudioEvent::Tick, 51_500), connect());
-        c.handle(AudioEvent::ConnectDone(Outcome::Connected), 52_000);
+        // The other paired device is opened for a moment in between: it is what has
+        // brought silent sound back.
+        assert_eq!(c.handle(AudioEvent::Reconnect, 50_000), vec![Command::Disconnect, Command::Detour]);
+        assert_eq!(c.next_wake(), Some(60_000));
+        // Nothing hurries it: the phone needs the time.
+        assert!(c.handle(AudioEvent::InRange, 55_000).is_empty());
+        assert_eq!(c.handle(AudioEvent::Tick, 60_000), connect());
+        c.handle(AudioEvent::ConnectDone(Outcome::Connected), 61_000);
         assert_eq!(c.status().kind, StatusKind::Connected);
     }
 
@@ -704,7 +760,7 @@ mod tests {
         let mut c = ctl();
         c.handle(AudioEvent::Settings(cfg(false, false)), 0);
         assert!(c.handle(AudioEvent::Reconnect, 1_000).is_empty(), "nothing open to close");
-        assert_eq!(c.handle(AudioEvent::Tick, 2_500), connect());
+        assert_eq!(c.handle(AudioEvent::Tick, 11_000), connect());
     }
 
     #[test]

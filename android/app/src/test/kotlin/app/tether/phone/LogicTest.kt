@@ -1,5 +1,6 @@
 package app.tether.phone
 
+import app.tether.phone.link.TvSettings
 import app.tether.phone.link.Answer
 import app.tether.phone.link.Answers
 import app.tether.phone.link.AudioOutput
@@ -64,6 +65,8 @@ class CommandTest {
         Command.SetProjection(Projection.SecondOnly) to """{"do":"set_projection","mode":"second_only"}""",
         Command.SetLights(false) to """{"do":"set_lights","on":false}""",
         Command.SetTvMode(true) to """{"do":"set_tv_mode","on":true}""",
+        Command.SetTvSettings(TvSettings()) to
+            """{"do":"set_tv_settings","screen":"second_only","lights":"off","sound":null}""",
         Command.SetPhoneAudioPaused(true) to """{"do":"set_phone_audio_paused","paused":true}""",
         Command.SetAppVolume("a1", 40) to """{"do":"set_app_volume","id":"a1","percent":40}""",
         Command.SetAppMuted("a1", true) to """{"do":"set_app_muted","id":"a1","muted":true}""",

@@ -37,8 +37,10 @@ import app.tether.phone.ui.theme.inter
 enum class Tab(val label: String, val icon: Int) {
     Home("Home", R.drawable.ic_home),
     Clipboard("Clipboard", R.drawable.ic_clipboard),
-    Keys("Keys & mouse", R.drawable.ic_keyboard),
+    // "Keys & mouse" is the page's own title; five tabs have no room for it.
+    Keys("Keys", R.drawable.ic_keyboard),
     Stats("Stats", R.drawable.ic_chart),
+    Settings("Settings", R.drawable.ic_settings),
 }
 
 private val BarTop = 4.dp

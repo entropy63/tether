@@ -37,6 +37,8 @@ pub struct Pc {
     pub volume: Option<(u8, bool)>,
     pub projection: Option<Projection>,
     pub output: &'static str,
+    /// The TV's sound output is there.
+    pub tv: bool,
     pub signalrgb: bool,
     /// The sound sessions of the mixer; `None`: this PC has no mixer.
     pub sessions: Option<Vec<SoundSession>>,
@@ -60,6 +62,7 @@ impl Default for Pc {
             volume: Some((40, false)),
             projection: Some(Projection::Extend),
             output: "speakers",
+            tv: false,
             signalrgb: true,
             sessions: None,
             sound_reads: 0,
@@ -164,12 +167,19 @@ impl Machine for FakeMachine {
     }
     fn outputs(&self) -> Vec<AudioOutput> {
         let current = self.pc().output;
-        ["speakers", "headphones"]
+        let tv = self.pc().tv;
+        ["speakers", "headphones", "tv"]
+            .into_iter()
+            .filter(|id| tv || *id != "tv")
             .map(|id| AudioOutput { id: id.into(), name: id.to_uppercase(), current: id == current })
-            .into()
+            .collect()
     }
     fn set_output(&self, id: &str) -> Result<(), CommandError> {
-        self.pc().output = if id == "headphones" { "headphones" } else { "speakers" };
+        self.pc().output = match id {
+            "headphones" => "headphones",
+            "tv" => "tv",
+            _ => "speakers",
+        };
         self.note(format!("output {id}"))
     }
     fn projection(&self) -> Option<Projection> {
@@ -300,6 +310,8 @@ pub fn options(now: &Arc<Mutex<SystemTime>>) -> Options {
         timer_step: Duration::from_millis(5),
         input_silence: Duration::from_secs(30),
         pickup_wait: Duration::from_secs(2),
+        tv_sound_wait: Duration::from_millis(600),
+        tv_sound_step: Duration::from_millis(20),
         clock: Arc::new(move || *clock.lock().unwrap()),
         ..Options::default()
     }

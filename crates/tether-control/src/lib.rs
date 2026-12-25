@@ -35,7 +35,7 @@ pub use phone_media::PhoneSound;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
-pub use windows::{firewall, public_network, run_as_administrator, SystemMachine};
+pub use windows::{firewall, public_network, run_as_administrator, stats_report, SystemMachine};
 
 #[cfg(not(windows))]
 mod other;

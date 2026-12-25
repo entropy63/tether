@@ -54,4 +54,9 @@ fn one_reading_of_the_pc() {
     assert!(stats.disk_name.is_some_and(|n| n.len() == 2 && n.ends_with(':')));
     assert!(stats.uptime_secs.is_some_and(|u| u > 0));
     assert_eq!(stats.cpu_celsius, None);
+    assert!(stats.disks.iter().any(|d| d.space.is_some()));
+    // A second one right after measures from the first and needs no long wait.
+    let started = std::time::Instant::now();
+    assert!(pc.stats().cpu_percent.is_some());
+    assert!(started.elapsed() < std::time::Duration::from_secs(5));
 }

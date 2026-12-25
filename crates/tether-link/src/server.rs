@@ -77,6 +77,17 @@ pub trait Handler: Send + Sync + 'static {
     fn wait_ring(&self, _phone: Fingerprint, _seen: u64, _timeout: Duration) -> Option<Option<u64>> {
         None
     }
+    /// As [`Handler::wait_ring`], but also return as soon as the phone audio pause
+    /// is not `paused`; say how it is then.
+    fn wait_ring_or_audio(
+        &self,
+        phone: Fingerprint,
+        seen: u64,
+        _paused: bool,
+        timeout: Duration,
+    ) -> Option<(Option<u64>, Option<bool>)> {
+        self.wait_ring(phone, seen, timeout).map(|ring| (ring, None))
+    }
     /// The phone's media sound changed. `false`: this PC does not show it.
     fn media_report(&self, _phone: Fingerprint, _media: PhoneMedia) -> bool {
         false
@@ -442,10 +453,14 @@ fn serve(stream: TcpStream, config: Arc<ServerConfig>, shared: &Shared, id: u64)
                         Some(stats) => Response::Stats { stats },
                         None => Response::Refused { why: Refusal::Command(CommandError::Unavailable) },
                     },
-                    Request::Wait { secs, seen } => {
+                    Request::Wait { secs, seen, paused } => {
                         let timeout = Duration::from_secs(u64::from(secs.min(MAX_WAIT_SECS)));
-                        match shared.handler.wait_ring(phone, seen, timeout) {
-                            Some(ring) => Response::Wait { ring },
+                        let answer = match paused {
+                            Some(paused) => shared.handler.wait_ring_or_audio(phone, seen, paused, timeout),
+                            None => shared.handler.wait_ring(phone, seen, timeout).map(|ring| (ring, None)),
+                        };
+                        match answer {
+                            Some((ring, paused)) => Response::Wait { ring, paused },
                             None => Response::Refused { why: Refusal::Command(CommandError::Unavailable) },
                         }
                     }
@@ -555,6 +570,7 @@ fn name_of(command: &Command) -> &'static str {
         Command::SetProjection { .. } => "projection",
         Command::SetLights { .. } => "lights",
         Command::SetTvMode { .. } => "TV mode",
+        Command::SetTvSettings { .. } => "TV mode settings",
         Command::SetPhoneAudioPaused { .. } => "phone audio",
         Command::SetAppVolume { .. } => "app volume",
         Command::SetAppMuted { .. } => "app mute",

@@ -93,10 +93,14 @@ data class ClipAccess(
     val logNoAnswer: Boolean = false,
     /** Waiting for a while now, and no box has come up. */
     val logQuiet: Boolean = false,
+    /** The accessibility service is on, which needs no log at all. */
+    val noticing: Boolean = false,
 )
 
 /** Each link between a copy in another app and the PC, for the "Copy check" in Settings. */
 data class CopyCheck(
+    /** Copies are noticed by the accessibility service, not by the log. */
+    val noticing: Boolean = false,
     /** READ_LOGS. */
     val permission: Boolean = false,
     /** The process has the group that goes with it; `null` if it could not be seen. */

@@ -54,7 +54,7 @@ class ConfirmActivity : ComponentActivity() {
             }
             TetherTheme(dark) {
                 ConfirmCard(question, onCancel = ::finish) {
-                    sendBroadcast(actionIntent(this, button))
+                    sendBroadcast(actionIntent(this, button, widgetOf(intent)))
                     finish()
                 }
             }

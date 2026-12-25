@@ -6,6 +6,7 @@ import app.tether.phone.link.Answers
 import app.tether.phone.link.Link
 import app.tether.phone.link.LinkCode
 import app.tether.phone.link.Opened
+import app.tether.phone.link.Woken
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
@@ -14,12 +15,22 @@ import kotlin.concurrent.thread
 interface RingPort {
     fun open(identity: ByteArray, record: String): Answer<Opened>
     fun wait(handle: Long, secs: Int, seen: Long): Answer<Long?>
+
+    /** As [wait], answered also when the PC's phone-audio pause is no longer [paused]. */
+    fun waitWatching(handle: Long, secs: Int, seen: Long, paused: Boolean): Answer<Woken> =
+        when (val answer = wait(handle, secs, seen)) {
+            is Answer.Ok -> Answer.Ok(Woken(answer.value, paused))
+            is Answer.Error -> answer
+        }
+
     fun close(handle: Long)
 }
 
 class LinkRingPort(private val link: Link) : RingPort {
     override fun open(identity: ByteArray, record: String) = Answers.open(link.open(identity, record))
     override fun wait(handle: Long, secs: Int, seen: Long) = Answers.ring(link.waitRing(handle, secs, seen))
+    override fun waitWatching(handle: Long, secs: Int, seen: Long, paused: Boolean) =
+        Answers.woken(link.waitWatching(handle, secs, seen, paused))
     override fun close(handle: Long) = link.close(handle)
 }
 
@@ -43,6 +54,10 @@ class RingLoop(
     private val ring: (Long) -> Unit,
     private val pauses: LongArray = Backoff.STEPS_MS,
     private val soonMs: Long = SOON_MS,
+    /** The PC's phone-audio pause as last known; `null`: the PC cannot say when it changes. */
+    private val pause: () -> Boolean? = { null },
+    /** The PC says the pause has changed. */
+    private val pauseChanged: () -> Unit = {},
 ) {
     private class Run {
         @Volatile var stopped = false
@@ -95,6 +110,9 @@ class RingLoop(
     private fun work(mine: Run) {
         var handle: Long? = null
         var failures = 0
+        // The pause as this phone knows it, and the last the PC said of it over this wait.
+        var known: Boolean? = null
+        var told: Boolean? = null
 
         fun close() {
             handle?.let { runCatching { port.close(it) } }
@@ -137,12 +155,31 @@ class RingLoop(
                 }
                 if (mine.stopped) break
                 val asked = System.nanoTime()
-                when (val answer = port.wait(open, WAIT_SECONDS, seen())) {
+                val now = pause()
+                if (now != known) {
+                    known = now
+                    told = now
+                }
+                val watched = told
+                val answer = if (watched == null) {
+                    when (val plain = port.wait(open, WAIT_SECONDS, seen())) {
+                        is Answer.Ok -> Answer.Ok(Woken(plain.value, null))
+                        is Answer.Error -> plain
+                    }
+                } else {
+                    port.waitWatching(open, WAIT_SECONDS, seen(), watched)
+                }
+                when (answer) {
                     is Answer.Ok -> {
                         failures = 0
-                        val number = answer.value
+                        val number = answer.value.ring
                         if (mine.stopped) break
                         if (number != null) ring(number)
+                        if (watched != null && answer.value.paused != watched) {
+                            // What the PC said is what it is waited against from now on.
+                            told = answer.value.paused
+                            pauseChanged()
+                        }
                         // A PC that answers at once, whatever it says, is not asked in a loop.
                         if (System.nanoTime() - asked < soonMs * 1_000_000) {
                             mine.poked.tryAcquire(soonMs, TimeUnit.MILLISECONDS)

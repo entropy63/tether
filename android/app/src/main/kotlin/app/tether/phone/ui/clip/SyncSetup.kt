@@ -52,6 +52,8 @@ class SetupActions(
     val overlay: () -> Unit = {},
     val battery: () -> Unit = {},
     val notifications: () -> Unit = {},
+    /** Android's Accessibility page. */
+    val noticer: () -> Unit = {},
 )
 
 private const val GRANT = "adb shell pm grant --user 0 ${BuildConfig.APPLICATION_ID} android.permission.READ_LOGS"
@@ -73,6 +75,7 @@ fun rememberSetupActions(logAgain: () -> Unit, changed: () -> Unit): SetupAction
     val own = Uri.fromParts("package", context.packageName, null)
     return SetupActions(
         logAgain = logAgain,
+        noticer = { context.open(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
         overlay = { context.open(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, own)) },
         battery = {
             // Sync has to stay running, which is what this exemption is for.
@@ -161,6 +164,13 @@ fun SyncSetup(access: ClipAccess, actions: SetupActions, folding: Boolean, modif
             if (shown) {
                 rest.forEach { item ->
                     when (item) {
+                        SetupItem.Noticer -> Step(
+                            R.drawable.ic_clipboard, "No log access box",
+                            "Turn on “Tether: notice copies” under Accessibility. It hears Android’s “Copied” " +
+                                "message and cannot see other apps’ screens. If Android says “Restricted " +
+                                "setting”: App info, ⋮, Allow restricted settings, then try again.",
+                            "Open", actions.noticer,
+                        )
                         SetupItem.ReadLogs -> Step(
                             R.drawable.ic_clipboard, "Read copies in background",
                             "To send what you copy in other apps. Given once, from the PC, with adb:",
@@ -168,7 +178,11 @@ fun SyncSetup(access: ClipAccess, actions: SetupActions, folding: Boolean, modif
                         )
                         SetupItem.Overlay -> Step(
                             R.drawable.ic_duplicate, "Appear on top",
-                            "To read a new copy while another app is open, and to show Stop when the PC rings.",
+                            if (access.noticing) {
+                                "To show Stop when the PC rings."
+                            } else {
+                                "To read a new copy while another app is open, and to show Stop when the PC rings."
+                            },
                             "Allow", actions.overlay,
                         )
                         SetupItem.Battery -> Step(

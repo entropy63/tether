@@ -49,12 +49,12 @@ class ClipService : Service() {
 
     companion object {
         /** Android refuses this from the background except at boot and the like. */
-        fun start(context: Context) {
-            try {
-                context.startForegroundService(Intent(context, ClipService::class.java))
-            } catch (e: RuntimeException) {
-                // Then the next look at the app starts it.
-            }
+        fun start(context: Context): Boolean = try {
+            context.startForegroundService(Intent(context, ClipService::class.java))
+            true
+        } catch (e: RuntimeException) {
+            // Then the next look at the app starts it.
+            false
         }
     }
 }

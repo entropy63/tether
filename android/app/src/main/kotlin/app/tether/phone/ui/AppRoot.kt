@@ -33,6 +33,7 @@ import app.tether.phone.TetherApp
 import app.tether.phone.clip.Clipboard
 import app.tether.phone.link.LinkCode
 import app.tether.phone.link.Phase
+import app.tether.phone.quick.addTile
 import app.tether.phone.ui.clip.CheckResult
 import app.tether.phone.ui.clip.ClipboardTab
 import app.tether.phone.ui.clip.PhoneCheck
@@ -53,6 +54,7 @@ import app.tether.phone.ui.setup.PermissionsScreen
 import app.tether.phone.ui.setup.Scanner
 import app.tether.phone.ui.stats.StatsTab
 import app.tether.phone.ui.theme.LocalColors
+import app.tether.phone.widget.SmallWidgets
 import app.tether.phone.widget.TetherWidget
 import app.tether.phone.widget.WidgetButtons
 import app.tether.phone.widget.requestWidget
@@ -77,8 +79,12 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
     val notifications = rememberNotifications()
     // Looked at again whenever the window is back, for example from the "add widget" box.
     var widgets by remember { mutableIntStateOf(widgetsPlaced(context)) }
+    var small by remember { mutableStateOf(SmallWidgets.placed(app)) }
     val focused = LocalWindowInfo.current.isWindowFocused
-    LaunchedEffect(focused) { widgets = widgetsPlaced(context) }
+    LaunchedEffect(focused, prefs.smallWidgets) {
+        widgets = widgetsPlaced(context)
+        small = SmallWidgets.placed(app)
+    }
     var screenLock by remember { mutableStateOf(check.available) }
     // It may have been set up or taken away in Android's settings.
     LifecycleResumeEffect(check) {
@@ -174,6 +180,7 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
                     app.settings.setSync(on)
                     clipboard.setSync(on)
                 }
+                var tileSaid by remember { mutableStateOf<String?>(null) }
 
                 WithBottomBar(
                     selected = when (screen) {
@@ -181,7 +188,8 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
                         Screen.Clipboard -> Tab.Clipboard
                         Screen.Keys -> Tab.Keys
                         Screen.Stats -> Tab.Stats
-                        else -> null
+                        Screen.Settings -> Tab.Settings
+                        Screen.PairAgain -> null
                     },
                     onSelect = {
                         screen = when (it) {
@@ -189,6 +197,7 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
                             Tab.Clipboard -> Screen.Clipboard
                             Tab.Keys -> Screen.Keys
                             Tab.Stats -> Screen.Stats
+                            Tab.Settings -> Screen.Settings
                         }
                     },
                     // The keyboard needs the room.
@@ -211,13 +220,16 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
                                 access = access,
                                 copy = copy,
                                 widgetsPlaced = widgets,
+                                smallWidgets = small,
                                 pcSound = prefs.pcSound,
+                                tileSaid = tileSaid,
                             ),
                             SettingsActions(
                                 checkCopies = clipboard::allowLogs,
                                 tryOtherWays = clipboard::tryOtherWays,
                                 addWidget = { requestWidget(context) },
-                                back = { screen = Screen.Home },
+                                addSmall = { kind, chosen -> SmallWidgets.request(context, kind, chosen) },
+                                changeSmall = { id, chosen -> SmallWidgets.choose(app, id, chosen) },
                                 theme = app::setTheme,
                                 toggleWidgetButton = {
                                     app.settings.setWidgetButtons(WidgetButtons.toggle(prefs.widgetButtons, it))
@@ -239,6 +251,7 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
                                 dots = { on -> unlessOff("Show passwords", on, app.settings::setDots) },
                                 lockHistory = { on -> unlessOff("Turn off the lock", on, app.settings::setLockHistory) },
                                 setup = setup,
+                                addTile = { tile -> addTile(context, tile) { tileSaid = it } },
                             ),
                         )
 
@@ -259,7 +272,6 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
                             actions = HomeActions(
                                 wake = repository::wake,
                                 run = repository::send,
-                                settings = { screen = Screen.Settings },
                                 pairAgain = { ownerFirst("Pair again") { screen = Screen.PairAgain } },
                                 allowLocalNetwork = localNetwork.allow,
                                 mixer = { mixerOpen = true },

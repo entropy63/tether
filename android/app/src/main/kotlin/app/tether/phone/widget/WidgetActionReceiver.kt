@@ -20,8 +20,12 @@ class WidgetActionReceiver : BroadcastReceiver() {
         val app = context.applicationContext as TetherApp
         // Android hides a closed app's messages when its notifications are off, so
         // everything a tap comes to is also written on the widget itself.
-        if (lockedOut(context)) return TetherWidget.update(app, "Unlock the phone first")
-        TetherWidget.update(app, "Sending…")
+        // A small widget has its own line; the large one has one for all its buttons.
+        val widget = widgetOf(intent)
+        fun say(note: String?) =
+            if (widget == null) TetherWidget.update(app, note) else SmallWidgets.update(app, widget, note)
+        if (lockedOut(context)) return say(if (widget == null) "Unlock the phone first" else "Unlock first")
+        say(if (widget == null) "Sending…" else "Sending")
         val pending = goAsync()
         finishWithin(app.scope, BROADCAST_MS, pending::finish) {
             val name = app.store.record()?.let(Answers::pcName) ?: "the PC"
@@ -33,9 +37,15 @@ class WidgetActionReceiver : BroadcastReceiver() {
                     app.repository.once { WidgetButtons.command(button, it) }
                 }
                 widgetMessage(button, result, name)?.let { Toast.makeText(app, it, Toast.LENGTH_SHORT).show() }
-                note = widgetNote(button, result)
+                note = if (widget == null) widgetNote(button, result) else smallNote(button, result)
+                if (widget != null && result == OnceResult.Done) {
+                    // A small widget says it worked for a moment, then is itself again.
+                    say(note ?: "Done")
+                    delay(SHOWN_MS)
+                    note = null
+                }
             } finally {
-                TetherWidget.update(app, note)
+                say(note)
             }
         }
     }
@@ -43,6 +53,7 @@ class WidgetActionReceiver : BroadcastReceiver() {
     private companion object {
         /** A broadcast may take 10 s before Android closes the app. */
         const val BROADCAST_MS = 8_000L
+        const val SHOWN_MS = 1_800L
     }
 }
 
@@ -97,4 +108,12 @@ fun widgetNote(button: WidgetButton, result: OnceResult): String? = when (result
     OnceResult.Forgotten -> "Pair again"
     OnceResult.CannotDo -> "PC can't do that"
     OnceResult.Unreachable -> "Can't reach PC"
+}
+
+/** For a small widget, whose line is much shorter. */
+fun smallNote(button: WidgetButton, result: OnceResult): String? = when (result) {
+    OnceResult.NotPaired -> "Pair first"
+    OnceResult.CannotDo -> "Can't do that"
+    OnceResult.Unreachable -> "No answer"
+    else -> widgetNote(button, result)
 }

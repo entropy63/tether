@@ -1,0 +1,47 @@
+package app.tether.phone.quick
+
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.widget.Toast
+import app.tether.phone.TetherApp
+import app.tether.phone.clip.Notices
+import kotlinx.coroutines.launch
+
+/** The buttons on Tether's notification. Not exported: only that notification reaches it. */
+class SwitchReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val app = context.applicationContext as TetherApp
+        val notices = Notices(context)
+        when (intent.action) {
+            SYNC_ON -> app.switches.setSync(true)
+            SYNC_OFF -> {
+                app.switches.setSync(false)
+                // The running notification goes with the service; this one keeps the way back.
+                notices.syncOff(app.audioOn())
+            }
+            AUDIO_ON, AUDIO_OFF -> {
+                val pending = goAsync()
+                app.scope.launch {
+                    try {
+                        val now = app.switches.audio(intent.action == AUDIO_ON)
+                        if (now == Audio.Away) {
+                            Toast.makeText(app, "Cannot reach the PC", Toast.LENGTH_SHORT).show()
+                        }
+                        // While sync runs, its own notification follows what the PC says.
+                        if (!app.switches.syncOn()) notices.syncOff(app.audioOn())
+                    } finally {
+                        pending?.finish()
+                    }
+                }
+            }
+        }
+    }
+
+    companion object {
+        const val SYNC_ON = "app.tether.phone.SYNC_ON"
+        const val SYNC_OFF = "app.tether.phone.SYNC_OFF"
+        const val AUDIO_ON = "app.tether.phone.AUDIO_ON"
+        const val AUDIO_OFF = "app.tether.phone.AUDIO_OFF"
+    }
+}

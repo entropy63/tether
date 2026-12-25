@@ -1,19 +1,26 @@
-//! One reading of the PC. Nothing runs between readings: what needs two samples
-//! takes them half a second apart and then lets go of everything.
+//! Readings of the PC, made only when asked. While someone keeps asking, the last
+//! reading is kept so that the next one needs no wait; nothing runs in between.
 //!
 //! There is no processor temperature: Windows has no source for it that a program
 //! without administrator rights can rely on.
 
 use std::ffi::c_void;
+use std::fmt::Write as _;
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use tether_link::types::{Stats, Usage};
 use windows::core::{s, w, PCWSTR};
+use windows::Wdk::Graphics::Direct3D::{
+    D3DKMTCloseAdapter, D3DKMTOpenAdapterFromLuid, D3DKMTQueryAdapterInfo, D3DKMT_ADAPTERADDRESS, D3DKMT_ADAPTERTYPE,
+    D3DKMT_ADAPTER_PERFDATA, D3DKMT_CLOSEADAPTER, D3DKMT_OPENADAPTERFROMLUID, D3DKMT_QUERYADAPTERINFO,
+    KMTQAITYPE_ADAPTERADDRESS, KMTQAITYPE_ADAPTERPERFDATA, KMTQAITYPE_ADAPTERTYPE, KMTQUERYADAPTERINFOTYPE,
+};
 use windows::Win32::Foundation::{FreeLibrary, FILETIME, HMODULE, LUID};
 use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE};
 use windows::Win32::NetworkManagement::IpHelper::{FreeMibTable, GetIfTable2, MIB_IF_TABLE2};
 use windows::Win32::NetworkManagement::Ndis::IfOperStatusUp;
-use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+use windows::Win32::Storage::FileSystem::{GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives};
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32};
 use windows::Win32::System::Performance::{
     PdhAddEnglishCounterW, PdhCloseQuery, PdhCollectQueryData, PdhGetFormattedCounterArrayW,
@@ -24,14 +31,21 @@ use windows::Win32::System::Power::{CallNtPowerInformation, ProcessorInformation
 use windows::Win32::System::SystemInformation::{
     GetTickCount64, GetWindowsDirectoryW, GlobalMemoryStatusEx, MEMORYSTATUSEX,
 };
-use windows::Win32::System::Threading::GetSystemTimes;
+use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes, GetSystemTimes};
 
-use crate::stats::{busy_percent, gpu_percent, net_rate, Traffic};
+use crate::stats::{busy_percent, disk_list, gpu_list, is_virtual, net_rate, Card, Device, Traffic};
 
+/// Between the two readings a first answer needs.
 const BETWEEN: Duration = Duration::from_millis(500);
+/// The shortest time a rate is measured over.
+const SHORTEST: Duration = Duration::from_millis(250);
+/// After a longer gap the last reading is too old to measure from.
+const KEPT: Duration = Duration::from_secs(5);
 /// Lets a counter go above 100, as a boosting processor does.
 const NO_CAP: u32 = 0x0000_8000;
 const NVIDIA: u32 = 0x10DE;
+/// `GetDriveTypeW`'s answer for a disk inside the PC.
+const FIXED: u32 = 3;
 
 fn ticks(t: FILETIME) -> u64 {
     u64::from(t.dwHighDateTime) << 32 | u64::from(t.dwLowDateTime)
@@ -52,6 +66,15 @@ fn memory() -> Option<Usage> {
     Some(Usage { used: status.ullTotalPhys.saturating_sub(status.ullAvailPhys), total: status.ullTotalPhys })
 }
 
+/// The space on a drive, from its root such as `C:\`.
+fn space(root: &[u16; 4]) -> Option<Usage> {
+    let (mut total, mut free) = (0u64, 0u64);
+    // SAFETY: a terminated string and two values to write to.
+    unsafe { GetDiskFreeSpaceExW(PCWSTR(root.as_ptr()), None, Some(&mut total), Some(&mut free)) }
+        .ok()
+        .map(|()| Usage { used: total.saturating_sub(free), total })
+}
+
 /// The drive Windows is on: its use and its letter.
 fn system_drive() -> (Option<Usage>, Option<String>) {
     let mut folder = [0u16; 260];
@@ -61,13 +84,30 @@ fn system_drive() -> (Option<Usage>, Option<String>) {
         return (None, None);
     }
     let root = [folder[0], folder[1], u16::from(b'\\'), 0];
-    let name = String::from_utf16_lossy(&root[..2]);
-    let (mut total, mut free) = (0u64, 0u64);
-    // SAFETY: a terminated string and two values to write to.
-    let usage = unsafe { GetDiskFreeSpaceExW(PCWSTR(root.as_ptr()), None, Some(&mut total), Some(&mut free)) }
-        .ok()
-        .map(|()| Usage { used: total.saturating_sub(free), total });
-    (usage, Some(name))
+    (space(&root), Some(String::from_utf16_lossy(&root[..2])))
+}
+
+/// Every letter in use with Windows' type for it.
+fn letters() -> Vec<([u16; 4], u32)> {
+    // SAFETY: returns one bit for each letter.
+    let used = unsafe { GetLogicalDrives() };
+    (0..26u16)
+        .filter(|bit| used & (1 << bit) != 0)
+        .map(|bit| {
+            let root = [u16::from(b'A') + bit, u16::from(b':'), u16::from(b'\\'), 0];
+            // SAFETY: a terminated string.
+            (root, unsafe { GetDriveTypeW(PCWSTR(root.as_ptr())) })
+        })
+        .collect()
+}
+
+/// The disks inside the PC (and outside ones Windows counts as such).
+fn drives() -> Vec<(String, Option<Usage>)> {
+    letters()
+        .into_iter()
+        .filter(|(_, kind)| *kind == FIXED)
+        .map(|(root, _)| (String::from_utf16_lossy(&root[..2]), space(&root)))
+        .collect()
 }
 
 /// The bytes moved by each real network card that is up.
@@ -92,30 +132,96 @@ fn traffic() -> Vec<Traffic> {
     }
 }
 
-struct Gpu {
+struct Adapter {
     name: String,
     vendor: u32,
     luid: LUID,
+    dedicated: u64,
+    shared: u64,
+    /// Maker, model, board and revision.
+    ids: [u32; 4],
+    kind: Option<u32>,
+    place: Option<(u32, u32, u32)>,
 }
 
-/// The graphics card with the most memory of its own.
-fn gpu() -> Option<Gpu> {
+/// Every graphics adapter Windows lists, the virtual ones among them.
+fn adapters() -> Vec<Adapter> {
     // SAFETY: plain reads of the adapters Windows lists.
     unsafe {
-        let factory: IDXGIFactory1 = CreateDXGIFactory1().ok()?;
-        (0..16)
+        let Ok(factory) = CreateDXGIFactory1::<IDXGIFactory1>() else { return Vec::new() };
+        let mut found: Vec<Adapter> = Vec::new();
+        for d in (0..16)
             .map_while(|index| factory.EnumAdapters1(index).ok())
             .filter_map(|adapter| adapter.GetDesc1().ok())
             // Not Windows' own software renderer.
             .filter(|d| d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 == 0)
             .filter(|d| !(d.VendorId == 0x1414 && d.DeviceId == 0x8c))
-            .max_by_key(|d| d.DedicatedVideoMemory)
-            .map(|d| {
-                let length = d.Description.iter().position(|c| *c == 0).unwrap_or(d.Description.len());
-                let name = String::from_utf16_lossy(&d.Description[..length]);
-                Gpu { name, vendor: d.VendorId, luid: d.AdapterLuid }
-            })
+        {
+            if found.iter().any(|a| a.luid == d.AdapterLuid) {
+                continue;
+            }
+            let length = d.Description.iter().position(|c| *c == 0).unwrap_or(d.Description.len());
+            found.push(Adapter {
+                name: String::from_utf16_lossy(&d.Description[..length]),
+                vendor: d.VendorId,
+                luid: d.AdapterLuid,
+                dedicated: d.DedicatedVideoMemory as u64,
+                shared: d.SharedSystemMemory as u64,
+                ids: [d.VendorId, d.DeviceId, d.SubSysId, d.Revision],
+                kind: adapter_kind(d.AdapterLuid),
+                place: adapter_place(d.AdapterLuid),
+            });
+        }
+        found
     }
+}
+
+/// One question to a card's driver through Windows, as Task Manager asks them.
+/// `Err` holds Windows' code.
+fn ask<T>(luid: LUID, what: KMTQUERYADAPTERINFOTYPE, data: &mut T) -> Result<(), i32> {
+    let mut open = D3DKMT_OPENADAPTERFROMLUID { AdapterLuid: luid, ..Default::default() };
+    // SAFETY: the structure lives through the call.
+    let status = unsafe { D3DKMTOpenAdapterFromLuid(&mut open) };
+    if status.0 < 0 {
+        return Err(status.0);
+    }
+    let mut query = D3DKMT_QUERYADAPTERINFO {
+        hAdapter: open.hAdapter,
+        Type: what,
+        pPrivateDriverData: (&raw mut *data).cast(),
+        PrivateDriverDataSize: size_of::<T>() as u32,
+    };
+    // SAFETY: the data is as long as said; the handle is open and closed once.
+    let status = unsafe {
+        let status = D3DKMTQueryAdapterInfo(&mut query);
+        let _ = D3DKMTCloseAdapter(&D3DKMT_CLOSEADAPTER { hAdapter: open.hAdapter });
+        status
+    };
+    if status.0 < 0 {
+        return Err(status.0);
+    }
+    Ok(())
+}
+
+/// The temperature in tenths of a degree, 0 where there is no sensor.
+fn driver_temperature(luid: LUID) -> Result<u32, i32> {
+    let mut data = D3DKMT_ADAPTER_PERFDATA::default();
+    ask(luid, KMTQAITYPE_ADAPTERPERFDATA, &mut data).map(|()| data.Temperature)
+}
+
+/// Windows' bits for what kind of adapter it is.
+fn adapter_kind(luid: LUID) -> Option<u32> {
+    let mut data = D3DKMT_ADAPTERTYPE::default();
+    // SAFETY: every bit pattern of the union is a number.
+    ask(luid, KMTQAITYPE_ADAPTERTYPE, &mut data).ok().map(|()| unsafe { data.Anonymous.Value })
+}
+
+/// Where in the PC it sits: bus, device, function.
+fn adapter_place(luid: LUID) -> Option<(u32, u32, u32)> {
+    let mut data = D3DKMT_ADAPTERADDRESS::default();
+    ask(luid, KMTQAITYPE_ADAPTERADDRESS, &mut data)
+        .ok()
+        .map(|()| (data.BusNumber, data.DeviceNumber, data.FunctionNumber))
 }
 
 /// Windows' performance counters, closed again when dropped.
@@ -164,7 +270,8 @@ fn one(counter: PDH_HCOUNTER, format: PDH_FMT) -> Option<f64> {
 }
 
 /// Every instance of a wildcard counter, with its name.
-fn each(counter: PDH_HCOUNTER) -> Vec<(String, f64)> {
+fn each(counter: Option<PDH_HCOUNTER>) -> Vec<(String, f64)> {
+    let Some(counter) = counter else { return Vec::new() };
     let (mut size, mut count) = (0u32, 0u32);
     // SAFETY: asks for the size only.
     let code = unsafe { PdhGetFormattedCounterArrayW(counter, PDH_FMT_DOUBLE, &mut size, &mut count, None) };
@@ -216,7 +323,7 @@ impl Drop for Nvml {
     }
 }
 
-/// The temperature of the first NVIDIA card.
+/// The temperature of the first NVIDIA card, for a driver that does not tell Windows.
 fn nvidia_celsius() -> Option<i16> {
     type Plain = unsafe extern "C" fn() -> i32;
     type Handle = unsafe extern "C" fn(u32, *mut *mut c_void) -> i32;
@@ -241,61 +348,212 @@ fn nvidia_celsius() -> Option<i16> {
     }
 }
 
+fn cards(adapters: &[Adapter]) -> Vec<Card> {
+    // NVML counts NVIDIA cards only; with two there is no telling which is which.
+    let one_nvidia = adapters.iter().filter(|a| a.vendor == NVIDIA && !is_virtual(a.kind)).count() == 1;
+    adapters
+        .iter()
+        .map(|a| {
+            let celsius = driver_temperature(a.luid)
+                .ok()
+                .filter(|tenths| *tenths > 0)
+                .and_then(|tenths| i16::try_from((tenths + 5) / 10).ok())
+                .or_else(|| (one_nvidia && a.vendor == NVIDIA).then(nvidia_celsius).flatten());
+            Card {
+                name: a.name.clone(),
+                luid: (a.luid.HighPart as u32, a.luid.LowPart),
+                dedicated: a.dedicated,
+                shared: a.shared,
+                celsius,
+                device: Device { ids: a.ids, kind: a.kind, place: a.place },
+            }
+        })
+        .collect()
+}
+
+/// What a reading is measured from.
+struct Sampler {
+    counters: Option<Counters>,
+    performance: Option<PDH_HCOUNTER>,
+    engines: Option<PDH_HCOUNTER>,
+    own_memory: Option<PDH_HCOUNTER>,
+    borrowed_memory: Option<PDH_HCOUNTER>,
+    idle: Option<PDH_HCOUNTER>,
+    read: Option<PDH_HCOUNTER>,
+    write: Option<PDH_HCOUNTER>,
+    adapters: Vec<Adapter>,
+    processor: Option<(u64, u64, u64)>,
+    network: Vec<Traffic>,
+    at: Instant,
+}
+
+// SAFETY: a performance query is not tied to the thread that opened it, and the
+// sampler is only used while `LAST` is locked.
+unsafe impl Send for Sampler {}
+
+static LAST: Mutex<Option<Sampler>> = Mutex::new(None);
+
+impl Sampler {
+    /// The first of two samples.
+    fn new() -> Self {
+        let counters = Counters::open();
+        let add = |path| counters.as_ref().and_then(|c| c.add(path));
+        let performance = add(w!(r"\Processor Information(_Total)\% Processor Performance"));
+        let engines = add(w!(r"\GPU Engine(*)\Utilization Percentage"));
+        let own_memory = add(w!(r"\GPU Adapter Memory(*)\Dedicated Usage"));
+        let borrowed_memory = add(w!(r"\GPU Adapter Memory(*)\Shared Usage"));
+        let idle = add(w!(r"\LogicalDisk(*)\% Idle Time"));
+        let read = add(w!(r"\LogicalDisk(*)\Disk Read Bytes/sec"));
+        let write = add(w!(r"\LogicalDisk(*)\Disk Write Bytes/sec"));
+        if let Some(c) = &counters {
+            c.collect();
+        }
+        Sampler {
+            counters,
+            performance,
+            engines,
+            own_memory,
+            borrowed_memory,
+            idle,
+            read,
+            write,
+            adapters: adapters(),
+            processor: processor_times(),
+            network: traffic(),
+            at: Instant::now(),
+        }
+    }
+
+    /// Measured since the last sample, which this one replaces.
+    fn sample(&mut self) -> Stats {
+        let between = self.at.elapsed();
+        self.at = Instant::now();
+        if let Some(c) = &self.counters {
+            c.collect();
+        }
+        let processor = processor_times();
+        let cpu_percent = std::mem::replace(&mut self.processor, processor).zip(processor).and_then(|(then, now)| {
+            busy_percent(now.0.saturating_sub(then.0), now.1.saturating_sub(then.1), now.2.saturating_sub(then.2))
+        });
+        let network = traffic();
+        let rates = net_rate(&std::mem::replace(&mut self.network, network), &self.network, between);
+
+        // As Task Manager does it: the base speed times how far above or below it
+        // the processor runs.
+        let format = PDH_FMT(PDH_FMT_DOUBLE.0 | NO_CAP);
+        let cpu_mhz = self
+            .performance
+            .and_then(|c| one(c, format))
+            .zip(base_mhz())
+            .map(|(percent, base)| (f64::from(base) * percent / 100.0).round() as u32)
+            .filter(|mhz| *mhz > 0)
+            .or_else(reported_mhz);
+        let (gpus, main) =
+            gpu_list(&cards(&self.adapters), &each(self.engines), &each(self.own_memory), &each(self.borrowed_memory));
+        // For a phone that shows one card.
+        let main = main.and_then(|i| gpus.get(i));
+        let (disk, disk_name) = system_drive();
+
+        Stats {
+            cpu_percent,
+            cpu_mhz,
+            cpu_celsius: None,
+            memory: memory(),
+            gpu_name: main.map(|g| g.name.clone()),
+            gpu_percent: main.and_then(|g| g.percent),
+            gpu_celsius: main.and_then(|g| g.celsius),
+            disk,
+            disk_name,
+            net_down: rates.map(|r| r.0),
+            net_up: rates.map(|r| r.1),
+            // SAFETY: reads the time since Windows started.
+            uptime_secs: Some(unsafe { GetTickCount64() } / 1000),
+            disks: disk_list(drives(), &each(self.idle), &each(self.read), &each(self.write)),
+            gpus,
+        }
+    }
+}
+
 pub fn read() -> Stats {
-    let card = gpu();
+    let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
+    match last.as_mut() {
+        Some(sampler) if sampler.at.elapsed() <= KEPT => {
+            std::thread::sleep(SHORTEST.saturating_sub(sampler.at.elapsed()));
+            sampler.sample()
+        }
+        _ => {
+            // The old one goes first, so two are never open.
+            *last = None;
+            let sampler = last.insert(Sampler::new());
+            std::thread::sleep(BETWEEN);
+            sampler.sample()
+        }
+    }
+}
+
+/// Processor time this program has used, in milliseconds.
+fn own_time_ms() -> u64 {
+    let mut times = [FILETIME::default(); 4];
+    let [created, ended, kernel, user] = &mut times;
+    // SAFETY: four values to write to; the handle stands for this process.
+    let read = unsafe { GetProcessTimes(GetCurrentProcess(), created, ended, kernel, user) };
+    read.map_or(0, |()| (ticks(*kernel) + ticks(*user)) / 10_000)
+}
+
+/// What each source returns on this PC, and what a reading costs. Reads only; for
+/// the check program.
+pub fn report() -> String {
+    let mut out = String::new();
+    let o = &mut out;
+    let _ = writeln!(o, "Graphics adapters (Windows' whole list; the readings below show each real card once):");
+    for a in adapters() {
+        let _ = writeln!(
+            o,
+            "  {} (ids {:04x?}), luid {:#x}/{:#x}, kind {:x?}{}, place {:?}, own memory {} MB, may borrow {} MB, \
+             driver temperature {}",
+            a.name,
+            a.ids,
+            a.luid.HighPart,
+            a.luid.LowPart,
+            a.kind,
+            if is_virtual(a.kind) { " (virtual, left out)" } else { "" },
+            a.place,
+            a.dedicated >> 20,
+            a.shared >> 20,
+            match driver_temperature(a.luid) {
+                Ok(0) => "0 (no sensor told)".to_string(),
+                Ok(tenths) => format!("{:.1} C", f64::from(tenths) / 10.0),
+                Err(code) => format!("refused, code {code:#x}"),
+            }
+        );
+    }
+    let _ = writeln!(o, "NVIDIA library temperature: {:?}", nvidia_celsius());
+    let _ = writeln!(o, "Drive letters (type 3 is a disk inside the PC):");
+    for (root, kind) in letters() {
+        let name = String::from_utf16_lossy(&root[..2]);
+        let _ = writeln!(o, "  {name} type {kind} space {:?}", (kind == FIXED).then(|| space(&root)).flatten());
+    }
+    // Motherboard zones: shown here to see what this PC says, never used by Tether.
     let counters = Counters::open();
-    let performance =
-        counters.as_ref().and_then(|c| c.add(w!(r"\Processor Information(_Total)\% Processor Performance")));
-    let engines = counters.as_ref().filter(|_| card.is_some());
-    let engines = engines.and_then(|c| c.add(w!(r"\GPU Engine(*)\Utilization Percentage")));
-
-    // The first of two samples.
+    let zones = counters.as_ref().and_then(|c| c.add(w!(r"\Thermal Zone Information(*)\Temperature")));
     if let Some(c) = &counters {
         c.collect();
     }
+    let _ = writeln!(o, "Thermal zones (kelvin, not the processor): {:?}", each(zones));
+
     let started = Instant::now();
-    let processor = processor_times();
-    let network = traffic();
-    std::thread::sleep(BETWEEN);
-    let between = started.elapsed();
-    if let Some(c) = &counters {
-        c.collect();
+    let first = read();
+    let _ = writeln!(o, "First reading took {} ms:\n{first:#?}", started.elapsed().as_millis());
+    const TIMES: u64 = 30;
+    let before = own_time_ms();
+    let mut last = first;
+    for _ in 0..TIMES {
+        std::thread::sleep(Duration::from_secs(1));
+        last = read();
     }
-    let cpu_percent = processor.zip(processor_times()).and_then(|(then, now)| {
-        busy_percent(now.0.saturating_sub(then.0), now.1.saturating_sub(then.1), now.2.saturating_sub(then.2))
-    });
-    let rates = net_rate(&network, &traffic(), between);
-
-    // As Task Manager does it: the base speed times how far above or below it the
-    // processor runs.
-    let format = PDH_FMT(PDH_FMT_DOUBLE.0 | NO_CAP);
-    let cpu_mhz = performance
-        .and_then(|c| one(c, format))
-        .zip(base_mhz())
-        .map(|(percent, base)| (f64::from(base) * percent / 100.0).round() as u32)
-        .filter(|mhz| *mhz > 0)
-        .or_else(reported_mhz);
-    let gpu_percent = engines.zip(card.as_ref()).and_then(|(counter, card)| {
-        let items = each(counter);
-        let luid = (card.luid.HighPart as u32, card.luid.LowPart);
-        gpu_percent(items.iter().map(|(name, value)| (name.as_str(), *value)), luid)
-    });
-    let gpu_celsius = card.as_ref().filter(|c| c.vendor == NVIDIA).and_then(|_| nvidia_celsius());
-    let (disk, disk_name) = system_drive();
-
-    Stats {
-        cpu_percent,
-        cpu_mhz,
-        cpu_celsius: None,
-        memory: memory(),
-        gpu_name: card.map(|c| c.name),
-        gpu_percent,
-        gpu_celsius,
-        disk,
-        disk_name,
-        net_down: rates.map(|r| r.0),
-        net_up: rates.map(|r| r.1),
-        // SAFETY: reads the time since Windows started.
-        uptime_secs: Some(unsafe { GetTickCount64() } / 1000),
-    }
+    let used = own_time_ms().saturating_sub(before);
+    let _ = writeln!(o, "Last of {TIMES} readings, one a second:\n{last:#?}");
+    let _ = writeln!(o, "Cost while the phone watches: {used} ms of processor time in {TIMES} s.");
+    let _ = writeln!(o, "Cost while nobody watches: nothing runs.");
+    out
 }

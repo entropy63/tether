@@ -34,6 +34,7 @@ import app.tether.phone.clip.ClipAccess
 import app.tether.phone.clip.CopyCheck
 import app.tether.phone.data.ThemeChoice
 import app.tether.phone.link.Phase
+import app.tether.phone.quick.QuickTile
 import app.tether.phone.ui.BottomFade
 import app.tether.phone.ui.Button
 import app.tether.phone.ui.ButtonKind
@@ -51,6 +52,8 @@ import app.tether.phone.ui.clip.SyncSetup
 import app.tether.phone.ui.home.statusText
 import app.tether.phone.ui.theme.LocalColors
 import app.tether.phone.ui.theme.inter
+import app.tether.phone.widget.PlacedSmall
+import app.tether.phone.widget.SmallKind
 import app.tether.phone.widget.WidgetButton
 import app.tether.phone.widget.WidgetButtons
 import java.text.DateFormat
@@ -73,11 +76,13 @@ data class SettingsUi(
     val access: ClipAccess,
     val copy: CopyCheck = CopyCheck(),
     val widgetsPlaced: Int = 0,
+    val smallWidgets: List<PlacedSmall> = emptyList(),
     val pcSound: Boolean = true,
+    /** What Android answered to the last "Add". */
+    val tileSaid: String? = null,
 )
 
 class SettingsActions(
-    val back: () -> Unit = {},
     val theme: (ThemeChoice) -> Unit = {},
     val toggleWidgetButton: (WidgetButton) -> Unit = {},
     val removePc: () -> Unit = {},
@@ -90,7 +95,10 @@ class SettingsActions(
     val tryOtherWays: () -> Unit = {},
     /** Asks for a widget on the home screen; `false` if Android would not. */
     val addWidget: () -> Boolean = { false },
+    val addSmall: (SmallKind, List<WidgetButton>) -> Boolean = { _, _ -> false },
+    val changeSmall: (Int, List<WidgetButton>) -> Unit = { _, _ -> },
     val pcSound: (Boolean) -> Unit = {},
+    val addTile: (QuickTile) -> Unit = {},
 )
 
 @Composable
@@ -105,16 +113,7 @@ fun SettingsScreen(ui: SettingsUi, actions: SettingsActions, modifier: Modifier 
                 .padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 20.dp + LocalBottomCover.current),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable(role = Role.Button, onClick = actions.back),
-                    contentAlignment = Alignment.Center,
-                ) { Glyph(R.drawable.ic_back, 22.dp, description = "Back") }
-                Label("Settings", inter(22f, 750), Modifier.padding(start = 4.dp, top = 8.dp, bottom = 10.dp))
-            }
+            Label("Settings", inter(22f, 750), Modifier.padding(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 2.dp))
 
             if (ui.localNetworkMissing) {
                 Tile(Modifier.fillMaxWidth()) {
@@ -146,9 +145,11 @@ fun SettingsScreen(ui: SettingsUi, actions: SettingsActions, modifier: Modifier 
                 )
             }
 
+            QuickSettingsTile(ui.tileSaid, actions.addTile)
+
             SyncSetup(ui.access, actions.setup, folding = false)
 
-            CopyCheckTile(ui.copy, actions.checkCopies, actions.tryOtherWays)
+            CopyCheckTile(ui.copy, actions.checkCopies, actions.tryOtherWays, noticer = actions.setup.noticer)
 
             Tile(Modifier.fillMaxWidth()) {
                 TileTitle("Theme")
@@ -194,6 +195,7 @@ fun SettingsScreen(ui: SettingsUi, actions: SettingsActions, modifier: Modifier 
             }
 
             WidgetTile(ui.widgetButtons, ui.widgetsPlaced, actions.addWidget, actions.toggleWidgetButton)
+            SmallWidgetTile(ui.smallWidgets, actions.addSmall, actions.changeSmall)
 
             Tile(Modifier.fillMaxWidth()) {
                 Row {

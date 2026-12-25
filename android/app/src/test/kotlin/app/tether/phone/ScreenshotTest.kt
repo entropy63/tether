@@ -1,5 +1,14 @@
 package app.tether.phone
 
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.padding
+import app.tether.phone.ui.settings.QuickSettingsTile
+import app.tether.phone.link.TvSound
+import app.tether.phone.link.TvSettings
+import app.tether.phone.link.GpuStats
+import app.tether.phone.link.DiskStats
+import app.tether.phone.link.AudioOutput
 import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
@@ -52,6 +61,16 @@ import app.tether.phone.ui.setup.PermissionsScreen
 import app.tether.phone.ui.theme.LocalColors
 import app.tether.phone.ui.theme.TetherTheme
 import app.tether.phone.widget.ConfirmCard
+import app.tether.phone.widget.PickCard
+import app.tether.phone.ui.clip.SyncSetup
+import app.tether.phone.ui.clip.SetupActions
+import app.tether.phone.ui.settings.CopyCheckTile
+import app.tether.phone.clip.CopyCheck
+import app.tether.phone.widget.PlacedSmall
+import app.tether.phone.ui.settings.SmallWidgetTile
+import app.tether.phone.widget.SmallKind
+import app.tether.phone.widget.SmallRoom
+import app.tether.phone.widget.smallViews
 import app.tether.phone.widget.WidgetButton
 import app.tether.phone.widget.WidgetButtons
 import app.tether.phone.widget.WidgetModel
@@ -256,6 +275,90 @@ class ScreenshotTest(private val theme: String) {
         WithBottomBar(tab, {}, content = content)
     }
 
+    /** What 0.5.0 adds, also with large text. */
+    private fun large(content: @Composable () -> Unit): @Composable () -> Unit = {
+        val density = LocalDensity.current
+        CompositionLocalProvider(LocalDensity provides Density(density.density, 2f), content = content)
+    }
+
+    private val tv = PcState(
+        tvMode = false, lights = true,
+        outputs = listOf(AudioOutput("a", "Speakers", true), AudioOutput("b", "Headset", false)),
+        tvSettings = TvSettings(sound = TvSound("tv", "Living room TV")),
+    )
+
+    @Test
+    fun home_tv_options() {
+        show { WithBar(Tab.Home) { Home(Phase.Online, SampleState.copy(tvSettings = TvSettings(), tvSoundMissing = true)) } }
+        compose.onNodeWithTag("TV mode options").performScrollTo()
+        shot("home-tv-options")
+    }
+
+    @Test
+    fun tv_sheet() {
+        show { Home(Phase.Online, tv) }
+        compose.onNodeWithTag("TV mode options").performScrollTo().performClick()
+        shot("tv-sheet")
+    }
+
+    private val rig = PcStats(
+        cpuPercent = 12, cpuMhz = 3800, memory = Usage(12L shl 30, 32L shl 30),
+        gpus = listOf(
+            GpuStats("NVIDIA GeForce RTX 4070", 41, 58, Usage(3L shl 30, 12L shl 30)),
+            GpuStats("Intel UHD Graphics 770", 2),
+        ),
+        disks = listOf(
+            DiskStats("C:", Usage(305L shl 30, 500L shl 30), 7, 1_200_000, 40_000),
+            DiskStats("D:", Usage(1700L shl 30, 1863L shl 30), 0, 0, 0),
+            DiskStats("E:"),
+        ),
+        netDown = 2_200_000, netUp = 300_000, uptimeSecs = 5 * 3600 + 12 * 60,
+    )
+
+    private fun stats(fresh: Boolean): @Composable () -> Unit = {
+        WithBar(Tab.Stats) {
+            StatsScreen(
+                StatsUi(stats = rig, readAt = 14 * 3_600_000L + 5 * 60_000L, fresh = fresh),
+                online = fresh, needsUpdate = false,
+            )
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w412dp-h1400dp-xhdpi")
+    fun stats_full() {
+        show(stats(fresh = true))
+        shot("stats-full")
+    }
+
+    @Test
+    fun stats_old() {
+        show(stats(fresh = false))
+        shot("stats-old")
+    }
+
+    @Test
+    fun stats_large() {
+        show(large(stats(fresh = true)))
+        shot("stats-large")
+    }
+
+    @Test
+    fun settings_quick() {
+        show {
+            WithBar(Tab.Settings) {
+                Box(Modifier.padding(14.dp)) { QuickSettingsTile(null) {} }
+            }
+        }
+        shot("settings-quick")
+    }
+
+    @Test
+    fun bar_large() {
+        show(large { WithBar(Tab.Settings) { Box(Modifier.padding(14.dp)) { QuickSettingsTile("Phone audio added.") {} } } })
+        shot("bar-large")
+    }
+
     @Test
     fun home_mixer() {
         show { Home(Phase.Online, SampleState.copy(mixer = true)) }
@@ -341,8 +444,8 @@ class ScreenshotTest(private val theme: String) {
             netDown = 2_200_000, netUp = 300_000, uptimeSecs = 5 * 3600 + 12 * 60,
         )
         // Read at 14:05 UTC.
-        val ui = StatsUi(stats = stats, readAt = 14 * 3_600_000L + 5 * 60_000L)
-        show { WithBar(Tab.Stats) { StatsScreen(ui, online = true, needsUpdate = false, readAgain = {}) } }
+        val ui = StatsUi(stats = stats, readAt = 14 * 3_600_000L + 5 * 60_000L, fresh = true)
+        show { WithBar(Tab.Stats) { StatsScreen(ui, online = true, needsUpdate = false) } }
         shot("stats")
     }
 
@@ -384,6 +487,91 @@ class ScreenshotTest(private val theme: String) {
             val frame = activity.findViewById<FrameLayout>(android.R.id.content).getChildAt(0) as FrameLayout
             frame.getChildAt(0).captureRoboImage(file(name))
         }
+    }
+
+    /** The 1×1 and 2×1 widgets at about the size of a cell of a Galaxy home screen. */
+    private fun small(name: String, fontScale: Float = 1f) {
+        RuntimeEnvironment.setQualifiers(if (dark) "+night" else "+notnight")
+        RuntimeEnvironment.setFontScale(fontScale)
+        val activity = compose.activity
+        compose.runOnUiThread {
+            val density = activity.resources.displayMetrics.density
+            fun px(dp: Int) = (dp * density).toInt()
+            val rows = android.widget.LinearLayout(activity).apply {
+                orientation = android.widget.LinearLayout.VERTICAL
+                setBackgroundColor(if (dark) 0xFF3A3F52.toInt() else 0xFF9AA3BD.toInt())
+                setPadding(px(8), px(8), px(8), px(8))
+            }
+            val scenes = listOf(
+                Triple(Phase.Online, null, listOf(WidgetButton.Lock, WidgetButton.TvMode)),
+                Triple(Phase.Off, null, listOf(WidgetButton.Wake, WidgetButton.Sleep)),
+                Triple(Phase.Online, "Done", listOf(WidgetButton.ShutDown, WidgetButton.Restart)),
+                Triple(Phase.NoWifi, null, listOf(WidgetButton.PhoneSound, WidgetButton.PlayPause)),
+                Triple(Phase.Online, "Can't reach PC", listOf(WidgetButton.Lights, WidgetButton.Mute)),
+            )
+            scenes.forEach { (phase, note, buttons) ->
+                val model = WidgetModel(true, "Ali-PC", phase, SampleState.copy(tvMode = true), buttons, ThemeChoice.System, note)
+                val row = android.widget.LinearLayout(activity)
+                listOf(SmallKind.One to 76, SmallKind.Two to 164).forEach { (kind, width) ->
+                    val frame = FrameLayout(activity)
+                    frame.addView(smallViews(activity, model, kind, 1, SmallRoom.Status).apply(activity, frame))
+                    row.addView(frame, android.widget.LinearLayout.LayoutParams(px(width), px(98)).apply { marginEnd = px(10) })
+                }
+                rows.addView(row, android.widget.LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = px(10) })
+            }
+            activity.setContentView(
+                FrameLayout(activity).apply { addView(rows, FrameLayout.LayoutParams(px(266), px(556))) },
+            )
+        }
+        compose.waitForIdle()
+        compose.runOnUiThread {
+            val frame = activity.findViewById<FrameLayout>(android.R.id.content).getChildAt(0) as FrameLayout
+            frame.getChildAt(0).captureRoboImage(file(name))
+        }
+    }
+
+    @Test
+    fun widget_small() = small("widget-small")
+
+    @Test
+    fun widget_small_large_text() = small("widget-small-large-text", 1.5f)
+
+    @Test
+    fun widget_pick() {
+        show {
+            Box(Modifier.fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.Center) {
+                PickCard(SmallKind.Two, listOf(WidgetButton.Wake, WidgetButton.Sleep), "Save", {}, {})
+            }
+        }
+        shot("widget-pick")
+    }
+
+    @Test
+    fun noticer_setup() {
+        show {
+            Column {
+                SyncSetup(Allowed.copy(logsFlowing = false), SetupActions(), folding = false)
+                CopyCheckTile(CopyCheck(noticing = true, lastWindow = 0, lastSent = 0, lastWindowSent = 0), {}, {})
+                CopyCheckTile(CopyCheck(), {}, {})
+            }
+        }
+        shot("noticer")
+    }
+
+    @Test
+    fun widget_settings() {
+        show {
+            Column {
+                SmallWidgetTile(
+                    listOf(
+                        PlacedSmall(1, SmallKind.One, listOf(WidgetButton.Lock)),
+                        PlacedSmall(2, SmallKind.Two, listOf(WidgetButton.Wake, WidgetButton.Sleep)),
+                    ),
+                    { _, _ -> true }, { _, _ -> },
+                )
+            }
+        }
+        shot("widget-settings")
     }
 
     @Test

@@ -59,6 +59,7 @@ import app.tether.phone.ui.BottomFade
 import app.tether.phone.ui.ButtonKind
 import app.tether.phone.ui.Choice
 import app.tether.phone.ui.ConfirmSheet
+import app.tether.phone.ui.Sheet
 import app.tether.phone.ui.Dot
 import app.tether.phone.ui.Glyph
 import app.tether.phone.ui.Label
@@ -77,7 +78,6 @@ import kotlinx.coroutines.delay
 class HomeActions(
     val wake: () -> Unit = {},
     val run: (Command) -> Unit = {},
-    val settings: () -> Unit = {},
     val pairAgain: () -> Unit = {},
     val allowLocalNetwork: () -> Unit = {},
     /** The menu with each PC app's volume. */
@@ -103,6 +103,7 @@ fun HomeScreen(
     val colors = LocalColors.current
     // The command waiting for "are you sure".
     var asking by rememberSaveable { mutableStateOf<String?>(null) }
+    var tvOpen by rememberSaveable { mutableStateOf(false) }
     fun ask(command: Command) {
         if (confirmationFor(command, ui.pcName) == null) {
             actions.run(command)
@@ -120,7 +121,7 @@ fun HomeScreen(
                 .padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 20.dp + cover),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Header(ui, actions.settings)
+            Header(ui)
             if (ui.offerPairAgain) {
                 Notice("Pair again to keep using it.", "Pair again", actions.pairAgain)
             }
@@ -148,6 +149,8 @@ fun HomeScreen(
                         HalfSwitch(
                             "TV mode", R.drawable.ic_tv, 24.dp, tv, ui.enabled, highlight = tv.on == true,
                             modifier = Modifier.weight(1f).fillMaxHeight().alpha(dim),
+                            options = ui.tvOptions?.let { { tvOpen = true } },
+                            warning = if (ui.tvOptions?.soundMissing == true) "Sound not found" else null,
                         ) { actions.run(Command.SetTvMode(it)) }
                     }
                 }
@@ -183,6 +186,16 @@ fun HomeScreen(
         }
     }
 
+    if (tvOpen) {
+        val tv = ui.tvOptions
+        // Gone when the PC is: nothing could be saved.
+        if (tv == null) {
+            LaunchedEffect(Unit) { tvOpen = false }
+        } else {
+            Sheet(onDismiss = { tvOpen = false }) { TvContent(tv) { actions.run(Command.SetTvSettings(it)) } }
+        }
+    }
+
     asking?.let { which ->
         val command = if (which == "shut_down") Command.ShutDown else Command.Restart
         val question = confirmationFor(command, ui.pcName) ?: return@let
@@ -210,28 +223,14 @@ private fun statusColor(dot: StatusDot): Color = when (dot) {
 }
 
 @Composable
-private fun Header(ui: HomeUi, settings: () -> Unit) {
+private fun Header(ui: HomeUi) {
     val colors = LocalColors.current
-    Row(
-        Modifier.padding(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Column(Modifier.weight(1f)) {
-            Label(ui.pcName, inter(22f, 750), lines = 1)
-            Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                Dot(statusColor(ui.dot))
-                Label(ui.status, inter(13f, 450), Modifier.padding(start = 6.dp).testTag("status"), colors.muted)
-            }
+    Column(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 2.dp)) {
+        Label(ui.pcName, inter(22f, 750), lines = 1)
+        Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            Dot(statusColor(ui.dot))
+            Label(ui.status, inter(13f, 450), Modifier.padding(start = 6.dp).testTag("status"), colors.muted)
         }
-        Box(
-            Modifier
-                .size(42.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(colors.raise)
-                .clickable(role = Role.Button, onClick = settings),
-            contentAlignment = Alignment.Center,
-        ) { Glyph(R.drawable.ic_settings, 22.dp, colors.icon, "Settings") }
     }
 }
 
@@ -465,6 +464,9 @@ private fun HalfSwitch(
     enabled: Boolean,
     highlight: Boolean,
     modifier: Modifier,
+    /** Opens what the switch can be set to do; `null` shows no link. */
+    options: (() -> Unit)? = null,
+    warning: String? = null,
     onChange: (Boolean) -> Unit,
 ) {
     val colors = LocalColors.current
@@ -500,6 +502,17 @@ private fun HalfSwitch(
                 )
             }
             SwitchKnob(switch.on == true)
+        }
+        if (warning != null) Label(warning, inter(12f, 600), Modifier.padding(start = 14.dp), colors.warn)
+        if (options != null) {
+            Box(
+                Modifier
+                    .padding(start = 8.dp, bottom = 6.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(role = Role.Button, onClickLabel = "$title options", onClick = options)
+                    .padding(horizontal = 6.dp, vertical = 6.dp)
+                    .testTag("$title options"),
+            ) { TextUpTo { Label("Options ›", inter(12.5f, 700), color = colors.accent) } }
         }
     }
 }

@@ -20,6 +20,7 @@ import app.tether.phone.link.AndroidNetwork
 import app.tether.phone.link.Answer
 import app.tether.phone.link.NativeLink
 import app.tether.phone.link.PcRepository
+import app.tether.phone.quick.QuickSwitches
 import app.tether.phone.ui.clip.HistoryLock
 import app.tether.phone.ui.hasLocalNetwork
 import app.tether.phone.ui.phoneName
@@ -88,6 +89,21 @@ class TetherApp : Application() {
     }
 
     val clipboard: Clipboard by lazy { ClipboardEngine(this) }
+
+    /** The sync switch and the phone's sound, for the app, Quick Settings and the notification. */
+    val switches by lazy {
+        QuickSwitches(
+            syncOn = { settings.prefs.value.sync },
+            setSync = { on ->
+                settings.setSync(on)
+                clipboard.setSync(on)
+            },
+            once = repository::once,
+        )
+    }
+
+    /** Whether the phone's sound plays on the PC, as the PC last said; `null` if unknown. */
+    fun audioOn(): Boolean? = repository.ui.value.let { it.state ?: it.lastState }?.phoneAudioPaused?.not()
 
     /** Whether the clipboard history has been unlocked since the app came to the front. */
     val historyLock = HistoryLock()

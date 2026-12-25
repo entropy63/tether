@@ -39,6 +39,14 @@ pub enum Command {
     SetTvMode {
         on: bool,
     },
+    /// What TV mode does from the next time it is switched on. Only to a PC whose
+    /// [`State::tv_settings`] is there. `sound` is one of [`State::outputs`] (or the
+    /// one already chosen); `None` leaves the sound to Windows.
+    SetTvSettings {
+        screen: TvScreen,
+        lights: TvLights,
+        sound: Option<String>,
+    },
     /// The PC stops (or resumes) playing the phone's Bluetooth sound.
     SetPhoneAudioPaused {
         paused: bool,
@@ -246,8 +254,37 @@ pub struct Usage {
     pub total: u64,
 }
 
+/// One graphics card. `None`: Windows or its driver does not tell.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct GpuStats {
+    pub name: String,
+    pub percent: Option<u8>,
+    pub celsius: Option<i16>,
+    /// The card's own memory, in bytes.
+    pub memory: Option<Usage>,
+}
+
+/// One drive with a letter, on a disk inside the PC.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct DiskStats {
+    /// Such as `C:`.
+    pub name: String,
+    pub space: Option<Usage>,
+    /// How much of the time it was busy.
+    pub active_percent: Option<u8>,
+    /// Bytes a second.
+    pub read: Option<u64>,
+    pub write: Option<u64>,
+}
+
+/// Most cards and most drives in one reading.
+pub const MAX_GPUS: usize = 8;
+pub const MAX_DISKS: usize = 26;
+
 /// One reading of the PC, made only when the phone asks. `None` means the PC
-/// cannot tell.
+/// cannot tell. A phone that shows it live asks about once a second.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
 #[serde(default)]
 pub struct Stats {
@@ -266,6 +303,11 @@ pub struct Stats {
     pub net_down: Option<u64>,
     pub net_up: Option<u64>,
     pub uptime_secs: Option<u64>,
+    /// Every graphics card; the `gpu_*` fields above are the one with the most
+    /// memory, for older phones. Empty from an older PC.
+    pub gpus: Vec<GpuStats>,
+    /// Every drive; `disk` above is the one Windows is on. Empty from an older PC.
+    pub disks: Vec<DiskStats>,
 }
 
 /// What the phone's media sound is doing, told to the PC when it changes.
@@ -339,6 +381,7 @@ impl Command {
             Command::StartTimer { minutes, .. } => (1..=MAX_TIMER_MINUTES).contains(minutes),
             Command::SetVolume { percent } => *percent <= 100,
             Command::SetOutput { id } => !id.is_empty() && id.len() <= 512,
+            Command::SetTvSettings { sound: Some(id), .. } => !id.is_empty() && id.len() <= 512,
             Command::SetAppVolume { id, percent } => !id.is_empty() && id.len() <= MAX_APP_ID && *percent <= 100,
             Command::SetAppMuted { id, .. } => !id.is_empty() && id.len() <= MAX_APP_ID,
             _ => true,
@@ -360,6 +403,55 @@ pub enum Projection {
     Duplicate,
     Extend,
     SecondOnly,
+}
+
+/// What TV mode does to the screen.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TvScreen {
+    #[default]
+    SecondOnly,
+    Duplicate,
+    Extend,
+    /// Do not change it.
+    Keep,
+}
+
+/// What TV mode does to the lights.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TvLights {
+    #[default]
+    Off,
+    /// The effect and color chosen for TV mode in Tether on the PC.
+    Color,
+    /// Do not change them.
+    Keep,
+}
+
+/// The sound output TV mode switches to.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct TvSound {
+    pub id: String,
+    /// Kept so that it can be named while the TV is off.
+    pub name: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct TvSettings {
+    pub screen: TvScreen,
+    pub lights: TvLights,
+    /// `None`: Windows decides, and Tether does not touch the sound.
+    pub sound: Option<TvSound>,
+}
+
+/// Something about TV mode the person should know.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TvNote {
+    /// The chosen output did not appear, so the sound was left alone.
+    SoundMissing,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -402,6 +494,12 @@ pub struct State {
     pub mixer: bool,
     /// The PC can hold Ctrl, Alt, Shift and Win ([`InputEvent::Hold`]).
     pub modifiers: bool,
+    /// What TV mode does ([`Command::SetTvSettings`]); `None` from an older PC.
+    pub tv_settings: Option<TvSettings>,
+    /// Shown while TV mode is on.
+    pub tv_note: Option<TvNote>,
+    /// [`Request::Wait`] also answers when [`State::phone_audio_paused`] changes.
+    pub audio_watch: bool,
 }
 
 /// How to wake the PC: read by the PC itself and stored on the phone.
@@ -478,6 +576,11 @@ pub enum Request {
     Wait {
         secs: u32,
         seen: u64,
+        /// The phone audio pause as the phone last saw it: the PC also answers
+        /// when it is something else. Only to a PC whose [`State::audio_watch`]
+        /// is true.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        paused: Option<bool>,
     },
     /// The phone's media sound changed. See `docs/phone-sound.md`.
     MediaReport {
@@ -517,15 +620,37 @@ impl std::fmt::Debug for Request {
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Response {
-    Info { info: PcInfo },
-    State { state: State },
-    Refused { why: Refusal },
-    Sync { body: serde_json::Value },
-    Input { blocked: Option<Blocked> },
-    Stats { stats: Stats },
-    Wait { ring: Option<u64> },
-    Media { actions: Vec<MediaAction> },
-    Mixer { mixer: Option<Mixer> },
+    Info {
+        info: PcInfo,
+    },
+    State {
+        state: State,
+    },
+    Refused {
+        why: Refusal,
+    },
+    Sync {
+        body: serde_json::Value,
+    },
+    Input {
+        blocked: Option<Blocked>,
+    },
+    Stats {
+        stats: Stats,
+    },
+    Wait {
+        ring: Option<u64>,
+        /// In answer to a `Wait` with `paused`: how it is now (`None`: no phone
+        /// audio is set up).
+        #[serde(default)]
+        paused: Option<bool>,
+    },
+    Media {
+        actions: Vec<MediaAction>,
+    },
+    Mixer {
+        mixer: Option<Mixer>,
+    },
 }
 
 /// Never print what is being synced.
@@ -538,7 +663,7 @@ impl std::fmt::Debug for Response {
             Response::Sync { .. } => f.write_str("Sync"),
             Response::Input { blocked } => write!(f, "Input {blocked:?}"),
             Response::Stats { .. } => f.write_str("Stats"),
-            Response::Wait { ring } => write!(f, "Wait {ring:?}"),
+            Response::Wait { ring, .. } => write!(f, "Wait {ring:?}"),
             Response::Media { actions } => write!(f, "Media {actions:?}"),
             Response::Mixer { .. } => f.write_str("Mixer"),
         }

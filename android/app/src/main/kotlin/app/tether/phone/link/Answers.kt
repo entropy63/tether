@@ -80,6 +80,12 @@ data class PcState(
     val mixer: Boolean = false,
     /** The PC can hold Ctrl, Win, Alt and Shift, and press letters as keys. */
     val modifiers: Boolean = false,
+    /** What TV mode does; `null` from a PC that cannot be told. */
+    val tvSettings: TvSettings? = null,
+    /** TV mode is on and its sound output did not appear. */
+    val tvSoundMissing: Boolean = false,
+    /** A wait can also tell when the phone-audio pause changes on the PC. */
+    val audioWatch: Boolean = false,
 ) {
     /** The same JSON the core sends, for remembering the last state. */
     fun toJson(): String = buildJsonObject {
@@ -110,8 +116,44 @@ data class PcState(
         put("ring", ring)
         put("mixer", mixer)
         put("modifiers", modifiers)
+        tvSettings?.let { tv ->
+            putJsonObject("tv_settings") {
+                put("screen", tv.screen.wire)
+                put("lights", tv.lights.wire)
+                put("sound", tv.sound?.let { buildJsonObject { put("id", it.id); put("name", it.name) } } ?: JsonNull)
+            }
+        }
+        put("tv_note", if (tvSoundMissing) "sound_missing" else null)
+        put("audio_watch", audioWatch)
     }.toString()
 }
+
+/** What TV mode does to the screen. */
+enum class TvScreen(val wire: String, val label: String) {
+    SecondOnly("second_only", "Second screen only"),
+    Duplicate("duplicate", "Duplicate"),
+    Extend("extend", "Extend"),
+    Keep("keep", "Don't change"),
+}
+
+/** What TV mode does to the lights. */
+enum class TvLights(val wire: String, val label: String) {
+    Off("off", "Off"),
+    Color("color", "TV mode color set on the PC"),
+    Keep("keep", "Don't change"),
+}
+
+data class TvSound(val id: String, val name: String)
+
+/** `sound` is `null` when Windows is left to decide. */
+data class TvSettings(
+    val screen: TvScreen = TvScreen.SecondOnly,
+    val lights: TvLights = TvLights.Off,
+    val sound: TvSound? = null,
+)
+
+/** What ended a wait: a call for this phone, or the phone-audio pause as it is now. */
+data class Woken(val ring: Long?, val paused: Boolean?)
 
 data class Opened(val handle: Long, val record: String)
 
@@ -123,6 +165,18 @@ enum class Blocked(val wire: String) {
 
 /** Bytes used of bytes there are. */
 data class Usage(val used: Long, val total: Long)
+
+/** One graphics card. */
+data class GpuStats(val name: String, val percent: Int? = null, val celsius: Int? = null, val memory: Usage? = null)
+
+/** One drive with a letter. */
+data class DiskStats(
+    val name: String,
+    val space: Usage? = null,
+    val activePercent: Int? = null,
+    val read: Long? = null,
+    val write: Long? = null,
+)
 
 /** One reading of the PC. `null` means the PC cannot tell. */
 data class PcStats(
@@ -140,6 +194,9 @@ data class PcStats(
     val netDown: Long? = null,
     val netUp: Long? = null,
     val uptimeSecs: Long? = null,
+    /** Every graphics card and drive; both empty from an older PC. */
+    val gpus: List<GpuStats> = emptyList(),
+    val disks: List<DiskStats> = emptyList(),
 )
 
 /** Reads the JSON answers of the core. Anything unreadable becomes [LinkCode.Protocol]. */
@@ -162,6 +219,11 @@ object Answers {
 
     /** The call waiting for this phone, if any. */
     fun ring(text: String): Answer<Long?> = read(text) { (it as JsonObject).number("ring") }
+
+    fun woken(text: String): Answer<Woken> = read(text) {
+        val o = it as JsonObject
+        Woken(o.number("ring"), o.flag("paused"))
+    }
 
     /** Whether the PC in this state answer takes the phone sound requests. */
     fun phoneSound(text: String): Answer<Boolean> =
@@ -258,6 +320,16 @@ object Answers {
         ring = o.number("ring"),
         mixer = o.flag("mixer") == true,
         modifiers = o.flag("modifiers") == true,
+        tvSettings = (o["tv_settings"] as? JsonObject)?.let { tv ->
+            TvSettings(
+                // Something newer than this app knows is shown as left alone.
+                screen = TvScreen.entries.firstOrNull { it.wire == tv.text("screen") } ?: TvScreen.Keep,
+                lights = TvLights.entries.firstOrNull { it.wire == tv.text("lights") } ?: TvLights.Keep,
+                sound = (tv["sound"] as? JsonObject)?.let { TvSound(it.text("id")!!, it.text("name").orEmpty()) },
+            )
+        },
+        tvSoundMissing = o.text("tv_note") == "sound_missing",
+        audioWatch = o.flag("audio_watch") == true,
     )
 
     private fun JsonObject.percent(key: String) = number(key)?.coerceIn(0, 100)?.toInt()
@@ -279,5 +351,19 @@ object Answers {
         netDown = o.number("net_down"),
         netUp = o.number("net_up"),
         uptimeSecs = o.number("uptime_secs"),
+        gpus = (o["gpus"] as? JsonArray).orEmpty().take(8).map {
+            val gpu = it as JsonObject
+            GpuStats(
+                gpu.text("name").orEmpty(), gpu.percent("percent"),
+                gpu.number("celsius")?.toInt(), gpu.usage("memory"),
+            )
+        },
+        disks = (o["disks"] as? JsonArray).orEmpty().take(26).map {
+            val disk = it as JsonObject
+            DiskStats(
+                disk.text("name").orEmpty(), disk.usage("space"), disk.percent("active_percent"),
+                disk.number("read"), disk.number("write"),
+            )
+        },
     )
 }

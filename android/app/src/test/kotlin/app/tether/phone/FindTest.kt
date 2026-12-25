@@ -17,6 +17,7 @@ import app.tether.phone.link.Answer
 import app.tether.phone.link.Answers
 import app.tether.phone.link.LinkCode
 import app.tether.phone.link.Opened
+import app.tether.phone.link.Woken
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -225,6 +226,14 @@ private class FakeRingPort : RingPort {
         return answers.poll(10, TimeUnit.SECONDS) ?: Answer.Error(LinkCode.Unreachable)
     }
 
+    val watched = CopyOnWriteArrayList<Boolean>()
+    val pauseAnswers = LinkedBlockingQueue<Woken>()
+
+    override fun waitWatching(handle: Long, secs: Int, seen: Long, paused: Boolean): Answer<Woken> {
+        watched.add(paused)
+        return pauseAnswers.poll(10, TimeUnit.SECONDS)?.let { Answer.Ok(it) } ?: Answer.Error(LinkCode.Unreachable)
+    }
+
     override fun close(handle: Long) {
         closed.add(handle)
     }
@@ -275,6 +284,34 @@ class RingLoopTest {
         assertEquals(listOf(1001L), rung.toList())
         assertEquals(listOf(0L, 1001L, 1001L), port.asked.toList())
         assertEquals(1, port.opened.size)
+    }
+
+    @Test
+    fun a_pause_made_on_the_pc_is_heard_once() {
+        val known = java.util.concurrent.atomic.AtomicBoolean(false)
+        val changes = java.util.concurrent.atomic.AtomicInteger()
+        val watching = RingLoop(
+            port,
+            target = { RingTarget(byteArrayOf(1), "record") },
+            stamp = { "first" },
+            seen = { 0 },
+            ring = {},
+            soonMs = 10,
+            pause = { known.get() },
+            pauseChanged = { changes.incrementAndGet() },
+        )
+        watching.start()
+        until { port.watched.size == 1 }
+        port.pauseAnswers.add(Woken(null, true))
+        // Waited against what the PC said, also before the phone has looked for itself.
+        until { port.watched.size == 2 }
+        known.set(true)
+        port.pauseAnswers.add(Woken(null, true))
+        until { port.watched.size == 3 }
+        assertEquals(listOf(false, true, true), port.watched.toList())
+        assertEquals(1, changes.get())
+        watching.stop()
+        port.pauseAnswers.add(Woken(null, true))
     }
 
     @Test
@@ -400,6 +437,6 @@ class RingDeviceTest {
         val exported = (info.activities.orEmpty().toList() + info.receivers.orEmpty() + info.services.orEmpty())
             .filter { it.exported && it.name.startsWith("app.tether.phone.") }
             .map { it.name.substringAfterLast('.') }
-        assertEquals(setOf("MainActivity", "ShareActivity", "SendTileService"), exported.toSet())
+        assertEquals(setOf("MainActivity", "ShareActivity", "SendTileService", "SyncTileService", "AudioTileService", "PickActivity"), exported.toSet())
     }
 }

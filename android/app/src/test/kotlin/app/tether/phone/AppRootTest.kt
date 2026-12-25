@@ -68,12 +68,12 @@ class AppRootTest {
 
     @Test
     fun keys_and_stats_are_tabs_too_and_back_goes_home() {
-        click("Keys & mouse")
+        click("Keys")
         compose.onNodeWithText("Show keyboard").assertExists()
         back()
         compose.onNodeWithText("Power").assertExists()
         click("Stats")
-        compose.onNodeWithText("Read again").assertExists()
+        compose.onNodeWithText("Live only while this screen is open.").assertExists()
         back()
         compose.onNodeWithText("Power").assertExists()
     }
@@ -81,7 +81,7 @@ class AppRootTest {
     @Test
     fun removing_the_pc_asks_for_the_screen_lock_first() {
         check.available = true
-        compose.onNodeWithContentDescription("Settings").performClick()
+        click("Settings")
         compose.waitForIdle()
         compose.onNodeWithText("Remove this PC").performScrollTo()
         // That stops where the row is just inside the list, which runs on under the bottom bar.
@@ -101,7 +101,7 @@ class AppRootTest {
         click("Turn on")
         assertEquals(listOf("sync true"), clipboard.calls)
         click("Home")
-        compose.onNodeWithContentDescription("Settings").performClick()
+        click("Settings")
         compose.waitForIdle()
         click("Sync with PC")
         assertEquals(listOf("sync true", "sync false"), clipboard.calls)

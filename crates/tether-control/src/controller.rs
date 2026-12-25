@@ -6,7 +6,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::Value;
-use tether_link::types::{Blocked, InputEvent, MediaAction, Mixer, PhoneMedia, Stats, TimerState};
+use tether_link::types::{Blocked, InputEvent, MediaAction, Mixer, PhoneMedia, Stats, TimerState, TvScreen};
 use tether_link::{Command, CommandError, Fingerprint, Handler, Projection, State, TimerAction, WakeTarget};
 
 use crate::input::Input;
@@ -19,6 +19,9 @@ use crate::ring::Calls;
 use crate::saved::{Saved, SavedFile};
 use crate::stats;
 use crate::timer::{Check, Timer};
+
+#[path = "tv.rs"]
+mod tv;
 
 /// What only the app knows.
 pub trait Hooks: Send + Sync + 'static {
@@ -64,6 +67,9 @@ pub struct Options {
     pub media_linger: Duration,
     /// A media action not collected in this time is dropped.
     pub action_valid: Duration,
+    /// How long TV mode waits for its sound output to appear, and how often it looks.
+    pub tv_sound_wait: Duration,
+    pub tv_sound_step: Duration,
     /// How often the mixer is read while a phone waits for it to change.
     pub mixer_look: Duration,
     pub clock: Arc<dyn Fn() -> SystemTime + Send + Sync>,
@@ -80,6 +86,8 @@ impl Default for Options {
             pickup_wait: Duration::from_secs(3),
             media_linger: Duration::from_secs(5),
             action_valid: Duration::from_secs(5),
+            tv_sound_wait: Duration::from_secs(10),
+            tv_sound_step: Duration::from_millis(500),
             mixer_look: Duration::from_millis(500),
             clock: Arc::new(SystemTime::now),
         }
@@ -300,38 +308,6 @@ impl<M: Machine> Controller<M> {
         self.keep(saved);
         Ok(())
     }
-
-    /// TV mode: lights off and second screen only; back again restores both.
-    fn tv_mode(&self, saved: &mut Saved, on: bool) -> Result<(), CommandError> {
-        let machine = &self.inner.machine;
-        if on {
-            let now = machine.projection().ok_or(CommandError::Unavailable)?;
-            if !(saved.tv_mode && now == Projection::SecondOnly) {
-                machine.set_projection(Projection::SecondOnly)?;
-                saved.tv_mode = true;
-                saved.before_tv = Some(now);
-                self.keep(saved);
-            }
-        } else {
-            if !saved.tv_mode {
-                return Ok(());
-            }
-            if let Err(e) = machine.set_projection(saved.before_tv.unwrap_or(Projection::Extend)) {
-                // With the second screen gone there is nothing to switch back.
-                if machine.projection().is_some() {
-                    return Err(e);
-                }
-            }
-            saved.tv_mode = false;
-            saved.before_tv = None;
-            self.keep(saved);
-        }
-        // The screen is the main thing: a light that does not answer does not undo it.
-        if machine.has_signalrgb() && self.lights(saved, !on).is_err() {
-            log::warn!("control: TV mode changed the screen but not the lights");
-        }
-        Ok(())
-    }
 }
 
 fn wait_for_timer<M: Machine>(inner: &Inner<M>, generation: u64) {
@@ -378,11 +354,9 @@ impl<M: Machine> Handler for Controller<M> {
         let mut saved = lock(&self.inner.saved);
         let volume = machine.volume();
         let projection = machine.projection();
-        // Changed on the PC itself (Win+P): TV mode is over.
-        if saved.tv_mode && projection.is_some_and(|p| p != Projection::SecondOnly) {
-            saved.tv_mode = false;
-            saved.before_tv = None;
-            self.keep(&saved);
+        // Changed on the PC itself (Win+P).
+        if let Some(now) = projection {
+            self.tv_screen_changed(&mut saved, now);
         }
         let input = machine.has_input() && self.inner.hooks.input_allowed();
         State {
@@ -392,7 +366,8 @@ impl<M: Machine> Handler for Controller<M> {
             projection,
             // Lights Tether never touched are taken to be on, so they can be turned off.
             lights: machine.has_signalrgb().then(|| saved.lights_on.unwrap_or(true)),
-            tv_mode: (projection.is_some() || saved.tv_mode).then_some(saved.tv_mode),
+            tv_mode: (projection.is_some() || saved.tv_mode || saved.tv_settings.screen == TvScreen::Keep)
+                .then_some(saved.tv_mode),
             timer: self.timer_state(),
             phone_audio_paused: self.inner.hooks.phone_audio_paused(),
             input,
@@ -402,6 +377,9 @@ impl<M: Machine> Handler for Controller<M> {
             phone_sound: true,
             mixer: machine.has_mixer(),
             modifiers: input,
+            tv_settings: Some(saved.tv_settings.clone()),
+            tv_note: saved.tv_note.filter(|_| saved.tv_mode),
+            audio_watch: true,
         }
     }
 
@@ -457,6 +435,19 @@ impl<M: Machine> Handler for Controller<M> {
         Some(self.inner.calls.wait(phone, seen, timeout, &*options.clock, options.ring_valid))
     }
 
+    fn wait_ring_or_audio(
+        &self,
+        phone: Fingerprint,
+        seen: u64,
+        paused: bool,
+        timeout: Duration,
+    ) -> Option<(Option<u64>, Option<bool>)> {
+        let options = &self.inner.options;
+        let changed = || self.inner.hooks.phone_audio_paused() != Some(paused);
+        let ring = self.inner.calls.wait_or(phone, seen, timeout, &*options.clock, options.ring_valid, Some(&changed));
+        Some((ring, self.inner.hooks.phone_audio_paused()))
+    }
+
     fn run(&self, command: &Command) -> Result<(), CommandError> {
         if !command.is_valid() {
             return Err(CommandError::Invalid);
@@ -479,6 +470,8 @@ impl<M: Machine> Handler for Controller<M> {
             Command::PlayPause => machine.play_pause(),
             Command::NextTrack => machine.next_track(),
             Command::SetOutput { id } => {
+                // By hand: TV mode no longer puts the sound back.
+                saved.tv_sound_set = None;
                 // Only an id Windows lists right now is ever handed back to it.
                 let listed = machine.outputs().into_iter().find(|o| o.id == *id).ok_or(CommandError::Invalid)?;
                 machine.set_output(&listed.id)
@@ -486,14 +479,17 @@ impl<M: Machine> Handler for Controller<M> {
             Command::SetProjection { mode } => {
                 machine.projection().ok_or(CommandError::Unavailable)?;
                 machine.set_projection(*mode)?;
-                if saved.tv_mode && *mode != Projection::SecondOnly {
-                    saved.tv_mode = false;
-                    saved.before_tv = None;
-                    self.keep(&saved);
-                }
+                self.tv_screen_changed(&mut saved, *mode);
                 Ok(())
             }
-            Command::SetLights { on } => self.lights(&mut saved, *on),
+            Command::SetLights { on } => {
+                // By hand: TV mode no longer puts the lights back.
+                saved.tv_lights_set = None;
+                self.lights(&mut saved, *on)
+            }
+            Command::SetTvSettings { screen, lights, sound } => {
+                self.tv_choose(&mut saved, *screen, *lights, sound.as_deref())
+            }
             Command::SetTvMode { on } => self.tv_mode(&mut saved, *on),
             Command::SetPhoneAudioPaused { paused } => {
                 self.inner.hooks.phone_audio_paused().ok_or(CommandError::Unavailable)?;

@@ -122,6 +122,22 @@
             </intent-filter>
         </activity>
 
+        <!-- Optional, turned on by the person under Accessibility: notices copies without the
+             log. Only Android's own system interface is heard (res/xml/copy_noticer.xml),
+             and only Android may bind it. -->
+        <service
+            android:name=".clip.CopyNoticer"
+            android:exported="false"
+            android:label="@string/noticer_name"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/copy_noticer" />
+        </service>
+
         <service
             android:name=".clip.ClipService"
             android:exported="false"
@@ -142,6 +158,31 @@
                 <action android:name="android.service.quicksettings.action.QS_TILE" />
             </intent-filter>
         </service>
+
+        <!-- The two switches in Quick Settings; exported for the system alone, as above. -->
+        <service
+            android:name=".quick.SyncTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_clipboard"
+            android:label="@string/quick_sync_tile"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+        <service
+            android:name=".quick.AudioTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_headphones"
+            android:label="@string/quick_audio_tile"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+        <receiver
+            android:name=".quick.SwitchReceiver"
+            android:exported="false" />
 
         <receiver
             android:name=".clip.BootReceiver"
@@ -176,6 +217,44 @@
                 android:resource="@xml/tether_widget_info" />
         </receiver>
 
+        <receiver
+            android:name=".widget.OneWidget"
+            android:exported="false"
+            android:label="@string/widget_one">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_one_info" />
+        </receiver>
+        <receiver
+            android:name=".widget.TwoWidget"
+            android:exported="false"
+            android:label="@string/widget_two">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_two_info" />
+        </receiver>
+        <!-- Which actions a small widget holds. Exported for the home screen, which opens it;
+             it does nothing for any id that is not one of Tether's own widgets. -->
+        <activity
+            android:name=".widget.PickActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Tether.Dialog">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+        <receiver
+            android:name=".widget.PinnedReceiver"
+            android:exported="false" />
         <receiver
             android:name=".widget.WidgetActionReceiver"
             android:exported="false" />

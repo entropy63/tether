@@ -48,6 +48,8 @@ data class HomeUi(
     val offerLocalNetwork: Boolean,
     /** The PC lists each app's volume, and can be asked now. */
     val mixerShown: Boolean = false,
+    /** What TV mode does, if this PC can be told and can be asked now. */
+    val tvOptions: TvOptions? = null,
 )
 
 /** Shown before the PC has ever answered: assume it can do everything. */
@@ -107,6 +109,9 @@ fun homeUi(link: LinkUi): HomeUi {
         muteShown = shape.muted != null,
         muted = live?.muted,
         mixerShown = live?.mixer == true,
+        tvOptions = live?.takeIf { it.tvMode != null }?.let { pc ->
+            pc.tvSettings?.let { TvOptions(it, pc.outputs, pc.lights != null, pc.tvSoundMissing) }
+        },
         outputs = live?.outputs ?: shape.outputs.map { it.copy(current = false) },
         projectionShown = shape.projection != null,
         projection = live?.projection,

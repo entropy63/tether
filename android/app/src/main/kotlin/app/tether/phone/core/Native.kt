@@ -27,6 +27,7 @@ object Native {
 
     /** Blocks up to `secs` seconds, until the PC calls this phone with a number other than `seen`. */
     external fun waitRing(handle: Long, secs: Int, seen: Long): String
+    external fun waitWatching(handle: Long, secs: Int, seen: Long, paused: Boolean): String
 
     /** `media` is `{"volume":40,"muted":false,"playing":true}`. See docs/phone-sound.md. */
     external fun mediaReport(handle: Long, media: String): String
