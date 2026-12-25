@@ -1,0 +1,49 @@
+2026-12-25T07:07:50Z INFO  Tether 0.6.0 starting
+2026-12-25T07:07:50Z INFO  settings: Missing
+2026-12-25T07:07:50Z INFO  history: 0 items, 0 unreadable records
+2026-12-25T07:07:56Z INFO  shortcut: set true, win+v waiting false
+2026-12-25T07:07:57Z INFO  popup asleep: true
+2026-12-25T07:08:00Z INFO  phones: page shown
+2026-12-25T07:08:07Z INFO  firewall: rule added
+2026-12-25T07:08:07Z INFO  link: listening on port 47820
+2026-12-25T07:08:07Z INFO  link: pairing code shown
+2026-12-25T07:08:20Z INFO  link: a phone was paired
+2026-12-25T07:08:38Z INFO  pictures read: 1
+2026-12-25T07:08:40Z INFO  pictures read: 1
+2026-12-25T07:08:45Z INFO  popup drawn in 85 ms
+2026-12-25T07:08:52Z INFO  popup asleep: true
+2026-12-25T07:08:59Z INFO  Tether 0.6.0 starting
+2026-12-25T07:08:59Z INFO  settings: Loaded
+2026-12-25T07:08:59Z INFO  history: 7 items, 0 unreadable records
+2026-12-25T07:08:59Z INFO  shortcut: set true, win+v waiting false
+2026-12-25T07:08:59Z INFO  link: listening on port 47820
+2026-12-25T07:08:59Z INFO  popup asleep: true
+2026-12-25T07:09:15Z INFO  popup drawn in 109 ms
+2026-12-25T07:09:17Z INFO  popup asleep: true
+2026-12-25T07:09:26Z INFO  Tether 0.6.0 starting
+2026-12-25T07:09:26Z INFO  settings: Loaded
+2026-12-25T07:09:26Z INFO  history: 10 items, 0 unreadable records
+2026-12-25T07:09:26Z INFO  shortcut: set true, win+v waiting false
+2026-12-25T07:09:26Z INFO  link: listening on port 47820
+2026-12-25T07:09:26Z INFO  popup asleep: true
+2026-12-25T07:09:39Z INFO  popup drawn in 93 ms
+2026-12-25T07:09:42Z INFO  popup asleep: true
+2026-12-25T07:09:46Z INFO  Tether 0.6.0 starting
+2026-12-25T07:09:46Z INFO  settings: Loaded
+2026-12-25T07:09:46Z INFO  history: 11 items, 0 unreadable records
+2026-12-25T07:09:46Z INFO  shortcut: set true, win+v waiting false
+2026-12-25T07:09:46Z INFO  link: listening on port 47820
+2026-12-25T07:09:46Z INFO  popup asleep: true
+2026-12-25T07:09:58Z INFO  popup drawn in 104 ms
+2026-12-25T07:10:01Z INFO  popup asleep: true
+2026-12-25T07:10:26Z INFO  popup drawn in 69 ms
+2026-12-25T07:10:28Z INFO  popup asleep: true
+2026-12-25T07:10:32Z INFO  popup drawn in 58 ms
+2026-12-25T07:10:35Z INFO  popup asleep: true
+2026-12-25T07:10:43Z INFO  popup drawn in 61 ms
+2026-12-25T07:10:45Z INFO  popup asleep: true
+2026-12-25T07:10:47Z INFO  popup drawn in 47 ms
+2026-12-25T07:10:51Z INFO  popup asleep: true
+2026-12-25T07:10:55Z INFO  popup drawn in 62 ms
+2026-12-25T07:11:01Z INFO  popup asleep: true
+2026-12-25T07:11:15Z INFO  phones: page shown
