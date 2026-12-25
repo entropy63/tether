@@ -119,8 +119,8 @@
     const parts = [];
     if (item.away) {
       parts.push("On phone");
+      // No time here, as in the design: with the Transfer button it did not fit.
       sizes(item, parts);
-      parts.push(ago(item.copied_ms));
       return parts.join(" \u00b7 ");
     }
     if (item.from_phone || (sync && sync.paired)) parts.push(item.from_phone ? "Phone" : "PC");
