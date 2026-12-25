@@ -785,7 +785,8 @@
     const tell = () => {
       if (told) return;
       told = true;
-      invoke("popup_ready").catch(() => {});
+      // For the log: whether keys pressed now would reach this page.
+      invoke("popup_ready", { keyboard: document.hasFocus() }).catch(() => {});
     };
     requestAnimationFrame(() => requestAnimationFrame(tell));
     setTimeout(tell, 100);
@@ -818,6 +819,11 @@
 
   async function onKey(e) {
     if (e.isComposing) return;
+    if (e.key === "Enter") {
+      // For the log only, and not waited for: counts and keys held, nothing copied.
+      const seen = { items: items.length, busy: pasting, repeat: e.repeat, alt: e.altKey, win: e.metaKey };
+      invoke("popup_enter", seen).catch(() => {});
+    }
     if (e.key === "Escape") {
       e.preventDefault();
       if (adding) showAdd(false);

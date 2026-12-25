@@ -83,6 +83,16 @@ test("Enter pastes the top row, arrows move, Enter pastes the focused one", "pop
   assert.deepEqual(await focused(page), [all[0]], "stops at the top");
 });
 
+test("each Enter is noted for the log, with counts only", "popup.html", {}, async (page) => {
+  await page.waitForTimeout(200);
+  assert.deepEqual(await last(page, "popup_ready"), { keyboard: true });
+  await press(page, "Enter");
+  assert.deepEqual(await calls(page, "popup_enter"), [
+    { items: 6, busy: false, repeat: false, alt: false, win: false },
+  ]);
+  assert.equal(await count(page, "clip_paste"), 1);
+});
+
 test("typing searches, marks the match and focuses the first result", "popup.html", {}, async (page) => {
   await type(page, "invoice");
   assert.equal((await last(page, "clip_list")).query, "invoice");

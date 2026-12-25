@@ -61,7 +61,19 @@ pub enum MouseButton {
     Right,
 }
 
-/// The keys that are not typed as text.
+/// A key that is held while others are pressed ([`InputEvent::Hold`]).
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum Modifier {
+    Ctrl,
+    Alt,
+    Shift,
+    Win,
+}
+
+/// The keys that are not typed as text. Letters, digits and punctuation are here for
+/// shortcuts: they are the keys in their US places, whatever the PC types with them.
+/// A phone sends them only to a PC whose [`State::modifiers`] is true.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Key {
@@ -70,6 +82,64 @@ pub enum Key {
     Enter,
     Delete,
     Backspace,
+    A,
+    B,
+    C,
+    D,
+    E,
+    F,
+    G,
+    H,
+    I,
+    J,
+    K,
+    L,
+    M,
+    N,
+    O,
+    P,
+    Q,
+    R,
+    S,
+    T,
+    U,
+    V,
+    W,
+    X,
+    Y,
+    Z,
+    #[serde(rename = "0")]
+    Digit0,
+    #[serde(rename = "1")]
+    Digit1,
+    #[serde(rename = "2")]
+    Digit2,
+    #[serde(rename = "3")]
+    Digit3,
+    #[serde(rename = "4")]
+    Digit4,
+    #[serde(rename = "5")]
+    Digit5,
+    #[serde(rename = "6")]
+    Digit6,
+    #[serde(rename = "7")]
+    Digit7,
+    #[serde(rename = "8")]
+    Digit8,
+    #[serde(rename = "9")]
+    Digit9,
+    Space,
+    Minus,
+    Equals,
+    LeftBracket,
+    RightBracket,
+    Backslash,
+    Semicolon,
+    Quote,
+    Comma,
+    Period,
+    Slash,
+    Backtick,
 }
 
 /// One thing the phone's touchpad or keyboard did. A fixed list, like [`Command`].
@@ -93,6 +163,13 @@ pub enum InputEvent {
     },
     Click {
         button: MouseButton,
+    },
+    /// Hold or let go of Ctrl, Alt, Shift or Win. Held like a mouse button. Win or
+    /// Alt pressed and let go in one message is a tap (the Start menu); let go in a
+    /// later message with no key in between, it does nothing.
+    Hold {
+        modifier: Modifier,
+        down: bool,
     },
     /// One press and release.
     Key {
@@ -145,6 +222,7 @@ impl std::fmt::Debug for InputEvent {
             InputEvent::Scroll { .. } => "Scroll",
             InputEvent::Button { .. } => "Button",
             InputEvent::Click { .. } => "Click",
+            InputEvent::Hold { .. } => "Hold",
             InputEvent::Key { .. } => "Key",
             InputEvent::Text { .. } => "Text",
         })
@@ -322,6 +400,8 @@ pub struct State {
     pub phone_sound: bool,
     /// The PC can list each app's volume ([`Request::MixerWait`]).
     pub mixer: bool,
+    /// The PC can hold Ctrl, Alt, Shift and Win ([`InputEvent::Hold`]).
+    pub modifiers: bool,
 }
 
 /// How to wake the PC: read by the PC itself and stored on the phone.

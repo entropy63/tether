@@ -87,14 +87,70 @@ pub fn wheel(dy: i32) -> Result<(), CommandError> {
     send(&[mouse(0, 0, dy, MOUSEEVENTF_WHEEL)])
 }
 
-pub fn key(key: Key) -> Result<(), CommandError> {
-    let (vk, extended) = match key {
-        Key::Escape => (VK_ESCAPE, false),
-        Key::Tab => (VK_TAB, false),
-        Key::Enter => (VK_RETURN, false),
-        Key::Delete => (VK_DELETE, true),
-        Key::Backspace => (VK_BACK, false),
+/// The virtual key, and whether it is one of the extended ones. Fixed codes, so a
+/// shortcut is the same one whatever language the PC's keyboard is set to.
+fn codes(key: Key) -> (u16, bool) {
+    let code = match key {
+        Key::Escape => VK_ESCAPE.0,
+        Key::Tab => VK_TAB.0,
+        Key::Enter => VK_RETURN.0,
+        Key::Delete => return (VK_DELETE.0, true),
+        Key::Backspace => VK_BACK.0,
+        Key::A => 0x41,
+        Key::B => 0x42,
+        Key::C => 0x43,
+        Key::D => 0x44,
+        Key::E => 0x45,
+        Key::F => 0x46,
+        Key::G => 0x47,
+        Key::H => 0x48,
+        Key::I => 0x49,
+        Key::J => 0x4A,
+        Key::K => 0x4B,
+        Key::L => 0x4C,
+        Key::M => 0x4D,
+        Key::N => 0x4E,
+        Key::O => 0x4F,
+        Key::P => 0x50,
+        Key::Q => 0x51,
+        Key::R => 0x52,
+        Key::S => 0x53,
+        Key::T => 0x54,
+        Key::U => 0x55,
+        Key::V => 0x56,
+        Key::W => 0x57,
+        Key::X => 0x58,
+        Key::Y => 0x59,
+        Key::Z => 0x5A,
+        Key::Digit0 => 0x30,
+        Key::Digit1 => 0x31,
+        Key::Digit2 => 0x32,
+        Key::Digit3 => 0x33,
+        Key::Digit4 => 0x34,
+        Key::Digit5 => 0x35,
+        Key::Digit6 => 0x36,
+        Key::Digit7 => 0x37,
+        Key::Digit8 => 0x38,
+        Key::Digit9 => 0x39,
+        Key::Space => 0x20,
+        Key::Minus => 0xBD,
+        Key::Equals => 0xBB,
+        Key::LeftBracket => 0xDB,
+        Key::RightBracket => 0xDD,
+        Key::Backslash => 0xDC,
+        Key::Semicolon => 0xBA,
+        Key::Quote => 0xDE,
+        Key::Comma => 0xBC,
+        Key::Period => 0xBE,
+        Key::Slash => 0xBF,
+        Key::Backtick => 0xC0,
     };
+    (code, false)
+}
+
+pub fn key(key: Key) -> Result<(), CommandError> {
+    let (code, extended) = codes(key);
+    let vk = VIRTUAL_KEY(code);
     // SAFETY: looks up the key's scan code, which some programs read.
     let scan = unsafe { MapVirtualKeyW(u32::from(vk.0), MAPVK_VK_TO_VSC) } as u16;
     let extended = if extended { KEYEVENTF_EXTENDEDKEY } else { KEYBD_EVENT_FLAGS(0) };

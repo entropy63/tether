@@ -148,6 +148,8 @@ impl Input {
                     blocked = blocked.or_else(|| machine.input_blocked(true));
                     machine.mouse_click(physical(machine, *button))
                 }
+                // Not built yet; the state says so.
+                InputEvent::Hold { .. } => Err(CommandError::Unavailable),
                 InputEvent::Key { key } => machine.key(*key),
                 InputEvent::Text { text } => machine.type_text(text),
             };

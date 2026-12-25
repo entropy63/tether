@@ -189,6 +189,7 @@ fn main() {
             clip_commands::clip_start_fresh,
             clip_commands::popup_hide,
             clip_commands::popup_ready,
+            clip_commands::popup_enter,
             clip_commands::set_clipboard_option,
             clip_commands::set_shortcut,
             clip_commands::set_win_v,

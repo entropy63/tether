@@ -176,6 +176,7 @@ fn main() {
         ring: None,
         phone_sound: true,
         mixer: true,
+        modifiers: true,
     };
     let handler = Arc::new(Fake {
         state: Mutex::new(state),

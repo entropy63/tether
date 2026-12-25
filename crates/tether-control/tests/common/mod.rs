@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use tether_control::net::Adapter;
-use tether_control::{Controller, Hooks, Machine, Options};
+use tether_control::{Controller, Hooks, Machine, Options, SoundSession};
 use tether_link::client::{self, LinkError, PcRecord};
 use tether_link::server::{Server, ServerOptions};
 use tether_link::types::{AudioOutput, Blocked, Key, MouseButton, Stats};
@@ -38,6 +38,9 @@ pub struct Pc {
     pub projection: Option<Projection>,
     pub output: &'static str,
     pub signalrgb: bool,
+    /// The sound sessions of the mixer; `None`: this PC has no mixer.
+    pub sessions: Option<Vec<SoundSession>>,
+    pub sound_reads: u32,
 }
 
 impl Default for Pc {
@@ -58,6 +61,8 @@ impl Default for Pc {
             projection: Some(Projection::Extend),
             output: "speakers",
             signalrgb: true,
+            sessions: None,
+            sound_reads: 0,
         }
     }
 }
@@ -94,6 +99,21 @@ impl FakeMachine {
 }
 
 impl Machine for FakeMachine {
+    fn has_mixer(&self) -> bool {
+        self.pc().sessions.is_some()
+    }
+    fn sound_sessions(&self) -> Vec<SoundSession> {
+        let mut pc = self.pc();
+        pc.sound_reads += 1;
+        pc.sessions.clone().unwrap_or_default()
+    }
+    fn set_sound_sessions(&self, app: &str, volume: Option<u8>, muted: Option<bool>) -> Result<(), CommandError> {
+        for s in self.pc().sessions.iter_mut().flatten().filter(|s| s.app == app) {
+            s.volume = volume.unwrap_or(s.volume);
+            s.muted = muted.unwrap_or(s.muted);
+        }
+        Ok(())
+    }
     fn pc_name(&self) -> String {
         "Test-PC".into()
     }

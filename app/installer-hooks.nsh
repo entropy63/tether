@@ -20,6 +20,12 @@
   ${EndIf}
 !macroend
 
+; The uninstaller's page says what stays. The box under it (worded in nsis/English.nsh,
+; a copy of Tauri's own file with that one line changed) removes it: everything Tether
+; keeps is under the two app.tether.pc folders. Files received from the phone are in
+; Downloads and are the person's own, so they stay either way.
+!define MUI_UNCONFIRMPAGE_TEXT_TOP "Tether will be removed from the folder below. Your clipboard history, saved items, settings and paired phones stay on this PC unless you tick the box."
+
 ; Uninstalling must give Win+V back to Windows. Runs while the program is still there.
 ; Tether only removes what it added itself; it takes effect at the next sign-in.
 !macro NSIS_HOOK_PREUNINSTALL

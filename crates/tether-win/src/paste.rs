@@ -29,6 +29,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 /// the program typed into could not read it then. Returns once they are sent; that
 /// program reads the clipboard a moment later.
 pub fn paste_into(window: isize, again: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+    // The copy was made just now.
+    let copied = Instant::now();
     let window = HWND(window as *mut c_void);
     // SAFETY: questions about a window handle that may be stale.
     let there =
@@ -44,10 +46,10 @@ pub fn paste_into(window: isize, again: impl FnOnce() -> Result<(), String>) -> 
         return Err("Windows would not switch to that window. Press Ctrl+V there.".into());
     }
     // This also gives the program the moment it needs to put the keyboard focus back.
-    clip_io::wait_until_free()?;
+    clip_io::wait_until_free(copied)?;
     if !clip_io::still_ours() {
         again()?;
-        clip_io::wait_until_free()?;
+        clip_io::wait_until_free(Instant::now())?;
     }
     send_paste()
 }

@@ -14,6 +14,7 @@ mod controller;
 mod input;
 pub mod lights;
 mod machine;
+mod mixer;
 pub mod net;
 mod phone_media;
 mod ring;
@@ -28,7 +29,7 @@ mod window_guard;
 
 pub use controller::{Controller, Hooks, Options};
 pub use lights::LightsSetting;
-pub use machine::Machine;
+pub use machine::{Machine, SoundSession};
 pub use phone_media::PhoneSound;
 
 #[cfg(windows)]

@@ -3,15 +3,16 @@
 use std::net::Ipv4Addr;
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::Value;
-use tether_link::types::{Blocked, InputEvent, MediaAction, PhoneMedia, Stats, TimerState};
+use tether_link::types::{Blocked, InputEvent, MediaAction, Mixer, PhoneMedia, Stats, TimerState};
 use tether_link::{Command, CommandError, Fingerprint, Handler, Projection, State, TimerAction, WakeTarget};
 
 use crate::input::Input;
 use crate::lights::{self, LightsSetting};
 use crate::machine::Machine;
+use crate::mixer;
 use crate::net;
 use crate::phone_media::{Media, PhoneSound};
 use crate::ring::Calls;
@@ -63,6 +64,8 @@ pub struct Options {
     pub media_linger: Duration,
     /// A media action not collected in this time is dropped.
     pub action_valid: Duration,
+    /// How often the mixer is read while a phone waits for it to change.
+    pub mixer_look: Duration,
     pub clock: Arc<dyn Fn() -> SystemTime + Send + Sync>,
 }
 
@@ -77,6 +80,7 @@ impl Default for Options {
             pickup_wait: Duration::from_secs(3),
             media_linger: Duration::from_secs(5),
             action_valid: Duration::from_secs(5),
+            mixer_look: Duration::from_millis(500),
             clock: Arc::new(SystemTime::now),
         }
     }
@@ -274,6 +278,18 @@ impl<M: Machine> Controller<M> {
         }
     }
 
+    /// `id` is a row of the mixer as the phone last saw it.
+    fn app_sound(&self, id: &str, volume: Option<u8>, muted: Option<bool>) -> Result<(), CommandError> {
+        let machine = &self.inner.machine;
+        if !machine.has_mixer() {
+            return Err(CommandError::Unavailable);
+        }
+        // Only an app Windows lists right now is ever handed back to it.
+        let sessions = machine.sound_sessions();
+        let app = mixer::app_of(&sessions, id).ok_or(CommandError::Invalid)?;
+        machine.set_sound_sessions(app, volume, muted)
+    }
+
     fn lights(&self, saved: &mut Saved, on: bool) -> Result<(), CommandError> {
         if !self.inner.machine.has_signalrgb() {
             return Err(CommandError::Unavailable);
@@ -383,8 +399,8 @@ impl<M: Machine> Handler for Controller<M> {
             // The server fills this in for the phone that asked.
             ring: None,
             phone_sound: true,
-            // Not built yet.
-            mixer: false,
+            mixer: machine.has_mixer(),
+            modifiers: false,
         }
     }
 
@@ -482,8 +498,8 @@ impl<M: Machine> Handler for Controller<M> {
                 self.inner.hooks.phone_audio_paused().ok_or(CommandError::Unavailable)?;
                 self.inner.hooks.set_phone_audio_paused(*paused)
             }
-            // The volume mixer is not built yet; the state says so.
-            Command::SetAppVolume { .. } | Command::SetAppMuted { .. } => Err(CommandError::Unavailable),
+            Command::SetAppVolume { id, percent } => self.app_sound(id, Some(*percent), None),
+            Command::SetAppMuted { id, muted } => self.app_sound(id, None, Some(*muted)),
         }
     }
 
@@ -530,6 +546,32 @@ impl<M: Machine> Handler for Controller<M> {
         let changed = || self.inner.hooks.phone_sound_changed();
         let (linger, valid) = (options.media_linger, options.action_valid);
         Some(self.inner.media.wait(phone, timeout, linger, valid, gone, &changed))
+    }
+
+    fn mixer_wait(
+        &self,
+        _phone: Fingerprint,
+        seen: u64,
+        timeout: Duration,
+        gone: &dyn Fn() -> bool,
+    ) -> Option<Option<Mixer>> {
+        let machine = &self.inner.machine;
+        if !machine.has_mixer() {
+            return None;
+        }
+        // The sessions are read only here, while a phone has the mixer open.
+        let end = Instant::now() + timeout;
+        loop {
+            let list = mixer::list(&machine.sound_sessions());
+            if list.rev != seen {
+                return Some(Some(list));
+            }
+            let left = end.saturating_duration_since(Instant::now());
+            if left.is_zero() || gone() {
+                return Some(None);
+            }
+            std::thread::sleep(left.min(self.inner.options.mixer_look));
+        }
     }
 }
 
