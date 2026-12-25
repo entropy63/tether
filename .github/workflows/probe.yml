@@ -1,0 +1,57 @@
+# A side branch for one measurement; never merged.
+name: popup probe
+on:
+  push:
+    branches: [popup-probe3]
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: as-is
+            args: ''
+          - variant: no-gpu
+            args: '--disable-gpu'
+          - variant: gpu-inside
+            args: '--in-process-gpu'
+          - variant: no-gpu-one-renderer
+            args: '--disable-gpu --in-process-gpu --renderer-process-limit=1'
+    runs-on: windows-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Toolchain
+        run: rustup toolchain install stable --profile minimal
+      - name: Build
+        working-directory: app
+        shell: bash
+        env:
+          ARGS: ${{ matrix.args }}
+        run: |
+          if [ -n "$ARGS" ]; then
+            line=".additional_browser_args(\"--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection $ARGS\")"
+            sed -i "s|\.title(\"Tether clipboard\")|&$line|" src/popup.rs
+            sed -i "s|\.title(\"Tether settings\")|&$line|" src/window.rs
+            grep -n "additional_browser_args" src/popup.rs src/window.rs
+          fi
+          npx --yes @tauri-apps/cli@2.13.1 build --no-bundle -- --locked
+      - name: Test helper
+        run: cargo build --release --locked -p tether-win --example ci-tool
+      - name: Measure
+        shell: pwsh
+        run: |
+          mkdir ci-out | Out-Null
+          ./ci/probe.ps1 -Out ci-out -Variant ${{ matrix.variant }}
+          Select-String -Path ci-out/smoke.txt -Pattern '^(SEED|TRY)' | ForEach-Object { "RESULT $($_.Line)" }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: probe-${{ matrix.variant }}
+          path: ci-out
