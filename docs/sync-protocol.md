@@ -100,7 +100,7 @@ Request: `{"v":1,"now":ms,"op":…}`. Answer: `{"now":ms,"re":…}`.
 | `pull` | `epoch, cursor` | `page {epoch, changes[], cursor, more}` |
 | `get` | `id, part, offset` | `data {total, tag, data}` |
 | `put` | `id, part, offset, total, tag, data` | `have {offset}`: send from there |
-| `wait` | `epoch, cursor, secs≤55` | `news {changes, wanted[]}` |
+| `wait` | `epoch, cursor, secs≤55, takes_files?` | `news {changes, wanted[], offered?[]}` (`offered`: see `phone-0.10.md`) |
 | `cancel` | `id` | `pushed` (the phone will not send what was asked) |
 
 Any answer may instead be `no {why}`: `off`, `gone`, `bad`, `full`, `cancelled`,

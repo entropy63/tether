@@ -7,6 +7,6 @@ pub mod hub;
 pub mod replica;
 pub mod wire;
 
-pub use hub::{Effects, Hub, Library, Transfer, TransferState};
+pub use hub::{Effects, Hub, Library, Sending, Sent, Transfer, TransferState};
 pub use replica::{Channel, News, Outcome, Progress, Replica, SyncError, Waiter};
 pub use tether_link::LinkError;
