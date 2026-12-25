@@ -14,6 +14,16 @@ import app.tether.phone.R
 class Notices(private val context: Context) {
     private val manager = context.getSystemService(NotificationManager::class.java)
 
+    private fun open(action: String? = null): PendingIntent = PendingIntent.getActivity(
+        context,
+        0,
+        // With an action of its own it is a PendingIntent of its own, and the one tap
+        // reaches the screen that is already there.
+        Intent(context, MainActivity::class.java).setAction(action)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+        PendingIntent.FLAG_IMMUTABLE,
+    )
+
     private fun builder(): Notification.Builder {
         manager.createNotificationChannel(
             NotificationChannel(
@@ -24,14 +34,7 @@ class Notices(private val context: Context) {
         )
         return Notification.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_duplicate)
-            .setContentIntent(
-                PendingIntent.getActivity(
-                    context,
-                    0,
-                    Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                    PendingIntent.FLAG_IMMUTABLE,
-                ),
-            )
+            .setContentIntent(open())
     }
 
     fun service(status: SyncStatus): Notification = builder()
@@ -48,6 +51,7 @@ class Notices(private val context: Context) {
         RESUME_ID,
         builder()
             .setContentTitle(context.getString(R.string.clip_resume))
+            .setContentIntent(open(ACTION_RESUME))
             .setAutoCancel(true)
             .setOnlyAlertOnce(true)
             .build(),
@@ -74,6 +78,13 @@ class Notices(private val context: Context) {
     }
 
     companion object {
+        /** "Tap to resume clipboard sync" was tapped. */
+        const val ACTION_RESUME = "app.tether.phone.RESUME_SYNC"
+
+        /** Whether [intent] is that tap, and not the same screen brought back from recents. */
+        fun asksToResume(intent: Intent) =
+            intent.action == ACTION_RESUME && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0
+
         private const val CHANNEL = "clipboard"
         const val SERVICE_ID = 41
         private const val RESUME_ID = 42

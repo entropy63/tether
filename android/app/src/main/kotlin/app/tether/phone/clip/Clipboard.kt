@@ -44,6 +44,8 @@ interface Clipboard {
     fun appShown()
     /** The person asks for log access: a new reader and a new question, at once. */
     fun allowLogs()
+    /** "Tap to resume" was tapped: ask for the log if it is not being read. */
+    fun resumeTapped()
     /** Ask in each other way in turn. */
     fun tryOtherWays()
     /** A window came over the app, which Android's question about the log would. */

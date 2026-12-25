@@ -1,5 +1,6 @@
 package app.tether.phone
 
+import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -13,6 +14,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.tether.phone.clip.Notices
 import app.tether.phone.data.ThemeChoice
 import app.tether.phone.find.RingActivity
 import app.tether.phone.ui.AppRoot
@@ -21,9 +23,11 @@ import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val app get() = application as TetherApp
+    private var resumeAsked = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) resumeAsked = Notices.asksToResume(intent)
         // Without notifications or "appear on top" no screen comes up by itself when the
         // phone rings: opening Tether then shows the one with the Stop button.
         lifecycleScope.launch {
@@ -49,6 +53,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (Notices.asksToResume(intent)) resumeAsked = true
+    }
+
     // The link lives exactly as long as the app can be seen.
     override fun onStart() {
         super.onStart()
@@ -67,7 +76,12 @@ class MainActivity : ComponentActivity() {
     // only then asks about log access. A clip already taken is not taken again.
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) app.clipboard.appShown() else app.clipboard.focusLost()
+        if (!hasFocus) return app.clipboard.focusLost()
+        app.clipboard.appShown()
+        if (resumeAsked) {
+            resumeAsked = false
+            app.clipboard.resumeTapped()
+        }
     }
 
     override fun onStop() {

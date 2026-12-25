@@ -516,6 +516,13 @@ class ClipboardEngine(
         logs.ask()
     }
 
+    /** The tap is the person asking, so this asks even if it has never worked yet. */
+    override fun resumeTapped() {
+        val log = logs.state.value
+        if (!app.settings.prefs.value.sync || log.checking || log.trial != null || log.flowing) return
+        allowLogs()
+    }
+
     override fun tryOtherWays() {
         ensureService()
         logs.tryOthers()

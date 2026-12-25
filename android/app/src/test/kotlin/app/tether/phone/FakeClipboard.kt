@@ -157,6 +157,10 @@ class FakeClipboard(
         calls += "refresh"
     }
 
+    override fun resumeTapped() {
+        calls += "resumeTapped"
+    }
+
     override fun allowLogs() {
         calls += "allowLogs"
     }
