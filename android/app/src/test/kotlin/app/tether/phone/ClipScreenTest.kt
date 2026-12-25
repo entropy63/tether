@@ -36,8 +36,9 @@ import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
-import org.junit.runner.RunWith
+import org.junit.Assert.assertNull
 import org.robolectric.shadows.ShadowToast
+import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
@@ -87,11 +88,31 @@ class ClipScreenTest {
     }
 
     @Test
-    fun a_tap_copies() {
+    fun a_tap_copies_and_leaves_the_confirming_to_android() {
         show()
         tap("link")
         assertEquals(listOf("copy link"), clipboard.calls)
-        compose.onNodeWithText("Copied").assertExists()
+        // Android 13 and newer show their own "copied"; a second one would be one too many.
+        compose.onNodeWithText("Copied").assertDoesNotExist()
+        assertNull(ShadowToast.getLatestToast())
+    }
+
+    @Test
+    @Config(sdk = [32])
+    fun where_android_says_nothing_a_toast_says_copied_once() {
+        show()
+        tap("link")
+        compose.onNodeWithText("Copied").assertDoesNotExist()
+        assertEquals("Copied", ShadowToast.getTextOfLatestToast())
+        assertEquals(1, ShadowToast.shownToastCount())
+    }
+
+    @Test
+    fun a_copy_that_failed_is_still_said() {
+        clipboard.copies = false
+        show()
+        tap("link")
+        compose.onNodeWithText("Could not copy").assertExists()
     }
 
     @Test
@@ -186,7 +207,7 @@ class ClipScreenTest {
         compose.onNodeWithTag("row link").assertIsSelected()
         click("Copy 2 together")
         assertEquals(listOf("copy meeting, link"), clipboard.calls)
-        compose.onNodeWithText("Copied 2 texts together").assertExists()
+        compose.onNodeWithText("Copied 2 texts together").assertDoesNotExist()
         compose.onNodeWithText("Done").assertDoesNotExist()
     }
 

@@ -1,5 +1,6 @@
 package app.tether.phone.ui.clip
 
+import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -179,6 +180,16 @@ fun ClipboardScreen(
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { revealed = null }
     BackHandler(selecting) { stopSelecting() }
 
+    // From Android 13 the system says "copied" itself, and hides what is marked private;
+    // a word of ours would be one confirmation too many. Before that nothing says it.
+    fun copied(done: Boolean, said: String = "Copied") {
+        if (!done) {
+            tell("Could not copy")
+        } else if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            Toast.makeText(context, said, Toast.LENGTH_SHORT).show()
+        }
+    }
+
     fun open(id: String, folder: Boolean = false) {
         scope.launch {
             when (val result = clipboard.open(id, folder)) {
@@ -215,7 +226,7 @@ fun ClipboardScreen(
         } else if (item.transferred) {
             open(item.id)
         } else {
-            scope.launch { tell(if (clipboard.copy(listOf(item.id))) "Copied" else "Could not copy") }
+            scope.launch { copied(clipboard.copy(listOf(item.id))) }
         }
     }
 
@@ -364,13 +375,7 @@ fun ClipboardScreen(
                     stopSelecting()
                     scope.launch {
                         val done = clipboard.copy(ids)
-                        tell(
-                            when {
-                                !done -> "Could not copy"
-                                ids.size > 1 -> "Copied ${ids.size} texts together"
-                                else -> "Copied"
-                            },
-                        )
+                        copied(done, if (ids.size > 1) "Copied ${ids.size} texts together" else "Copied")
                     }
                 },
             )

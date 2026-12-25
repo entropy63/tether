@@ -114,7 +114,7 @@ class FakeClipboard(
 
     override suspend fun copy(ids: List<String>): Boolean {
         calls += "copy ${ids.joinToString()}"
-        return true
+        return copies
     }
 
     override suspend fun pin(id: String) {
@@ -136,6 +136,8 @@ class FakeClipboard(
     }
 
     /** What [open] says, the first time asked and after. */
+    var copies = true
+
     var opening = Opening.Opened
 
     override suspend fun open(id: String, folder: Boolean): Opening {
