@@ -220,7 +220,7 @@ class HomeModelTest {
     fun off_keeps_the_controls_disabled_with_dashes_and_a_solid_wake() {
         val ui = ui(Phase.Off, last = SampleState)
         assertFalse(ui.enabled)
-        assertEquals("Off or asleep", ui.status)
+        assertEquals("Can't reach PC", ui.status)
         assertEquals(WakeStyle.Solid, ui.wake)
         assertEquals(Switch(null), ui.lights)
         assertEquals(Switch(null), ui.tvMode)
@@ -240,8 +240,8 @@ class HomeModelTest {
 
     @Test
     fun the_status_texts() {
-        assertEquals("Not on Wi-Fi", ui(Phase.NoWifi).status)
-        assertEquals(WakeStyle.Disabled, ui(Phase.NoWifi).wake)
+        assertEquals("No network", ui(Phase.NoNetwork).status)
+        assertEquals(WakeStyle.Disabled, ui(Phase.NoNetwork).wake)
         assertEquals("Waking…", ui(Phase.Waking).status)
         assertEquals("This PC no longer knows this phone", ui(Phase.Forgotten).status)
         assertTrue(ui(Phase.Forgotten).offerPairAgain)

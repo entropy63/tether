@@ -20,15 +20,26 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
-/** The home Wi-Fi as far as the link cares. */
+/** The phone's networks, as far as the link cares. */
 interface Network {
     /** Is there a Wi-Fi network to use now? Also points the app's sockets at it. */
     fun useWifi(): Boolean
 
+    /** Point the app's sockets back at the default network. */
+    fun useDefault() {}
+
+    /** Is there any network at all? */
+    fun online(): Boolean = useWifi()
+
+    fun vpn(): Boolean = false
+
+    /** Does data here cost money or count against a limit, as mobile data does? */
+    fun metered(): Boolean = false
+
     /** Is one of these IPv4 addresses on the Wi-Fi's own subnet? */
     fun near(addresses: List<String>): Boolean = true
 
-    /** Call [onChange] when Wi-Fi comes or goes, until [stopWatching]. */
+    /** Call [onChange] when a network comes, goes or takes over, until [stopWatching]. */
     fun watch(onChange: () -> Unit)
 
     fun stopWatching()
@@ -40,7 +51,9 @@ enum class Phase {
     Online,
     /** Off, asleep or not answering. */
     Off,
-    NoWifi,
+    NoNetwork,
+    /** A network, but not the home one, and no away address to try. */
+    NoAway,
     /** Android 17's local network permission is missing. */
     NoPermission,
     Waking,
@@ -66,7 +79,10 @@ data class LinkUi(
 sealed interface OnceResult {
     data object Done : OnceResult
     data object NotPaired : OnceResult
-    data object NoWifi : OnceResult
+    data object NoNetwork : OnceResult
+    data object NoAway : OnceResult
+    /** Waking was asked for away from home. */
+    data object NotHome : OnceResult
     data object NoPermission : OnceResult
     data object Forgotten : OnceResult
     data object CannotDo : OnceResult
@@ -75,7 +91,7 @@ sealed interface OnceResult {
 
 /**
  * The one place that talks to the PC. At most one session, held only while the app is
- * visible and on Wi-Fi; [once] makes a short connection for the widget.
+ * visible and on a network; [once] makes a short connection for the widget.
  */
 class PcRepository(
     private val link: Link,
@@ -92,6 +108,10 @@ class PcRepository(
     private val poke = Channel<Unit>(Channel.CONFLATED)
     private var handle: Long? = null
     private var loop: Job? = null
+    /** The network changed: the open session may be on one that is gone. */
+    @Volatile private var moved = false
+    /** Failed tries in a row, which make the next one wait longer. */
+    @Volatile private var failures = 0
 
     @Volatile private var visible = false
     private var wakingUntil: Long? = null
@@ -125,12 +145,21 @@ class PcRepository(
             _ui.update {
                 if (it.phase == Phase.Online) it.copy(phase = Phase.Connecting, state = null) else it
             }
-            network.watch { poke.trySend(Unit) }
+            failures = 0
+            network.watch {
+                moved = true
+                poke.trySend(Unit)
+            }
             loop = scope.launch {
                 while (true) {
                     mutex.withLock { step() }
-                    val wait = if (wakingUntil != null) WAKE_RETRY_MS else POLL_MS
-                    withTimeoutOrNull(wait) { poke.receive() }
+                    val wait = when {
+                        wakingUntil != null -> WAKE_RETRY_MS
+                        _ui.value.phase == Phase.Online -> POLL_MS
+                        // A PC that cannot be reached is not asked over and over.
+                        else -> RETRY_STEPS_MS[failures++.coerceIn(0, RETRY_STEPS_MS.lastIndex)]
+                    }
+                    if (withTimeoutOrNull(wait) { poke.receive() } != null) failures = 0
                 }
             }
         } else {
@@ -162,9 +191,13 @@ class PcRepository(
             publish(Phase.NoPermission)
             return@withContext
         }
-        if (!network.useWifi()) {
+        if (moved) {
+            moved = false
             drop()
-            publish(Phase.NoWifi)
+        }
+        if (!network.online()) {
+            drop()
+            publish(Phase.NoNetwork)
             return@withContext
         }
         val open = handle
@@ -220,6 +253,7 @@ class PcRepository(
 
     private fun online(state: PcState) {
         wakingUntil = null
+        failures = 0
         store.saveLastState(state)
         _ui.update { it.copy(phase = Phase.Online, state = state, lastState = state, stateAt = clock()) }
         store.saveStatus(Phase.Online)
@@ -246,6 +280,8 @@ class PcRepository(
                 Phase.Forgotten
             }
             LinkCode.WrongPc -> Phase.WrongPc
+            LinkCode.NoNetwork -> Phase.NoNetwork
+            LinkCode.NoAway -> Phase.NoAway
             LinkCode.Protocol -> Phase.Mismatch
             else -> Phase.Off
         }
@@ -326,7 +362,7 @@ class PcRepository(
     fun wake() {
         scope.launch {
             val record = store.record() ?: return@launch
-            if (!localNetworkAllowed() || !network.useWifi()) {
+            if (!localNetworkAllowed() || !network.online()) {
                 refresh()
                 return@launch
             }
@@ -351,7 +387,7 @@ class PcRepository(
      * cancelled, and whatever the PC answered is not kept.
      */
     suspend fun pair(qr: String, phoneName: String): Answer<Unit>? = withContext(NonCancellable) {
-        if (!localNetworkAllowed() || !network.useWifi()) return@withContext Answer.Error(LinkCode.Unreachable)
+        if (!localNetworkAllowed() || !network.online()) return@withContext Answer.Error(LinkCode.Unreachable)
         val attempt = ++pairing
         val identity = try {
             mutex.withLock {
@@ -413,7 +449,7 @@ class PcRepository(
                 record == null || identity == null -> OnceResult.NotPaired
                 forgotten -> OnceResult.Forgotten
                 !localNetworkAllowed() -> OnceResult.NoPermission
-                !network.useWifi() -> OnceResult.NoWifi
+                !network.online() -> OnceResult.NoNetwork
                 else -> {
                     val borrowed = handle
                     val opened = if (borrowed == null) onIo { Answers.open(link.open(identity, record)) } else null
@@ -461,7 +497,11 @@ class PcRepository(
         }
         else -> {
             failed(code)
-            OnceResult.Unreachable
+            when (code) {
+                LinkCode.NoNetwork -> OnceResult.NoNetwork
+                LinkCode.NoAway -> OnceResult.NoAway
+                else -> OnceResult.Unreachable
+            }
         }
     }
 
@@ -469,17 +509,20 @@ class PcRepository(
     suspend fun wakeOnce(): OnceResult {
         val record = store.record() ?: return OnceResult.NotPaired
         if (!localNetworkAllowed()) return OnceResult.NoPermission
-        if (!network.useWifi()) return OnceResult.NoWifi
-        return if (onIo { Answers.done(link.wake(record)) } is Answer.Ok) {
-            store.saveStatus(Phase.Waking)
-            OnceResult.Done
-        } else {
-            OnceResult.Unreachable
+        if (!network.online()) return OnceResult.NoNetwork
+        return when (val sent = onIo { Answers.done(link.wake(record)) }) {
+            is Answer.Ok -> {
+                store.saveStatus(Phase.Waking)
+                OnceResult.Done
+            }
+            is Answer.Error -> if (sent.code == LinkCode.NotHome) OnceResult.NotHome else OnceResult.Unreachable
         }
     }
 
     companion object {
         const val POLL_MS = 3_000L
+        /** Between tries while the PC is not reached. A network change or a new look starts over. */
+        val RETRY_STEPS_MS = longArrayOf(3_000, 5_000, 10_000, 20_000, 30_000, 60_000)
         const val WAKE_RETRY_MS = 2_000L
         const val WAKE_FOR_MS = 90_000L
         /** After these the core has dropped the session. */

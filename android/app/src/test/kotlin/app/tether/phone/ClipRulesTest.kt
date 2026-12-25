@@ -249,14 +249,14 @@ class ClipRulesTest {
     @Test
     fun connects_only_when_everything_allows_it() {
         val good = Conditions(
-            sync = true, historyOpen = true, paired = true, localNetwork = true, wifi = true, interactive = true,
+            sync = true, historyOpen = true, paired = true, localNetwork = true, online = true, interactive = true,
         )
         assertNull(idleStatus(good, transferring = false))
         assertEquals(SyncStatus.Off, idleStatus(good.copy(sync = false), true))
         assertEquals(SyncStatus.Locked, idleStatus(good.copy(historyOpen = false), false))
         assertEquals(SyncStatus.NotPaired, idleStatus(good.copy(paired = false), true))
         assertEquals(SyncStatus.NoLocalNetwork, idleStatus(good.copy(localNetwork = false), true))
-        assertEquals(SyncStatus.Waiting, idleStatus(good.copy(wifi = false), true))
+        assertEquals(SyncStatus.Waiting, idleStatus(good.copy(online = false), true))
         assertEquals(SyncStatus.Waiting, idleStatus(good.copy(interactive = false), false))
         assertNull("a transfer goes on with the screen off", idleStatus(good.copy(interactive = false), true))
     }

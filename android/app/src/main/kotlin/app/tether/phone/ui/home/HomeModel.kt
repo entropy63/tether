@@ -50,6 +50,8 @@ data class HomeUi(
     val mixerShown: Boolean = false,
     /** What TV mode does, if this PC can be told and can be asked now. */
     val tvOptions: TvOptions? = null,
+    /** Not at home, with no away address to try. */
+    val offerAway: Boolean = false,
 )
 
 /** Shown before the PC has ever answered: assume it can do everything. */
@@ -67,8 +69,9 @@ fun statusText(phase: Phase): String = when (phase) {
     Phase.NotPaired -> "Not paired"
     Phase.Connecting -> "Connecting…"
     Phase.Online -> "On"
-    Phase.Off -> "Off or asleep"
-    Phase.NoWifi -> "Not on Wi-Fi"
+    Phase.Off -> "Can't reach PC"
+    Phase.NoNetwork -> "No network"
+    Phase.NoAway -> "Not on your home Wi-Fi"
     Phase.NoPermission -> "Local network not allowed"
     Phase.Waking -> "Waking…"
     Phase.Forgotten -> "This PC no longer knows this phone"
@@ -85,8 +88,9 @@ fun homeUi(link: LinkUi): HomeUi {
         status = statusText(link.phase),
         shortStatus = when (link.phase) {
             Phase.Online -> "On"
-            Phase.Off -> "Off or asleep"
-            Phase.NoWifi -> "Not on Wi-Fi"
+            Phase.Off -> "Can't reach PC"
+            Phase.NoNetwork -> "No network"
+            Phase.NoAway -> "Not at home"
             Phase.Waking -> "Waking…"
             Phase.Connecting -> "Connecting…"
             else -> "Not connected"
@@ -101,7 +105,7 @@ fun homeUi(link: LinkUi): HomeUi {
             Phase.Online, Phase.Connecting -> WakeStyle.Quiet
             // No packet can be sent from here.
             // Nor would it help a PC that answers but will not talk to this phone.
-            Phase.NoWifi, Phase.NoPermission, Phase.NotPaired, Phase.Forgotten, Phase.Mismatch -> WakeStyle.Disabled
+            Phase.NoNetwork, Phase.NoPermission, Phase.NotPaired, Phase.Forgotten, Phase.Mismatch -> WakeStyle.Disabled
             else -> WakeStyle.Solid
         },
         volumeShown = shape.volume != null,
@@ -122,6 +126,7 @@ fun homeUi(link: LinkUi): HomeUi {
         timerAt = link.stateAt,
         offerPairAgain = link.phase == Phase.Forgotten,
         offerLocalNetwork = link.phase == Phase.NoPermission,
+        offerAway = link.phase == Phase.NoAway,
     )
 }
 

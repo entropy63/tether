@@ -506,7 +506,7 @@ class ScreenshotTest(private val theme: String) {
                 Triple(Phase.Online, null, listOf(WidgetButton.Lock, WidgetButton.TvMode)),
                 Triple(Phase.Off, null, listOf(WidgetButton.Wake, WidgetButton.Sleep)),
                 Triple(Phase.Online, "Done", listOf(WidgetButton.ShutDown, WidgetButton.Restart)),
-                Triple(Phase.NoWifi, null, listOf(WidgetButton.PhoneSound, WidgetButton.PlayPause)),
+                Triple(Phase.NoNetwork, null, listOf(WidgetButton.PhoneSound, WidgetButton.PlayPause)),
                 Triple(Phase.Online, "Can't reach PC", listOf(WidgetButton.Lights, WidgetButton.Mute)),
             )
             scenes.forEach { (phase, note, buttons) ->

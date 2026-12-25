@@ -31,6 +31,12 @@ enum class LinkCode(val wire: String) {
     Invalid("invalid"),
     Unavailable("unavailable"),
     Failed("failed"),
+    /** No network at all. */
+    NoNetwork("no_network"),
+    /** Not on the home Wi-Fi, and no away address is known. */
+    NoAway("no_away"),
+    /** Only the home network will do. */
+    NotHome("not_home"),
     ;
 
     companion object {

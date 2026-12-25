@@ -80,6 +80,9 @@ data class SettingsUi(
     val pcSound: Boolean = true,
     /** What Android answered to the last "Add". */
     val tileSaid: String? = null,
+    /** Away addresses the PC has named, and one entered by hand. */
+    val awayFromPc: List<String> = emptyList(),
+    val awayByHand: String = "",
 )
 
 class SettingsActions(
@@ -99,6 +102,7 @@ class SettingsActions(
     val changeSmall: (Int, List<WidgetButton>) -> Unit = { _, _ -> },
     val pcSound: (Boolean) -> Unit = {},
     val addTile: (QuickTile) -> Unit = {},
+    val saveAway: (String) -> Unit = {},
 )
 
 @Composable
@@ -144,6 +148,8 @@ fun SettingsScreen(ui: SettingsUi, actions: SettingsActions, modifier: Modifier 
                     ui.lockHistory, actions.lockHistory,
                 )
             }
+
+            AwayTile(ui.awayFromPc, ui.awayByHand, actions.saveAway)
 
             QuickSettingsTile(ui.tileSaid, actions.addTile)
 

@@ -113,7 +113,7 @@ class ClipNativeTest {
         app,
         box = FlipBox(),
         pcs = pcs,
-        wifi = object : Network {
+        network = object : Network {
             override fun useWifi() = wifiUp
             override fun watch(onChange: () -> Unit) {}
             override fun stopWatching() {}

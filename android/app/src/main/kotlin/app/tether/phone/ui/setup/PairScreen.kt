@@ -95,7 +95,7 @@ fun PairScreen(
             localNetwork != Permission.Allowed -> "Tether needs local network access to reach your PC."
             camera != Permission.Allowed -> "Tether needs the camera to scan the code."
             state is PairState.Failed -> state.message
-            else -> "You only do this once. It works on your home Wi-Fi only."
+            else -> "You only do this once. Pair on your home Wi-Fi."
         }
         val failed = state is PairState.Failed && allowed
         Label(

@@ -24,6 +24,7 @@ class PcStore(
     private val stateFile = AtomicFile(File(folder, "state.json"))
     private val statusFile = AtomicFile(File(folder, "status"))
     private val pairedFile = AtomicFile(File(folder, "paired_at"))
+    private val awayFile = AtomicFile(File(folder, "away"))
     private val forgottenFile = File(folder, "forgotten")
 
     @Synchronized
@@ -50,6 +51,13 @@ class PcStore(
         write(recordFile, record.encodeToByteArray())
         onStatusChanged()
     }
+
+    /** The away address entered by hand in Settings, or empty. */
+    @Synchronized
+    fun awayByHand(): String = read(awayFile)?.decodeToString().orEmpty()
+
+    @Synchronized
+    fun saveAwayByHand(address: String) = write(awayFile, address.trim().encodeToByteArray())
 
     @Synchronized
     fun pairedAt(): Long? = read(pairedFile)?.decodeToString()?.toLongOrNull()
@@ -91,7 +99,7 @@ class PcStore(
 
     @Synchronized
     fun clear() {
-        listOf(identityFile, recordFile, stateFile, statusFile, pairedFile).forEach { it.delete() }
+        listOf(identityFile, recordFile, stateFile, statusFile, pairedFile, awayFile).forEach { it.delete() }
         forgottenFile.delete()
         onStatusChanged()
     }

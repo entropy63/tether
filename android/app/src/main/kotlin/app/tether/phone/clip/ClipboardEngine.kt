@@ -35,7 +35,6 @@ import app.tether.phone.find.RingTarget
 import app.tether.phone.find.Ringer
 import app.tether.phone.link.AndroidNetwork
 import app.tether.phone.link.Link
-import app.tether.phone.link.NativeLink
 import app.tether.phone.link.Network
 import app.tether.phone.ui.hasLocalNetwork
 import app.tether.phone.sound.AndroidSoundDevice
@@ -85,16 +84,16 @@ enum class Read {
 class ClipboardEngine(
     private val app: TetherApp,
     box: SecretBox = KeystoreBox("tether.clipboard"),
-    native: ClipNative = RealClipNative,
+    native: ClipNative? = null,
     /** The pairing, shared with the rest of the app. */
     private val pcs: PcStore = app.store,
-    private val wifi: Network = AndroidNetwork(app),
-    link: Link = NativeLink(),
+    private val network: Network = AndroidNetwork(app),
+    link: Link = app.link,
     ringer: Ringer = app.ringer,
     sound: SoundDevice = AndroidSoundDevice(app),
 ) : Clipboard, NoticedCopies {
     private val folder = File(app.noBackupFilesDir, "clip")
-    private val store = ClipStore(folder, box, native) { app.settings.prefs.value.sync }
+    private val store = ClipStore(folder, box, native ?: DialledClipNative(link)) { app.settings.prefs.value.sync }
     private val files = CopiedFiles(File(folder, "files"))
     /** Where transfers arrive before they move to Download/Tether. */
     private val incoming = File(folder, "incoming")
@@ -205,6 +204,7 @@ class ClipboardEngine(
             }
             loop.poke()
             rings.poke()
+            sounds.poke()
             if (intent.action == Intent.ACTION_USER_PRESENT && _status.value == SyncStatus.Synced) lookAtAudio()
             // The service may run for weeks without the app being opened.
             tidy()
@@ -632,11 +632,7 @@ class ClipboardEngine(
         } else {
             app.registerReceiver(screen, filter)
         }
-        wifi.watch {
-            loop.poke()
-            rings.restart()
-            sounds.restart()
-        }
+        network.watch(::networkChanged)
         loop.start()
         rings.start()
         sounds.start()
@@ -659,7 +655,7 @@ class ClipboardEngine(
         serving = false
         audioWatch?.cancel()
         app.unregisterReceiver(screen)
-        wifi.stopWatching()
+        network.stopWatching()
         loop.stop()
         rings.stop()
         sounds.stop()
@@ -702,6 +698,13 @@ class ClipboardEngine(
             app.stopService(Intent(app, ClipService::class.java))
         }
         refreshStatus()
+    }
+
+    override fun networkChanged() {
+        if (!serving) return
+        loop.moved()
+        rings.restart()
+        sounds.restart()
     }
 
     override fun setPcSound(on: Boolean) {
@@ -770,21 +773,13 @@ class ClipboardEngine(
 
     /** As for sync, except that the screen may be off: that is when a phone gets lost. */
     private fun ringTarget(): RingTarget? {
-        if (!app.settings.prefs.value.sync || !hasLocalNetwork(app) || !(wifi.useWifi() && atHome())) return null
+        if (!app.settings.prefs.value.sync || !hasLocalNetwork(app) || !network.online()) return null
+        // On mobile data these waiting connections are only held while the screen is on.
+        if (network.metered() && !app.getSystemService(PowerManager::class.java).isInteractive) return null
         if (pcs.forgotten) return null
         val record = pcs.record() ?: return null
         val identity = runCatching { pcs.identity() }.getOrNull() ?: return null
         return RingTarget(identity, record)
-    }
-
-    /**
-     * With Tether closed, only the network the PC was last reached on will do: on
-     * any other Wi-Fi the service neither calls out nor looks for the PC.
-     */
-    private fun atHome(): Boolean {
-        if (inFront()) return true
-        val addresses = pcs.record()?.let(::pcAddresses)
-        return addresses.isNullOrEmpty() || wifi.near(addresses)
     }
 
     // Housekeeping.
@@ -829,11 +824,13 @@ class ClipboardEngine(
             historyOpen = store.ensureOpen(),
             paired = pcs.record() != null && !pcs.forgotten,
             localNetwork = hasLocalNetwork(app),
-            wifi = wifi.useWifi() && atHome(),
+            online = network.online(),
             interactive = app.getSystemService(PowerManager::class.java).isInteractive,
         )
 
         override fun pairing() = paired()
+
+        override fun metered() = network.metered()
 
         override fun connected(pairing: Pairing, record: String) {
             // Not over a pairing made meanwhile.
