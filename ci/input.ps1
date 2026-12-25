@@ -56,7 +56,8 @@ if ($Window) {
   $pad.add_MouseMove({ param($s, $e) if ($e.Button -ne 'None') { Note "drag $($e.Button) $($e.X) $($e.Y)" } })
   foreach ($c in $pad, $box, $form) { $c.add_MouseWheel({ param($s, $e) Note "wheel $($e.Delta)" }) }
   $form.add_KeyDown({ param($s, $e)
-    if ($e.KeyCode -in 'Escape', 'Tab', 'Return', 'Delete', 'Back') { Note "key $($e.KeyCode)" } })
+    # Return and Enter are one key under two names; which one is printed varies.
+    if ($e.KeyCode -in 'Escape', 'Tab', 'Return', 'Enter', 'Delete', 'Back') { Note "key $($e.KeyCode)" } })
   $box.add_TextChanged({ Retry { [System.IO.File]::WriteAllText($TextFile, $box.Text) } })
   $form.add_Shown({
     $form.Activate(); $box.Focus()
@@ -135,7 +136,8 @@ function Send([object[]]$list, $p = $script:phone) {
   $json = ConvertTo-Json -InputObject @($list) -Compress -Depth 4 -EscapeHandling EscapeNonAscii
   Ask "send $json" $p
 }
-function Move-By($dx, $dy) { @{ 'do' = 'move'; dx = $dx; dy = $dy } }
+# Typed, because PowerShell hands an untyped "-40" over as text.
+function Move-By([int]$dx, [int]$dy) { @{ 'do' = 'move'; dx = $dx; dy = $dy } }
 function Click($button) { @{ 'do' = 'click'; button = $button } }
 function Hold($button, [bool]$down) { @{ 'do' = 'button'; button = $button; down = $down } }
 function Press($key) { @{ 'do' = 'key'; key = $key } }
@@ -166,10 +168,11 @@ try {
   $to = Pointer
   Say ("NOTE  a move of (40, 25) went ({0}, {1}); answer: {2}" -f ($to.X - $from.X), ($to.Y - $from.Y), $said)
   Check 'the pointer moves right and down' ($said -eq 'ok none' -and $to.X - $from.X -ge 10 -and $to.Y - $from.Y -ge 5)
-  Send @(Move-By -40 -25) | Out-Null
+  $said = Send @(Move-By -40 -25)
   Start-Sleep -Milliseconds 300
   $back = Pointer
-  Check 'and back up and left' ($back.X -lt $to.X -and $back.Y -lt $to.Y)
+  Say ("NOTE  a move of (-40, -25) went ({0}, {1}); answer: {2}" -f ($back.X - $to.X), ($back.Y - $to.Y), $said)
+  Check 'and back up and left' ($said -eq 'ok none' -and $back.X -lt $to.X -and $back.Y -lt $to.Y)
 
   # Clicks and the wheel.
   To-Pad; Forget
