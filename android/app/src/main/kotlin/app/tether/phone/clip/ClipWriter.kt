@@ -21,15 +21,15 @@ class ClipWriter(private val context: Context) {
     fun text(text: String, private: Boolean): ClipData = ClipData.newPlainText("Tether", text).also { mark(it, private) }
 
     /** A picture from the PC or the history, as a file other apps may read while it is the clip. */
-    fun picture(png: ByteArray): Uri {
-        val file = File(folder(), "picture.png")
+    fun picture(png: ByteArray, id: String): Uri {
+        val file = File(folder(id), "picture.png")
         file.writeBytes(png)
         return uriFor(file)
     }
 
     /** A copy of [source] that the FileProvider may hand out. */
-    fun share(source: File): Uri {
-        val copy = File(folder(), source.name)
+    fun share(source: File, id: String): Uri {
+        val copy = File(folder(id), source.name)
         source.copyTo(copy)
         return uriFor(copy)
     }
@@ -51,7 +51,12 @@ class ClipWriter(private val context: Context) {
         shared.deleteRecursively()
     }
 
-    private fun folder() = File(shared, UUID.randomUUID().toString()).apply { mkdirs() }
+    /** Drop the plain copies of items that are gone. */
+    fun keepOnly(wanted: (String) -> Boolean) {
+        shared.listFiles().orEmpty().forEach { if (!wanted(it.name)) it.deleteRecursively() }
+    }
+
+    private fun folder(id: String) = File(File(shared, id), UUID.randomUUID().toString()).apply { mkdirs() }
 
     private fun uriFor(file: File) = FileProvider.getUriForFile(context, "${context.packageName}.clipshare", file)
 

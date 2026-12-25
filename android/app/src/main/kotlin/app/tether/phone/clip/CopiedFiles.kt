@@ -72,7 +72,9 @@ class CopiedFiles(
     fun sweep(used: Set<String>, settle: Long = SETTLE_MS, now: Long = System.currentTimeMillis()) {
         folder.listFiles().orEmpty().forEach { copy ->
             val wanted = used.any { it == copy.path || it.startsWith(copy.path + File.separator) }
-            if (!wanted && now - copy.lastModified() > settle) copy.deleteRecursively()
+            // A file still growing inside does not change the folder's own time.
+            val touched = copy.walk().maxOf { it.lastModified() }
+            if (!wanted && now - touched > settle) copy.deleteRecursively()
         }
     }
 

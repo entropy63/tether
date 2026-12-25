@@ -94,6 +94,10 @@ fn copies_go_both_ways_over_the_link() {
     good(json!({"op":"add_text","text":"sample password","private":true}));
     let private = list().into_iter().find(|i| i["private"] == true).unwrap();
     assert_eq!(private["preview"], "", "a password's text is not in the list");
+    for query in ["sample", "pass"] {
+        let found = good(json!({"op":"list","tab":"history","query":query,"offset":0,"limit":5}));
+        assert_eq!(found["total"], 0, "a search must not find a password by what is in it");
+    }
     let shown = good(json!({"op":"content","id":private["id"]}));
     assert_eq!(shown["text"], "sample password");
     // Clearly after the phone's two copies.

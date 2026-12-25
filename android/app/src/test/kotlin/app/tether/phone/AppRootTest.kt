@@ -6,11 +6,14 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import app.tether.phone.clip.SyncStatus
 import app.tether.phone.ui.AppRoot
+import app.tether.phone.ui.clip.CheckResult
 import app.tether.phone.ui.theme.TetherTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -27,11 +30,12 @@ class AppRootTest {
 
     private val app get() = RuntimeEnvironment.getApplication() as TetherApp
     private val clipboard = FakeClipboard(status = SyncStatus.Off)
+    private val check = FakeCheck(available = false)
 
     @Before
     fun paired() {
         app.store.savePaired("""{"pc":"ab","name":"Ali-PC"}""")
-        compose.setContent { TetherTheme(dark = true) { AppRoot(app, clipboard) } }
+        compose.setContent { TetherTheme(dark = true) { AppRoot(app, clipboard, check) } }
         compose.waitForIdle()
     }
 
@@ -57,6 +61,20 @@ class AppRootTest {
         compose.onNodeWithTag("row link").assertExists()
         back()
         compose.onNodeWithText("Power").assertExists()
+    }
+
+    @Test
+    fun removing_the_pc_asks_for_the_screen_lock_first() {
+        check.available = true
+        compose.onNodeWithContentDescription("Settings").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Remove this PC").performScrollTo()
+        click("Remove this PC")
+        click("Remove")
+        assertEquals(listOf("Remove this PC"), check.asked)
+        compose.runOnUiThread { check.answer(CheckResult.Cancelled) }
+        compose.waitForIdle()
+        assertNotNull(app.store.record())
     }
 
     @Test

@@ -131,7 +131,9 @@ class Intake(private val context: Context, private val store: ClipStore, private
                     opened += file
                     Source(name(uri), release = { runCatching { file.close() } }) { file.createInputStream() }
                 }
-                Opened.Files(sources, parts.uris.joinToString("\n"), parts.private)
+                // A cache address may be used again for new content: the size is part of it.
+                val key = parts.uris.zip(opened).joinToString("\n") { (uri, file) -> "$uri ${file.length}" }
+                Opened.Files(sources, key, parts.private)
             } catch (e: Exception) {
                 opened.forEach { runCatching { it.close() } }
                 throw e

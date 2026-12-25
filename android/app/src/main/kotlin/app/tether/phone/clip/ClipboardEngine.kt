@@ -48,7 +48,9 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import java.io.File
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
@@ -131,7 +133,11 @@ class ClipboardEngine(
     }
 
     private val screen = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) = loop.poke()
+        override fun onReceive(context: Context, intent: Intent) {
+            loop.poke()
+            // The service may run for weeks without the app being opened.
+            tidy()
+        }
     }
 
     init {
@@ -188,6 +194,7 @@ class ClipboardEngine(
         val private = found.any { it.first.private }
         val texts = found.mapNotNull { (it.second as? ClipContent.Text)?.text }
         val clip = if (texts.isNotEmpty()) {
+            writer.clear()
             writer.text(texts.joinToString("\n"), private)
         } else {
             writer.clear()
@@ -197,9 +204,12 @@ class ClipboardEngine(
         clip != null && writeClipboard(clip)
     }
 
+    /** Received from the PC and not moved on: `incoming/<item>/<name>`. */
+    private fun downloaded(file: File) = file.parentFile?.parentFile == incoming
+
     /** The pictures and files of an item as URIs that other apps may read. */
     private fun urisOf(id: String, content: ClipContent): List<Pair<Uri, String>> = when (content) {
-        is ClipContent.Image -> listOfNotNull(store.image(id)?.let { writer.picture(it) to "image/png" })
+        is ClipContent.Image -> listOfNotNull(store.image(id)?.let { writer.picture(it, id) to "image/png" })
         is ClipContent.Files -> content.paths.mapNotNull { path ->
             val type = MimeTypeMap.getSingleton().getMimeTypeFromExtension(File(path).extension.lowercase())
                 ?: "application/octet-stream"
@@ -208,8 +218,8 @@ class ClipboardEngine(
             val uri = when {
                 moved != null -> moved.uri.toUri()
                 // Only the app's own copies are ever handed out.
-                (files.holds(path) || file.parentFile == incoming) && file.isFile ->
-                    runCatching { writer.share(file) }.getOrNull()
+                (files.holds(path) || downloaded(file)) && file.isFile ->
+                    runCatching { writer.share(file, id) }.getOrNull()
                 else -> null
             }
             uri?.let { it to type }
@@ -262,7 +272,7 @@ class ClipboardEngine(
     override fun cancelTransfer(id: String) {
         _transfers.update { it - id }
         loop.cancel(id)
-        if (!loop.running()) io.launch { if (store.ensureOpen()) store.cancelDownload(id, incoming) }
+        if (!loop.running()) io.launch { if (store.ensureOpen()) store.cancelDownload(id, File(incoming, id)) }
     }
 
     private fun finishDownload(id: String) = synchronized(movingFiles) {
@@ -270,7 +280,7 @@ class ClipboardEngine(
         val moved = if (content !is ClipContent.Files) {
             true
         } else {
-            content.paths.map(::File).filter { it.parentFile == incoming && it.isFile }
+            content.paths.map(::File).filter { downloaded(it) && it.isFile }
                 .map(public::toDownloads)
                 .all { it }
         }
@@ -293,6 +303,8 @@ class ClipboardEngine(
             if (explicit) loop.poke()
         }
         if (!seen.take(clip) && !explicit) return Read.Nothing
+        // Someone else's clip has taken the place of anything Tether had put there.
+        writer.clear()
         // Sending on purpose makes it the newest copy; found by itself, it keeps its own time.
         val at = if (explicit) 0 else clip.description.timestamp
         keep(parts, announce = explicit, release = release, at = at)
@@ -565,8 +577,9 @@ class ClipboardEngine(
     }
 
     private fun sweep() {
-        if (files.folder.list().isNullOrEmpty() && incoming.list().isNullOrEmpty()) return
+        writer.keepOnly { store.item(it) != null }
         val used = store.usedPaths() ?: return
+        public.prune(used)
         files.sweep(used)
         // A half-received file waits a day for its transfer to go on.
         CopiedFiles(incoming).sweep(used, settle = 24 * 60 * 60_000L)
@@ -578,9 +591,24 @@ class ClipboardEngine(
             historyOpen = store.ensureOpen(),
             paired = pcs.record() != null && !pcs.forgotten,
             localNetwork = hasLocalNetwork(app),
-            wifi = wifi.useWifi(),
+            wifi = wifi.useWifi() && atHome(),
             interactive = app.getSystemService(PowerManager::class.java).isInteractive,
         )
+
+        /**
+         * With Tether closed, only the network the PC was last reached on will do: on
+         * any other Wi-Fi the service neither calls out nor looks for the PC.
+         */
+        private fun atHome(): Boolean {
+            if (inFront()) return true
+            val addresses = pcs.record()?.let { record ->
+                runCatching {
+                    Json.parseToJsonElement(record).jsonObject.getValue("addresses").jsonArray
+                        .map { it.jsonPrimitive.content }
+                }.getOrNull()
+            }
+            return addresses.isNullOrEmpty() || wifi.near(addresses)
+        }
 
         override fun pairing() = paired()
 
@@ -597,13 +625,20 @@ class ClipboardEngine(
             }
         }
 
-        override fun changed() = bump()
+        override fun changed() {
+            bump()
+            // What the PC deleted goes from the unencrypted copies as well.
+            io.launch { writing.withLock { if (store.ensureOpen()) sweep() } }
+        }
 
         override fun newest(id: String) {
             if (!app.settings.prefs.value.sync) return
             val private = store.item(id)?.private ?: return
             val clip = when (val content = store.content(id)) {
-                is ClipContent.Text -> writer.text(content.text, private)
+                is ClipContent.Text -> {
+                    writer.clear()
+                    writer.text(content.text, private)
+                }
                 is ClipContent.Image -> {
                     writer.clear()
                     val uris = urisOf(id, content)

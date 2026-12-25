@@ -31,6 +31,7 @@ import app.tether.phone.link.LinkCode
 import app.tether.phone.link.Phase
 import app.tether.phone.ui.clip.CheckResult
 import app.tether.phone.ui.clip.ClipboardTab
+import app.tether.phone.ui.clip.PhoneCheck
 import app.tether.phone.ui.clip.rememberPhoneCheck
 import app.tether.phone.ui.clip.rememberSetupActions
 import app.tether.phone.ui.home.HomeActions
@@ -57,14 +58,13 @@ fun phoneName(context: Context): String =
 private enum class Screen { Home, Clipboard, Settings, PairAgain }
 
 @Composable
-fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard) {
+fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCheck = rememberPhoneCheck()) {
     val repository = app.repository
     val prefs by app.settings.prefs.collectAsStateWithLifecycle()
     val link by repository.ui.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val localNetwork = rememberLocalNetwork(onChange = repository::refresh)
     val camera = rememberCamera()
-    val check = rememberPhoneCheck()
     var screenLock by remember { mutableStateOf(check.available) }
     // It may have been set up or taken away in Android's settings.
     LifecycleResumeEffect(check) {
@@ -133,6 +133,15 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard) {
                         check.ask(title) { if (it == CheckResult.Passed) apply(false) }
                     }
                 }
+                // Whoever only holds the phone must not get the history sent to a PC of
+                // theirs, so with the lock on, another pairing starts with the lock.
+                fun ownerFirst(title: String, action: () -> Unit) {
+                    if (!prefs.lockHistory || !check.available) {
+                        action()
+                    } else {
+                        check.ask(title) { if (it == CheckResult.Passed) action() }
+                    }
+                }
                 fun setSync(on: Boolean) {
                     app.settings.setSync(on)
                     clipboard.setSync(on)
@@ -163,9 +172,11 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard) {
                                     TetherWidget.update(app)
                                 },
                                 removePc = {
-                                    screen = Screen.Home
-                                    app.pairing.reset()
-                                    app.removePc()
+                                    ownerFirst("Remove this PC") {
+                                        screen = Screen.Home
+                                        app.pairing.reset()
+                                        app.removePc()
+                                    }
                                 },
                                 allowLocalNetwork = localNetwork.allow,
                                 sync = ::setSync,
@@ -189,7 +200,7 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard) {
                                 wake = repository::wake,
                                 run = repository::send,
                                 settings = { screen = Screen.Settings },
-                                pairAgain = { screen = Screen.PairAgain },
+                                pairAgain = { ownerFirst("Pair again") { screen = Screen.PairAgain } },
                                 allowLocalNetwork = localNetwork.allow,
                             ),
                             clock = SystemClock::elapsedRealtime,

@@ -96,9 +96,18 @@ class PublicFiles(private val context: Context, private val remembered: File) {
     @Synchronized
     fun lookUp(original: String): Moved? = all()[original]
 
+    /** Forget where the files of items that are gone were moved to. */
     @Synchronized
-    private fun remember(original: String, moved: Moved) {
-        val entries = (all() - original).toList().takeLast(MOST - 1) + (original to moved)
+    fun prune(used: Set<String>) {
+        val known = all()
+        if (known.keys.any { it !in used }) write(known.filterKeys { it in used }.toList())
+    }
+
+    @Synchronized
+    private fun remember(original: String, moved: Moved) =
+        write((all() - original).toList().takeLast(MOST - 1) + (original to moved))
+
+    private fun write(entries: List<Pair<String, Moved>>) {
         val json = buildJsonObject {
             entries.forEach { (from, to) ->
                 putJsonArray(from) {

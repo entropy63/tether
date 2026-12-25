@@ -216,7 +216,7 @@ class SyncLoop(
                 }
                 is Event.Cancel -> {
                     downloads.remove(event.id)
-                    store.cancelDownload(event.id, incoming)
+                    store.cancelDownload(event.id, File(incoming, event.id))
                     host.transfer(event.id, null)
                     check = true
                 }
@@ -326,7 +326,11 @@ class SyncLoop(
         private fun downloadStep() {
             val handle = work ?: return
             val id = downloads.keys.first()
-            when (val answer = store.download(handle, id, incoming)) {
+            // A folder for each item: two files of one name never get the same path. And
+            // the size the PC states is not trusted to say how much room this takes.
+            val into = File(incoming, id).apply { mkdirs() }
+            if (into.usableSpace < CaptureLimits.SPARE_BYTES) return fail(id)
+            when (val answer = store.download(handle, id, into)) {
                 is Reply.Ok -> when (answer.value.state) {
                     "going" -> host.transfer(id, Transfer(answer.value.done, answer.value.total))
                     "done" -> {

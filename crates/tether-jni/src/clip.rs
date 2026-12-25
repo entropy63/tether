@@ -210,6 +210,21 @@ fn row(item: &Item) -> Value {
     })
 }
 
+/// A private item is found by the name it was given, never by what it holds: a
+/// search that narrowed letter by letter would spell out a password shown as dots.
+fn list(store: &Store, tab: Tab, query: &str, offset: usize, limit: usize) -> String {
+    let wanted = query.to_lowercase();
+    let found = |item: &Item| {
+        wanted.is_empty()
+            || !item.private
+            || item.title.as_ref().is_some_and(|title| title.to_lowercase().contains(&wanted))
+    };
+    let all = store.list(tab, query, 0, usize::MAX);
+    let hits: Vec<&Item> = all.items.iter().filter(|item| found(item)).collect();
+    let items: Vec<Value> = hits.iter().skip(offset).take(limit).map(|item| row(item)).collect();
+    ok(json!({ "total": hits.len(), "items": items }))
+}
+
 fn done<T>(result: std::io::Result<T>) -> String {
     match result {
         Ok(_) => ok(Value::Null),
@@ -270,10 +285,7 @@ pub fn call(request: &str) -> String {
             }
             with(|c| added(&mut c.store, Content::Files { paths, bytes }, private, at))
         }
-        Call::List { tab, query, offset, limit } => with(|c| {
-            let page = c.store.list(tab, &query, offset, limit.min(PAGE));
-            ok(json!({ "total": page.total, "items": page.items.iter().map(row).collect::<Vec<_>>() }))
-        }),
+        Call::List { tab, query, offset, limit } => with(|c| list(&c.store, tab, &query, offset, limit.min(PAGE))),
         Call::Item { id } => with(|c| ok(c.store.item(&id).as_ref().map_or(Value::Null, row))),
         Call::Content { id } => with(|c| match c.store.content(&id) {
             Ok(Content::Text { text, .. }) => ok(json!({ "type": "text", "text": text })),

@@ -24,6 +24,9 @@ interface Network {
     /** Is there a Wi-Fi network to use now? Also points the app's sockets at it. */
     fun useWifi(): Boolean
 
+    /** Is one of these IPv4 addresses on the Wi-Fi's own subnet? */
+    fun near(addresses: List<String>): Boolean = true
+
     /** Call [onChange] when Wi-Fi comes or goes, until [stopWatching]. */
     fun watch(onChange: () -> Unit)
 

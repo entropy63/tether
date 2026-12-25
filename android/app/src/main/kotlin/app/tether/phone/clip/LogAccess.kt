@@ -12,7 +12,8 @@ class LogWatcher(
     /** It ended without being stopped. */
     private val onEnd: () -> Unit = {},
     private val spawn: () -> Process = {
-        ProcessBuilder("logcat", "-T", "1", "ClipboardService:E", "*:S").start()
+        // Uid 1000 is Android itself: another app cannot make up the line.
+        ProcessBuilder("logcat", "-T", "1", "--uid=1000", "ClipboardService:E", "*:S").start()
     },
 ) {
     private var process: Process? = null
@@ -56,7 +57,7 @@ class LogWatcher(
          * person allowed it. Blocks while Android asks: not for the main thread.
          */
         fun logsReachUs(ownUid: Int): Boolean = runCatching {
-            val dump = ProcessBuilder("logcat", "-d", "-t", "200", "-v", "threadtime", "-v", "uid")
+            val dump = ProcessBuilder("logcat", "-d", "-t", "200", "--uid=1000", "-v", "threadtime", "-v", "uid")
                 .redirectErrorStream(true)
                 .start()
             // Android gives up on an unanswered question after a minute or so.

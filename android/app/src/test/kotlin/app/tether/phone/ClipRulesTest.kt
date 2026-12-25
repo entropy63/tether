@@ -16,6 +16,7 @@ import app.tether.phone.clip.CopiedFiles
 import app.tether.phone.clip.Images
 import app.tether.phone.clip.LaunchGate
 import app.tether.phone.clip.LogWatcher
+import app.tether.phone.link.sameSubnet
 import app.tether.phone.clip.OWN_MARKER
 import app.tether.phone.clip.Parts
 import app.tether.phone.clip.Reading
@@ -320,5 +321,16 @@ class ClipRulesTest {
         assertEquals(0L, gate.ask(5_000))
         assertNull("a runaway repeat is cut off", gate.ask(6_000))
         assertEquals(0L, gate.ask(20_000))
+    }
+
+    @Test
+    fun only_the_pcs_own_subnet_counts_as_home() {
+        val own = byteArrayOf(192.toByte(), 168.toByte(), 1, 37)
+        assertTrue(sameSubnet(own, 24, "192.168.1.10"))
+        assertFalse(sameSubnet(own, 24, "192.168.0.10"))
+        assertTrue(sameSubnet(own, 16, "192.168.0.10"))
+        assertFalse(sameSubnet(own, 24, "10.0.0.1"))
+        assertFalse(sameSubnet(own, 24, "pc.example"))
+        assertFalse(sameSubnet(own, 0, "8.8.8.8"))
     }
 }
