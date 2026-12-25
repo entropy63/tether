@@ -17,6 +17,13 @@
     <string name="clip_resume_then">Then tap “Allow one-time access”.</string>
     <string name="clip_resume_channel">Resume after a restart</string>
     <string name="clip_tile">Send clipboard</string>
+    <string name="quick_sync_tile">Clipboard sync</string>
+    <string name="quick_audio_tile">Phone audio</string>
+    <string name="quick_sync_off">Sync off</string>
+    <string name="quick_sync_on">Sync on</string>
+    <string name="quick_audio_off">Audio off</string>
+    <string name="quick_audio_on">Audio on</string>
+    <string name="quick_sync_is_off">Clipboard sync is off</string>
     <string name="clip_status_off">Off</string>
     <string name="clip_status_no_local_network">Allow local network access in Tether</string>
     <string name="clip_status_not_paired">No PC paired. Copies stay on this phone.</string>

@@ -33,6 +33,7 @@ import app.tether.phone.TetherApp
 import app.tether.phone.clip.Clipboard
 import app.tether.phone.link.LinkCode
 import app.tether.phone.link.Phase
+import app.tether.phone.quick.addTile
 import app.tether.phone.ui.clip.CheckResult
 import app.tether.phone.ui.clip.ClipboardTab
 import app.tether.phone.ui.clip.PhoneCheck
@@ -174,6 +175,7 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
                     app.settings.setSync(on)
                     clipboard.setSync(on)
                 }
+                var tileSaid by remember { mutableStateOf<String?>(null) }
 
                 WithBottomBar(
                     selected = when (screen) {
@@ -214,6 +216,7 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
                                 copy = copy,
                                 widgetsPlaced = widgets,
                                 pcSound = prefs.pcSound,
+                                tileSaid = tileSaid,
                             ),
                             SettingsActions(
                                 checkCopies = clipboard::allowLogs,
@@ -240,6 +243,7 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
                                 dots = { on -> unlessOff("Show passwords", on, app.settings::setDots) },
                                 lockHistory = { on -> unlessOff("Turn off the lock", on, app.settings::setLockHistory) },
                                 setup = setup,
+                                addTile = { tile -> addTile(context, tile) { tileSaid = it } },
                             ),
                         )
 

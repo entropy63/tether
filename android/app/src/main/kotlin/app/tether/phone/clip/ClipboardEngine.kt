@@ -1,5 +1,6 @@
 package app.tether.phone.clip
 
+import kotlinx.coroutines.flow.drop
 import android.app.KeyguardManager
 import android.app.ActivityManager
 import android.app.ActivityManager.RunningAppProcessInfo
@@ -201,6 +202,7 @@ class ClipboardEngine(
             }
             loop.poke()
             rings.poke()
+            if (intent.action == Intent.ACTION_USER_PRESENT && _status.value == SyncStatus.Synced) lookAtAudio()
             // The service may run for weeks without the app being opened.
             tidy()
         }
@@ -580,7 +582,16 @@ class ClipboardEngine(
         if (!serving && app.settings.prefs.value.sync) ClipService.start(app)
     }
 
-    fun serviceNotification() = notices.service(_status.value)
+    fun serviceNotification() = notices.service(_status.value, app.audioOn())
+
+    private fun showStatus() = notices.update(_status.value, app.audioOn())
+
+    /** Ask the PC about the phone's sound, so that the notification's button is right. */
+    private fun lookAtAudio() {
+        app.scope.launch { app.switches.audio() }
+    }
+
+    private var audioWatch: Job? = null
 
     fun serviceStarted() {
         if (serving) return
@@ -604,6 +615,11 @@ class ClipboardEngine(
         loop.start()
         rings.start()
         sounds.start()
+        notices.cancelSyncOff()
+        // The button follows what the PC says, from wherever that was learnt.
+        audioWatch = app.scope.launch {
+            app.repository.ui.map { app.audioOn() }.distinctUntilChanged().drop(1).collect { showStatus() }
+        }
         // In the background Android would say no unasked, and hold to that for a minute.
         if (inFront()) logs.auto() else if (readLogsGranted() && !logs.state.value.flowing) notices.resume()
         tidy()
@@ -612,6 +628,7 @@ class ClipboardEngine(
     fun serviceStopped() {
         if (!serving) return
         serving = false
+        audioWatch?.cancel()
         app.unregisterReceiver(screen)
         wifi.stopWatching()
         loop.stop()
@@ -631,7 +648,7 @@ class ClipboardEngine(
             if (serving) {
                 logs.auto()
                 // Notifications may have been allowed since.
-                notices.update(_status.value)
+                showStatus()
             } else {
                 ensureService()
             }
@@ -797,8 +814,10 @@ class ClipboardEngine(
         override fun status(status: SyncStatus) {
             main.post {
                 if (!serving) return@post
+                val reached = status == SyncStatus.Synced && _status.value != SyncStatus.Synced
                 _status.value = status
-                notices.update(status)
+                showStatus()
+                if (reached) lookAtAudio()
             }
         }
 

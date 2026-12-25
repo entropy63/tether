@@ -7,8 +7,10 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.graphics.drawable.Icon
 import app.tether.phone.MainActivity
 import app.tether.phone.R
+import app.tether.phone.quick.SwitchReceiver
 
 /** The quiet notifications. They never carry anything that was copied. */
 class Notices(private val context: Context) {
@@ -41,14 +43,51 @@ class Notices(private val context: Context) {
             .setContentIntent(open())
     }
 
-    fun service(status: SyncStatus): Notification = builder()
-        .setContentTitle(context.getString(R.string.clip_channel))
-        .setContentText(context.getString(line(status)))
-        .setOngoing(true)
-        .setOnlyAlertOnce(true)
-        .build()
+    /** [audioOn] is what the PC last said of the phone's sound; `null` shows no button for it. */
+    fun service(status: SyncStatus, audioOn: Boolean? = null): Notification {
+        val connected = status == SyncStatus.Synced || status == SyncStatus.OffOnPc
+        return builder()
+            .setContentTitle(context.getString(R.string.clip_channel))
+            .setContentText(context.getString(line(status)))
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .addAction(button(R.drawable.ic_sync_off, R.string.quick_sync_off, SwitchReceiver.SYNC_OFF))
+            .apply { if (connected) audioButton(audioOn)?.let(::addAction) }
+            .build()
+    }
 
-    fun update(status: SyncStatus) = post(SERVICE_ID, service(status))
+    fun update(status: SyncStatus, audioOn: Boolean? = null) = post(SERVICE_ID, service(status, audioOn))
+
+    /** Left behind when sync is switched off from the notification; it can be swiped away. */
+    fun syncOff(audioOn: Boolean?) = post(
+        OFF_ID,
+        builder()
+            .setContentTitle(context.getString(R.string.quick_sync_is_off))
+            .setOnlyAlertOnce(true)
+            .addAction(button(R.drawable.ic_duplicate, R.string.quick_sync_on, SwitchReceiver.SYNC_ON))
+            .apply { audioButton(audioOn)?.let(::addAction) }
+            .build(),
+    )
+
+    fun cancelSyncOff() = manager.cancel(OFF_ID)
+
+    private fun audioButton(on: Boolean?) = when (on) {
+        true -> button(R.drawable.ic_headphones, R.string.quick_audio_off, SwitchReceiver.AUDIO_OFF)
+        false -> button(R.drawable.ic_headphones, R.string.quick_audio_on, SwitchReceiver.AUDIO_ON)
+        null -> null
+    }
+
+    /** Asks for the phone to be unlocked first. */
+    private fun button(icon: Int, label: Int, what: String) = Notification.Action.Builder(
+        Icon.createWithResource(context, icon),
+        context.getString(label),
+        PendingIntent.getBroadcast(
+            context,
+            0,
+            Intent(context, SwitchReceiver::class.java).setAction(what),
+            PendingIntent.FLAG_IMMUTABLE,
+        ),
+    ).setAuthenticationRequired(true).build()
 
     /** After a restart Android asks again before it shows the app the logs, and only in front. */
     fun resume() = post(
@@ -114,5 +153,6 @@ class Notices(private val context: Context) {
         private const val RESUME_CHANNEL = "resume"
         const val SERVICE_ID = 41
         private const val RESUME_ID = 42
+        const val OFF_ID = 43
     }
 }

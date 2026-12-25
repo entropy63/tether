@@ -34,6 +34,7 @@ import app.tether.phone.clip.ClipAccess
 import app.tether.phone.clip.CopyCheck
 import app.tether.phone.data.ThemeChoice
 import app.tether.phone.link.Phase
+import app.tether.phone.quick.QuickTile
 import app.tether.phone.ui.BottomFade
 import app.tether.phone.ui.Button
 import app.tether.phone.ui.ButtonKind
@@ -74,6 +75,8 @@ data class SettingsUi(
     val copy: CopyCheck = CopyCheck(),
     val widgetsPlaced: Int = 0,
     val pcSound: Boolean = true,
+    /** What Android answered to the last "Add". */
+    val tileSaid: String? = null,
 )
 
 class SettingsActions(
@@ -90,6 +93,7 @@ class SettingsActions(
     /** Asks for a widget on the home screen; `false` if Android would not. */
     val addWidget: () -> Boolean = { false },
     val pcSound: (Boolean) -> Unit = {},
+    val addTile: (QuickTile) -> Unit = {},
 )
 
 @Composable
@@ -135,6 +139,8 @@ fun SettingsScreen(ui: SettingsUi, actions: SettingsActions, modifier: Modifier 
                     ui.lockHistory, actions.lockHistory,
                 )
             }
+
+            QuickSettingsTile(ui.tileSaid, actions.addTile)
 
             SyncSetup(ui.access, actions.setup, folding = false)
 
