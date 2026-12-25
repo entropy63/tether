@@ -1,0 +1,8 @@
+{"do":"set_volume","percent":25}
+{"do":"set_muted","muted":true}
+{"do":"set_projection","mode":"pc_only"}
+{"do":"set_lights","on":false}
+{"do":"start_timer","minutes":10,"then":"sleep"}
+{"do":"cancel_timer"}
+{"do":"shut_down"}
+{"do":"set_tv_mode","on":true}

@@ -1,0 +1,10 @@
+<?xml version='1.0' encoding='UTF-8' ?>
+<testsuites tests="2" failures="0" errors="0" skipped="0" time="0.000" timestamp="2026-12-25T05:21:44" hostname="localhost">
+  <testsuite name="app.tether.phone.LinkInstrumentedTest" tests="2" failures="0" errors="0" skipped="0" time="40.727" timestamp="2026-12-25T05:21:44" hostname="localhost">
+    <properties>
+      <property name="device" value="emulator-5554" />
+    </properties>
+    <testcase name="the_app_starts" classname="app.tether.phone.LinkInstrumentedTest" time="13.651" />
+    <testcase name="pairs_controls_and_confirms_before_shutting_down" classname="app.tether.phone.LinkInstrumentedTest" time="27.076" />
+  </testsuite>
+</testsuites>
