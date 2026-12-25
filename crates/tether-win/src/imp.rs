@@ -44,7 +44,6 @@ pub struct WinAudio {
 struct Open {
     connection: AudioPlaybackConnection,
     token: i64,
-    phone_id: String,
 }
 
 impl WinAudio {
@@ -67,11 +66,7 @@ impl WinAudio {
     }
 
     fn try_connect(&mut self, phone_id: &str) -> windows::core::Result<Outcome> {
-        if let Some(open) = &self.conn {
-            if open.phone_id == phone_id && open.connection.State()? == AudioPlaybackConnectionState::Opened {
-                return Ok(Outcome::Connected);
-            }
-        }
+        // Never an old object again, even one that says it is open.
         self.close_current();
 
         let connection = match AudioPlaybackConnection::TryCreateFromId(&HSTRING::from(phone_id)) {
@@ -127,7 +122,7 @@ impl WinAudio {
         }
         if outcome == Outcome::Connected {
             log_sound_check_later("after connecting", SETTLED);
-            self.conn = Some(Open { connection, token, phone_id: phone_id.to_string() });
+            self.conn = Some(Open { connection, token });
         } else {
             self.generation.fetch_add(1, Ordering::SeqCst);
             let _ = connection.RemoveStateChanged(token);
@@ -155,12 +150,38 @@ impl AudioBackend for WinAudio {
         self.close_current();
     }
 
+    fn detour(&mut self) {
+        let wanted = self.wanted.lock().ok().and_then(|w| w.clone());
+        let Ok(phones) = list_phones() else { return };
+        let Some(other) = phones.into_iter().find(|p| Some(&p.id) != wanted.as_ref()) else {
+            log::info!("audio: no other paired device to switch to");
+            return;
+        };
+        if let Err(e) = open_briefly(&other.id) {
+            log::warn!("audio: switching to the other device failed, windows code {:#x}", e.code().0);
+        }
+    }
+
     fn is_open(&mut self) -> bool {
         // When Windows cannot say, the link is left alone.
         self.conn
             .as_ref()
             .is_some_and(|open| open.connection.State().map_or(true, |s| s == AudioPlaybackConnectionState::Opened))
     }
+}
+
+/// Opens a device's audio and lets it go again at once.
+fn open_briefly(id: &str) -> windows::core::Result<()> {
+    let connection = AudioPlaybackConnection::TryCreateFromId(&HSTRING::from(id))?;
+    connection.StartAsync()?.join()?;
+    let started = Instant::now();
+    let status = connection.OpenAsync()?.join()?.Status()?;
+    log::info!(
+        "audio: switched to another paired device for a moment, Windows answered {} after {} ms",
+        status.0,
+        started.elapsed().as_millis()
+    );
+    connection.Close()
 }
 
 impl Drop for WinAudio {

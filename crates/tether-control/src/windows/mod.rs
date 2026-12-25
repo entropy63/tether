@@ -14,6 +14,8 @@ mod shell;
 mod signal_window;
 mod stats;
 
+pub use stats::report as stats_report;
+
 use tether_link::types::{AudioOutput, Blocked, Key, Modifier, MouseButton, Stats};
 use tether_link::{CommandError, Projection};
 

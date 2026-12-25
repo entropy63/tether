@@ -21,6 +21,22 @@ impl AudioBackend for WinAudio {
     fn disconnect(&mut self) {}
 }
 
+pub struct PhoneEntry;
+
+impl tether_core::PhoneSound for PhoneEntry {
+    fn listen(&mut self) -> tether_core::Heard {
+        tether_core::Heard::NotListed
+    }
+    fn restart(&mut self) -> bool {
+        false
+    }
+    fn unplugged(&mut self) -> Option<bool> {
+        None
+    }
+}
+
+pub fn finish_restart() {}
+
 pub fn log_sound_check(_why: &str) {}
 
 pub fn log_sound_check_later(_why: &'static str, _wait: std::time::Duration) {}

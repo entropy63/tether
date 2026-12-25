@@ -23,7 +23,7 @@ use tether_control::{
     firewall, net, public_network, run_as_administrator, Controller, Hooks, LightsSetting, Machine, SystemMachine,
 };
 use tether_core::StatusKind;
-use tether_link::types::MediaAction;
+use tether_link::types::{MediaAction, TvLights, TvNote, TvScreen, TvSound};
 use tether_link::{CommandError, Fingerprint, Identity, PhoneStore, Server, ServerOptions};
 use tether_win::Dpapi;
 
@@ -180,6 +180,7 @@ pub struct PhonesView {
     question: Option<QuestionView>,
     /// `None` without SignalRGB.
     lights: Option<LightsSetting>,
+    tv: TvView,
     key_lost: bool,
     /// Asked for a code, but the firewall rule has to be allowed first.
     need_rule: bool,
@@ -188,6 +189,20 @@ pub struct PhonesView {
     /// No phone is paired and the rule is still there.
     rule_left: bool,
     public_network: bool,
+}
+
+/// What TV mode does, and what it can be told to do.
+#[derive(Serialize)]
+pub struct TvView {
+    screen: TvScreen,
+    lights: TvLights,
+    /// `None`: Windows decides.
+    sound: Option<TvSound>,
+    outputs: Vec<TvSound>,
+    /// For [`TvLights::Color`].
+    color: LightsSetting,
+    /// The chosen output did not appear the last time.
+    missing: bool,
 }
 
 enum KeyFile {
@@ -309,8 +324,13 @@ impl Phones {
             .is_some_and(|s| s.connected && s.playing == Some(true) && s.muted == Some(false) && s.volume > Some(0));
         let connected = self.app.try_state::<App>().is_some_and(|a| a.audio.status().kind == StatusKind::Connected);
         let mut last = self.playing.lock().unwrap_or_else(|p| p.into_inner());
-        let started = playing && !std::mem::replace(&mut last.0, playing);
-        last.0 = playing;
+        let changed = std::mem::replace(&mut last.0, playing) != playing;
+        let started = changed && playing;
+        if changed {
+            if let Some(app) = self.app.try_state::<App>() {
+                app.repair.phone_playing(playing);
+            }
+        }
         if started && connected && last.1.is_none_or(|at| at.elapsed() >= CHECK_GAP) {
             last.1 = Some(Instant::now());
             tether_win::log_sound_check_later("the phone says it is playing", CHECK_AFTER);
@@ -462,10 +482,24 @@ impl Phones {
             rule_left: phones.is_empty() && code.is_none() && allowed,
             public_network: public_network(),
             lights: self.controller.lights_setting(),
+            tv: self.tv_view(),
             question: self.approval.question().map(|q| QuestionView { id: q.id, name: q.name }),
             phones,
             code,
             key_lost,
+        }
+    }
+
+    fn tv_view(&self) -> TvView {
+        let settings = self.controller.tv_settings();
+        let outputs = self.controller.sound_outputs();
+        TvView {
+            screen: settings.screen,
+            lights: settings.lights,
+            sound: settings.sound,
+            outputs: outputs.into_iter().map(|o| TvSound { id: o.id, name: o.name }).collect(),
+            color: self.controller.tv_color(),
+            missing: self.controller.tv_note() == Some(TvNote::SoundMissing),
         }
     }
 }
@@ -754,5 +788,25 @@ pub fn phones_remove_rule(phones: State<'_, Phones>) -> Result<PhonesView, Strin
 #[tauri::command(async)]
 pub fn phones_set_lights(phones: State<'_, Phones>, effect: String, color: String) -> Result<PhonesView, String> {
     phones.controller.set_lights_setting(&effect, &color)?;
+    Ok(phones.view(false))
+}
+
+#[tauri::command(async)]
+pub fn phones_set_tv(
+    phones: State<'_, Phones>,
+    screen: TvScreen,
+    lights: TvLights,
+    sound: Option<String>,
+) -> Result<PhonesView, String> {
+    phones.controller.set_tv_settings(screen, lights, sound.as_deref()).map_err(|e| match e {
+        CommandError::Invalid => "That sound output is not there any more.".to_string(),
+        _ => "Could not save the setting. Is the disk full?".to_string(),
+    })?;
+    Ok(phones.view(false))
+}
+
+#[tauri::command(async)]
+pub fn phones_set_tv_color(phones: State<'_, Phones>, effect: String, color: String) -> Result<PhonesView, String> {
+    phones.controller.set_tv_color(&effect, &color)?;
     Ok(phones.view(false))
 }

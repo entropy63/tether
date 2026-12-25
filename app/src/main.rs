@@ -11,12 +11,18 @@ mod sync;
 mod tray;
 mod window;
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
+use std::time::Duration;
 
 use tauri::{AppHandle, Emitter, Manager, RunEvent};
 use tether_core::logfile::FileLogger;
+use tether_core::repair;
 use tether_core::settings::LoadNote;
-use tether_core::{AudioHandle, AudioRunner, Settings, SettingsStore, Status, Timing};
+use tether_core::{
+    AudioEvent, AudioHandle, AudioRunner, RepairHandle, RepairTiming, Settings, SettingsStore, Status, StatusKind,
+    Timing,
+};
 use tether_win::WinAudio;
 
 /// Passed by the autostart entry, so a start at sign-in never pops up a window.
@@ -27,11 +33,26 @@ pub struct App {
     store: SettingsStore,
     settings: Mutex<Settings>,
     pub audio: AudioHandle,
+    /// What is done when the link is open but nothing is heard.
+    pub repair: RepairHandle,
     _runner: Mutex<AudioRunner>,
     _power: Option<tether_win::PowerWatch>,
+    connected: AtomicBool,
 }
 
 impl App {
+    /// Every change of the audio status passes here.
+    fn audio_is(&self, connected: bool) {
+        if self.connected.swap(connected, Ordering::SeqCst) != connected {
+            self.repair.connected(connected);
+            // Closed, the phone's source should no longer be in use. If it is,
+            // something else holds the link open too.
+            if !connected {
+                tether_win::log_sound_check_later("after the link closed", Duration::from_secs(1));
+            }
+        }
+    }
+
     pub fn settings(&self) -> Settings {
         self.settings.lock().unwrap_or_else(|p| p.into_inner()).clone()
     }
@@ -79,6 +100,9 @@ fn apply_autostart(on: bool, asked: bool) {
 
 fn on_status(app: &AppHandle, status: &Status) {
     log::info!("audio: {:?}, try {}, last failure {:?}", status.kind, status.attempt, status.last_failure);
+    if let Some(state) = app.try_state::<App>() {
+        state.audio_is(status.kind == StatusKind::Connected);
+    }
     tray::refresh_with(app, status);
     if app.get_webview_window(window::LABEL).is_some() {
         // The window may be gone by the time this runs; that is fine.
@@ -115,6 +139,9 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let for_status = handle.clone();
     let runner = AudioRunner::start(WinAudio::new, Timing::default(), move |s| on_status(&for_status, s));
     let audio = runner.handle();
+    let reopen = audio.clone();
+    let repair =
+        repair::start(tether_win::PhoneEntry, RepairTiming::default(), move || reopen.send(AudioEvent::Reconnect));
     let power = tether_win::watch_power(audio.clone());
 
     let audio_settings = settings.audio.clone();
@@ -127,6 +154,8 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         audio: audio.clone(),
         _runner: Mutex::new(runner),
         _power: power,
+        repair,
+        connected: AtomicBool::new(false),
     });
     // Only now, so the first status change finds the app state in place.
     audio.apply_settings(audio_settings);
@@ -209,6 +238,8 @@ fn main() {
             phones::phones_remove,
             phones::phones_remove_rule,
             phones::phones_set_lights,
+            phones::phones_set_tv,
+            phones::phones_set_tv_color,
         ])
         .setup(setup)
         .build(tauri::generate_context!());
@@ -222,6 +253,8 @@ fn main() {
                 if let Some(phones) = app.try_state::<phones::Phones>() {
                     phones.stop();
                 }
+                // A mute put on for a moment must not outlive the app.
+                tether_win::finish_restart();
                 // Windows closes the Bluetooth connection when the process ends.
                 log::info!("quitting");
                 log::logger().flush();

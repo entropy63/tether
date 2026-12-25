@@ -13,6 +13,10 @@ use std::time::{Duration, Instant};
 pub trait AudioBackend {
     fn connect(&mut self, phone_id: &str) -> Outcome;
     fn disconnect(&mut self);
+    /// Opens a paired device other than the chosen phone, then closes it: the same
+    /// as picking another device in the list and going back, which has brought
+    /// silent sound back where closing and opening the phone did not.
+    fn detour(&mut self) {}
     /// Whether the link that [`connect`](Self::connect) opened is still open. A
     /// closing that went unreported is caught with this.
     fn is_open(&mut self) -> bool {
@@ -145,6 +149,11 @@ fn run(
             for cmd in cmds {
                 match cmd {
                     Command::Disconnect => backend.disconnect(),
+                    Command::Detour => {
+                        // Not connected any more, while the (slow) open runs.
+                        publish(&ctl, t0, shared, &mut last, &on_status);
+                        backend.detour();
+                    }
                     Command::Connect(id) => {
                         // Show "Connecting" while the (slow) try runs.
                         publish(&ctl, t0, shared, &mut last, &on_status);
@@ -168,7 +177,7 @@ fn name_of(event: &AudioEvent) -> Option<&'static str> {
         AudioEvent::InRange => Some("phone seen nearby"),
         AudioEvent::ConnectNow => Some("Connect pressed"),
         AudioEvent::DisconnectNow => Some("Disconnect pressed"),
-        AudioEvent::Reconnect => Some("Reconnect pressed"),
+        AudioEvent::Reconnect => Some("making the link anew"),
         AudioEvent::ConnectDone(_) | AudioEvent::Tick => None,
     }
 }
