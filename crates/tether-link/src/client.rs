@@ -11,9 +11,12 @@ use serde_json::Value;
 
 use crate::identity::{Fingerprint, Identity};
 use crate::pairing::PairCode;
-use crate::store::clean_name;
+use crate::store::{clean_name, clean_text};
 use crate::timed::Timed;
-use crate::types::{Blocked, Envelope, InputEvent, PcInfo, Refusal, Request, Response, State, Stats, WakeTarget};
+use crate::types::{
+    Blocked, Envelope, InputEvent, MediaAction, Mixer, PcInfo, PhoneMedia, Refusal, Request, Response, State, Stats,
+    WakeTarget, MAX_APP_ID, MAX_MIXER_APPS,
+};
 use crate::{discovery, frame, tls, Command, DISCOVERY_PORT, PROTOCOL};
 
 /// How long one address gets before the next is tried.
@@ -219,6 +222,46 @@ impl Session {
         let limit = REPLY_TIMEOUT + Duration::from_secs(u64::from(secs));
         match self.request_within(Request::Wait { secs, seen }, limit)? {
             Response::Wait { ring } => Ok(ring),
+            _ => Err(LinkError::Protocol),
+        }
+    }
+
+    /// Tell the PC what the phone's media sound is doing. Only when its state says
+    /// `phone_sound`, and only when something changed.
+    pub fn media_report(&mut self, media: PhoneMedia) -> Result<(), LinkError> {
+        match self.request(Request::MediaReport { media })? {
+            Response::Media { .. } => Ok(()),
+            _ => Err(LinkError::Protocol),
+        }
+    }
+
+    /// Wait up to `secs` seconds for something to do with the phone's media.
+    /// Actions this version does not know, or out of bounds, are left out.
+    pub fn media_wait(&mut self, secs: u32) -> Result<Vec<MediaAction>, LinkError> {
+        let limit = REPLY_TIMEOUT + Duration::from_secs(u64::from(secs));
+        match self.request_within(Request::MediaWait { secs }, limit)? {
+            Response::Media { actions } => Ok(actions
+                .into_iter()
+                .filter(|a| !matches!(a, MediaAction::Unknown | MediaAction::SetVolume { percent: 101.. }))
+                .collect()),
+            _ => Err(LinkError::Protocol),
+        }
+    }
+
+    /// The PC's volume mixer, once it differs from the list `seen` (0: now).
+    /// `None` after `secs` seconds without a change. Names are made fit to show.
+    pub fn mixer_wait(&mut self, secs: u32, seen: u64) -> Result<Option<Mixer>, LinkError> {
+        let limit = REPLY_TIMEOUT + Duration::from_secs(u64::from(secs));
+        match self.request_within(Request::MixerWait { secs, seen }, limit)? {
+            Response::Mixer { mixer } => Ok(mixer.map(|mut mixer| {
+                mixer.apps.truncate(MAX_MIXER_APPS);
+                mixer.apps.retain(|app| !app.id.is_empty() && app.id.len() <= MAX_APP_ID);
+                for app in &mut mixer.apps {
+                    app.name = clean_text(&app.name, 64, "App");
+                    app.volume = app.volume.min(100);
+                }
+                mixer
+            })),
             _ => Err(LinkError::Protocol),
         }
     }

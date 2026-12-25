@@ -43,6 +43,15 @@ pub enum Command {
     SetPhoneAudioPaused {
         paused: bool,
     },
+    /// One app in the volume mixer. `id` must be one the PC listed.
+    SetAppVolume {
+        id: String,
+        percent: u8,
+    },
+    SetAppMuted {
+        id: String,
+        muted: bool,
+    },
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -181,6 +190,64 @@ pub struct Stats {
     pub uptime_secs: Option<u64>,
 }
 
+/// What the phone's media sound is doing, told to the PC when it changes.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PhoneMedia {
+    /// 0 to 100.
+    pub volume: u8,
+    pub muted: bool,
+    pub playing: bool,
+}
+
+/// One thing the person at the PC wants the phone's media to do.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(tag = "do", rename_all = "snake_case")]
+pub enum MediaAction {
+    PlayPause,
+    Next,
+    Previous,
+    SetVolume {
+        percent: u8,
+    },
+    SetMuted {
+        muted: bool,
+    },
+    /// From a newer PC. The phone's [`Session`](crate::Session) leaves it out.
+    #[serde(other)]
+    Unknown,
+}
+
+/// One app in the PC's volume mixer.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct MixerApp {
+    /// Opaque, and only good for the output in use.
+    pub id: String,
+    pub name: String,
+    /// 0 to 100.
+    pub volume: u8,
+    pub muted: bool,
+    /// It is making sound now.
+    pub playing: bool,
+    /// Windows' own system sounds.
+    pub system: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+pub struct Mixer {
+    /// Says whether the list is the same one; never 0.
+    pub rev: u64,
+    pub apps: Vec<MixerApp>,
+}
+
+/// Most rows in a [`Mixer`].
+pub const MAX_MIXER_APPS: usize = 32;
+/// Longest app id a command may carry.
+pub const MAX_APP_ID: usize = 200;
+/// Longest a phone may ask the PC to hold a [`Request::MixerWait`], in seconds:
+/// short, so that the PC soon stops looking once the menu is closed.
+pub const MAX_MIXER_WAIT_SECS: u32 = 30;
+
 /// Longest a phone may ask the PC to hold a [`Request::Wait`], in seconds.
 pub const MAX_WAIT_SECS: u32 = 120;
 
@@ -194,6 +261,8 @@ impl Command {
             Command::StartTimer { minutes, .. } => (1..=MAX_TIMER_MINUTES).contains(minutes),
             Command::SetVolume { percent } => *percent <= 100,
             Command::SetOutput { id } => !id.is_empty() && id.len() <= 512,
+            Command::SetAppVolume { id, percent } => !id.is_empty() && id.len() <= MAX_APP_ID && *percent <= 100,
+            Command::SetAppMuted { id, .. } => !id.is_empty() && id.len() <= MAX_APP_ID,
             _ => true,
         }
     }
@@ -249,6 +318,10 @@ pub struct State {
     /// The person at the PC is looking for this phone: a number for this one call,
     /// so it rings once.
     pub ring: Option<u64>,
+    /// The PC can show and control the phone's media ([`Request::MediaReport`]).
+    pub phone_sound: bool,
+    /// The PC can list each app's volume ([`Request::MixerWait`]).
+    pub mixer: bool,
 }
 
 /// How to wake the PC: read by the PC itself and stored on the phone.
@@ -326,6 +399,20 @@ pub enum Request {
         secs: u32,
         seen: u64,
     },
+    /// The phone's media sound changed. See `docs/phone-sound.md`.
+    MediaReport {
+        media: PhoneMedia,
+    },
+    /// Answered when the PC has something for the phone's media to do, or after
+    /// `secs` seconds.
+    MediaWait {
+        secs: u32,
+    },
+    /// Answered when the mixer differs from the list `seen`, or after `secs`.
+    MixerWait {
+        secs: u32,
+        seen: u64,
+    },
 }
 
 /// Never print the secret or what is being synced.
@@ -340,6 +427,9 @@ impl std::fmt::Debug for Request {
             Request::Input { .. } => f.write_str("Input"),
             Request::Stats => f.write_str("Stats"),
             Request::Wait { .. } => f.write_str("Wait"),
+            Request::MediaReport { .. } => f.write_str("MediaReport"),
+            Request::MediaWait { .. } => f.write_str("MediaWait"),
+            Request::MixerWait { .. } => f.write_str("MixerWait"),
         }
     }
 }
@@ -354,6 +444,8 @@ pub enum Response {
     Input { blocked: Option<Blocked> },
     Stats { stats: Stats },
     Wait { ring: Option<u64> },
+    Media { actions: Vec<MediaAction> },
+    Mixer { mixer: Option<Mixer> },
 }
 
 /// Never print what is being synced.
@@ -367,6 +459,8 @@ impl std::fmt::Debug for Response {
             Response::Input { blocked } => write!(f, "Input {blocked:?}"),
             Response::Stats { .. } => f.write_str("Stats"),
             Response::Wait { ring } => write!(f, "Wait {ring:?}"),
+            Response::Media { actions } => write!(f, "Media {actions:?}"),
+            Response::Mixer { .. } => f.write_str("Mixer"),
         }
     }
 }

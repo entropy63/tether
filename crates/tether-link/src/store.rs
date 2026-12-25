@@ -93,17 +93,23 @@ impl PhoneStore {
 
 /// A name from the phone is shown on the PC, so keep it short and printable.
 pub fn clean_name(raw: &str) -> String {
+    clean_text(raw, 40, "Phone")
+}
+
+/// Text from the other side made fit to show: one line, nothing that reorders it,
+/// at most `max` characters.
+pub(crate) fn clean_text(raw: &str, max: usize, if_empty: &str) -> String {
     let name: String = raw
         .chars()
         .filter(|c| {
             !c.is_control()
                 && !matches!(*c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
         })
-        .take(40)
+        .take(max)
         .collect();
     let name = name.trim();
     if name.is_empty() {
-        "Phone".to_string()
+        if_empty.to_string()
     } else {
         name.to_string()
     }

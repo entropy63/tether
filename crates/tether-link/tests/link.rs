@@ -9,7 +9,10 @@ use std::time::Duration;
 use serde_json::{json, Value};
 use tether_link::client::{self, LinkError};
 use tether_link::server::{Handler, Server, ServerOptions};
-use tether_link::types::{Blocked, InputEvent, Key, MouseButton, Request, Response, Stats, MAX_INPUT_EVENTS};
+use tether_link::types::{
+    Blocked, InputEvent, Key, MediaAction, Mixer, MixerApp, MouseButton, PhoneMedia, Request, Response, Stats,
+    MAX_INPUT_EVENTS,
+};
 use tether_link::{Command, CommandError, Fingerprint, Identity, PairCode, PhoneStore, Session, State, WakeTarget};
 
 #[derive(Default)]
@@ -20,6 +23,7 @@ struct FakePc {
     input_ended: Mutex<Vec<Fingerprint>>,
     connections: Mutex<Vec<u64>>,
     ring: Mutex<Option<u64>>,
+    media: Mutex<Vec<PhoneMedia>>,
 }
 
 impl Handler for FakePc {
@@ -80,6 +84,21 @@ impl Handler for FakePc {
             }
             std::thread::sleep(Duration::from_millis(50));
         }
+    }
+    fn media_report(&self, _phone: Fingerprint, media: PhoneMedia) -> bool {
+        self.media.lock().unwrap().push(media);
+        true
+    }
+    fn media_wait(&self, _phone: Fingerprint, _timeout: Duration) -> Option<Vec<MediaAction>> {
+        Some(vec![
+            MediaAction::PlayPause,
+            MediaAction::SetVolume { percent: 35 },
+            MediaAction::SetMuted { muted: true },
+        ])
+    }
+    fn mixer_wait(&self, _phone: Fingerprint, seen: u64, _timeout: Duration) -> Option<Option<Mixer>> {
+        let app = |name: &str| MixerApp { id: "a1".into(), name: name.into(), volume: 80, ..MixerApp::default() };
+        Some((seen != 7).then(|| Mixer { rev: 7, apps: vec![app("Spotify\n\u{202e}")] }))
     }
     fn pc_name(&self) -> String {
         "Test-PC".into()
@@ -464,4 +483,60 @@ fn what_was_typed_is_never_printed() {
     let event = InputEvent::Text { text: "hunter2".into() };
     let request = Request::Input { events: vec![event.clone()] };
     assert!(!format!("{event:?} {request:?}").contains("hunter2"));
+}
+
+fn connected(rig: &Rig) -> Session {
+    let phone = Identity::generate().unwrap();
+    let record = client::pair(&phone, &rig.code().to_text(), "Galaxy S23 Ultra").unwrap();
+    Session::open(&phone, &record).unwrap()
+}
+
+#[test]
+fn the_phones_sound_is_reported_and_controlled() {
+    let rig = rig();
+    let mut session = connected(&rig);
+    let media = PhoneMedia { volume: 40, muted: false, playing: true };
+    session.media_report(media).unwrap();
+    assert_eq!(*rig.pc.media.lock().unwrap(), vec![media]);
+    assert_eq!(
+        session.media_wait(5).unwrap(),
+        vec![MediaAction::PlayPause, MediaAction::SetVolume { percent: 35 }, MediaAction::SetMuted { muted: true }]
+    );
+    // Out of bounds is refused and not handed on.
+    let loud = PhoneMedia { volume: 101, ..media };
+    assert_eq!(session.media_report(loud).unwrap_err(), LinkError::Command(CommandError::Invalid));
+    assert_eq!(rig.pc.media.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn the_mixer_is_listed_and_changed() {
+    let rig = rig();
+    let mut session = connected(&rig);
+    let mixer = session.mixer_wait(5, 0).unwrap().unwrap();
+    assert_eq!((mixer.rev, mixer.apps.len()), (7, 1));
+    // A name from the PC is made fit to show.
+    assert_eq!(mixer.apps[0].name, "Spotify");
+    assert_eq!(session.mixer_wait(5, 7).unwrap(), None);
+
+    session.run(Command::SetAppVolume { id: "a1".into(), percent: 40 }).unwrap();
+    session.run(Command::SetAppMuted { id: "a1".into(), muted: true }).unwrap();
+    for bad in [
+        Command::SetAppVolume { id: String::new(), percent: 40 },
+        Command::SetAppVolume { id: "a1".into(), percent: 101 },
+        Command::SetAppMuted { id: "x".repeat(201), muted: true },
+    ] {
+        assert_eq!(session.run(bad).unwrap_err(), LinkError::Command(CommandError::Invalid));
+    }
+    assert_eq!(rig.pc.ran.lock().unwrap().len(), 2);
+}
+
+#[test]
+fn old_and_new_understand_each_other() {
+    // An older PC says nothing about the new things, which reads as "cannot".
+    let old: State = serde_json::from_str(r#"{"volume":50,"input":true}"#).unwrap();
+    assert!(!old.phone_sound && !old.mixer);
+    // A newer PC may know actions this phone does not: they are passed over.
+    let newer: Response =
+        serde_json::from_str(r#"{"type":"media","actions":[{"do":"seek","secs":5},{"do":"next"}]}"#).unwrap();
+    assert_eq!(newer, Response::Media { actions: vec![MediaAction::Unknown, MediaAction::Next] });
 }

@@ -61,7 +61,7 @@ pub fn set_clipboard(_content: &tether_clip::Content, _plain: bool) -> Result<()
     Err(NEEDS_WINDOWS.into())
 }
 
-pub fn paste_into(_window: isize) -> Result<(), String> {
+pub fn paste_into(_window: isize, _again: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
     Err(NEEDS_WINDOWS.into())
 }
 

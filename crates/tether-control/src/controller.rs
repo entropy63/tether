@@ -345,6 +345,9 @@ impl<M: Machine> Handler for Controller<M> {
             stats: machine.has_stats(),
             // The server fills this in for the phone that asked.
             ring: None,
+            // Not built yet.
+            phone_sound: false,
+            mixer: false,
         }
     }
 
@@ -442,6 +445,8 @@ impl<M: Machine> Handler for Controller<M> {
                 self.inner.hooks.phone_audio_paused().ok_or(CommandError::Unavailable)?;
                 self.inner.hooks.set_phone_audio_paused(*paused)
             }
+            // The volume mixer is not built yet; the state says so.
+            Command::SetAppVolume { .. } | Command::SetAppMuted { .. } => Err(CommandError::Unavailable),
         }
     }
 

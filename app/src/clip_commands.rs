@@ -190,7 +190,8 @@ pub fn clip_paste(handle: AppHandle, clip: State<'_, Clip>, ids: Vec<String>, pl
         if i > 0 {
             std::thread::sleep(BETWEEN_PASTES);
         }
-        let sent = tether_win::set_clipboard(c, plain).and_then(|()| tether_win::paste_into(target));
+        let copy = || tether_win::set_clipboard(c, plain);
+        let sent = copy().and_then(|()| tether_win::paste_into(target, copy));
         if let Err(e) = sent {
             log::warn!("paste failed: {e}");
             popup::show(&handle);

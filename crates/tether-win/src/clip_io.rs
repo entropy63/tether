@@ -2,14 +2,15 @@
 
 use crate::capture::{Raw, RawData};
 use crate::formats::{self, MAX_PNG, MAX_RICH, MAX_TEXT};
+use crate::settle::{Next, Settle};
 use std::sync::OnceLock;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tether_clip::Content;
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL, HWND};
 use windows::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, EnumClipboardFormats, GetClipboardData, GetClipboardSequenceNumber,
-    IsClipboardFormatAvailable, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
+    GetOpenClipboardWindow, IsClipboardFormatAvailable, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
 };
 use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -88,6 +89,39 @@ impl Drop for Open {
 fn has(format: u32) -> bool {
     // SAFETY: no pointers involved.
     format != 0 && unsafe { IsClipboardFormatAvailable(format) }.is_ok()
+}
+
+/// Wait until no program has had the clipboard open for a moment: see [`Settle`].
+///
+/// Watching is mostly by asking who has it, which does not get in anyone's way;
+/// a program that opens it without a window only shows when we try ourselves, so
+/// that is done once, just before saying yes.
+pub(crate) fn wait_until_free() -> Result<(), String> {
+    let started = Instant::now();
+    let mut settle = Settle::default();
+    loop {
+        // SAFETY: a plain question.
+        let mut held = unsafe { GetOpenClipboardWindow() }.is_ok_and(|w| !w.is_invalid());
+        if !held {
+            let mut ahead = settle;
+            if ahead.look(started.elapsed(), false) == Next::Paste {
+                // SAFETY: closed again at once.
+                held = unsafe { OpenClipboard(None).and_then(|()| CloseClipboard()) }.is_err();
+            }
+        }
+        match settle.look(started.elapsed(), held) {
+            Next::Paste => return Ok(()),
+            Next::GiveUp => return Err("Another program is holding the clipboard. Press Ctrl+V there.".into()),
+            // An opening lasts a millisecond or two and a sleep can last 15, so
+            // this keeps looking, giving way to whatever else wants the processor.
+            Next::Look => std::thread::yield_now(),
+        }
+    }
+}
+
+/// Whether the clipboard still carries what [`set_clipboard`] put there.
+pub(crate) fn still_ours() -> bool {
+    has(named().own)
 }
 
 struct TooLarge;
