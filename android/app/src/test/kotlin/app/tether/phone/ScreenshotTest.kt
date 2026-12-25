@@ -341,8 +341,8 @@ class ScreenshotTest(private val theme: String) {
             netDown = 2_200_000, netUp = 300_000, uptimeSecs = 5 * 3600 + 12 * 60,
         )
         // Read at 14:05 UTC.
-        val ui = StatsUi(stats = stats, readAt = 14 * 3_600_000L + 5 * 60_000L)
-        show { WithBar(Tab.Stats) { StatsScreen(ui, online = true, needsUpdate = false, readAgain = {}) } }
+        val ui = StatsUi(stats = stats, readAt = 14 * 3_600_000L + 5 * 60_000L, fresh = true)
+        show { WithBar(Tab.Stats) { StatsScreen(ui, online = true, needsUpdate = false) } }
         shot("stats")
     }
 

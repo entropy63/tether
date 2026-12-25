@@ -163,6 +163,18 @@ enum class Blocked(val wire: String) {
 /** Bytes used of bytes there are. */
 data class Usage(val used: Long, val total: Long)
 
+/** One graphics card. */
+data class GpuStats(val name: String, val percent: Int? = null, val celsius: Int? = null, val memory: Usage? = null)
+
+/** One drive with a letter. */
+data class DiskStats(
+    val name: String,
+    val space: Usage? = null,
+    val activePercent: Int? = null,
+    val read: Long? = null,
+    val write: Long? = null,
+)
+
 /** One reading of the PC. `null` means the PC cannot tell. */
 data class PcStats(
     val cpuPercent: Int? = null,
@@ -179,6 +191,9 @@ data class PcStats(
     val netDown: Long? = null,
     val netUp: Long? = null,
     val uptimeSecs: Long? = null,
+    /** Every graphics card and drive; both empty from an older PC. */
+    val gpus: List<GpuStats> = emptyList(),
+    val disks: List<DiskStats> = emptyList(),
 )
 
 /** Reads the JSON answers of the core. Anything unreadable becomes [LinkCode.Protocol]. */
@@ -328,5 +343,19 @@ object Answers {
         netDown = o.number("net_down"),
         netUp = o.number("net_up"),
         uptimeSecs = o.number("uptime_secs"),
+        gpus = (o["gpus"] as? JsonArray).orEmpty().take(8).map {
+            val gpu = it as JsonObject
+            GpuStats(
+                gpu.text("name").orEmpty(), gpu.percent("percent"),
+                gpu.number("celsius")?.toInt(), gpu.usage("memory"),
+            )
+        },
+        disks = (o["disks"] as? JsonArray).orEmpty().take(26).map {
+            val disk = it as JsonObject
+            DiskStats(
+                disk.text("name").orEmpty(), disk.usage("space"), disk.percent("active_percent"),
+                disk.number("read"), disk.number("write"),
+            )
+        },
     )
 }

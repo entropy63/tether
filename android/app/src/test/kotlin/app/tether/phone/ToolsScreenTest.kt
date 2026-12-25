@@ -31,6 +31,8 @@ import app.tether.phone.ui.keys.KeysScreen
 import app.tether.phone.ui.keys.KeysUi
 import app.tether.phone.ui.stats.Gauge
 import app.tether.phone.ui.stats.StatsTab
+import app.tether.phone.ui.stats.DiskRow
+import app.tether.phone.ui.stats.diskRows
 import app.tether.phone.ui.stats.gauges
 import app.tether.phone.ui.stats.speed
 import app.tether.phone.ui.stats.uptime
@@ -210,7 +212,7 @@ class KeysScreenTest {
     }
 }
 
-/** The Stats tab reads once, and leaves out what the PC cannot tell. */
+/** The Stats tab is live while shown, and leaves out what the PC cannot tell. */
 @RunWith(RobolectricTestRunner::class)
 @Config(qualifiers = "w412dp-h915dp-xhdpi")
 class StatsScreenTest {
@@ -243,24 +245,38 @@ class StatsScreenTest {
         compose.waitForIdle()
     }
 
-    @Test
-    fun reads_once_when_opened_and_again_only_when_asked() {
-        show()
-        assertEquals(1, reads)
-        // Time passing, the state being polled and the link coming and going read nothing.
-        compose.mainClock.advanceTimeBy(60_000)
-        change { link = link.copy(state = PcState(stats = true, volume = 3)) }
-        change { link = LinkUi(Phase.Off, "Ali-PC") }
-        compose.onNodeWithText("12%").assertExists()
-        change { link = online() }
-        assertEquals(1, reads)
-        compose.onNodeWithText("Read again").performScrollTo().performClick()
+    private fun pass(millis: Long) {
+        compose.mainClock.advanceTimeBy(millis)
         compose.waitForIdle()
-        assertEquals(2, reads)
-        // Another visit to the tab reads again.
+    }
+
+    @Test
+    fun reads_about_once_a_second_and_only_while_shown() {
+        show()
+        val first = reads
+        assertTrue(first >= 1)
+        pass(6_000)
+        assertTrue("about one a second: ${reads - first}", reads - first in 6..11)
+        compose.onNodeWithText("Live").assertExists()
         change { shown = false }
-        change { shown = true }
-        assertEquals(3, reads)
+        val left = reads
+        pass(10_000)
+        assertEquals(left, reads)
+    }
+
+    @Test
+    fun numbers_that_stay_after_the_pc_is_gone_are_marked_old() {
+        show()
+        change { link = LinkUi(Phase.Off, "Ali-PC") }
+        val gone = reads
+        pass(10_000)
+        assertEquals(gone, reads)
+        compose.onNodeWithText("12%").assertExists()
+        compose.onNodeWithText("Old, from", substring = true).assertExists()
+        compose.onNodeWithText("Live").assertDoesNotExist()
+        change { link = online() }
+        assertTrue(reads > gone)
+        compose.onNodeWithText("Live").assertExists()
     }
 
     @Test
@@ -273,12 +289,37 @@ class StatsScreenTest {
     }
 
     @Test
-    fun a_reading_that_failed_is_said_and_not_repeated_by_itself() {
+    fun a_reading_that_failed_is_said_and_tried_again() {
         answer = Answer.Error(LinkCode.Failed)
         show()
         compose.onNodeWithText("Could not read the PC.").assertExists()
-        compose.mainClock.advanceTimeBy(60_000)
-        assertEquals(1, reads)
+        val first = reads
+        answer = Answer.Ok(PcStats(cpuPercent = 7))
+        pass(3_000)
+        assertTrue(reads > first)
+        compose.onNodeWithText("7%").assertExists()
+        compose.onNodeWithText("Could not read the PC.").assertDoesNotExist()
+    }
+
+    @Test
+    fun every_card_and_drive_is_shown_and_nothing_unknown_reads_as_zero() {
+        val gb = 1L shl 30
+        for ((cards, drives) in listOf(0 to 1, 1 to 1, 2 to 3)) {
+            val json = """{"ok":{"cpu_percent":5,"gpus":[${
+                (1..cards).joinToString(",") { """{"name":"Card $it","percent":null,"celsius":null,"memory":null}""" }
+            }],"disks":[${
+                (1..drives).joinToString(",") { """{"name":"D$it:","space":{"used":$gb,"total":${2 * gb}}}""" }
+            }]}}"""
+            val read = (Answers.stats(json) as Answer.Ok).value
+            assertEquals(cards, read.gpus.size)
+            assertEquals(drives, diskRows(read).size)
+            val shown = gauges(read)
+            assertEquals(cards, shown.count { it.title.startsWith("Graphics") })
+            assertTrue(shown.filter { it.title.startsWith("Graphics") }.all { it.percent == null && it.keeps })
+            assertTrue(shown.none { it.title.startsWith("Disk") })
+            assertEquals("temperature not available", shown.first { it.title == "Processor" }.detail)
+            assertEquals(DiskRow("D1:", "1 of 2 GB used", 50, "Activity not available"), diskRows(read).first())
+        }
     }
 
     @Test
@@ -286,7 +327,7 @@ class StatsScreenTest {
         link = online(stats = false)
         show()
         compose.onNodeWithText("Update Tether on the PC to see its stats here.").assertExists()
-        compose.onNodeWithText("Read again").assertDoesNotExist()
+        pass(5_000)
         assertEquals(0, reads)
     }
 
