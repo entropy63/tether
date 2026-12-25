@@ -171,8 +171,9 @@
       height = 0;
       view(true);
       await load();
-      $(state.media && !away() ? "t-play" : "t-settings").focus();
-      invoke("popup_ready", { keyboard: document.hasFocus() }).catch(() => {});
+      // No control is picked out until the keyboard is used: Tab starts from here.
+      tray.focus({ preventScroll: true });
+      invoke("popup_ready").catch(() => {});
     });
     // Sent when the popup is hidden: the history is what opens next by shortcut.
     await listen("popup-open", () => view(false));

@@ -85,7 +85,7 @@ test("Enter pastes the top row, arrows move, Enter pastes the focused one", "pop
 
 test("each Enter is noted for the log, with counts only", "popup.html", {}, async (page) => {
   await page.waitForTimeout(200);
-  assert.deepEqual(await last(page, "popup_ready"), { keyboard: true });
+  assert.equal((await calls(page, "popup_ready")).length, 1);
   await press(page, "Enter");
   assert.deepEqual(await calls(page, "popup_enter"), [
     { items: 6, busy: false, repeat: false, alt: false, win: false },

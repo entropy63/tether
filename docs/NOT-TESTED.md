@@ -175,3 +175,9 @@ Linux. The window itself needs real Windows (Wine has no WebView2):
 - "Clipboard history" from the controls pasting into the program that was in front.
 - A phone reaching the PC over Tailscale: the firewall rule, and Windows' profile
   for Tailscale's adapter. No Tailscale network is available to the tests.
+
+## 0.10.1
+- Following the window in front (`SetWinEventHook`) has only its rules tested. Not
+  tried on real Windows: whether an administrator program's window is reported to it,
+  virtual desktops, and pasting after Alt+Tab.
+- The popup's background colour, against the white strip in its first frame.

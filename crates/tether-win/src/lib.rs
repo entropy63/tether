@@ -59,12 +59,18 @@ pub use phone_sound::{finish_restart, PhoneEntry};
 #[cfg(windows)]
 pub use sound_check::{list_sources, log_sound_check, log_sound_check_later};
 #[cfg(windows)]
-pub use target::{current_target, foreground_program, foreground_window, screen_at};
+pub use target::{current_target, foreground_window, screen_at};
+#[cfg(windows)]
+mod watch;
+#[cfg(windows)]
+pub use watch::{last_program, watch_foreground};
 
 #[cfg_attr(not(windows), allow(dead_code))]
 mod capture;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod formats;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod front;
 mod host;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod keys;
@@ -80,7 +86,7 @@ pub use pictures::{Reader, Reading};
 mod other;
 #[cfg(not(windows))]
 pub use other::{
-    current_target, finish_restart, foreground_program, foreground_window, list_phones, log_sound_check,
-    log_sound_check_later, paste_into, pick_file, screen_at, serve_pictures, set_autostart, set_clipboard, watch_power,
-    winv, ClipHost, Dpapi, PhoneEntry, PowerWatch, WinAudio,
+    current_target, finish_restart, foreground_window, last_program, list_phones, log_sound_check,
+    log_sound_check_later, paste_into, pick_file, screen_at, serve_pictures, set_autostart, set_clipboard,
+    watch_foreground, watch_power, winv, ClipHost, Dpapi, PhoneEntry, PowerWatch, WinAudio,
 };

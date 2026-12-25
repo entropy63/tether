@@ -1,6 +1,7 @@
 /* Phone controls, opened from the icon near the clock. Tokens from style.css. */
 .tray{display:flex;flex-direction:column;gap:10px;padding:14px;max-height:100%;border:1px solid var(--line);background:var(--win);overflow-y:auto}
 .tray header{display:flex;gap:12px;align-items:center}
+.tray:focus{outline:none}
 .tray .badge{width:40px;height:40px;border-radius:12px;display:grid;place-items:center;background:var(--sel);color:var(--seltx);flex:none}
 .tray .who{min-width:0;flex:1}
 .tray h1{margin:0;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

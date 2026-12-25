@@ -101,19 +101,16 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
 }
 
 fn clicked(app: &AppHandle, event: TrayIconEvent) {
-    match event {
-        TrayIconEvent::Enter { .. } => popup::tray_hover(app),
-        TrayIconEvent::Click { button: MouseButton::Left, button_state, rect, .. } => match button_state {
-            MouseButtonState::Down => popup::tray_press(app),
-            MouseButtonState::Up => {
-                // Given in real pixels already.
-                let at = rect.position.to_physical::<i32>(1.0);
-                let size = rect.size.to_physical::<i32>(1.0);
-                let icon = Rect { left: at.x, top: at.y, right: at.x + size.width, bottom: at.y + size.height };
-                popup::tray_click(app, icon);
-            }
-        },
-        _ => {}
+    let TrayIconEvent::Click { button: MouseButton::Left, button_state, rect, .. } = event else { return };
+    match button_state {
+        MouseButtonState::Down => popup::tray_press(app),
+        MouseButtonState::Up => {
+            // Given in real pixels already.
+            let at = rect.position.to_physical::<i32>(1.0);
+            let size = rect.size.to_physical::<i32>(1.0);
+            let icon = Rect { left: at.x, top: at.y, right: at.x + size.width, bottom: at.y + size.height };
+            popup::tray_click(app, icon);
+        }
     }
 }
 

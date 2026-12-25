@@ -106,7 +106,9 @@ pub fn foreground_window() -> isize {
     0
 }
 
-pub fn foreground_program() -> isize {
+pub fn watch_foreground(_popup: isize) {}
+
+pub fn last_program() -> isize {
     0
 }
 

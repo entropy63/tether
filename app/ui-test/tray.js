@@ -39,7 +39,11 @@ test("it shows the phone, tells its height and takes the keyboard", { ...HERE, b
   assert.equal(await text(page, "t-state"), "Connected · Battery 82%");
   const [{ height }] = await calls(page, "tray_fit");
   assert.ok(height > 380 && height < 520, String(height));
-  assert.equal(await page.evaluate(() => document.activeElement.id), "t-play");
+  // Keys reach the page, and no ring is drawn until the keyboard is used.
+  assert.equal(await page.evaluate(() => document.activeElement.id), "tray");
+  assert.equal(await page.evaluate(() => getComputedStyle(document.activeElement).outlineStyle), "none");
+  await page.keyboard.press("Tab");
+  assert.equal(await page.evaluate(() => document.activeElement.matches("#tray button:focus-visible")), true);
   assert.equal(await text(page, "t-pct"), "40%");
 });
 
@@ -108,7 +112,7 @@ test("with the phone away, its controls are grey and say why", { sync: { paired:
     for (const id of ["t-prev", "t-play", "t-next", "t-mute", "t-vol", "t-ring", "t-send"]) {
       assert.ok(await off(page, id), id);
     }
-    assert.equal(await page.evaluate(() => document.activeElement.id), "t-settings");
+    assert.equal(await page.evaluate(() => document.activeElement.id), "tray");
   });
 
 test("Esc closes it, and closing puts the history back", HERE, async (page) => {

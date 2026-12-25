@@ -5,8 +5,9 @@
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use tauri::window::Color;
 use tauri::{
-    AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+    AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, Theme, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
     WindowEvent,
 };
 use tether_win::{Rect, Target};
@@ -37,8 +38,8 @@ struct State {
     view: View,
     /// The tray icon, as last clicked.
     icon: Rect,
-    /// The program in front when the mouse reached the tray icon.
-    before: isize,
+    /// The target is the program remembered from before the tray was reached.
+    from_tray: bool,
     /// The phone controls were open when the button went down on the icon.
     pressed_open: bool,
     /// When losing the keyboard last closed the phone controls.
@@ -64,8 +65,18 @@ impl Popup {
     }
 
     /// The window that was in front when the popup was opened.
+    /// 0 when there is no window that is certainly the right one.
     pub fn target(&self) -> isize {
-        self.state().target.map(|t| t.window).unwrap_or(0)
+        let (window, from_tray) = {
+            let state = self.state();
+            (state.target.map(|t| t.window).unwrap_or(0), state.from_tray)
+        };
+        // Looked at again: it may have closed while the history was open.
+        if from_tray && tether_win::last_program() != window {
+            0
+        } else {
+            window
+        }
     }
 }
 
@@ -100,6 +111,7 @@ pub fn create(app: &AppHandle) {
         WindowEvent::Focused(false) => hide_if_left(&handle),
         _ => {}
     });
+    tether_win::watch_foreground(hwnd(&window));
 }
 
 fn hwnd(window: &WebviewWindow) -> isize {
@@ -146,7 +158,17 @@ pub fn toggle(app: &AppHandle, target: Target) {
         hide(app);
         return;
     }
-    popup.state().target = Some(target);
+    let mut target = target;
+    // Pressed with the phone controls in front: paste where the person was before.
+    let from_tray = app.get_webview_window(LABEL).is_some_and(|w| hwnd(&w) == target.window);
+    if from_tray {
+        target.window = tether_win::last_program();
+    }
+    {
+        let mut state = popup.state();
+        state.target = Some(target);
+        state.from_tray = from_tray;
+    }
     show(app);
 }
 
@@ -172,6 +194,7 @@ fn history(app: &AppHandle, window: &WebviewWindow, popup: &Popup, spot: Option<
         clip.reopen();
     }
     wake(window);
+    paint(window);
     match spot {
         Some(spot) => put(window, spot),
         None => {
@@ -187,6 +210,16 @@ fn history(app: &AppHandle, window: &WebviewWindow, popup: &Popup, spot: Option<
     let _ = app.emit_to(LABEL, "popup-show", ());
 }
 
+/// The page's own background (style.css), so that a part of the window the page has
+/// not drawn yet, as just after it grows, does not show white.
+fn paint(window: &WebviewWindow) {
+    let color = match window.theme() {
+        Ok(Theme::Dark) => Color(0x0E, 0x14, 0x28, 0xFF),
+        _ => Color(0xF3, 0xF5, 0xFC, 0xFF),
+    };
+    let _ = window.set_background_color(Some(color));
+}
+
 fn put(window: &WebviewWindow, (x, y, w, h): (i32, i32, f64, f64)) {
     // Position first: moving to a screen with another scale resizes the window.
     let _ = window.set_position(PhysicalPosition::new(x, y));
@@ -197,17 +230,6 @@ fn put(window: &WebviewWindow, (x, y, w, h): (i32, i32, f64, f64)) {
 fn beside_icon(icon: Rect, width: f64, height: f64) -> (i32, i32, f64, f64) {
     let (work, scale) = tether_win::screen_at((icon.left + icon.right) / 2, (icon.top + icon.bottom) / 2);
     tether_win::place_tray(width, height, icon, work, scale)
-}
-
-/// The mouse reached the tray icon: note where the person was, before the click
-/// moves the keyboard to the taskbar.
-pub fn tray_hover(app: &AppHandle) {
-    let Some(popup) = app.try_state::<Popup>() else { return };
-    let front = tether_win::foreground_program();
-    let ours = app.get_webview_window(LABEL).map_or(0, |w| hwnd(&w));
-    if front != ours {
-        popup.state().before = front;
-    }
 }
 
 pub fn tray_press(app: &AppHandle) {
@@ -243,6 +265,7 @@ pub fn tray_click(app: &AppHandle, icon: Rect) {
         }
     };
     wake(&window);
+    paint(&window);
     put(&window, beside_icon(icon, PHONE_WIDTH, height));
     let _ = app.emit_to(LABEL, "tray-show", ());
     let app = app.clone();
@@ -286,12 +309,14 @@ fn reveal(app: &AppHandle) {
 /// program the person was in before they reached for the tray.
 pub fn history_from_tray(app: &AppHandle) {
     let (Some(popup), Some(window)) = (app.try_state::<Popup>(), app.get_webview_window(LABEL)) else { return };
-    let (icon, before) = {
-        let state = popup.state();
-        (state.icon, state.before)
-    };
+    let icon = popup.state().icon;
+    let before = tether_win::last_program();
     let (work, scale) = tether_win::screen_at((icon.left + icon.right) / 2, (icon.top + icon.bottom) / 2);
-    popup.state().target = Some(Target { window: before, x: icon.left, y: icon.top, height: 0, work, scale });
+    {
+        let mut state = popup.state();
+        state.target = Some(Target { window: before, x: icon.left, y: icon.top, height: 0, work, scale });
+        state.from_tray = true;
+    }
     history(app, &window, &popup, Some(tether_win::place_tray(WIDTH, HEIGHT, icon, work, scale)));
 }
 
@@ -315,8 +340,8 @@ pub fn hide(app: &AppHandle) {
     let _ = app.emit_to(LABEL, "popup-open", ());
 }
 
-/// The page has drawn. `keyboard`: whether it has the keyboard now.
-pub fn ready(app: &AppHandle, keyboard: bool) {
+/// The page has drawn.
+pub fn ready(app: &AppHandle) {
     let (Some(popup), Some(window)) = (app.try_state::<Popup>(), app.get_webview_window(LABEL)) else { return };
     let (visible, asked) = {
         let mut state = popup.state();
@@ -326,9 +351,8 @@ pub fn ready(app: &AppHandle, keyboard: bool) {
         sleep(&window);
     } else if let Some(t) = asked {
         log::info!("popup drawn in {} ms", t.elapsed().as_millis());
-        let yes = |b| if b { "yes" } else { "no" };
         let front = tether_win::foreground_window() == hwnd(&window);
-        log::info!("popup: shown, in front: {}, page has keyboard: {}", yes(front), yes(keyboard));
+        log::info!("popup: shown, in front: {}", if front { "yes" } else { "no" });
     }
 }
 

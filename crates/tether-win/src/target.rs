@@ -17,8 +17,7 @@ use windows::Win32::UI::HiDpi::{
     SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, MDT_EFFECTIVE_DPI,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetClassNameW, GetCursorPos, GetForegroundWindow, GetGUIThreadInfo, GetWindowRect, IsHungAppWindow, GUITHREADINFO,
-    OBJID_CARET,
+    GetCursorPos, GetForegroundWindow, GetGUIThreadInfo, GetWindowRect, IsHungAppWindow, GUITHREADINFO, OBJID_CARET,
 };
 
 /// Longest wait for a program to say where its caret is.
@@ -72,28 +71,6 @@ pub fn screen_at(x: i32, y: i32) -> (Rect, f64) {
         let (mut dpi_x, mut dpi_y) = (96u32, 96u32);
         let _ = GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y);
         (work, f64::from(dpi_x) / 96.0)
-    }
-}
-
-/// The window in front unless it is the taskbar or the desktop, else 0.
-pub fn foreground_program() -> isize {
-    let window = foreground_window();
-    let mut name = [0u16; 64];
-    // SAFETY: reads the class name into a local buffer.
-    let length = unsafe { GetClassNameW(HWND(window as *mut c_void), &mut name) };
-    let class = String::from_utf16_lossy(&name[..usize::try_from(length).unwrap_or(0).min(name.len())]);
-    let shell = [
-        "Shell_TrayWnd",
-        "Shell_SecondaryTrayWnd",
-        "NotifyIconOverflowWindow",
-        "TopLevelWindowForOverflowXamlIsland",
-        "Progman",
-        "WorkerW",
-    ];
-    if shell.contains(&class.as_str()) {
-        0
-    } else {
-        window
     }
 }
 

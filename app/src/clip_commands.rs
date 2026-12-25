@@ -185,7 +185,7 @@ fn combine(contents: Vec<Content>, plain: bool) -> Vec<Content> {
 pub fn clip_paste(handle: AppHandle, clip: State<'_, Clip>, ids: Vec<String>, plain: bool) -> Result<(), String> {
     let contents = ids.iter().map(|id| content(&clip, id)).collect::<Result<Vec<_>, _>>()?;
     let target = handle.state::<popup::Popup>().target();
-    // Opened from the hidden-icons box: there is no program to go back to.
+    // No program that is certainly the one the person was in.
     if target == 0 {
         if let Some(c) = combine(contents, plain).first() {
             tether_win::set_clipboard(c, plain)?;
@@ -279,8 +279,8 @@ pub fn popup_hide(handle: AppHandle) {
 }
 
 #[tauri::command]
-pub fn popup_ready(handle: AppHandle, keyboard: bool) {
-    popup::ready(&handle, keyboard);
+pub fn popup_ready(handle: AppHandle) {
+    popup::ready(&handle);
 }
 
 #[tauri::command]
