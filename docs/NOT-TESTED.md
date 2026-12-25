@@ -95,6 +95,16 @@ whether its state really follows the sound is itself untested.
   Windows takes the shortcuts, that the key that means nothing stops the Start menu,
   and that Ctrl+C works with the Arabic layout are all untried.
 
+## Memory on a real PC (open)
+
+- Tether 0.6.0 on Ali's main PC held 251 MB in 8 processes (tether 27 MB, 7 web view
+  helpers), at 0% processor. Whether a window was open is not known.
+- From the code: the popup's window lives as long as Tether, so its helpers always
+  do. The settings window is destroyed when closed, and nothing else makes a window.
+  On the test machine the count goes back from 8 to 7 after closing it.
+- `ci/memory.ps1` names each process; run it on a real PC to see which helper is the
+  extra one.
+
 ## Phone control (PC half)
 
 The rules are tested against a pretend PC, over the real encrypted link on one machine.
