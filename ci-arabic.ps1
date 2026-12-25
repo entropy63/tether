@@ -2,7 +2,6 @@
 param([string]$Exe)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
-Get-WindowsCapability -Online -Name 'Language.OCR*ar-*' | ForEach-Object { [void](Add-WindowsCapability -Online -Name $_.Name) }
 $word = -join [char[]](0x0645, 0x0631, 0x062D, 0x0628, 0x0627)            # "marhaba"
 $sentence = $word + ' ' + (-join [char[]](0x0628, 0x0627, 0x0644, 0x0639, 0x0627, 0x0644, 0x0645))
 function Picture($text, $rtl) {
@@ -34,8 +33,16 @@ function Read-WithTether($png) {
   "tag $($bytes[0]): " + [Text.Encoding]::UTF8.GetString($bytes, 5, $bytes.Length - 5)
 }
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
+$english = Picture 'Invoice from the orchard 72649183' $false
+"PNG english " + [Convert]::ToBase64String($english)
+"BEFORE  " + (Read-WithTether $english)
+"BEFORE  " + (Read-WithTether (Picture 'Total 48215 due 12/07, ref AB-9034' $false))
+Get-WindowsCapability -Online -Name 'Language.OCR*ar-*' | ForEach-Object { [void](Add-WindowsCapability -Online -Name $_.Name) }
+$pic = Picture $sentence $true
+"PNG arabic " + [Convert]::ToBase64String($pic)
+"AFTER   " + (Read-WithTether (Picture 'Total 48215 due 12/07, ref AB-9034' $false))
 $ar = Read-WithTether (Picture $sentence $true)
 "ARABIC  $ar"
 "ARABIC  codes: " + (($ar.ToCharArray() | ForEach-Object { '{0:X4}' -f [int]$_ }) -join ' ')
 "ARABIC  found the first word: " + $ar.Contains($word)
-"ENGLISH " + (Read-WithTether (Picture 'Invoice from the orchard 72649183' $false))
+"AFTER   " + (Read-WithTether $english)
