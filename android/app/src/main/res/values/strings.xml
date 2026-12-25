@@ -26,4 +26,8 @@
     <string name="clip_too_big">Too big for Tether</string>
     <string name="clip_unreadable">Tether could not read that</string>
     <string name="clip_nothing">Nothing new to send</string>
+    <string name="find_channel">Find my phone</string>
+    <string name="find_title">Your PC is looking for this phone</string>
+    <string name="find_text">Ringing at full volume</string>
+    <string name="find_stop">Stop ringing</string>
 </resources>

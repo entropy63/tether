@@ -71,8 +71,9 @@ class PcStore(
 
     @Synchronized
     fun saveLastState(state: PcState) {
-        // The countdown changes on every poll; only the rest is worth writing.
-        val json = state.copy(timer = null).toJson()
+        // The countdown changes on every poll and a call is over in a minute; only the
+        // rest is worth writing.
+        val json = state.copy(timer = null, ring = null).toJson()
         if (json == read(stateFile)?.decodeToString()) return
         write(stateFile, json.encodeToByteArray())
         onStatusChanged()

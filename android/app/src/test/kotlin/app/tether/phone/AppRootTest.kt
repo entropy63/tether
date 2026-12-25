@@ -50,7 +50,7 @@ class AppRootTest {
     }
 
     @Test
-    fun home_and_clipboard_are_the_two_tabs_and_back_goes_home() {
+    fun home_and_clipboard_are_tabs_and_back_goes_home() {
         compose.onNodeWithText("Power").assertExists()
         click("Clipboard")
         compose.onNodeWithTag("row link").assertExists()
@@ -59,6 +59,18 @@ class AppRootTest {
         back()
         compose.onNodeWithText("Done").assertDoesNotExist()
         compose.onNodeWithTag("row link").assertExists()
+        back()
+        compose.onNodeWithText("Power").assertExists()
+    }
+
+    @Test
+    fun keys_and_stats_are_tabs_too_and_back_goes_home() {
+        click("Keys & mouse")
+        compose.onNodeWithText("Show keyboard").assertExists()
+        back()
+        compose.onNodeWithText("Power").assertExists()
+        click("Stats")
+        compose.onNodeWithText("Read again").assertExists()
         back()
         compose.onNodeWithText("Power").assertExists()
     }

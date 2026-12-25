@@ -44,6 +44,8 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         // A permission may have been given or taken in Android's settings meanwhile.
         app.clipboard.refreshAccess()
+        // The alarm volume, if it could not be put back after ringing.
+        app.ringer.restore()
     }
 
     // With focus, not before: Android only lets the focused app read the clipboard, and

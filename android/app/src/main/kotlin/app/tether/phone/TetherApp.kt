@@ -6,6 +6,11 @@ import android.os.SystemClock
 import app.tether.phone.clip.Clipboard
 import app.tether.phone.clip.ClipboardEngine
 import app.tether.phone.data.KeystoreBox
+import app.tether.phone.find.AndroidRingDevice
+import app.tether.phone.find.PrefsRingMemory
+import app.tether.phone.find.Ringer
+import app.tether.phone.input.InputSession
+import app.tether.phone.input.LinkInputPort
 import app.tether.phone.data.PcStore
 import app.tether.phone.data.Settings
 import app.tether.phone.data.ThemeChoice
@@ -44,15 +49,32 @@ class TetherApp : Application() {
             scope = scope,
             io = Dispatchers.IO,
             clock = SystemClock::elapsedRealtime,
+            onRing = { ringer.ring(it) },
             localNetworkAllowed = { hasLocalNetwork(this) },
         )
     }
+
+    /** "Find my phone". */
+    val ringer by lazy { Ringer(AndroidRingDevice(this), PrefsRingMemory(this)) }
+
+    /** For one visit to "Keys & mouse": input has a session of its own. */
+    fun inputSession() = InputSession(
+        LinkInputPort(NativeLink(), store, AndroidNetwork(this)) { hasLocalNetwork(this) },
+        scope,
+        Dispatchers.IO,
+        SystemClock::elapsedRealtime,
+    )
 
     val pairing by lazy {
         PairingController(
             scope,
             { qr ->
-                repository.pair(qr, phoneName(this)).also { if (it is Answer.Ok) clipboard.pairingChanged() }
+                repository.pair(qr, phoneName(this)).also {
+                    if (it is Answer.Ok) {
+                        ringer.forget()
+                        clipboard.pairingChanged()
+                    }
+                }
             },
             { repository.cancelPairing() },
         )
@@ -66,6 +88,7 @@ class TetherApp : Application() {
     /** "Remove this PC". Not in a screen's scope: removing the PC takes the screen away. */
     fun removePc() {
         scope.launch {
+            ringer.forget()
             repository.forget()
             clipboard.pairingChanged()
         }

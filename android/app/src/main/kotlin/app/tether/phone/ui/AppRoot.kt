@@ -37,6 +37,8 @@ import app.tether.phone.ui.clip.rememberSetupActions
 import app.tether.phone.ui.home.HomeActions
 import app.tether.phone.ui.home.HomeScreen
 import app.tether.phone.ui.home.homeUi
+import app.tether.phone.ui.keys.KeysTab
+import app.tether.phone.ui.stats.StatsTab
 import app.tether.phone.ui.settings.SettingsActions
 import app.tether.phone.ui.settings.SettingsScreen
 import app.tether.phone.ui.settings.SettingsUi
@@ -55,7 +57,7 @@ fun phoneName(context: Context): String =
     Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME)
         ?.takeIf { it.isNotBlank() } ?: Build.MODEL
 
-private enum class Screen { Home, Clipboard, Settings, PairAgain }
+private enum class Screen { Home, Clipboard, Keys, Stats, Settings, PairAgain }
 
 @Composable
 fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCheck = rememberPhoneCheck()) {
@@ -194,6 +196,10 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
                             setup = setup,
                         )
 
+                        Screen.Keys -> KeysTab(link, app::inputSession, lostLink = repository::refresh)
+
+                        Screen.Stats -> StatsTab(link, repository::stats)
+
                         else -> HomeScreen(
                             ui = homeUi(link),
                             actions = HomeActions(
@@ -215,9 +221,18 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
                         selected = when (screen) {
                             Screen.Home -> Tab.Home
                             Screen.Clipboard -> Tab.Clipboard
+                            Screen.Keys -> Tab.Keys
+                            Screen.Stats -> Tab.Stats
                             else -> null
                         },
-                        onSelect = { screen = if (it == Tab.Home) Screen.Home else Screen.Clipboard },
+                        onSelect = {
+                            screen = when (it) {
+                                Tab.Home -> Screen.Home
+                                Tab.Clipboard -> Screen.Clipboard
+                                Tab.Keys -> Screen.Keys
+                                Tab.Stats -> Screen.Stats
+                            }
+                        },
                     )
                 }
             }

@@ -25,9 +25,11 @@ import app.tether.phone.ui.theme.inter
 enum class Tab(val label: String, val icon: Int) {
     Home("Home", R.drawable.ic_home),
     Clipboard("Clipboard", R.drawable.ic_clipboard),
+    Keys("Keys & mouse", R.drawable.ic_keyboard),
+    Stats("Stats", R.drawable.ic_chart),
 }
 
-/** The floating bar at the bottom. [selected] is `null` on a page that is neither. */
+/** The floating bar at the bottom. [selected] is `null` on a page that is none of them. */
 @Composable
 fun BottomBar(selected: Tab?, onSelect: (Tab) -> Unit, modifier: Modifier = Modifier) {
     val colors = LocalColors.current

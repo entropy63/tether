@@ -1,0 +1,102 @@
+package app.tether.phone.find
+
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+/** What ringing does to the phone, so that tests can stand in for it. */
+interface RingDevice {
+    fun volume(): Int
+    fun maxVolume(): Int
+    /** The alarm volume. Android may refuse without a word, so [volume] is asked after. */
+    fun setVolume(level: Int)
+    /** Sound and vibration until [stopSound]; nothing when they are going already. */
+    fun startSound()
+    fun stopSound()
+    /** The full screen, and the notification that stands in for it. */
+    fun announce()
+    fun dismiss()
+    /** Run something after a time; what it returns calls it off. */
+    fun after(millis: Long, block: () -> Unit): () -> Unit
+}
+
+/** What has to survive the app being closed. */
+interface RingMemory {
+    /** The number of the last call the phone rang for. */
+    var seen: Long
+    /** The alarm volume from before ringing, while it has not been put back. */
+    var previousVolume: Int?
+}
+
+/** "Find my phone": rings once for each call, for a minute at most. */
+class Ringer(private val device: RingDevice, private val memory: RingMemory) {
+    private val _ringing = MutableStateFlow(false)
+    val ringing: StateFlow<Boolean> = _ringing.asStateFlow()
+    private var timeout: (() -> Unit)? = null
+
+    val seen: Long
+        @Synchronized get() = memory.seen
+
+    /** `false` when the phone has rung for this call already. */
+    @Synchronized
+    fun ring(number: Long): Boolean {
+        if (number == memory.seen) return false
+        memory.seen = number
+        // A new call while ringing only starts the minute again.
+        timeout?.invoke()
+        timeout = device.after(RING_FOR_MS, ::stop)
+        if (!_ringing.value) {
+            if (memory.previousVolume == null) memory.previousVolume = device.volume()
+            _ringing.value = true
+            device.setVolume(device.maxVolume())
+            device.startSound()
+            device.announce()
+        }
+        return true
+    }
+
+    @Synchronized
+    fun stop() {
+        timeout?.invoke()
+        timeout = null
+        if (!_ringing.value) return restore()
+        _ringing.value = false
+        device.stopSound()
+        device.dismiss()
+        val before = memory.previousVolume ?: return
+        device.setVolume(before)
+        if (device.volume() == before) memory.previousVolume = null
+    }
+
+    /** The ringing screen is in front, where Android always allows sound and volume. */
+    @Synchronized
+    fun shown() {
+        if (!_ringing.value) return
+        device.setVolume(device.maxVolume())
+        device.startSound()
+    }
+
+    /**
+     * Put the volume back if that did not happen: Android refused it from the background,
+     * or the app was killed while ringing. A volume the person has changed since stays.
+     */
+    @Synchronized
+    fun restore() {
+        if (_ringing.value) return
+        val before = memory.previousVolume ?: return
+        val max = device.maxVolume()
+        if (device.volume() == max) device.setVolume(before)
+        if (device.volume() != max || before == max) memory.previousVolume = null
+    }
+
+    /** Another PC, or none: its numbers have nothing to do with the old ones. */
+    @Synchronized
+    fun forget() {
+        stop()
+        memory.seen = 0
+    }
+
+    companion object {
+        const val RING_FOR_MS = 60_000L
+    }
+}

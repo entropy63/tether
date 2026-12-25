@@ -56,6 +56,12 @@ data class PcState(
     val tvMode: Boolean? = null,
     val timer: TimerState? = null,
     val phoneAudioPaused: Boolean? = null,
+    /** The PC takes mouse and keyboard input. */
+    val input: Boolean = false,
+    /** The PC can be asked for its [PcStats]. */
+    val stats: Boolean = false,
+    /** The person at the PC is looking for this phone: a number for that one call. */
+    val ring: Long? = null,
 ) {
     /** The same JSON the core sends, for remembering the last state. */
     fun toJson(): String = buildJsonObject {
@@ -81,10 +87,40 @@ data class PcState(
             }
         }
         put("phone_audio_paused", phoneAudioPaused)
+        put("input", input)
+        put("stats", stats)
+        put("ring", ring)
     }.toString()
 }
 
 data class Opened(val handle: Long, val record: String)
+
+/** Why Windows will not take input from Tether right now. */
+enum class Blocked(val wire: String) {
+    AdminWindow("admin_window"),
+    LockScreen("lock_screen"),
+}
+
+/** Bytes used of bytes there are. */
+data class Usage(val used: Long, val total: Long)
+
+/** One reading of the PC. `null` means the PC cannot tell. */
+data class PcStats(
+    val cpuPercent: Int? = null,
+    val cpuMhz: Long? = null,
+    val cpuCelsius: Int? = null,
+    val memory: Usage? = null,
+    val gpuName: String? = null,
+    val gpuPercent: Int? = null,
+    val gpuCelsius: Int? = null,
+    /** The drive Windows is on. */
+    val disk: Usage? = null,
+    val diskName: String? = null,
+    /** Bytes a second. */
+    val netDown: Long? = null,
+    val netUp: Long? = null,
+    val uptimeSecs: Long? = null,
+)
 
 /** Reads the JSON answers of the core. Anything unreadable becomes [LinkCode.Protocol]. */
 object Answers {
@@ -97,6 +133,17 @@ object Answers {
             record = (ok.getValue("record") as JsonObject).toString(),
         )
     }
+
+    /** What became of one batch of input. */
+    fun input(text: String): Answer<Blocked?> = read(text) {
+        val wire = (it as JsonObject).text("blocked")
+        wire?.let { code -> Blocked.entries.first { blocked -> blocked.wire == code } }
+    }
+
+    /** The call waiting for this phone, if any. */
+    fun ring(text: String): Answer<Long?> = read(text) { (it as JsonObject).number("ring") }
+
+    fun stats(text: String): Answer<PcStats> = read(text) { statsOf(it as JsonObject) }
 
     /** The record to store. */
     fun record(text: String): Answer<String> = read(text) { (it as JsonObject).toString() }
@@ -148,5 +195,29 @@ object Answers {
             )
         },
         phoneAudioPaused = o.flag("phone_audio_paused"),
+        input = o.flag("input") == true,
+        stats = o.flag("stats") == true,
+        ring = o.number("ring"),
+    )
+
+    private fun JsonObject.percent(key: String) = number(key)?.coerceIn(0, 100)?.toInt()
+
+    private fun JsonObject.usage(key: String) = (this[key] as? JsonObject)?.let {
+        Usage(it.number("used")!!, it.number("total")!!)
+    }
+
+    private fun statsOf(o: JsonObject) = PcStats(
+        cpuPercent = o.percent("cpu_percent"),
+        cpuMhz = o.number("cpu_mhz"),
+        cpuCelsius = o.number("cpu_celsius")?.toInt(),
+        memory = o.usage("memory"),
+        gpuName = o.text("gpu_name")?.takeIf { it.isNotBlank() },
+        gpuPercent = o.percent("gpu_percent"),
+        gpuCelsius = o.number("gpu_celsius")?.toInt(),
+        disk = o.usage("disk"),
+        diskName = o.text("disk_name")?.takeIf { it.isNotBlank() },
+        netDown = o.number("net_down"),
+        netUp = o.number("net_up"),
+        uptimeSecs = o.number("uptime_secs"),
     )
 }
