@@ -1,5 +1,5 @@
 //! The history popup. Its window is made once at start and only hidden, so that it
-//! can appear at once. While hidden, the web view is put to sleep to give memory back.
+//! can appear at once. While hidden, the page is out of sight but kept ready.
 
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -132,7 +132,7 @@ pub fn hide(app: &AppHandle) {
         return;
     }
     let _ = window.hide();
-    // Reset and redraw now, so the next opening starts clean. It sleeps after that.
+    // Reset and redraw now, so the next opening starts clean. It rests after that.
     let _ = app.emit_to(LABEL, "popup-open", ());
 }
 
@@ -144,7 +144,7 @@ pub fn ready(app: &AppHandle) {
         (state.shown.is_some(), state.asked.take())
     };
     if !visible {
-        sleep(&window);
+        rest(&window);
     } else if let Some(t) = asked {
         log::info!("popup drawn in {} ms", t.elapsed().as_millis());
     }
@@ -156,14 +156,13 @@ pub fn history_changed(app: &AppHandle) {
     }
 }
 
-/// Suspending stops the page's processor use. Its memory is left in place: asking for
-/// the low memory level too made the first opening after a while several times slower.
+/// The hidden page is told it is out of sight, which stops its drawing, but it is not
+/// suspended (`TrySuspend`). A suspended page is pushed out of memory, and the first
+/// opening after a while then took up to a fifth of a second with a long history,
+/// against 50 to 60 ms kept awake. That costs about 30 MB and a sliver of processor.
+/// Asking for the low memory level made the first opening slower still.
 #[cfg(windows)]
-fn sleep(window: &WebviewWindow) {
-    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_3;
-    use webview2_com::TrySuspendCompletedHandler;
-    use windows_core::Interface;
-
+fn rest(window: &WebviewWindow) {
     let app = window.app_handle().clone();
     let _ = window.with_webview(move |view| {
         // Opened again in the meantime: leave it awake.
@@ -172,41 +171,22 @@ fn sleep(window: &WebviewWindow) {
         }
         // SAFETY: called on the web view's own thread with its live controller.
         unsafe {
-            let controller = view.controller();
-            let _ = controller.SetIsVisible(false);
-            let Ok(core) = controller.CoreWebView2() else { return };
-            if let Ok(v) = core.cast::<ICoreWebView2_3>() {
-                let done = TrySuspendCompletedHandler::create(Box::new(|result, asleep| {
-                    log::info!("popup asleep: {}", result.is_ok() && asleep);
-                    Ok(())
-                }));
-                let _ = v.TrySuspend(&done);
-            }
+            let _ = view.controller().SetIsVisible(false);
         }
+        log::info!("popup out of sight and ready");
     });
 }
 
 #[cfg(windows)]
 fn wake(window: &WebviewWindow) {
-    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_3;
-    use windows_core::Interface;
-
-    let _ = window.with_webview(|view| {
-        // SAFETY: as in `sleep`.
-        unsafe {
-            let controller = view.controller();
-            if let Ok(core) = controller.CoreWebView2() {
-                if let Ok(v) = core.cast::<ICoreWebView2_3>() {
-                    let _ = v.Resume();
-                }
-            }
-            let _ = controller.SetIsVisible(true);
-        }
+    // SAFETY: as in `rest`.
+    let _ = window.with_webview(|view| unsafe {
+        let _ = view.controller().SetIsVisible(true);
     });
 }
 
 #[cfg(not(windows))]
-fn sleep(_window: &WebviewWindow) {}
+fn rest(_window: &WebviewWindow) {}
 
 #[cfg(not(windows))]
 fn wake(_window: &WebviewWindow) {}

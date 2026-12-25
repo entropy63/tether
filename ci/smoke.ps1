@@ -177,8 +177,8 @@ $entry = (Get-ItemProperty $run -Name Tether -ErrorAction SilentlyContinue).Teth
 Check 'start-with-Windows entry written for this user' ($entry -eq "`"$exe`" --autostart")
 Check 'no machine-wide start entry' (-not (Get-ItemProperty ($run -replace '^HKCU', 'HKLM') -Name Tether -ErrorAction SilentlyContinue))
 $idle = Measure-Tether 'no window, fresh start'
-Check 'waiting (popup prepared, asleep): under 60 MB private working set' ($idle.PrivateMB -lt 60)
-Check 'the prepared popup was put to sleep' ([bool](Select-String -Path $log -Pattern 'popup asleep: true' -Quiet))
+Check 'waiting (popup prepared and hidden): under 60 MB private working set' ($idle.PrivateMB -lt 60)
+Check 'the prepared popup is ready and out of sight' ([bool](Select-String -Path $log -Pattern 'popup out of sight and ready' -Quiet))
 $before = (Get-Process tether).TotalProcessorTime
 Start-Sleep 120
 $cpu = ((Get-Process tether).TotalProcessorTime - $before).TotalSeconds
