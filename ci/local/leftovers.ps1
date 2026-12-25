@@ -1,4 +1,4 @@
-# Installs, starts, uses and silently uninstalls 0.6.0, 0.7.1 and 0.8.0, and lists what each leaves
+# Installs, starts, uses and silently uninstalls 0.6.0, 0.8.0 and 0.8.1, and lists what each leaves
 # behind by its own uninstaller. Run it through run.ps1 -Check leftovers.
 function Left {
   $out = @()
@@ -16,7 +16,7 @@ function Left {
   $out
 }
 $lists = @{}
-foreach ($v in '0.6.0', '0.7.1', '0.8.0') {
+foreach ($v in '0.6.0', '0.8.0', '0.8.1') {
   Start-Process (Join-Path $script:root "ci\fixtures\Tether_$($v)_x64-setup.exe") -ArgumentList '/S' -Wait
   Say "$v installs: $((Get-ChildItem $script:dir | ForEach-Object { '{0} ({1:N0} KB)' -f $_.Name, ($_.Length / 1KB) }) -join ', ')"
   Start-Process $script:exe -ArgumentList '--autostart'
@@ -31,7 +31,7 @@ foreach ($v in '0.6.0', '0.7.1', '0.8.0') {
   Stop-Tether
   foreach ($p in $script:dir, $script:roaming, $script:local) { if (Test-Path $p) { Remove-Item $p -Recurse -Force -ErrorAction SilentlyContinue } }
 }
-foreach ($v in '0.7.1', '0.8.0') {
+foreach ($v in '0.8.0', '0.8.1') {
   $more = @($lists[$v] | Where-Object { $lists['0.6.0'] -notcontains $_ })
   Check "$v leaves nothing that 0.6.0 does not" ($more.Count -eq 0)
   $more | ForEach-Object { Say "      only ${v}: $_" }
@@ -39,7 +39,7 @@ foreach ($v in '0.7.1', '0.8.0') {
 
 # The box on the uninstaller's page (delete the history, settings and phones too) is
 # /DELETEAPPDATA when silent. With it, nothing of Tether's may stay.
-Start-Process (Join-Path $script:root 'ci\fixtures\Tether_0.8.0_x64-setup.exe') -ArgumentList '/S' -Wait
+Start-Process (Join-Path $script:root 'ci\fixtures\Tether_0.8.1_x64-setup.exe') -ArgumentList '/S' -Wait
 Start-Process $script:exe -ArgumentList '--autostart'
 [void](Wait-Until 15 { (Test-Path $script:log) -and (Select-String -Path $script:log -Pattern 'popup asleep' -Quiet) })
 Copy-Text 'left-behind-test'
@@ -48,6 +48,6 @@ if (-not (Test-Path 'HKCU:\Software\app.tether.pc')) { [void](New-Item 'HKCU:\So
 Start-Process (Join-Path $script:dir 'uninstall.exe') -ArgumentList '/S', '/DELETEAPPDATA' -Wait
 [void](Wait-Until 10 { -not (Test-Path $script:exe) }); Start-Sleep 2
 $left = @(Left)
-Check '0.8.0 with the box ticked leaves nothing' ($left.Count -eq 0)
+Check '0.8.1 with the box ticked leaves nothing' ($left.Count -eq 0)
 $left | ForEach-Object { Say "      left: $_" }
 Stop-Tether
