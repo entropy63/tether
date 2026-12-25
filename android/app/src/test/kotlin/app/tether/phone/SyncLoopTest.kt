@@ -33,6 +33,8 @@ private class FakeNative : ClipNative {
     val news = LinkedBlockingQueue<String>()
     val downloads = ConcurrentLinkedQueue<String>()
     val uploads = ConcurrentLinkedQueue<String>()
+    /** Whether each sync said that pictures wait. */
+    val held = CopyOnWriteArrayList<Boolean>()
 
     fun count(op: String) = calls.count { it == op }
 
@@ -53,6 +55,7 @@ private class FakeNative : ClipNative {
     override fun clipCall(request: String): String {
         val op = JSONObject(request).getString("op")
         calls += op
+        if (op == "sync") held += JSONObject(request).getBoolean("hold_pictures")
         return when (op) {
             "sync" -> syncError?.let { """{"error":"$it"}""" } ?: """{"ok":{"changed":0,"newest":null}}"""
             "wait" -> news.poll(20, TimeUnit.MILLISECONDS) ?: """{"ok":{"changes":false,"wanted":[]}}"""
@@ -75,8 +78,11 @@ private class FakeHost : SyncHost {
     val statuses = CopyOnWriteArrayList<SyncStatus>()
     val transfers = CopyOnWriteArrayList<Pair<String, Transfer?>>()
     val downloaded = CopyOnWriteArrayList<String>()
+    /** On mobile data. */
+    @Volatile var data = false
 
     override fun conditions() = now
+    override fun metered() = data
     override fun pairing() = Pairing(byteArrayOf(1), """{"pc":"ab"}""", stamp)
     override fun connected(pairing: Pairing, record: String) = Unit
     override fun status(status: SyncStatus) {
@@ -129,6 +135,66 @@ class SyncLoopTest {
         until("sent") { native.count("sync") > before }
         native.news.put("""{"ok":{"changes":true,"wanted":[]}}""")
         until("received") { native.count("sync") > before + 1 }
+    }
+
+    private val offer = """{"ok":{"changes":false,"wanted":[],"offered":["a"]}}"""
+
+    @Test
+    fun a_file_the_pc_sends_is_fetched_without_a_tap() {
+        loop.start()
+        until("synced") { status() == SyncStatus.Synced }
+        native.downloads += """{"ok":{"state":"going","done":5,"total":10}}"""
+        native.downloads += """{"ok":{"state":"done"}}"""
+        val syncs = native.count("sync")
+        native.news.put(offer)
+        until("arrived") { host.downloaded == listOf("a") }
+        assertTrue("the item itself comes first", native.count("sync") > syncs)
+        assertEquals(listOf("a" to Transfer(0, 0), "a" to Transfer(5, 10)), host.transfers.toList())
+    }
+
+    @Test
+    fun a_dropped_connection_does_not_give_up_on_a_sent_file() {
+        loop.start()
+        until("synced") { status() == SyncStatus.Synced }
+        // With nothing queued every step finds the connection gone.
+        native.news.put(offer)
+        until("tried often") { native.count("download") >= 5 }
+        assertTrue(host.transfers.none { it.second?.failed == true })
+        native.downloads += """{"ok":{"state":"done"}}"""
+        loop.poke()
+        until("arrived") { host.downloaded == listOf("a") }
+    }
+
+    @Test
+    fun stopping_a_sent_file_tells_the_pc() {
+        loop.start()
+        until("synced") { status() == SyncStatus.Synced }
+        repeat(2000) { native.downloads += """{"ok":{"state":"going","done":5,"total":10}}""" }
+        native.news.put(offer)
+        until("going") { native.count("download") > 0 }
+        loop.cancel("a")
+        until("told") { native.count("refuse_offer") == 1 }
+        until("gone from the list") { host.transfers.last() == ("a" to null) }
+    }
+
+    @Test
+    fun another_network_brings_new_connections() {
+        loop.start()
+        until("synced") { status() == SyncStatus.Synced }
+        loop.moved()
+        until("reconnected") { native.opened.size == 4 && native.count("sync") >= 2 }
+        assertEquals(listOf(1L, 2L), native.closed.sorted().take(2))
+    }
+
+    @Test
+    fun says_when_pictures_have_to_wait() {
+        host.data = true
+        loop.start()
+        until("synced") { status() == SyncStatus.Synced }
+        assertTrue(native.held.last())
+        host.data = false
+        loop.poke()
+        until("not held") { !native.held.last() }
     }
 
     @Test

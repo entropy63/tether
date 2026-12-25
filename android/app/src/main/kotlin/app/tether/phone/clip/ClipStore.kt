@@ -62,7 +62,8 @@ sealed interface Reply<out T> {
 val <T> Reply<T>.value: T? get() = (this as? Reply.Ok)?.value
 
 data class Synced(val changed: Int, val newest: String?)
-data class News(val changes: Boolean, val wanted: List<String>)
+/** [offered]: files the person at the PC has just sent to this phone. */
+data class News(val changes: Boolean, val wanted: List<String>, val offered: List<String> = emptyList())
 data class Connected(val handle: Long, val record: String)
 
 /** How far a transfer is: `state` is going, done, cancelled or gone. */
@@ -276,21 +277,42 @@ class ClipStore(
 
     fun disconnect(handle: Long) = native.close(handle)
 
-    fun sync(handle: Long): Reply<Synced> = call("sync", { ok ->
+    /** With [holdPictures], as on mobile data, pictures wait in both directions. */
+    fun sync(handle: Long, holdPictures: Boolean = false): Reply<Synced> = call("sync", { ok ->
         Synced(
             ok.jsonObject.getValue("changed").jsonPrimitive.int,
             ok.jsonObject.getValue("newest").takeUnless { it is JsonNull }?.jsonPrimitive?.content,
         )
-    }) { put("handle", handle) }
+    }) {
+        put("handle", handle)
+        put("hold_pictures", holdPictures)
+    }
+
+    /** The person sent this item on purpose: it goes even where pictures wait. */
+    fun sendNow(id: String) {
+        call("send_now", { Unit }) { put("id", id) }
+    }
 
     fun await(handle: Long, seconds: Int): Reply<News> = call("wait", { ok ->
         News(
             ok.jsonObject.getValue("changes").jsonPrimitive.boolean,
             ok.jsonObject.getValue("wanted").jsonArray.map { it.jsonPrimitive.content },
+            ok.jsonObject["offered"]?.jsonArray.orEmpty().map { it.jsonPrimitive.content },
         )
     }) {
         put("handle", handle)
         put("secs", seconds)
+        put("takes_files", true)
+    }
+
+    /** Stop fetching a file the PC sent, and tell the PC. */
+    fun refuseOffer(handle: Long, id: String, into: File): Reply<Unit> {
+        again -= id
+        return call("refuse_offer", { Unit }) {
+            put("handle", handle)
+            put("id", id)
+            put("folder", into.path)
+        }
     }
 
     private fun step(ok: JsonElement) = Step(

@@ -9,8 +9,8 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
 /**
- * Picks the way to the PC for every new connection: over the home Wi-Fi first, then
- * through Tailscale, on whatever network there is. Every connection is made here, and
+ * Picks the way to the PC for every new connection: on the home Wi-Fi straight to it,
+ * else (or if that fails) through Tailscale, on whatever network there is. Every connection is made here, and
  * there is one of these for the whole app, since which network sockets are made on is a
  * setting of the whole process. A connection that is open stays on the network it was
  * made on.
@@ -33,20 +33,33 @@ class Dialer(
         if (!network.online()) return refused(LinkCode.NoNetwork)
         val hand = typed().trim()
         val away = hand.isNotEmpty() || awayAddresses(record).isNotEmpty()
-        var home = false
+        var wifi = false
+        var near = false
         var answer: String? = null
-        // With Tether closed, only the network the PC was last reached on counts as home:
-        // on any other Wi-Fi nothing calls out to home addresses or looks for the PC.
-        gate.on(wifi = true) { wifi ->
-            home = wifi && (inFront() || nearHome(record))
-            if (home) answer = link.dial(identity, record, home = true, away = false, typed = "")
+        fun home() = gate.on(wifi = true) { found ->
+            if (found) link.dial(identity, record, home = true, away = false, typed = "") else null
+        }
+        // Home first, on the Wi-Fi the PC was last seen on.
+        gate.on(wifi = true) { found ->
+            wifi = found
+            near = found && nearHome(record)
+            if (near) answer = link.dial(identity, record, home = true, away = false, typed = "")
         }
         answer?.let { if (settled(it)) return it }
-        if (!away) return answer ?: refused(LinkCode.NoAway)
-        // With a VPN on, Android may not let a socket be tied to the Wi-Fi under it,
-        // so the home addresses get a second try the normal way.
-        val again = home && network.vpn()
-        return gate.on(wifi = false) { link.dial(identity, record, home = again, away = true, typed = hand) }
+        if (away) {
+            // With a VPN on, Android may not let a socket be tied to the Wi-Fi under it,
+            // so the home addresses get a second try the normal way.
+            val again = near && network.vpn()
+            answer = gate.on(wifi = false) { link.dial(identity, record, home = again, away = true, typed = hand) }
+            answer?.let { if (settled(it)) return it }
+        }
+        // Another Wi-Fi, but someone is looking: the home network may have changed its
+        // numbers. With Tether closed nothing there is asked.
+        if (wifi && !near && inFront()) {
+            val there = home()
+            if (there != null && (answer == null || settled(there))) return there
+        }
+        return answer ?: refused(LinkCode.NoAway)
     }
 
     /** Pairing is for the home network only. */

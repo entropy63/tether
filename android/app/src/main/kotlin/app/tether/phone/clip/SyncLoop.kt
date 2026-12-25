@@ -38,6 +38,9 @@ interface SyncHost {
     /** `null` takes the item off the list of transfers. */
     fun transfer(id: String, transfer: Transfer?)
 
+    /** As [transfer], for a file the PC sent, which no one here has tapped. */
+    fun receiving(id: String, transfer: Transfer?) = transfer(id, transfer)
+
     /** A transfer finished: move its files where the person finds them. */
     fun downloaded(id: String)
 }
@@ -145,6 +148,10 @@ class SyncLoop(
         /** Item id to the number of times its transfer has lost the connection. */
         private val downloads = LinkedHashMap<String, Int>()
         private val uploads = LinkedHashSet<String>()
+        /** Downloads that the PC started by sending. */
+        private val offered = LinkedHashSet<String>()
+        /** Sent files given up here, which the PC has still to hear of. */
+        private val refusing = LinkedHashSet<String>()
         private val sent = HashMap<String, Long>()
 
         private val transferring get() = downloads.isNotEmpty() || uploads.isNotEmpty()
@@ -180,6 +187,7 @@ class SyncLoop(
             }
             when {
                 needSync -> sync()
+                refusing.isNotEmpty() -> refuseStep()
                 downloads.isNotEmpty() -> downloadStep()
                 uploads.isNotEmpty() -> uploadStep()
                 else -> sleep(null)
@@ -198,7 +206,14 @@ class SyncLoop(
             if (pairing?.stamp != current) {
                 if (current != null) {
                     disconnect()
+                    // Another PC: nothing asked of the old one goes on.
                     dropTransfers()
+                    offered.toList().forEach { id ->
+                        downloads.remove(id)
+                        host.receiving(id, null)
+                    }
+                    offered.clear()
+                    refusing.clear()
                     restart()
                 }
                 current = pairing?.stamp
@@ -238,8 +253,14 @@ class SyncLoop(
                 }
                 is Event.Cancel -> {
                     downloads.remove(event.id)
-                    store.cancelDownload(event.id, File(incoming, event.id))
-                    host.transfer(event.id, null)
+                    if (offered.remove(event.id)) {
+                        // The core tells the PC and drops what had arrived.
+                        refusing.add(event.id)
+                        host.receiving(event.id, null)
+                    } else {
+                        store.cancelDownload(event.id, File(incoming, event.id))
+                        host.transfer(event.id, null)
+                    }
                     check = true
                 }
                 is Event.Heard -> if (event.generation == generation) heard(event.news)
@@ -258,6 +279,17 @@ class SyncLoop(
 
         private fun heard(news: News) {
             if (news.changes) needSync = true
+            news.offered.filterNot { it in refusing || it in offered }.forEach { id ->
+                offered.add(id)
+                if (id !in downloads) {
+                    downloads[id] = 0
+                    // Also when this phone had it before: the person sent it again.
+                    store.fetchAgain(id)
+                }
+                // The item itself comes with the next sync, which goes first.
+                needSync = true
+                host.receiving(id, Transfer(0, 0))
+            }
             news.wanted.forEach { id ->
                 val last = sent[id]
                 if (last == null || clock() - last > RESEND_AFTER_MS) uploads.add(id)
@@ -299,7 +331,9 @@ class SyncLoop(
             retryAt = if (atOnce) 0 else clock() + backoff.next() * if (host.metered()) METERED_SLOWDOWN else 1
             // The PC asks again for what it still wants.
             uploads.clear()
-            downloads.keys.toList().forEach { id ->
+            // A file the PC sent goes on from where it stopped, however often the
+            // connection drops.
+            downloads.keys.filterNot { it in offered && code == "unreachable" }.forEach { id ->
                 val lost = downloads.getValue(id) + 1
                 if (lost >= TRANSFER_TRIES || code != "unreachable") fail(id) else downloads[id] = lost
             }
@@ -326,7 +360,7 @@ class SyncLoop(
         private fun sync() {
             val handle = work ?: return
             needSync = false
-            when (val answer = store.sync(handle)) {
+            when (val answer = store.sync(handle, host.metered())) {
                 is Reply.Ok -> {
                     proven = true
                     if (toSend) {
@@ -359,11 +393,18 @@ class SyncLoop(
             if (into.usableSpace < CaptureLimits.SPARE_BYTES) return fail(id)
             when (val answer = store.download(handle, id, into)) {
                 is Reply.Ok -> when (answer.value.state) {
-                    "going" -> host.transfer(id, Transfer(answer.value.done, answer.value.total))
+                    "going" -> progress(id, Transfer(answer.value.done, answer.value.total))
                     "done" -> {
                         downloads.remove(id)
+                        offered.remove(id)
                         host.downloaded(id)
                         host.changed()
+                        check = true
+                    }
+                    // Stopped at the PC.
+                    "cancelled" -> {
+                        downloads.remove(id)
+                        if (offered.remove(id)) host.receiving(id, null) else host.transfer(id, null)
                         check = true
                     }
                     else -> fail(id)
@@ -395,15 +436,32 @@ class SyncLoop(
             }
         }
 
+        private fun progress(id: String, transfer: Transfer) =
+            if (id in offered) host.receiving(id, transfer) else host.transfer(id, transfer)
+
+        private fun refuseStep() {
+            val handle = work ?: return
+            val id = refusing.first()
+            val answer = store.refuseOffer(handle, id, File(incoming, id))
+            if (answer is Reply.Failed && answer.code in setOf("unreachable", "not_paired", "protocol")) {
+                failed(answer.code)
+            } else {
+                refusing.remove(id)
+                check = true
+            }
+        }
+
         /** What has arrived stays, so that trying again goes on from there. */
         private fun fail(id: String) {
             downloads.remove(id)
-            host.transfer(id, Transfer(0, 0, failed = true))
+            progress(id, Transfer(0, 0, failed = true))
+            if (offered.remove(id)) refusing.add(id)
             check = true
         }
 
+        /** Files the PC sent wait for the network to come back; the rest are given up. */
         private fun dropTransfers() {
-            downloads.keys.toList().forEach(::fail)
+            downloads.keys.filterNot { it in offered }.forEach(::fail)
             uploads.clear()
         }
 
@@ -428,7 +486,7 @@ class SyncLoop(
                         run.events.put(Event.Heard(mine, answer.value.copy(changes = true)))
                         // Not again before the news has been taken in.
                         next.acquire()
-                    } else if (answer.value.wanted.isNotEmpty()) {
+                    } else if (answer.value.wanted.isNotEmpty() || answer.value.offered.isNotEmpty()) {
                         run.events.put(Event.Heard(mine, answer.value))
                         // The PC answers at once while it still wants something.
                         Thread.sleep(PAUSE_MS)

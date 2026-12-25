@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use serde::Serialize;
 use serde_json::json;
 use tether_link::client::{self, Closer, LinkError, PcRecord, Ways};
-use tether_link::types::{InputEvent, PhoneMedia};
+use tether_link::types::{Battery, InputEvent, PhoneMedia};
 use tether_link::{wol, Command, Identity, Session};
 
 type Sessions = Mutex<HashMap<i64, Arc<Mutex<Session>>>>;
@@ -151,10 +151,18 @@ pub fn wait_watching(handle: i64, secs: u32, seen: u64, paused: bool) -> String 
 }
 
 /// Tell the PC what the phone's media is doing. `media` is
-/// `{"volume":40,"muted":false,"playing":true}`; `ok` is `null`.
+/// `{"volume":40,"muted":false,"playing":true}`, with the battery in it if known:
+/// `"battery":{"percent":80,"charging":false}`. `ok` is `null`.
 pub fn media_report(handle: i64, media: &str) -> String {
-    let Ok(media) = serde_json::from_str::<PhoneMedia>(media) else { return error("invalid") };
-    with(handle, |s| s.media_report(media))
+    #[derive(serde::Deserialize)]
+    struct Report {
+        battery: Option<Battery>,
+    }
+    let (Ok(sound), Ok(report)) = (serde_json::from_str::<PhoneMedia>(media), serde_json::from_str::<Report>(media))
+    else {
+        return error("invalid");
+    };
+    with(handle, |s| s.report(sound, report.battery))
 }
 
 /// Blocks up to `secs` seconds. `ok` is a list such as `[{"do":"play_pause"}]`.

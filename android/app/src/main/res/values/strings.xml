@@ -23,6 +23,13 @@
     <string name="clip_resume">Tap to resume clipboard sync</string>
     <string name="clip_resume_then">Then tap “Allow one-time access”.</string>
     <string name="clip_resume_channel">Resume after a restart</string>
+    <string name="file_channel">Files from your PC</string>
+    <string name="file_coming">Receiving a file from your PC</string>
+    <string name="file_cancel">Cancel</string>
+    <string name="file_failed">A file from your PC did not arrive</string>
+    <string name="file_saved">A file from your PC is in Download/Tether</string>
+    <string name="file_not_saved">A file from your PC arrived but could not be saved</string>
+    <string name="file_open">Tap to open Tether</string>
     <string name="clip_tile">Send clipboard</string>
     <string name="quick_sync_tile">Clipboard sync</string>
     <string name="quick_audio_tile">Phone audio</string>

@@ -76,10 +76,19 @@ enum Call {
     Forget,
     Sync {
         handle: i64,
+        /// On mobile data: see [`Replica::hold_pictures`].
+        #[serde(default)]
+        hold_pictures: bool,
+    },
+    SendNow {
+        id: String,
     },
     Wait {
         handle: i64,
         secs: u32,
+        /// This app fetches what the PC sends by itself.
+        #[serde(default)]
+        takes_files: bool,
     },
     Upload {
         handle: i64,
@@ -98,6 +107,12 @@ enum Call {
         again: bool,
     },
     CancelDownload {
+        id: String,
+        folder: PathBuf,
+    },
+    /// As `CancelDownload`, for a file the PC sent: the PC is told.
+    RefuseOffer {
+        handle: i64,
         id: String,
         folder: PathBuf,
     },
@@ -303,8 +318,13 @@ pub fn call(request: &str) -> String {
         Call::Remove { id, tab } => with(|c| done(c.store.remove(&id, tab, now()))),
         Call::Clean => with(|c| done(c.store.clean(&LIMITS, now()))),
         Call::Forget => with(|c| done(c.replica.forget())),
-        Call::Sync { handle } => api::with_session(handle, |session| {
+        Call::SendNow { id } => with(|c| {
+            c.replica.send_now(&id);
+            ok(Value::Null)
+        }),
+        Call::Sync { handle, hold_pictures } => api::with_session(handle, |session| {
             with(|c| {
+                c.replica.hold_pictures(hold_pictures);
                 synced(
                     c.replica
                         .sync(&mut c.store, session, &LIMITS, &now)
@@ -312,11 +332,16 @@ pub fn call(request: &str) -> String {
                 )
             })
         }),
-        Call::Wait { handle, secs } => {
+        Call::Wait { handle, secs, takes_files } => {
             // Taken first and on its own: the history stays usable during the wait.
             let Some(waiter) = lock().as_ref().map(|c| c.replica.waiter()) else { return error("closed") };
             api::with_session(handle, |session| {
-                synced(waiter.wait(session, secs, &now).map(|n| json!({ "changes": n.changes, "wanted": n.wanted })))
+                let waiter = if takes_files { waiter.taking_files() } else { waiter };
+                synced(
+                    waiter
+                        .wait(session, secs, &now)
+                        .map(|n| json!({ "changes": n.changes, "wanted": n.wanted, "offered": n.offered })),
+                )
             })
         }
         Call::Upload { handle, id } => api::with_session(handle, |session| {
@@ -334,6 +359,9 @@ pub fn call(request: &str) -> String {
                 };
                 synced(progress(step))
             })
+        }),
+        Call::RefuseOffer { handle, id, folder } => api::with_session(handle, |session| {
+            with(|c| synced(c.replica.refuse_offer(session, &id, &folder, &now).map(|()| Value::Null)))
         }),
         Call::CancelDownload { id, folder } => with(|c| {
             c.replica.cancel_download(&id, &folder);

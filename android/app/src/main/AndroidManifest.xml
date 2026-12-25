@@ -3,7 +3,7 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <!-- Each one is explained to the person where it is asked for (camera and local network
-         on the first screen), or is needed to use the home Wi-Fi at all. -->
+         on the first screen), or is needed to reach the PC at all. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
@@ -144,7 +144,7 @@
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Clipboard sync with the person's own PC on the home Wi-Fi: watches for copies on the phone and receives copies from the PC while the sync switch is on." />
+                android:value="Clipboard sync with the person's own PC: watches for copies on the phone and receives copies from the PC while the sync switch is on." />
         </service>
 
         <!-- Exported for the system's Quick Settings, which alone holds the permission. -->

@@ -123,6 +123,60 @@ class Notices(private val context: Context) {
 
     fun cancelResume() = manager.cancel(RESUME_ID)
 
+    /** A file the PC sent is on its way. It is not named: a name can say a lot. */
+    fun incoming(id: String, percent: Int, failed: Boolean) {
+        val notice = builder(fileChannel()).setOnlyAlertOnce(true)
+        if (failed) {
+            notice.setContentTitle(context.getString(R.string.file_failed)).setAutoCancel(true)
+        } else {
+            val cancel = PendingIntent.getBroadcast(
+                context,
+                id.hashCode(),
+                Intent(context, SwitchReceiver::class.java).setAction(SwitchReceiver.CANCEL_FILE)
+                    .putExtra(SwitchReceiver.EXTRA_ID, id),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            notice.setContentTitle(context.getString(R.string.file_coming))
+                .setOngoing(true)
+                .setProgress(100, percent, false)
+                .addAction(
+                    Notification.Action.Builder(
+                        Icon.createWithResource(context, R.drawable.ic_close),
+                        context.getString(R.string.file_cancel),
+                        cancel,
+                    ).build(),
+                )
+        }
+        postFile(id, notice.build())
+    }
+
+    fun received(id: String, saved: Boolean) = postFile(
+        id,
+        builder(fileChannel())
+            .setContentTitle(context.getString(if (saved) R.string.file_saved else R.string.file_not_saved))
+            .setContentText(context.getString(R.string.file_open))
+            .setAutoCancel(true)
+            .build(),
+    )
+
+    fun cancelIncoming(id: String) = manager.cancel(id, FILE_ID)
+
+    private fun fileChannel(): String {
+        manager.createNotificationChannel(
+            NotificationChannel(
+                FILE_CHANNEL,
+                context.getString(R.string.file_channel),
+                NotificationManager.IMPORTANCE_DEFAULT,
+            ).apply { setShowBadge(false) },
+        )
+        return FILE_CHANNEL
+    }
+
+    @SuppressLint("MissingPermission", "NotificationPermission")
+    private fun postFile(id: String, notification: Notification) {
+        if (manager.areNotificationsEnabled()) manager.notify(id, FILE_ID, notification)
+    }
+
     // Checked just above the call, which lint does not see through.
     @SuppressLint("MissingPermission", "NotificationPermission")
     private fun post(id: Int, notification: Notification) {
@@ -154,5 +208,7 @@ class Notices(private val context: Context) {
         const val SERVICE_ID = 41
         private const val RESUME_ID = 42
         const val OFF_ID = 43
+        private const val FILE_CHANNEL = "files"
+        private const val FILE_ID = 44
     }
 }

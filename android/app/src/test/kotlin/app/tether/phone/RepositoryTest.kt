@@ -242,6 +242,43 @@ class RepositoryTest {
     }
 
     @Test
+    fun a_change_of_network_makes_a_new_connection() = test { repository, _ ->
+        paired(repository)
+        val before = link.opens
+        network.changed()
+        runCurrent()
+        assertEquals(before + 1, link.opens)
+        assertEquals(1, link.open.size)
+        assertEquals(Phase.Online, repository.ui.value.phase)
+    }
+
+    @Test
+    fun a_pc_that_cannot_be_reached_is_asked_less_and_less() = test { repository, _ ->
+        paired(repository)
+        link.down = "unreachable"
+        advanceTimeBy(3_500)
+        assertEquals(Phase.Off, repository.ui.value.phase)
+        val before = link.opens
+        advanceTimeBy(10 * 60_000L)
+        // Every three seconds would be 200 tries; a minute apart is about a dozen.
+        assertTrue("${link.opens - before}", link.opens - before in 8..16)
+        // Looked at again at once when the network changes.
+        link.down = null
+        network.changed()
+        runCurrent()
+        assertEquals(Phase.Online, repository.ui.value.phase)
+    }
+
+    @Test
+    fun says_no_way_from_here_without_calling_it_unreachable() = test { repository, _ ->
+        paired(repository)
+        link.down = "no_away"
+        network.changed()
+        runCurrent()
+        assertEquals(Phase.NoAway, repository.ui.value.phase)
+    }
+
+    @Test
     fun nothing_without_the_local_network_permission() = test { repository, _ ->
         paired(repository)
         allowed = false
