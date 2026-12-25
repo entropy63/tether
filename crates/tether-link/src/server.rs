@@ -18,7 +18,7 @@ use crate::store::{clean_name, PairedPhone, PhoneStore};
 use crate::timed::Timed;
 use crate::types::{
     Blocked, Command, CommandError, Envelope, InputEvent, MediaAction, Mixer, PcInfo, PhoneMedia, Refusal, Request,
-    Response, State, Stats, WakeTarget, MAX_MIXER_WAIT_SECS, MAX_WAIT_SECS,
+    Response, State, Stats, WakeTarget, MAX_AWAY, MAX_MIXER_WAIT_SECS, MAX_WAIT_SECS,
 };
 use crate::{discovery, frame, tls, PROTOCOL};
 
@@ -41,6 +41,10 @@ pub trait Handler: Send + Sync + 'static {
     fn pc_name(&self) -> String;
     /// Network cards to wake, preferably the one the phone reached (`reached`).
     fn wake_targets(&self, reached: Ipv4Addr) -> Vec<WakeTarget>;
+    /// Where a paired phone can reach this PC away from home: see [`PcInfo::away`].
+    fn away_addresses(&self) -> Vec<String> {
+        Vec::new()
+    }
     /// Ask the person at the PC whether the phone calling itself `name`, which has
     /// shown the right code, may pair. Blocks until answered, at most about a
     /// minute. No default: forgetting it must not mean "yes".
@@ -578,7 +582,9 @@ fn name_of(command: &Command) -> &'static str {
 }
 
 fn info(shared: &Shared, reached: Ipv4Addr) -> PcInfo {
-    PcInfo { protocol: PROTOCOL, pc_name: shared.handler.pc_name(), wake: shared.handler.wake_targets(reached) }
+    let mut away = shared.handler.away_addresses();
+    away.truncate(MAX_AWAY);
+    PcInfo { protocol: PROTOCOL, pc_name: shared.handler.pc_name(), wake: shared.handler.wake_targets(reached), away }
 }
 
 fn pair(shared: &Shared, id: u64, phone: Fingerprint, secret: &str, name: &str) -> Result<(), Refusal> {
