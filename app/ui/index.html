@@ -182,6 +182,41 @@
         </div>
         <p class="note">Used when the phone turns the lights on, and when TV mode ends. &#8220;Lights off&#8221; is always solid black.</p>
       </div>
+      <div id="ph-tv" hidden>
+        <h2>TV mode</h2>
+        <div class="set">
+          <div class="fr">
+            <label for="ph-tv-screen">Screen</label>
+            <div class="r"><select id="ph-tv-screen">
+              <option value="second_only">Second screen only</option>
+              <option value="duplicate">Duplicate</option>
+              <option value="extend">Extend</option>
+              <option value="keep">Don&#8217;t change</option>
+            </select></div>
+          </div>
+          <div class="fr" id="ph-tv-lights-row">
+            <label for="ph-tv-lights">Lights</label>
+            <div class="r"><select id="ph-tv-lights">
+              <option value="off">Off</option>
+              <option value="color">A color or effect</option>
+              <option value="keep">Don&#8217;t change</option>
+            </select></div>
+          </div>
+          <div class="fr" id="ph-tv-color-row" hidden>
+            <label for="ph-tv-effect">Lights in TV mode<small>The effect, and a color such as #F6000F.</small></label>
+            <div class="r">
+              <input id="ph-tv-effect" class="ph-text" type="text" maxlength="80" autocomplete="off" spellcheck="false">
+              <input id="ph-tv-color" class="ph-text color" type="text" maxlength="7" aria-label="Color in TV mode" autocomplete="off" spellcheck="false">
+            </div>
+          </div>
+          <div class="fr">
+            <label for="ph-tv-sound">Sound<small>A TV is listed while it is on. Open this page again if it is missing.</small></label>
+            <div class="r"><select id="ph-tv-sound"></select></div>
+          </div>
+        </div>
+        <p class="note">The phone switches TV mode. Switching it off puts back only what TV mode changed.</p>
+        <p class="note err" id="ph-tv-missing" hidden>The sound output did not appear last time, so the sound was left as it was.</p>
+      </div>
       <p class="note err" id="ph-error" role="alert" hidden></p>
       <div class="scrim ph-ask" id="ph-ask" hidden>
         <div class="dialog" role="alertdialog" aria-modal="true" aria-labelledby="ph-ask-title" aria-describedby="ph-ask-text">

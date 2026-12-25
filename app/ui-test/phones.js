@@ -257,6 +257,40 @@ test("no lights fields without SignalRGB", { noLights: true }, async (page) => {
   assert.ok(!(await shows(page, "ph-lights")));
 });
 
+test("TV mode starts as it always was, and saves each choice", {}, async (page) => {
+  await go(page);
+  assert.deepEqual(await page.$$eval("#ph-tv select", (all) => all.map((s) => s.value)), ["second_only", "off", ""]);
+  assert.ok(!(await shows(page, "ph-tv-color-row")));
+  assert.ok(!(await shows(page, "ph-tv-missing")));
+  await page.selectOption("#ph-tv-screen", "keep");
+  await page.selectOption("#ph-tv-sound", "tv");
+  await page.selectOption("#ph-tv-lights", "color");
+  await settle(page);
+  assert.deepEqual((await calls(page, "phones_set_tv")).at(-1), { screen: "keep", lights: "color", sound: "tv" });
+  await page.fill("#ph-tv-color", "#112233");
+  await page.press("#ph-tv-color", "Enter");
+  await settle(page);
+  assert.deepEqual((await calls(page, "phones_set_tv_color")).at(-1), { effect: "Solid Color", color: "#112233" });
+  await page.selectOption("#ph-tv-sound", "");
+  await settle(page);
+  assert.equal((await calls(page, "phones_set_tv")).at(-1).sound, null);
+});
+
+const away = { tv: { sound: { id: "gone", name: "Bedroom TV" }, missing: true } };
+test("a TV sound that is not there is still named, and said so", away, async (page) => {
+  await go(page);
+  assert.equal(await page.inputValue("#ph-tv-sound"), "gone");
+  assert.equal(await page.textContent("#ph-tv-sound option:checked"), "Bedroom TV (not there now)");
+  assert.ok(await shows(page, "ph-tv-missing"));
+});
+
+test("TV mode offers no lights without SignalRGB", { noLights: true, tv: { lights: "color" } }, async (page) => {
+  await go(page);
+  assert.ok(await shows(page, "ph-tv"));
+  assert.ok(!(await shows(page, "ph-tv-lights-row")));
+  assert.ok(!(await shows(page, "ph-tv-color-row")));
+});
+
 test("other pages still switch", {}, async (page) => {
   await go(page);
   await click(page, '[data-page="general"]');
@@ -289,6 +323,9 @@ test("other pages still switch", {}, async (page) => {
       ["pc-set-phones-idle", { rule: true, phones: [{}] }, null, { width: 780, height: 600 }],
       ["pc-set-phones-explain", {}, "#ph-show", { width: 780, height: 600 }],
       ["pc-set-phones-narrow", { rule: true, phones: [{}] }, "#ph-show", { width: 680, height: 440 }],
+      ["pc-set-tv", { rule: true, phones: [{}] }, null, { width: 780, height: 1180 }],
+      ["pc-set-tv-chosen", { rule: true, phones: [{}], tv: { lights: "color", ...away.tv } }, null,
+        { width: 780, height: 1180 }],
     ]) {
       const page = await open(browser, "index.html", { config: { phones: config }, scheme, viewport, scale: 1.5 });
       await go(page);

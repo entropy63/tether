@@ -175,6 +175,34 @@
     }
   }
 
+  let soundList = "";
+
+  function renderTv() {
+    const tv = view.tv;
+    $("ph-tv").hidden = !tv;
+    if (!tv) return;
+    $("ph-tv-screen").value = tv.screen;
+    $("ph-tv-lights").value = tv.lights;
+    $("ph-tv-lights-row").hidden = !view.lights;
+    $("ph-tv-color-row").hidden = !view.lights || tv.lights !== "color";
+    for (const [id, value] of [["ph-tv-effect", tv.color.effect], ["ph-tv-color", tv.color.color]]) {
+      if (document.activeElement !== $(id) && !$(id).dataset.typing) $(id).value = value;
+    }
+    const list = [{ id: "", name: "Let Windows decide" }, ...tv.outputs];
+    // The chosen one keeps its place while the TV is off.
+    if (tv.sound && !tv.outputs.some((o) => o.id === tv.sound.id)) {
+      list.push({ id: tv.sound.id, name: tv.sound.name + " (not there now)" });
+    }
+    // Rebuilt only when it changes: that would close an open list.
+    const key = JSON.stringify(list);
+    if (key !== soundList) {
+      soundList = key;
+      $("ph-tv-sound").replaceChildren(...list.map((o) => new Option(o.name, o.id)));
+    }
+    $("ph-tv-sound").value = tv.sound ? tv.sound.id : "";
+    $("ph-tv-missing").hidden = !tv.missing;
+  }
+
   function renderQuestion() {
     const q = onPage ? view.question : null;
     $("ph-ask").hidden = !q;
@@ -213,6 +241,7 @@
     renderList();
     renderCard();
     renderLights();
+    renderTv();
     if (view.need_rule) $("ph-allow").focus();
     renderQuestion();
   }
@@ -250,6 +279,33 @@
   for (const id of ["ph-effect", "ph-color"]) {
     $(id).addEventListener("input", () => { $(id).dataset.typing = "1"; });
     $(id).addEventListener("change", saveLights);
+    $(id).addEventListener("keydown", (e) => {
+      if (e.key === "Enter") $(id).blur();
+    });
+  }
+
+  async function saveTv() {
+    const saved = await call("phones_set_tv", {
+      screen: $("ph-tv-screen").value,
+      lights: $("ph-tv-lights").value,
+      sound: $("ph-tv-sound").value || null,
+    });
+    // A refused choice goes back to what is saved.
+    if (!saved) renderTv();
+  }
+  for (const id of ["ph-tv-screen", "ph-tv-lights", "ph-tv-sound"]) $(id).addEventListener("change", saveTv);
+
+  async function saveTvColor() {
+    const saved = await call("phones_set_tv_color", { effect: $("ph-tv-effect").value, color: $("ph-tv-color").value });
+    if (saved) {
+      delete $("ph-tv-effect").dataset.typing;
+      delete $("ph-tv-color").dataset.typing;
+      renderTv();
+    }
+  }
+  for (const id of ["ph-tv-effect", "ph-tv-color"]) {
+    $(id).addEventListener("input", () => { $(id).dataset.typing = "1"; });
+    $(id).addEventListener("change", saveTvColor);
     $(id).addEventListener("keydown", (e) => {
       if (e.key === "Enter") $(id).blur();
     });

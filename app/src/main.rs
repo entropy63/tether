@@ -209,6 +209,8 @@ fn main() {
             phones::phones_remove,
             phones::phones_remove_rule,
             phones::phones_set_lights,
+            phones::phones_set_tv,
+            phones::phones_set_tv_color,
         ])
         .setup(setup)
         .build(tauri::generate_context!());

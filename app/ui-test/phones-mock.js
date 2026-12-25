@@ -33,6 +33,11 @@
     code: null,
     seconds: config.seconds || 120,
     lights: config.noLights ? null : { effect: "Solid Color", color: "#F6000F" },
+    tv: Object.assign({
+      screen: "second_only", lights: "off", sound: null,
+      outputs: [{ id: "spk", name: "Speakers (Realtek)" }, { id: "tv", name: "Living room TV" }],
+      color: { effect: "Solid Color", color: "#F6000F" }, missing: false,
+    }, config.tv),
     key_lost: !!config.keyLost,
     public_network: !!config.publicNetwork,
     question: null,
@@ -46,6 +51,7 @@
     phones: state.phones,
     code: state.code,
     lights: state.lights,
+    tv: state.tv,
     key_lost: state.key_lost,
     need_rule: needRule,
     rule_missing: state.phones.length > 0 && !state.rule,
@@ -101,6 +107,18 @@
     },
     phones_remove_rule() {
       state.rule = false;
+      return view();
+    },
+    phones_set_tv({ screen, lights, sound }) {
+      const output = state.tv.outputs.find((o) => o.id === sound) ||
+        (state.tv.sound && state.tv.sound.id === sound ? state.tv.sound : null);
+      if (sound && !output) throw "That sound output is not there any more.";
+      Object.assign(state.tv, { screen, lights, sound: output });
+      return view();
+    },
+    phones_set_tv_color({ effect, color }) {
+      if (!effect.trim()) throw "Type the name of an effect.";
+      state.tv.color = { effect: effect.trim(), color };
       return view();
     },
     phones_set_lights({ effect, color }) {

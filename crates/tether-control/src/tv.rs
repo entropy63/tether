@@ -7,6 +7,11 @@ use tether_link::types::{TvLights, TvNote, TvSettings, TvSound};
 use super::*;
 
 impl<M: Machine> Controller<M> {
+    /// The sound outputs TV mode can be given.
+    pub fn sound_outputs(&self) -> Vec<tether_link::types::AudioOutput> {
+        self.inner.machine.outputs()
+    }
+
     pub fn tv_settings(&self) -> TvSettings {
         lock(&self.inner.saved).tv_settings.clone()
     }
