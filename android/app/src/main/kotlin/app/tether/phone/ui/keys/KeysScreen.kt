@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -19,7 +20,9 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -71,9 +74,9 @@ import app.tether.phone.ui.Label
 import app.tether.phone.ui.Tile
 import app.tether.phone.ui.theme.LocalColors
 import app.tether.phone.ui.theme.inter
+import kotlin.math.abs
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlin.math.abs
 
 data class KeysUi(
     val pcName: String,
@@ -127,32 +130,65 @@ fun KeysScreen(ui: KeysUi, send: (List<InputEvent>) -> Unit, modifier: Modifier 
         val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
         val message = ui.blocked?.let(::blockedMessage) ?: ui.notice
         BoxWithConstraints(Modifier.weight(1f).alpha(if (ui.enabled) 1f else FADED)) {
-            // The design's height; less when the keyboard is up or the screen is small.
-            val fixed = 10.dp + 56.dp + 10.dp + 46.dp + 10.dp + 56.dp
-            val padHeight = minOf(330.dp, maxHeight - fixed).coerceAtLeast(96.dp)
-            Column {
-                Box(Modifier.fillMaxWidth().height(padHeight)) {
-                    Pad(ui.enabled, ::act)
-                }
-                Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            val clicks = @Composable {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     HoldButton("Left click", MouseButton.Left, ui.enabled, ::act, Modifier.weight(1f))
                     HoldButton("Right click", MouseButton.Right, ui.enabled, ::act, Modifier.weight(1f))
                 }
-                Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            }
+            val keys = @Composable {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("Esc" to PcKey.Escape, "Tab" to PcKey.Tab, "Enter" to PcKey.Enter, "Delete" to PcKey.Delete)
                         .forEach { (label, key) ->
                             KeyButton(label, ui.enabled, Modifier.weight(1f)) { act(listOf(InputEvent.Key(key))) }
                         }
                 }
+            }
+            val keyboard = @Composable {
                 Button(
                     { if (typing) field.hide() else field.show() },
-                    Modifier.fillMaxWidth().padding(top = 10.dp).height(56.dp),
+                    Modifier.fillMaxWidth().height(56.dp),
                     kind = ButtonKind.Primary,
                     enabled = ui.enabled,
                     radius = 16.dp,
                 ) {
                     Glyph(R.drawable.ic_keyboard, 22.dp)
-                    Label(if (typing) "Hide keyboard" else "Show keyboard", inter(15f, 800))
+                    Label(if (typing) "Hide keyboard" else "Show keyboard", inter(15f, 800), lines = 1)
+                }
+            }
+            // The design's height; less when the keyboard is up or the screen is small.
+            val fixed = 10.dp + 56.dp + 10.dp + 46.dp + 10.dp + 56.dp
+            val room = maxHeight
+            when {
+                room >= fixed + 96.dp -> Column {
+                    Box(Modifier.fillMaxWidth().height(minOf(330.dp, room - fixed))) { Pad(ui.enabled, ::act) }
+                    Spacer(Modifier.height(10.dp))
+                    clicks()
+                    Spacer(Modifier.height(10.dp))
+                    keys()
+                    Spacer(Modifier.height(10.dp))
+                    keyboard()
+                }
+                // Landscape: the pad beside the buttons, the keyboard's button first.
+                maxWidth >= 480.dp -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Box(Modifier.weight(1f).fillMaxHeight()) { Pad(ui.enabled, ::act) }
+                    Column(
+                        Modifier.width(260.dp).fillMaxHeight().verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        keyboard()
+                        clicks()
+                        keys()
+                    }
+                }
+                // Short and narrow (split screen): a tap on the pad clicks, so the click buttons go.
+                else -> {
+                    val keyRow = room >= 56.dp + 10.dp + 46.dp + 10.dp + 56.dp
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Box(Modifier.fillMaxWidth().weight(1f)) { Pad(ui.enabled, ::act) }
+                        if (keyRow) keys()
+                        keyboard()
+                    }
                 }
             }
             if (message != null) Banner(message, ui.blocked != null)

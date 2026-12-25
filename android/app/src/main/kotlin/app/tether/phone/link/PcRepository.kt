@@ -1,6 +1,7 @@
 package app.tether.phone.link
 
 import app.tether.phone.data.PcStore
+import java.io.IOException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -344,8 +345,12 @@ class PcRepository(
     suspend fun pair(qr: String, phoneName: String): Answer<Unit>? = withContext(NonCancellable) {
         if (!localNetworkAllowed() || !network.useWifi()) return@withContext Answer.Error(LinkCode.Unreachable)
         val attempt = ++pairing
-        val identity = mutex.withLock {
-            onIo { store.identity() ?: link.newIdentity().also { if (it.isNotEmpty()) store.saveIdentity(it) } }
+        val identity = try {
+            mutex.withLock {
+                onIo { store.identity() ?: link.newIdentity().also { if (it.isNotEmpty()) store.saveIdentity(it) } }
+            }
+        } catch (e: IOException) {
+            return@withContext Answer.Error(LinkCode.Failed)
         }
         if (identity.isEmpty()) return@withContext Answer.Error(LinkCode.Protocol)
         val answer = onIo { Answers.record(link.pair(identity, qr, phoneName)) }
@@ -358,7 +363,11 @@ class PcRepository(
                     drop()
                     forgotten = false
                     wakingUntil = null
-                    store.savePaired(record)
+                    try {
+                        store.savePaired(record)
+                    } catch (e: IOException) {
+                        return@withLock Answer.Error(LinkCode.Failed)
+                    }
                     _ui.value = LinkUi(phase = Phase.Connecting, pcName = Answers.pcName(record).orEmpty())
                     refresh()
                     Answer.Ok(Unit)

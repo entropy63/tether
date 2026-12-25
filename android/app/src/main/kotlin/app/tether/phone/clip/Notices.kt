@@ -63,6 +63,7 @@ class Notices(private val context: Context) {
 
     private fun line(status: SyncStatus) = when (status) {
         SyncStatus.Off -> R.string.clip_status_off
+        SyncStatus.NoLocalNetwork -> R.string.clip_status_no_local_network
         SyncStatus.NotPaired -> R.string.clip_status_not_paired
         SyncStatus.Waiting -> R.string.clip_status_waiting
         SyncStatus.Connecting -> R.string.clip_status_connecting

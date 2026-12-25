@@ -47,6 +47,8 @@ sealed interface ClipContent {
 enum class SyncStatus {
     /** The switch on this phone is off. */
     Off,
+    /** Android no longer lets Tether reach the home network. */
+    NoLocalNetwork,
     /** No PC is paired: history stays on this phone. */
     NotPaired,
     /** Screen off, no Wi-Fi, or looking for the PC. */

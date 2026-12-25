@@ -141,7 +141,8 @@ fun idleStatus(now: Conditions, transferring: Boolean): SyncStatus? = when {
     !now.sync -> SyncStatus.Off
     !now.historyOpen -> SyncStatus.Locked
     !now.paired -> SyncStatus.NotPaired
-    !now.localNetwork || !now.wifi -> SyncStatus.Waiting
+    !now.localNetwork -> SyncStatus.NoLocalNetwork
+    !now.wifi -> SyncStatus.Waiting
     !now.interactive && !transferring -> SyncStatus.Waiting
     else -> null
 }

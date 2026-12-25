@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -13,8 +14,10 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -190,6 +193,8 @@ fun ClipboardScreen(
             Header(status)
             when (status) {
                 SyncStatus.Off -> Banner("Sync is off. Copies stay on this phone.", "Turn on", turnSyncOn)
+                SyncStatus.NoLocalNetwork ->
+                    Banner("Sync needs local network access. Allow it on the Home tab.")
                 SyncStatus.OffOnPc -> Banner("\"Sync with phone\" is off on the PC.")
                 SyncStatus.Mismatch -> Banner("Update Tether on the PC and the phone to sync.")
                 SyncStatus.Locked -> Banner("The history on this phone cannot be opened.")
@@ -199,10 +204,10 @@ fun ClipboardScreen(
                 query, { query = it }, "Search",
                 Modifier.fillMaxWidth(), icon = R.drawable.ic_search, imeAction = ImeAction.Search,
             )
-            Row(
+            FlowRow(
                 Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                itemVerticalAlignment = Alignment.CenterVertically,
             ) {
                 fun switchTo(to: ClipTab) {
                     if (to != tab) {
@@ -211,16 +216,19 @@ fun ClipboardScreen(
                         tab = to
                     }
                 }
-                TabPill("History", tab == ClipTab.History) { switchTo(ClipTab.History) }
-                TabPill("Saved", tab == ClipTab.Saved) { switchTo(ClipTab.Saved) }
-                Spacer(Modifier.weight(1f))
-                if (tab == ClipTab.Saved && !selecting) {
-                    TextTap("Add text", R.drawable.ic_plus) { adding = true }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TabPill("History", tab == ClipTab.History) { switchTo(ClipTab.History) }
+                    TabPill("Saved", tab == ClipTab.Saved) { switchTo(ClipTab.Saved) }
                 }
-                if (selecting) {
-                    TextTap("Done") { stopSelecting() }
-                } else if (items.isNotEmpty()) {
-                    TextTap("Select") { selecting = true }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (tab == ClipTab.Saved && !selecting) {
+                        TextTap("Add text", R.drawable.ic_plus) { adding = true }
+                    }
+                    if (selecting) {
+                        TextTap("Done") { stopSelecting() }
+                    } else if (items.isNotEmpty()) {
+                        TextTap("Select") { selecting = true }
+                    }
                 }
             }
             LazyColumn(
@@ -445,23 +453,24 @@ private fun TextTap(text: String, icon: Int? = null, onClick: () -> Unit) {
 @Composable
 private fun SelectionBar(selection: Selection, delete: () -> Unit, keep: (() -> Unit)?, copy: () -> Unit) {
     val colors = LocalColors.current
-    Row(
+    FlowRow(
         Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
     ) {
         val padding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
-        Button(delete, Modifier.height(48.dp), ButtonKind.Danger, radius = 12.dp, padding = padding) {
+        Button(delete, Modifier.heightIn(min = 48.dp), ButtonKind.Danger, radius = 12.dp, padding = padding) {
             Label("Delete", inter(13f, 700))
         }
         if (keep != null) {
-            Button(keep, Modifier.height(48.dp), radius = 12.dp, padding = padding) {
+            Button(keep, Modifier.heightIn(min = 48.dp), radius = 12.dp, padding = padding) {
                 Label("Keep in Saved", inter(13f, 700))
             }
         }
         val label = selection.copyLabel
         if (label != null) {
-            Button(copy, Modifier.weight(1f).height(48.dp), ButtonKind.Primary, radius = 12.dp) {
+            Button(copy, Modifier.weight(1f).widthIn(min = 150.dp).heightIn(min = 48.dp), ButtonKind.Primary, radius = 12.dp) {
                 Label(label, inter(14.5f, 800), align = TextAlign.Center, lines = 2)
             }
         } else {

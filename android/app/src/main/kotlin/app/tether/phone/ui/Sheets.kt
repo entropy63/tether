@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -30,6 +31,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import app.tether.phone.ui.theme.LocalColors
 import app.tether.phone.ui.theme.inter
@@ -106,16 +108,16 @@ fun ConfirmContent(
     Label(question, inter(20f, 700), Modifier.padding(top = 14.dp))
     Label(loss, inter(14f, 450, 1.4f), Modifier.padding(top = 6.dp, bottom = 20.dp), colors.muted)
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Button(onCancel, Modifier.weight(1f).height(48.dp), radius = 14.dp) {
-            Label("Cancel", inter(15f, 700))
+        Button(onCancel, Modifier.weight(1f).heightIn(min = 48.dp), radius = 14.dp) {
+            Label("Cancel", inter(15f, 700), align = TextAlign.Center)
         }
         Button(
             onConfirm,
-            Modifier.weight(1f).height(48.dp).testTag("confirm"),
+            Modifier.weight(1f).heightIn(min = 48.dp).testTag("confirm"),
             kind = if (danger) ButtonKind.DangerSolid else ButtonKind.Primary,
             radius = 14.dp,
         ) {
-            Label(action, inter(15f, 700))
+            Label(action, inter(15f, 700), align = TextAlign.Center)
         }
     }
 }

@@ -166,6 +166,9 @@ fun ClipRow(
                     actions.transfer, icon = R.drawable.ic_transfer, fill = fill,
                 )
             item.away -> {}
+            // Here, but not yet in Download/Tether: moving it needs no PC.
+            transfer?.failed == true ->
+                SmallButton("Try again", actions.transfer, icon = R.drawable.ic_transfer, fill = fill)
             item.private && dots ->
                 if (revealed == null) {
                     SmallButton("Show", actions.show, icon = R.drawable.ic_eye, fill = fill)

@@ -163,7 +163,8 @@ fun SyncSetup(access: ClipAccess, actions: SetupActions, folding: Boolean, modif
                         )
                         SetupItem.Overlay -> Step(
                             R.drawable.ic_duplicate, "Appear on top",
-                            "To read a new copy while another app is open.", "Allow", actions.overlay,
+                            "To read a new copy while another app is open, and to show Stop when the PC rings.",
+                            "Allow", actions.overlay,
                         )
                         SetupItem.Battery -> Step(
                             R.drawable.ic_battery, "Run in the background",
@@ -171,7 +172,8 @@ fun SyncSetup(access: ClipAccess, actions: SetupActions, folding: Boolean, modif
                         )
                         SetupItem.Notifications -> Step(
                             R.drawable.ic_bell, "Notifications",
-                            "For the quiet notice while sync runs.", "Allow", actions.notifications,
+                            "For the quiet notice while sync runs, and Stop when the PC rings.",
+                            "Allow", actions.notifications,
                         )
                         SetupItem.LogAgain -> {}
                     }

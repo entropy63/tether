@@ -293,16 +293,32 @@ class ClipboardEngine(
     }
 
     private fun finishDownload(id: String) = synchronized(movingFiles) {
-        val content = store.content(id)
-        val moved = if (content !is ClipContent.Files) {
-            true
-        } else {
-            content.paths.map(::File).filter { downloaded(it) && it.isFile }
-                .map(public::toDownloads)
-                .all { it }
-        }
+        // A full phone can throw here as well as answer no.
+        val moved = runCatching {
+            val content = store.content(id)
+            content !is ClipContent.Files ||
+                content.paths.map(::File).filter { downloaded(it) && it.isFile }
+                    .map(public::toDownloads)
+                    .all { it }
+        }.getOrDefault(false)
         _transfers.update { if (moved) it - id else it + (id to Transfer(0, 0, failed = true)) }
         bump()
+    }
+
+    private var movesResumed = false
+
+    /** Once per run: what arrived but was not moved on, because the app was closed or the phone full. */
+    private fun resumeMoves() {
+        if (movesResumed) return
+        movesResumed = true
+        io.launch {
+            if (!store.ensureOpen()) return@launch
+            incoming.listFiles().orEmpty()
+                .filter { folder -> folder.walk().any { it.isFile } }
+                // One still on the PC is half a download, and goes on when asked for.
+                .filter { folder -> store.item(folder.name)?.away == false }
+                .forEach { finishDownload(it.name) }
+        }
     }
 
     private fun failTransfers() = _transfers.update { all -> all.mapValues { it.value.copy(failed = true) } }
@@ -467,6 +483,7 @@ class ClipboardEngine(
     fun serviceStarted() {
         if (serving) return
         serving = true
+        resumeMoves()
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_ON)
             addAction(Intent.ACTION_SCREEN_OFF)
@@ -504,6 +521,7 @@ class ClipboardEngine(
 
     override fun appShown() {
         refreshAccess()
+        resumeMoves()
         if (app.settings.prefs.value.sync) {
             if (serving) {
                 retryLogs()
@@ -550,6 +568,7 @@ class ClipboardEngine(
                 !app.settings.prefs.value.sync -> SyncStatus.Off
                 !store.ensureOpen() -> SyncStatus.Locked
                 pcs.record() == null || pcs.forgotten -> SyncStatus.NotPaired
+                !hasLocalNetwork(app) -> SyncStatus.NoLocalNetwork
                 else -> SyncStatus.Waiting
             }
             if (!loop.running()) _status.value = now

@@ -157,6 +157,7 @@ data class Chip(val text: String, val tone: Tone)
 fun chip(status: SyncStatus): Chip = when (status) {
     SyncStatus.Synced -> Chip("Synced", Tone.Ok)
     SyncStatus.Off -> Chip("Sync off", Tone.Warn)
+    SyncStatus.NoLocalNetwork -> Chip("No access", Tone.Warn)
     SyncStatus.Waiting -> Chip("Waiting", Tone.Quiet)
     SyncStatus.Connecting -> Chip("Connecting", Tone.Quiet)
     SyncStatus.OffOnPc -> Chip("Off on PC", Tone.Warn)
