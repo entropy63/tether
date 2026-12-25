@@ -2,7 +2,7 @@
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
-use tether_core::{AudioEvent, PhoneRef, Settings, Status};
+use tether_core::{AudioEvent, PhoneRef, Settings, Status, StatusKind};
 
 use crate::history::{Clip, Problem};
 use crate::{window, App};
@@ -121,7 +121,25 @@ pub fn connect_now(app: State<'_, App>) {
 
 #[tauri::command]
 pub fn disconnect_now(app: State<'_, App>) {
-    app.audio.send(AudioEvent::DisconnectNow);
+    after_checking(&app, "Disconnect pressed", AudioEvent::DisconnectNow);
+}
+
+#[tauri::command]
+pub fn reconnect_now(app: State<'_, App>) {
+    after_checking(&app, "Reconnect pressed", AudioEvent::Reconnect);
+}
+
+/// Either button pressed while connected usually means the sound has stopped: the
+/// log gets what Windows says first, so that it shows why.
+pub fn after_checking(app: &App, why: &'static str, then: AudioEvent) {
+    let audio = app.audio.clone();
+    if audio.status().kind != StatusKind::Connected {
+        return audio.send(then);
+    }
+    std::thread::spawn(move || {
+        tether_win::log_sound_check(why);
+        audio.send(then);
+    });
 }
 
 fn explorer(target: impl AsRef<std::ffi::OsStr>) -> Result<(), String> {

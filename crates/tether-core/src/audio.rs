@@ -11,6 +11,8 @@
 //! * Phone drops or a try fails: try again after 2 s, then 4, 8, 16 ... up to 2 min.
 //! * Phone seen in range again: try now, but not within 30 s of the last try, and
 //!   without restarting the slow-down (Windows may report this often).
+//! * "Reconnect": close, wait a moment, open again. For sound that has stopped
+//!   while the link still says it is open.
 //! * "Disconnect" in the UI holds the connection off until "Connect" is pressed,
 //!   the app restarts, or a related setting changes.
 
@@ -47,6 +49,8 @@ pub enum AudioEvent {
     ConnectNow,
     /// The user pressed Disconnect.
     DisconnectNow,
+    /// The user pressed Reconnect.
+    Reconnect,
     /// A timer the controller asked for has passed.
     Tick,
 }
@@ -72,6 +76,9 @@ impl Default for Timing {
         Self { first_retry_ms: 2_000, max_retry_ms: 120_000, resume_settle_ms: 5_000, min_gap_ms: 30_000 }
     }
 }
+
+/// How long Reconnect leaves the link closed, so the phone notices.
+const RECONNECT_PAUSE_MS: Ms = 1_500;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Phase {
@@ -270,6 +277,20 @@ impl Controller {
                 self.manual_once = false;
                 self.phase = Phase::Idle;
                 self.attempt = 0;
+            }
+            AudioEvent::Reconnect => {
+                if self.can_try() && self.phase != Phase::Connecting {
+                    if self.phase == Phase::Connected {
+                        out.push(Command::Disconnect);
+                    }
+                    self.held = false;
+                    self.manual_once = !self.cfg.auto_connect;
+                    self.attempt = 0;
+                    self.last_failure = None;
+                    // Counts as a try, so "seen nearby" does not cut the pause short.
+                    self.last_try_at = Some(now);
+                    self.phase = Phase::Waiting { until: now + RECONNECT_PAUSE_MS };
+                }
             }
             AudioEvent::Tick => {
                 if let Phase::Waiting { until } = self.phase {
@@ -659,5 +680,38 @@ mod tests {
         other.phone = Some(PhoneRef { id: "p2".into(), name: "B".into() });
         c.handle(AudioEvent::Settings(other), 1_000);
         assert_eq!(c.status().last_failure, None);
+    }
+
+    #[test]
+    fn reconnect_closes_waits_a_moment_and_opens_again() {
+        let mut c = connected();
+        assert_eq!(c.handle(AudioEvent::Reconnect, 50_000), vec![Command::Disconnect]);
+        assert_eq!(c.next_wake(), Some(51_500));
+        // Nothing hurries it: the phone needs the moment.
+        assert!(c.handle(AudioEvent::InRange, 50_500).is_empty());
+        assert_eq!(c.handle(AudioEvent::Tick, 51_500), connect());
+        c.handle(AudioEvent::ConnectDone(Outcome::Connected), 52_000);
+        assert_eq!(c.status().kind, StatusKind::Connected);
+    }
+
+    #[test]
+    fn reconnect_respects_the_pause_switch_and_works_with_auto_connect_off() {
+        let mut c = ctl();
+        c.handle(AudioEvent::Settings(cfg(true, true)), 0);
+        assert!(c.handle(AudioEvent::Reconnect, 1_000).is_empty());
+        assert!(c.next_wake().is_none());
+
+        let mut c = ctl();
+        c.handle(AudioEvent::Settings(cfg(false, false)), 0);
+        assert!(c.handle(AudioEvent::Reconnect, 1_000).is_empty(), "nothing open to close");
+        assert_eq!(c.handle(AudioEvent::Tick, 2_500), connect());
+    }
+
+    #[test]
+    fn reconnect_while_a_try_is_running_changes_nothing() {
+        let mut c = ctl();
+        c.handle(AudioEvent::Settings(cfg(true, false)), 0);
+        assert!(c.handle(AudioEvent::Reconnect, 10).is_empty());
+        assert_eq!(c.status().kind, StatusKind::Connecting);
     }
 }

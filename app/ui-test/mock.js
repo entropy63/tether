@@ -136,6 +136,7 @@
   const sizeOf = (it) => (it.file_count ? it.file_bytes : it.size);
 
   const commands = {
+    reconnect_now: () => null,
     phone_sound: () => copy(sound),
     phone_sound_do: () => !!(sound && sound.connected),
     clip_list({ tab, query, offset, limit }) {

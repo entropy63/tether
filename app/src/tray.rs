@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Manager, Wry};
-use tether_core::Status;
+use tether_core::{AudioEvent, Status, StatusKind};
 use tether_link::types::MediaAction;
 
 use crate::{commands, phones, window, App};
@@ -18,6 +18,7 @@ const FIND_NONE: &str = "Find my phone (no phone connected)";
 pub struct TrayItems {
     status: MenuItem<Wry>,
     pause: CheckMenuItem<Wry>,
+    reconnect: MenuItem<Wry>,
     sync: CheckMenuItem<Wry>,
     find: MenuItem<Wry>,
     menu: Menu<Wry>,
@@ -29,18 +30,19 @@ pub struct TrayItems {
 }
 
 /// Where "Phone sound" goes: after "Find my phone".
-const SOUND_AT: usize = 4;
+const SOUND_AT: usize = 5;
 
 pub fn create(app: &AppHandle) -> tauri::Result<()> {
     let status = MenuItem::with_id(app, "status", "Phone audio", false, None::<&str>)?;
     let pause = CheckMenuItem::with_id(app, "pause", "Pause connection", true, false, None::<&str>)?;
+    let reconnect = MenuItem::with_id(app, "reconnect", "Reconnect phone audio", false, None::<&str>)?;
     let sync = CheckMenuItem::with_id(app, "sync", "Clipboard sync", true, true, None::<&str>)?;
     let find = MenuItem::with_id(app, "find", FIND_NONE, false, None::<&str>)?;
     let settings = MenuItem::with_id(app, "settings", "Settings", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
     let line1 = PredefinedMenuItem::separator(app)?;
     let line2 = PredefinedMenuItem::separator(app)?;
-    let menu = Menu::with_items(app, &[&status, &pause, &sync, &find, &line1, &settings, &line2, &quit])?;
+    let menu = Menu::with_items(app, &[&status, &pause, &reconnect, &sync, &find, &line1, &settings, &line2, &quit])?;
     let sound_keys = [
         MenuItem::with_id(app, "sound-play", "Play or pause", true, None::<&str>)?,
         MenuItem::with_id(app, "sound-next", "Next", true, None::<&str>)?,
@@ -59,6 +61,11 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
                     if state.update(app, |s| s.audio.paused = paused).is_err() {
                         refresh(app);
                     }
+                }
+            }
+            "reconnect" => {
+                if let Some(state) = app.try_state::<App>() {
+                    commands::after_checking(&state, "Reconnect pressed", AudioEvent::Reconnect);
                 }
             }
             "sync" => {
@@ -85,7 +92,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     }
     tray.build(app)?;
     let sound_shown = AtomicBool::new(false);
-    app.manage(TrayItems { status, pause, sync, find, menu, sound, sound_mute, sound_keys, sound_shown });
+    app.manage(TrayItems { status, pause, reconnect, sync, find, menu, sound, sound_mute, sound_keys, sound_shown });
     Ok(())
 }
 
@@ -143,6 +150,7 @@ pub fn refresh_with(app: &AppHandle, status: &Status) {
     let text = line(status, audio.phone.as_ref().map(|p| p.name.as_str()));
     let _ = items.status.set_text(&text);
     let _ = items.pause.set_checked(audio.paused);
+    let _ = items.reconnect.set_enabled(status.kind == StatusKind::Connected);
     if let Some(tray) = app.tray_by_id(ID) {
         let _ = tray.set_tooltip(Some(format!("Tether\n{}", status.text_short())));
     }

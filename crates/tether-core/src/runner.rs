@@ -1,6 +1,6 @@
 //! Runs the controller on its own thread against a real (or fake) Bluetooth layer.
 
-use crate::audio::{AudioEvent, Command, Controller, Ms, Outcome, Status, Timing};
+use crate::audio::{AudioEvent, Command, Controller, Ms, Outcome, Status, StatusKind, Timing};
 use crate::settings::AudioSettings;
 use std::collections::VecDeque;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -13,6 +13,11 @@ use std::time::{Duration, Instant};
 pub trait AudioBackend {
     fn connect(&mut self, phone_id: &str) -> Outcome;
     fn disconnect(&mut self);
+    /// Whether the link that [`connect`](Self::connect) opened is still open. A
+    /// closing that went unreported is caught with this.
+    fn is_open(&mut self) -> bool {
+        true
+    }
 }
 
 enum Msg {
@@ -120,11 +125,24 @@ fn run(
         let mut queue = VecDeque::new();
         match msg {
             Some(Msg::Stop) => break,
-            Some(Msg::Event(e)) => queue.push_back(e),
+            Some(Msg::Event(e)) => {
+                // Looked at only when something happens: no polling.
+                if e == AudioEvent::InRange && ctl.status().kind == StatusKind::Connected && !backend.is_open() {
+                    log::warn!("audio: the link had closed without saying so");
+                    queue.push_back(AudioEvent::Dropped);
+                }
+                queue.push_back(e);
+            }
             None => queue.push_back(AudioEvent::Tick),
         }
         while let Some(ev) = queue.pop_front() {
-            for cmd in ctl.handle(ev, now()) {
+            let what = name_of(&ev);
+            let cmds = ctl.handle(ev, now());
+            // "Seen nearby" comes often: it is only worth a line when it acts.
+            if let Some(what) = what.filter(|w| *w != "phone seen nearby" || !cmds.is_empty()) {
+                log::info!("audio: {what}");
+            }
+            for cmd in cmds {
                 match cmd {
                     Command::Disconnect => backend.disconnect(),
                     Command::Connect(id) => {
@@ -139,6 +157,20 @@ fn run(
         publish(&ctl, t0, shared, &mut last, &on_status);
     }
     backend.disconnect();
+}
+
+/// For the log: what happened, with no names.
+fn name_of(event: &AudioEvent) -> Option<&'static str> {
+    match event {
+        AudioEvent::Settings(_) => Some("settings applied"),
+        AudioEvent::Dropped => Some("the link closed"),
+        AudioEvent::Resumed => Some("the PC woke from sleep"),
+        AudioEvent::InRange => Some("phone seen nearby"),
+        AudioEvent::ConnectNow => Some("Connect pressed"),
+        AudioEvent::DisconnectNow => Some("Disconnect pressed"),
+        AudioEvent::Reconnect => Some("Reconnect pressed"),
+        AudioEvent::ConnectDone(_) | AudioEvent::Tick => None,
+    }
 }
 
 fn publish(ctl: &Controller, t0: Instant, shared: &Mutex<Snapshot>, last: &mut Status, on_status: &impl Fn(&Status)) {
@@ -157,18 +189,23 @@ fn publish(ctl: &Controller, t0: Instant, shared: &Mutex<Snapshot>, last: &mut S
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::audio::StatusKind;
     use crate::settings::PhoneRef;
 
     /// Fake Bluetooth: connect results are scripted, every call is recorded.
     struct Fake {
         script: VecDeque<Outcome>,
         calls: Arc<Mutex<Vec<String>>>,
+        open: Arc<std::sync::atomic::AtomicBool>,
     }
     impl AudioBackend for Fake {
         fn connect(&mut self, id: &str) -> Outcome {
             self.calls.lock().unwrap().push(format!("connect {id}"));
-            self.script.pop_front().unwrap_or(Outcome::Connected)
+            let result = self.script.pop_front().unwrap_or(Outcome::Connected);
+            self.open.store(result == Outcome::Connected, std::sync::atomic::Ordering::SeqCst);
+            result
+        }
+        fn is_open(&mut self) -> bool {
+            self.open.load(std::sync::atomic::Ordering::SeqCst)
         }
         fn disconnect(&mut self) {
             self.calls.lock().unwrap().push("disconnect".into());
@@ -198,7 +235,8 @@ mod tests {
     #[test]
     fn real_thread_retries_until_the_phone_answers_then_survives_a_drop() {
         let calls = Arc::new(Mutex::new(vec![]));
-        let fake = Fake { script: VecDeque::from([Outcome::TimedOut, Outcome::Denied]), calls: calls.clone() };
+        let script = VecDeque::from([Outcome::TimedOut, Outcome::Denied]);
+        let fake = Fake { script, calls: calls.clone(), open: Arc::default() };
         let seen = Arc::new(Mutex::new(vec![]));
         let seen2 = seen.clone();
         let runner = AudioRunner::start(move |_| fake, quick(), move |s| seen2.lock().unwrap().push(s.kind));
@@ -218,5 +256,35 @@ mod tests {
         wait_for(&h, StatusKind::Connected);
         runner.stop();
         assert_eq!(calls.lock().unwrap().last().unwrap(), "disconnect", "quitting lets the phone go");
+    }
+
+    #[test]
+    fn a_link_that_closed_without_saying_so_is_opened_again_when_the_phone_is_seen() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let calls = Arc::new(Mutex::new(vec![]));
+        let open = Arc::new(AtomicBool::new(false));
+        let fake = Fake { script: VecDeque::new(), calls: calls.clone(), open: open.clone() };
+        let runner = AudioRunner::start(move |_| fake, quick(), |_| {});
+        let h = runner.handle();
+        h.apply_settings(cfg());
+        wait_for(&h, StatusKind::Connected);
+        let tries = || calls.lock().unwrap().iter().filter(|c| c.starts_with("connect")).count();
+
+        // A working link is left alone.
+        h.send(AudioEvent::InRange);
+        thread::sleep(Duration::from_millis(100));
+        assert_eq!((tries(), h.status().kind), (1, StatusKind::Connected));
+
+        open.store(false, Ordering::SeqCst);
+        h.send(AudioEvent::InRange);
+        for _ in 0..400 {
+            if tries() == 2 {
+                break;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(tries(), 2);
+        wait_for(&h, StatusKind::Connected);
+        runner.stop();
     }
 }
