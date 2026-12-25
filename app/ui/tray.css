@@ -1,0 +1,40 @@
+/* Phone controls, opened from the icon near the clock. Tokens from style.css. */
+.tray{display:flex;flex-direction:column;gap:10px;padding:14px;max-height:100%;border:1px solid var(--line);background:var(--win);overflow-y:auto}
+.tray header{display:flex;gap:12px;align-items:center}
+.tray .badge{width:40px;height:40px;border-radius:12px;display:grid;place-items:center;background:var(--sel);color:var(--seltx);flex:none}
+.tray .who{min-width:0;flex:1}
+.tray h1{margin:0;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tray .st{font-size:12px;color:var(--mu);margin-top:2px}
+.tray .card{background:var(--card);border-radius:14px;flex:none}
+.tray .fr{padding:11px 14px;gap:10px;font-size:13.5px}
+.tray .fr small{line-height:1.35}
+.tray .fr.audio{flex-wrap:wrap;row-gap:6px}
+.tray .fr.audio p{flex-basis:100%;display:flex;justify-content:space-between;align-items:center;gap:10px;margin:0;font-size:12px;line-height:1.35;color:var(--mu)}
+.tray .link{flex:none;padding:4px 6px;margin:-4px -6px;border-radius:8px;font-size:12px;font-weight:700;color:var(--acc)}
+.tray .link:hover{background:var(--sel);color:var(--seltx)}
+.tray .round{width:38px;height:38px;border-radius:50%;display:grid;place-items:center;flex:none;color:var(--tx)}
+.tray .round:hover:not(:disabled){background:var(--raise)}
+.tray .round.small{width:32px;height:32px}
+.tray .round[aria-pressed="true"]{background:var(--sel);color:var(--seltx)}
+.tray .media{padding:12px 14px}
+.tray .keys{display:flex;justify-content:center;gap:22px;align-items:center}
+.tray .keys .round{width:42px;height:42px;background:var(--raise)}
+.tray .keys .play{width:52px;height:52px;background:var(--acc);color:var(--onacc)}
+.tray .keys .play:hover:not(:disabled){background:var(--acc);filter:brightness(1.08)}
+.tray .keys .play svg{stroke-width:2.2}
+.tray .volume{display:flex;gap:8px;align-items:center;margin-top:10px}
+.tray .vol{appearance:none;height:20px;background:none;cursor:pointer;--fill:0%}
+.tray .vol::-webkit-slider-runnable-track{height:6px;border-radius:3px;background:linear-gradient(var(--acc),var(--acc)) 0/var(--fill) 100% no-repeat var(--line)}
+.tray .vol::-webkit-slider-thumb{appearance:none;width:16px;height:16px;margin-top:-5px;border-radius:50%;background:var(--acc)}
+.tray .vol:disabled{cursor:default}
+.tray .vol:disabled::-webkit-slider-thumb{visibility:hidden}
+.tray .pair{display:flex;gap:10px;flex:none}
+.tray .tile{flex:1;display:flex;flex-direction:column;align-items:center;gap:6px;padding:11px 8px;border-radius:14px;background:var(--card);font-size:12.5px;font-weight:700}
+.tray .tile:hover:not(:disabled){background:var(--sel)}
+.tray .tile svg{color:var(--acc)}
+.tray button:disabled{opacity:.42}
+.tray .sw:disabled{opacity:.42}
+.tray .why{font-size:12px;color:var(--mu);text-align:center;line-height:1.4}
+.tray .media .why{margin-top:6px}
+.tray .history{display:flex;gap:8px;align-items:center;justify-content:center;min-height:36px;border-radius:12px;font-size:12.5px;font-weight:700;color:var(--mu);flex:none}
+.tray .history:hover{background:var(--raise);color:var(--tx)}
