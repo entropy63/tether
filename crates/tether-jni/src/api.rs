@@ -89,6 +89,17 @@ fn with<T: Serialize>(handle: i64, what: impl FnOnce(&mut Session) -> Result<T, 
     answer(result)
 }
 
+/// Run `what` on a session for the clipboard. A connection that answered with a
+/// broken link is dropped; the next round opens a new one.
+pub(crate) fn with_session(handle: i64, what: impl FnOnce(&mut Session) -> String) -> String {
+    let Some(session) = lock(sessions()).get(&handle).cloned() else { return error("unreachable") };
+    let answer = what(&mut lock(&session));
+    if ["unreachable", "not_paired", "protocol"].iter().any(|code| answer == error(code)) {
+        close(handle);
+    }
+    answer
+}
+
 /// `ok` is the PC's state.
 pub fn state(handle: i64) -> String {
     with(handle, Session::state)

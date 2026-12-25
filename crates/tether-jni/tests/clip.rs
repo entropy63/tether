@@ -1,0 +1,142 @@
+//! The phone's clipboard calls against a PC on this machine: the real link and the
+//! real sync, both histories in temporary folders, sample text only.
+
+use std::net::Ipv4Addr;
+use std::sync::{Arc, Mutex};
+
+use serde_json::{json, Value};
+use tether_clip::{Capture, Content, Device, KeyProtector, Limits, Store, Tab};
+use tether_jni::{api, clip};
+use tether_link::server::{Handler, Server, ServerOptions};
+use tether_link::{Command, CommandError, Fingerprint, Identity, PhoneStore, State, WakeTarget};
+use tether_sync::{Hub, Library};
+
+struct PcHistory(Arc<Mutex<Store>>);
+
+impl Library for PcHistory {
+    fn with_store(&self, work: &mut dyn FnMut(&mut Store)) -> bool {
+        work(&mut self.0.lock().unwrap());
+        true
+    }
+    fn limits(&self) -> Limits {
+        Limits { text_days: 30, photo_days: 7, video_days: 7, file_days: 7, max_bytes: 0 }
+    }
+}
+
+struct Pc(Hub<PcHistory>);
+
+impl Handler for Pc {
+    fn state(&self) -> State {
+        State::default()
+    }
+    fn run(&self, _command: &Command) -> Result<(), CommandError> {
+        Err(CommandError::Unavailable)
+    }
+    fn pc_name(&self) -> String {
+        "Test-PC".into()
+    }
+    fn wake_targets(&self, _reached: Ipv4Addr) -> Vec<WakeTarget> {
+        Vec::new()
+    }
+    fn approve_pairing(&self, _name: &str) -> bool {
+        true
+    }
+    fn sync(&self, _phone: Fingerprint, body: Value) -> Option<Value> {
+        let now = || std::time::UNIX_EPOCH.elapsed().unwrap().as_millis() as u64;
+        Some(self.0.handle(body, now).0)
+    }
+}
+
+fn call(request: Value) -> Value {
+    serde_json::from_str(&clip::call(&request.to_string())).unwrap()
+}
+
+fn good(request: Value) -> Value {
+    let answer = call(request.clone());
+    assert!(answer.get("ok").is_some(), "{request} -> {answer}");
+    answer["ok"].clone()
+}
+
+fn list() -> Vec<Value> {
+    good(json!({"op":"list","tab":"history","query":"","offset":0,"limit":50}))["items"].as_array().unwrap().clone()
+}
+
+#[test]
+fn copies_go_both_ways_over_the_link() {
+    let dir = tempfile::tempdir().unwrap();
+    let phone_dir = dir.path().join("phone");
+    let phone_state = dir.path().join("phone-sync.json");
+
+    assert_eq!(call(json!({"op":"clean"}))["error"], "closed");
+    let opened = clip::open(phone_dir.to_str().unwrap(), &[7; 32], phone_state.to_str().unwrap());
+    assert!(opened.contains("\"ok\""), "{opened}");
+
+    // The PC: a real history and hub behind a real link server.
+    let (mut pc_store, _) = Store::open(&dir.path().join("pc"), &KeyProtector::new(&[9; 32])).unwrap();
+    pc_store.set_device(Device::Pc);
+    let pc_store = Arc::new(Mutex::new(pc_store));
+    let hub = Hub::new(PcHistory(pc_store.clone()), dir.path().join("in"));
+    let pc = Arc::new(Pc(hub));
+    let phones = Arc::new(Mutex::new(PhoneStore::load(dir.path().join("phones.json"))));
+    let identity = Identity::generate().unwrap();
+    let options = ServerOptions { port: 0, discovery_port: 0, loopback_only: true };
+    let server = Server::start(options, &identity, phones, pc.clone()).unwrap();
+
+    let me = api::new_identity();
+    let code = server.open_pairing(vec![Ipv4Addr::LOCALHOST]).unwrap();
+    let paired: Value = serde_json::from_str(&api::pair(&me, &code.to_text(), "Test phone")).unwrap();
+    let record = paired["ok"].to_string();
+    let open: Value = serde_json::from_str(&api::open(&me, &record)).unwrap();
+    let handle = open["ok"]["handle"].as_i64().unwrap();
+
+    // One copy on each side, and a password on the phone.
+    good(json!({"op":"add_text","text":"from the phone","private":false}));
+    good(json!({"op":"add_text","text":"sample password","private":true}));
+    let private = list().into_iter().find(|i| i["private"] == true).unwrap();
+    assert_eq!(private["preview"], "", "a password's text is not in the list");
+    let shown = good(json!({"op":"content","id":private["id"]}));
+    assert_eq!(shown["text"], "sample password");
+    // Clearly after the phone's two copies.
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    pc_store
+        .lock()
+        .unwrap()
+        .add(
+            Capture { content: Content::Text { text: "from the PC".into(), html: None, rtf: None }, private: false },
+            std::time::UNIX_EPOCH.elapsed().unwrap().as_millis() as u64,
+        )
+        .unwrap();
+
+    let outcome = good(json!({"op":"sync","handle":handle}));
+    assert!(outcome["changed"].as_u64().unwrap() >= 1);
+    let newest = outcome["newest"].as_str().expect("the PC's copy is the newest");
+    assert_eq!(good(json!({"op":"content","id":newest}))["text"], "from the PC");
+    assert_eq!(list().len(), 3);
+    assert_eq!(pc_store.lock().unwrap().list(Tab::History, "", 0, 9).total, 3);
+
+    // Deleted here, gone there.
+    good(json!({"op":"remove","id":private["id"],"tab":"history"}));
+    good(json!({"op":"sync","handle":handle}));
+    assert_eq!(pc_store.lock().unwrap().list(Tab::History, "", 0, 9).total, 2);
+
+    // Saved texts.
+    good(json!({"op":"add_saved","title":"Address","text":"1 Sample Street"}));
+    let saved = good(json!({"op":"list","tab":"saved","query":"addr","offset":0,"limit":5}));
+    assert_eq!(saved["total"], 1);
+
+    // The switch on the PC: the phone is told, and the connection stays good.
+    pc.0.set_on(false);
+    assert_eq!(call(json!({"op":"sync","handle":handle}))["error"], "off");
+    pc.0.set_on(true);
+    good(json!({"op":"sync","handle":handle}));
+
+    // No PC: an error, and nothing is lost.
+    drop(server);
+    assert_eq!(call(json!({"op":"sync","handle":handle}))["error"], "unreachable");
+    good(json!({"op":"add_text","text":"copied while the PC was off","private":false}));
+    assert_eq!(list().len(), 3);
+
+    // Errors never carry what was copied.
+    assert_eq!(call(json!({"op":"add_text","text":"","private":true}))["error"], "invalid");
+    assert_eq!(clip::call("{\"op\":\"nonsense\",\"text\":\"secret\"}"), "{\"error\":\"invalid\"}");
+}
