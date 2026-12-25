@@ -21,4 +21,4 @@ jobs:
       - shell: pwsh
         run: |
           Start-Process "$env:RUNNER_TEMP\setup.exe" -ArgumentList '/S' -Wait
-          ./ci-arabic.ps1 -Exe "$env:LOCALAPPDATA\Tether\tether.exe"
+          ./ci-words.ps1 -Exe "$env:LOCALAPPDATA\Tether\tether.exe"
