@@ -112,6 +112,29 @@ pub extern "system" fn Java_app_tether_phone_core_Native_waitRing(
 }
 
 #[no_mangle]
+pub extern "system" fn Java_app_tether_phone_core_Native_mediaReport(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    media: JString,
+) -> jstring {
+    let media = text(&mut env, &media);
+    let result = api::media_report(handle, &media);
+    out(&mut env, result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_app_tether_phone_core_Native_mediaWait(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    secs: jint,
+) -> jstring {
+    let result = api::media_wait(handle, secs.max(0) as u32);
+    out(&mut env, result)
+}
+
+#[no_mangle]
 pub extern "system" fn Java_app_tether_phone_core_Native_close(_env: JNIEnv, _class: JClass, handle: jlong) {
     api::close(handle);
 }

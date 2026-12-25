@@ -75,6 +75,8 @@ private class FakeLink : Link {
         }
     }
     override fun state(handle: Long) = answer { state.toJson() }
+    override fun mediaReport(handle: Long, media: String) = answer { "null" }
+    override fun mediaWait(handle: Long, secs: Int) = answer { "[]" }
     override fun run(handle: Long, command: String): String {
         commands += command
         return answer { state.toJson() }

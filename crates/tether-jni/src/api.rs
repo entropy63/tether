@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use serde::Serialize;
 use serde_json::json;
 use tether_link::client::{self, LinkError, PcRecord};
-use tether_link::types::InputEvent;
+use tether_link::types::{InputEvent, PhoneMedia};
 use tether_link::{wol, Command, Identity, Session};
 
 type Sessions = Mutex<HashMap<i64, Arc<Mutex<Session>>>>;
@@ -128,6 +128,18 @@ pub fn stats(handle: i64) -> String {
 /// Blocks up to `secs` seconds. `ok` is `{"ring": null | number}`.
 pub fn wait(handle: i64, secs: u32, seen: u64) -> String {
     with(handle, |s| s.wait(secs, seen).map(|ring| json!({ "ring": ring })))
+}
+
+/// Tell the PC what the phone's media is doing. `media` is
+/// `{"volume":40,"muted":false,"playing":true}`; `ok` is `null`.
+pub fn media_report(handle: i64, media: &str) -> String {
+    let Ok(media) = serde_json::from_str::<PhoneMedia>(media) else { return error("invalid") };
+    with(handle, |s| s.media_report(media))
+}
+
+/// Blocks up to `secs` seconds. `ok` is a list such as `[{"do":"play_pause"}]`.
+pub fn media_wait(handle: i64, secs: u32) -> String {
+    with(handle, |s| s.media_wait(secs))
 }
 
 pub fn close(handle: i64) {

@@ -1,5 +1,6 @@
 package app.tether.phone.link
 
+import app.tether.phone.sound.MediaAction
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -142,6 +143,24 @@ object Answers {
 
     /** The call waiting for this phone, if any. */
     fun ring(text: String): Answer<Long?> = read(text) { (it as JsonObject).number("ring") }
+
+    /** Whether the PC in this state answer takes the phone sound requests. */
+    fun phoneSound(text: String): Answer<Boolean> =
+        read(text) { (it as JsonObject).flag("phone_sound") == true }
+
+    /** What the PC asks of the phone's media. Anything not on the list is left out. */
+    fun media(text: String): Answer<List<MediaAction>> = read(text) {
+        (it as JsonArray).mapNotNull { one -> mediaAction(one as JsonObject) }
+    }
+
+    private fun mediaAction(o: JsonObject): MediaAction? = when (o.text("do")) {
+        "play_pause" -> MediaAction.PlayPause
+        "next" -> MediaAction.Next
+        "previous" -> MediaAction.Previous
+        "set_volume" -> o.number("percent")?.takeIf { it in 0..100 }?.let { MediaAction.SetVolume(it.toInt()) }
+        "set_muted" -> o.flag("muted")?.let { MediaAction.SetMuted(it) }
+        else -> null
+    }
 
     fun stats(text: String): Answer<PcStats> = read(text) { statsOf(it as JsonObject) }
 

@@ -2,6 +2,8 @@ package app.tether.phone
 
 import android.content.Intent
 import android.media.AudioManager
+import app.tether.phone.data.Settings
+import app.tether.phone.link.Answers
 import app.tether.phone.find.RingTarget
 import app.tether.phone.link.Answer
 import app.tether.phone.link.LinkCode
@@ -25,7 +27,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
-private class FakeSound : SoundDevice {
+internal class FakeSound : SoundDevice {
     @Volatile var now = PhoneMedia(40, muted = false, playing = true)
     val applied = CopyOnWriteArrayList<MediaAction>()
     @Volatile var changed: (() -> Unit)? = null
@@ -76,10 +78,12 @@ class SoundTest {
     private val sound = FakeSound()
     @Volatile private var allowed = true
     @Volatile private var paired = true
+    @Volatile private var pairing = "first"
 
     private val loop = SoundLoop(
         pc, sound,
         target = { if (paired) RingTarget(ByteArray(1), "pc") else null },
+        stamp = { pairing },
         allowed = { allowed },
         pauses = longArrayOf(20, 60_000),
         soonMs = 5,
@@ -175,6 +179,55 @@ class SoundTest {
         paired = true
         loop.poke()
         until("waiting") { pc.waits == 1 }
+    }
+
+    @Test
+    fun nothing_from_a_pc_it_is_no_longer_paired_with_is_done() {
+        loop.start()
+        until("waiting") { pc.waits == 1 }
+        pairing = "second"
+        pc.answers += Answer.Ok(listOf(MediaAction.Next))
+        until("the new pairing") { pc.waits == 2 }
+        assertTrue(sound.applied.isEmpty())
+        assertTrue(1L in pc.closed)
+    }
+
+    @Test
+    fun a_new_pairing_starts_over_and_nothing_starts_by_it() {
+        loop.pairingChanged()
+        loop.restart()
+        assertEquals("not running", null, sound.changed)
+        loop.start()
+        until("waiting") { pc.waits == 1 }
+        loop.pairingChanged()
+        Thread.sleep(100)
+        assertEquals("the same pairing", 1, pc.opened.size)
+        pairing = "second"
+        loop.pairingChanged()
+        until("a new connection") { pc.opened.size == 2 }
+    }
+
+    @Test
+    fun the_cores_answers_are_read_and_only_listed_actions_come_through() {
+        assertEquals(Answer.Ok(true), Answers.phoneSound("""{"ok":{"phone_sound":true}}"""))
+        assertEquals(Answer.Ok(false), Answers.phoneSound("""{"ok":{"volume":3}}"""))
+        assertEquals(
+            Answer.Ok(listOf(MediaAction.PlayPause, MediaAction.Previous, MediaAction.SetMuted(false))),
+            Answers.media(
+                """{"ok":[{"do":"play_pause"},{"do":"unknown"},{"do":"previous"},{"do":"set_volume","percent":101},
+                   {"do":"set_volume"},{"do":"shell","run":"x"},{"do":"set_muted","muted":false}]}""",
+            ),
+        )
+        assertEquals(Answer.Error(LinkCode.Unreachable), Answers.media("""{"error":"unreachable"}"""))
+        assertEquals(Answer.Error(LinkCode.Protocol), Answers.media("""{"ok":7}"""))
+    }
+
+    @Test
+    fun the_switch_is_on_by_default_and_remembered() {
+        val app = RuntimeEnvironment.getApplication()
+        assertTrue(Settings(app).prefs.value.pcSound)
+        Settings(app).setPcSound(false)
+        assertEquals(false, Settings(app).prefs.value.pcSound)
     }
 
     @Test

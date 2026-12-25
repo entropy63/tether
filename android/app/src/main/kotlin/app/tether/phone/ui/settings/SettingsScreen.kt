@@ -73,6 +73,7 @@ data class SettingsUi(
     val access: ClipAccess,
     val copy: CopyCheck = CopyCheck(),
     val widgetsPlaced: Int = 0,
+    val pcSound: Boolean = true,
 )
 
 class SettingsActions(
@@ -89,6 +90,7 @@ class SettingsActions(
     val tryOtherWays: () -> Unit = {},
     /** Asks for a widget on the home screen; `false` if Android would not. */
     val addWidget: () -> Boolean = { false },
+    val pcSound: (Boolean) -> Unit = {},
 )
 
 @Composable
@@ -124,6 +126,12 @@ fun SettingsScreen(ui: SettingsUi, actions: SettingsActions, modifier: Modifier 
 
             Tile(Modifier.fillMaxWidth(), padding = PaddingValues(0.dp)) {
                 SwitchRow("Sync with PC", "Copies appear on both devices.", ui.sync, actions.sync)
+                Divider()
+                SwitchRow(
+                    "Let the PC control this phone's sound",
+                    if (ui.sync) "Play, pause, skip and volume." else "Works only while Sync with PC is on.",
+                    ui.pcSound, actions.pcSound,
+                )
                 Divider()
                 SwitchRow(
                     "Show passwords as dots",

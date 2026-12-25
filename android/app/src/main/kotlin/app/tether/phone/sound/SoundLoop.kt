@@ -3,9 +3,13 @@ package app.tether.phone.sound
 import app.tether.phone.clip.Backoff
 import app.tether.phone.find.RingTarget
 import app.tether.phone.link.Answer
+import app.tether.phone.link.Answers
+import app.tether.phone.link.Link
 import app.tether.phone.link.LinkCode
 import app.tether.phone.link.Opened
 import java.util.concurrent.Semaphore
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
@@ -20,6 +24,25 @@ interface SoundPort {
     fun close(handle: Long)
 }
 
+class LinkSoundPort(private val link: Link) : SoundPort {
+    override fun open(identity: ByteArray, record: String) = Answers.open(link.open(identity, record))
+    override fun supported(handle: Long) = Answers.phoneSound(link.state(handle))
+
+    override fun report(handle: Long, media: PhoneMedia) = Answers.done(
+        link.mediaReport(
+            handle,
+            buildJsonObject {
+                put("volume", media.volume)
+                put("muted", media.muted)
+                put("playing", media.playing)
+            }.toString(),
+        ),
+    )
+
+    override fun wait(handle: Long, secs: Int) = Answers.media(link.mediaWait(handle, secs))
+    override fun close(handle: Long) = link.close(handle)
+}
+
 /**
  * While sync is on and the switch allows it: one connection waits for what the PC asks,
  * and another, opened only when needed, tells it what changed. Nothing is polled.
@@ -29,6 +52,8 @@ class SoundLoop(
     private val device: SoundDevice,
     /** `null`: not paired, or not on the home Wi-Fi. */
     private val target: () -> RingTarget?,
+    /** Changes with every new pairing; `null` without one. */
+    private val stamp: () -> String?,
     /** The switch in settings, read again before anything is done. */
     private val allowed: () -> Boolean,
     private val pauses: LongArray = Backoff.STEPS_MS,
@@ -40,6 +65,7 @@ class SoundLoop(
         @Volatile var stopped = false
         /** This PC has said it takes reports. */
         @Volatile var able = false
+        @Volatile var stamp: String? = null
         val poked = Semaphore(0)
         val changed = Semaphore(0)
         var told: PhoneMedia? = null
@@ -67,11 +93,19 @@ class SoundLoop(
         device.stopWatching()
     }
 
-    /** Start over: the connection is dead, or for another PC. */
+    /** Start over, if running: the connection is dead, or for another PC. */
     @Synchronized
     fun restart() {
+        if (run == null) return
         stop()
         start()
+    }
+
+    fun pairingChanged() {
+        val now = stamp()
+        synchronized(this) {
+            if (run != null && run?.stamp != now) restart()
+        }
     }
 
     /** Conditions may have changed: look again without waiting out a pause. */
@@ -136,6 +170,11 @@ class SoundLoop(
             try {
                 mine.poked.drainPermits()
                 if (mine.stopped) break
+                val pairing = stamp()
+                if (mine.stamp != pairing) {
+                    close()
+                    mine.stamp = pairing
+                }
                 val to = target()
                 if (to == null) {
                     close()
@@ -152,6 +191,8 @@ class SoundLoop(
                         failures = 0
                         // Stopped or switched off while waiting: nothing of it is done.
                         if (mine.stopped || !allowed()) break
+                        // Nor is anything from a PC the phone is no longer paired with.
+                        if (stamp() != mine.stamp) continue
                         answer.value.take(MOST_ACTIONS).forEach(device::apply)
                         if (answer.value.isNotEmpty()) mine.changed.release()
                         // A PC that answers at once with nothing is not asked in a loop.
@@ -184,7 +225,7 @@ class SoundLoop(
         }
 
         fun tellIfNew() {
-            if (!mine.able || mine.stopped || !allowed()) return
+            if (!mine.able || mine.stopped || !allowed() || stamp() != mine.stamp) return
             val now = device.read()
             if (synchronized(mine) { mine.told } == now) return
             val to = target() ?: return

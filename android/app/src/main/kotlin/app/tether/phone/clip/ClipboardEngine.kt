@@ -36,6 +36,10 @@ import app.tether.phone.link.Link
 import app.tether.phone.link.NativeLink
 import app.tether.phone.link.Network
 import app.tether.phone.ui.hasLocalNetwork
+import app.tether.phone.sound.AndroidSoundDevice
+import app.tether.phone.sound.LinkSoundPort
+import app.tether.phone.sound.SoundDevice
+import app.tether.phone.sound.SoundLoop
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -85,6 +89,7 @@ class ClipboardEngine(
     private val wifi: Network = AndroidNetwork(app),
     link: Link = NativeLink(),
     ringer: Ringer = app.ringer,
+    sound: SoundDevice = AndroidSoundDevice(app),
 ) : Clipboard {
     private val folder = File(app.noBackupFilesDir, "clip")
     private val store = ClipStore(folder, box, native) { app.settings.prefs.value.sync }
@@ -130,6 +135,14 @@ class ClipboardEngine(
         stamp = ::ringStamp,
         seen = { ringer.seen },
         ring = { ringer.ring(it) },
+    )
+    /** Lets the PC control this phone's sound, for as long as the service runs. */
+    private val sounds = SoundLoop(
+        LinkSoundPort(link),
+        sound,
+        target = ::ringTarget,
+        stamp = ::ringStamp,
+        allowed = { app.settings.prefs.value.let { it.sync && it.pcSound } },
     )
 
     // The service's life and the log access, all on the main thread.
@@ -567,9 +580,11 @@ class ClipboardEngine(
         wifi.watch {
             loop.poke()
             rings.restart()
+            sounds.restart()
         }
         loop.start()
         rings.start()
+        sounds.start()
         // In the background Android would say no unasked, and hold to that for a minute.
         if (inFront()) logs.auto() else if (readLogsGranted() && !logs.state.value.flowing) notices.resume()
         tidy()
@@ -582,6 +597,7 @@ class ClipboardEngine(
         wifi.stopWatching()
         loop.stop()
         rings.stop()
+        sounds.stop()
         logs.stop()
         notices.cancelResume()
         failTransfers()
@@ -604,6 +620,7 @@ class ClipboardEngine(
         readClipboard(explicit = false)
         loop.poke()
         rings.poke()
+        sounds.poke()
         refreshStatus()
         tidy()
     }
@@ -622,11 +639,16 @@ class ClipboardEngine(
         refreshStatus()
     }
 
+    override fun setPcSound(on: Boolean) {
+        if (!on) sounds.stop() else if (serving) sounds.start()
+    }
+
     override fun pairingChanged() {
         io.launch {
             paired()
             loop.poke()
             rings.pairingChanged()
+            sounds.pairingChanged()
         }
         refreshStatus()
     }

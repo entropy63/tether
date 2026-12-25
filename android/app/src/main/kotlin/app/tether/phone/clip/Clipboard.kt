@@ -50,6 +50,8 @@ interface Clipboard {
     fun focusLost()
     /** The sync switch changed. */
     fun setSync(on: Boolean)
+    /** The switch that lets the PC control this phone's sound changed. */
+    fun setPcSound(on: Boolean)
     /** The paired PC changed or was removed. */
     fun pairingChanged()
 }

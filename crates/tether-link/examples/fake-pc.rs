@@ -4,21 +4,26 @@
 //!     cargo run -p tether-link --example fake-pc -- <address-the-phone-uses> <folder>
 //!
 //! It writes the QR text to `<folder>/qr.txt`, a new one whenever the last was used,
-//! and every command to `<folder>/commands.log`.
+//! every command to `<folder>/commands.log` and every report of the phone's sound to
+//! `<folder>/media.log`. It asks each phone's media to do three things, once.
 
 use std::io::Write;
 use std::net::Ipv4Addr;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tether_link::server::{Handler, Server, ServerOptions};
 use tether_link::types::AudioOutput;
+use tether_link::types::{MediaAction, PhoneMedia};
+use tether_link::Fingerprint;
 use tether_link::{Command, CommandError, Identity, PhoneStore, Projection, State, WakeTarget};
 
 struct Fake {
     state: Mutex<State>,
     log: PathBuf,
+    asked: AtomicBool,
 }
 
 impl Handler for Fake {
@@ -59,6 +64,24 @@ impl Handler for Fake {
         Ok(())
     }
 
+    fn media_report(&self, _phone: Fingerprint, media: PhoneMedia) -> bool {
+        let file = std::fs::OpenOptions::new().create(true).append(true).open(self.log.with_file_name("media.log"));
+        let (Ok(mut file), Ok(line)) = (file, serde_json::to_string(&media)) else { return false };
+        writeln!(file, "{line}").is_ok()
+    }
+
+    fn media_wait(&self, _phone: Fingerprint, timeout: Duration) -> Option<Vec<MediaAction>> {
+        if self.asked.swap(true, Ordering::SeqCst) {
+            std::thread::sleep(timeout);
+            return Some(Vec::new());
+        }
+        Some(vec![
+            MediaAction::PlayPause,
+            MediaAction::SetVolume { percent: 35 },
+            MediaAction::SetMuted { muted: true },
+        ])
+    }
+
     fn approve_pairing(&self, _name: &str) -> bool {
         true
     }
@@ -92,10 +115,11 @@ fn main() {
         input: true,
         stats: true,
         ring: None,
-        phone_sound: false,
+        phone_sound: true,
         mixer: false,
     };
-    let handler = Arc::new(Fake { state: Mutex::new(state), log: folder.join("commands.log") });
+    let handler =
+        Arc::new(Fake { state: Mutex::new(state), log: folder.join("commands.log"), asked: AtomicBool::new(false) });
     let store = Arc::new(Mutex::new(PhoneStore::load(folder.join("phones.json"))));
     let identity = Identity::generate().expect("identity");
     let server = Server::start(ServerOptions::default(), &identity, store, handler).expect("server");

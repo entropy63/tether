@@ -175,6 +175,10 @@ class FakeClipboard(
         calls += "sync $on"
     }
 
+    override fun setPcSound(on: Boolean) {
+        calls += "pcSound $on"
+    }
+
     override fun pairingChanged() {
         calls += "pairing"
     }

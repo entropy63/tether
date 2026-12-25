@@ -209,6 +209,7 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
                                 access = access,
                                 copy = copy,
                                 widgetsPlaced = widgets,
+                                pcSound = prefs.pcSound,
                             ),
                             SettingsActions(
                                 checkCopies = clipboard::allowLogs,
@@ -229,6 +230,10 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
                                 },
                                 allowLocalNetwork = localNetwork.allow,
                                 sync = ::setSync,
+                                pcSound = { on ->
+                                    app.settings.setPcSound(on)
+                                    clipboard.setPcSound(on)
+                                },
                                 dots = { on -> unlessOff("Show passwords", on, app.settings::setDots) },
                                 lockHistory = { on -> unlessOff("Turn off the lock", on, app.settings::setLockHistory) },
                                 setup = setup,

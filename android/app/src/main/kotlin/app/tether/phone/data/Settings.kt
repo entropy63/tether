@@ -20,6 +20,8 @@ data class Prefs(
     val dots: Boolean = true,
     /** The clipboard screen asks for the fingerprint (or screen lock) first. */
     val lockHistory: Boolean = true,
+    /** The paired PC may play, pause, skip and set the volume here, while sync is on. */
+    val pcSound: Boolean = true,
 )
 
 class Settings(context: Context) {
@@ -34,6 +36,7 @@ class Settings(context: Context) {
         sync = store.getBoolean(SYNC, true),
         dots = store.getBoolean(DOTS, true),
         lockHistory = store.getBoolean(LOCK, true),
+        pcSound = store.getBoolean(PC_SOUND, true),
     )
 
     fun setTheme(theme: ThemeChoice) = save { putString(THEME, theme.name) }
@@ -49,6 +52,8 @@ class Settings(context: Context) {
 
     fun setLockHistory(on: Boolean) = save { putBoolean(LOCK, on) }
 
+    fun setPcSound(on: Boolean) = save { putBoolean(PC_SOUND, on) }
+
     private fun save(edit: android.content.SharedPreferences.Editor.() -> Unit) {
         store.edit().apply(edit).apply()
         _prefs.value = load()
@@ -61,5 +66,6 @@ class Settings(context: Context) {
         const val SYNC = "clip_sync"
         const val DOTS = "clip_dots"
         const val LOCK = "clip_lock"
+        const val PC_SOUND = "pc_sound"
     }
 }

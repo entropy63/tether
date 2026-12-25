@@ -12,6 +12,8 @@ interface Link {
     fun input(handle: Long, events: String): String
     fun stats(handle: Long): String
     fun waitRing(handle: Long, secs: Int, seen: Long): String
+    fun mediaReport(handle: Long, media: String): String
+    fun mediaWait(handle: Long, secs: Int): String
     fun close(handle: Long)
     fun wake(record: String): String
 }
@@ -25,6 +27,8 @@ class NativeLink : Link {
     override fun input(handle: Long, events: String) = Native.input(handle, events)
     override fun stats(handle: Long) = Native.stats(handle)
     override fun waitRing(handle: Long, secs: Int, seen: Long) = Native.waitRing(handle, secs, seen)
+    override fun mediaReport(handle: Long, media: String) = Native.mediaReport(handle, media)
+    override fun mediaWait(handle: Long, secs: Int) = Native.mediaWait(handle, secs)
     override fun close(handle: Long) = Native.close(handle)
     override fun wake(record: String) = Native.wake(record)
 }
