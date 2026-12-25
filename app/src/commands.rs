@@ -130,15 +130,20 @@ pub fn reconnect_now(app: State<'_, App>) {
 }
 
 /// Either button pressed while connected usually means the sound has stopped: the
-/// log gets what Windows says first, so that it shows why.
+/// log gets what Windows says first, so that it shows why. Reconnect then goes
+/// through the repair, which reopens the link only if the smaller step is no use.
 pub fn after_checking(app: &App, why: &'static str, then: AudioEvent) {
     let audio = app.audio.clone();
     if audio.status().kind != StatusKind::Connected {
         return audio.send(then);
     }
+    let repair = app.repair.clone();
     std::thread::spawn(move || {
         tether_win::log_sound_check(why);
-        audio.send(then);
+        match then {
+            AudioEvent::Reconnect => repair.reconnect(),
+            then => audio.send(then),
+        }
     });
 }
 

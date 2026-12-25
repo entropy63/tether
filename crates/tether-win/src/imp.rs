@@ -44,7 +44,6 @@ pub struct WinAudio {
 struct Open {
     connection: AudioPlaybackConnection,
     token: i64,
-    phone_id: String,
 }
 
 impl WinAudio {
@@ -67,11 +66,7 @@ impl WinAudio {
     }
 
     fn try_connect(&mut self, phone_id: &str) -> windows::core::Result<Outcome> {
-        if let Some(open) = &self.conn {
-            if open.phone_id == phone_id && open.connection.State()? == AudioPlaybackConnectionState::Opened {
-                return Ok(Outcome::Connected);
-            }
-        }
+        // Never an old object again, even one that says it is open.
         self.close_current();
 
         let connection = match AudioPlaybackConnection::TryCreateFromId(&HSTRING::from(phone_id)) {
@@ -127,7 +122,7 @@ impl WinAudio {
         }
         if outcome == Outcome::Connected {
             log_sound_check_later("after connecting", SETTLED);
-            self.conn = Some(Open { connection, token, phone_id: phone_id.to_string() });
+            self.conn = Some(Open { connection, token });
         } else {
             self.generation.fetch_add(1, Ordering::SeqCst);
             let _ = connection.RemoveStateChanged(token);

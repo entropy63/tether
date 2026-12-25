@@ -46,20 +46,33 @@ machine. The Windows test run drives the installed app with a pretend phone
   at most 2 minutes late).
 - What Windows answers when another receiver app already holds the phone. Tether shows
   the "close the other app" advice only when Windows says "denied".
-- Why the sound sometimes stops until disconnect and connect. The cause is not known.
-  0.7.0 adds Reconnect and log lines; the repair it does by itself covers only a link
-  that Windows closed without saying so, or that did not stay open.
+- Why the sound sometimes stops after an automatic reconnect. The cause is not known.
+  Disconnect and Connect did not bring it back; picking another device and then the
+  phone again (on the PC) did.
+- 0.9.2 mutes the phone's entry in the Windows mixer for one second and unmutes it
+  when nothing is heard: after connecting, when the phone says it starts to play, and
+  as the first step of Reconnect. Not tried on real Bluetooth: whether the entry is
+  found, whether its meter shows the phone's sound, and whether this brings it back.
+  No more than three such restarts in a row without sound.
+- Reconnect now keeps the link closed for ten seconds. Whether the time matters is a
+  guess.
+- If Tether is ended from Task Manager in that one second, the phone's entry stays
+  muted in the volume mixer until it is unmuted there.
 
 ### Reading the log after silent sound
 
-Press **Reconnect** (or Disconnect) while it is silent, then read the lines before it:
+Press **Reconnect** while it is silent, with the phone playing, then read the lines:
 
 | Line | Points to |
 | --- | --- |
+| `audio repair (...): sound after the restart` | the PC's side of the stream had stalled |
+| `audio repair (...): still nothing after the restart` | not the stall, or the restart does not reach it |
+| `audio repair (...): the phone is not in the Windows mixer` | Windows made no stream for the phone |
+| `audio repair (...): the phone is muted or at zero on the PC` | the mixer's own setting |
+| `audio check (after the link closed): phone source active` | something else (another receiver app) holds the link open too |
 | `audio check (Reconnect pressed): phone source unplugged` or `not present` | Windows says it is connected but the sound source is not there |
 | `... phone source active, PC output silent` | the link looks right, but the phone is not sending, or not to this PC |
 | `audio: the PC's sound output changed` shortly before the silence | the output switch |
-| `... PC output muted` | the PC is muted |
 | `audio: Windows says the link is closed`, `Windows answered the open with ...` | the link dropping and failing to reopen |
 
 `phone source` is Windows' recording source for the phone (`A2DP SNK` in its name);

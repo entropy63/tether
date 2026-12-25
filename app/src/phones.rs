@@ -326,6 +326,12 @@ impl Phones {
         let mut last = self.playing.lock().unwrap_or_else(|p| p.into_inner());
         let started = playing && !std::mem::replace(&mut last.0, playing);
         last.0 = playing;
+        if started {
+            // It looks only while connected, and does nothing if the sound is there.
+            if let Some(app) = self.app.try_state::<App>() {
+                app.repair.phone_playing();
+            }
+        }
         if started && connected && last.1.is_none_or(|at| at.elapsed() >= CHECK_GAP) {
             last.1 = Some(Instant::now());
             tether_win::log_sound_check_later("the phone says it is playing", CHECK_AFTER);

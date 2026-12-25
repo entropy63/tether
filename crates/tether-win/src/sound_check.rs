@@ -2,8 +2,7 @@
 //! a silent connection can be told apart from the other ways it fails. States
 //! only: no device names, nothing that was played.
 //!
-//! It only reads. Nothing here closes or reopens a connection: a quiet output does
-//! not prove the link is broken.
+//! It only reads. What is done about silence is in `phone_sound`.
 
 use std::time::Duration;
 
@@ -17,7 +16,7 @@ use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_ALL, 
 
 /// Windows lists a phone that can play here as a recording source with this in its
 /// name, one per phone.
-const SOURCE: &str = "A2DP SNK";
+pub(crate) const SOURCE: &str = "A2DP SNK";
 /// The output is listened to this often, this many times.
 const EVERY: Duration = Duration::from_millis(100);
 const TIMES: u32 = 6;
