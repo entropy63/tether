@@ -376,6 +376,11 @@
   (async () => {
     await listen("state", (e) => apply(e.payload));
     apply(await invoke("get_state"));
+    // The window stays hidden until every script of the page has run, so that a
+    // click on the menu is never lost.
+    if (document.readyState === "loading") {
+      await new Promise((done) => document.addEventListener("DOMContentLoaded", done, { once: true }));
+    }
     await invoke("window_ready");
     await loadPhones();
     // The retry countdown only needs refreshing while this window is visible.
