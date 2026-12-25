@@ -1,0 +1,45 @@
+# Updating from 0.1.0 to 0.6.0 on the delivered installers. Builds nothing. Not for merging.
+name: upgrade check
+on:
+  push:
+    branches: [upgrade-check]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Update 0.1.0 to 0.6.0
+        shell: pwsh
+        run: ./ci/upgrade.ps1 -Old ci/fixtures/Tether_0.1.0_x64-setup.exe -New ci/fixtures/Tether_0.6.0_x64-setup.exe -Out upgrade-results
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: upgrade-results
+          path: upgrade-results
+
+  publish:
+    needs: windows
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: upgrade-results
+          path: out
+      - name: Push to the ci-results-upgrade branch
+        working-directory: out
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q -b ci-results-upgrade
+          git add -A
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "results for $GITHUB_SHA"
+          git push -qf "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY" ci-results-upgrade
