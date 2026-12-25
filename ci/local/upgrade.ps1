@@ -3,7 +3,7 @@
 # Two ways: the new installer run silently over the old app, and clicking through it.
 
 $old = Join-Path $script:root 'ci\fixtures\Tether_0.1.0_x64-setup.exe'
-$new = Join-Path $script:root 'ci\fixtures\Tether_0.6.0_x64-setup.exe'
+$new = Join-Path $script:root "ci\fixtures\Tether_$($Version)_x64-setup.exe"
 
 function Entries { @(Get-ItemProperty $script:uninstallKeys -ErrorAction SilentlyContinue | Where-Object DisplayName -like 'Tether*') }
 function RunEntry { (Get-ItemProperty $script:run -Name Tether -ErrorAction SilentlyContinue).Tether }
@@ -82,11 +82,11 @@ function Upgrade($label, [bool]$autostart, [bool]$byHand) {
   Start-Sleep 15
 
   $entries = @(Entries)
-  Check "one Tether is installed, and it is 0.6.0" ($entries.Count -eq 1 -and $entries[0].DisplayVersion -eq '0.6.0' -and (Get-Item $script:exe).VersionInfo.ProductVersion -like '0.6.0*')
+  Check "one Tether is installed, and it is $Version" ($entries.Count -eq 1 -and $entries[0].DisplayVersion -eq $Version -and (Get-Item $script:exe).VersionInfo.ProductVersion -like "$Version*")
   $apps = @(Apps)
   Check "one Tether is running, from the install folder" ($apps.Count -eq 1 -and $apps[0].ExecutablePath -eq $script:exe)
   $new06 = @(Get-Content $script:log | Select-Object -Skip $before)
-  Check "0.6.0 started and read the settings" (($new06 -match 'Tether 0\.6\.0 starting') -and ($new06 -match 'settings: Loaded') -and -not (Test-Path "$($script:cfg).bad"))
+  Check "$Version started and read the settings" (($new06 -match "Tether $([regex]::Escape($Version)) starting") -and ($new06 -match 'settings: Loaded') -and -not (Test-Path "$($script:cfg).bad"))
   $now = Get-Content $script:cfg -Raw | ConvertFrom-Json
   Check "the chosen phone is kept" ($now.audio.phone.id -ceq $wanted.audio.phone.id -and $now.audio.phone.name -ceq $wanted.audio.phone.name)
   Check "auto connect and pause are kept" ($now.audio.auto_connect -eq $wanted.audio.auto_connect -and $now.audio.paused -eq $wanted.audio.paused)

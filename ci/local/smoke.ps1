@@ -6,7 +6,7 @@
 #  - Win+V opening Tether: needs Explorer restarted;
 #  - the light and dark screenshots: needs the Windows theme changed.
 
-$setup = Join-Path $script:root 'ci\fixtures\Tether_0.6.0_x64-setup.exe'
+$setup = Join-Path $script:root "ci\fixtures\Tether_$($Version)_x64-setup.exe"
 $tool = Join-Path $script:root 'ci\fixtures\ci-tool.exe'
 $exe = $script:exe; $cfg = $script:cfg; $log = $script:log; $work = $script:work
 if ((Get-FileHash $tool).Hash -ne (Get-Content "$tool.sha256" -Raw).Trim().Split(' ')[0]) { throw 'ci-tool.exe is not the committed one' }

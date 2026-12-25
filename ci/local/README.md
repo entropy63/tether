@@ -6,6 +6,7 @@ installers in `ci/fixtures/`; nothing is built.
     powershell -ExecutionPolicy Bypass -File ci\local\run.ps1 -Look            # would it start here? changes nothing
     powershell -ExecutionPolicy Bypass -File ci\local\run.ps1 -Check upgrade   # 0.1.0 to 0.6.0, about 10 minutes
     powershell -ExecutionPolicy Bypass -File ci\local\run.ps1 -Check smoke     # the app tests, about 20 minutes
+    # the same two against 0.6.1 (built on Linux, not yet run on Windows): add -Version 0.6.1
     powershell -ExecutionPolicy Bypass -File ci\local\run.ps1 -Cleanup         # only after a run that was killed
 
 `-Yes` skips the question (it then refuses if the keyboard or mouse was used in the last

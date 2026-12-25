@@ -6,7 +6,9 @@ param(
   # Only remove what an unfinished run left behind.
   [switch]$Cleanup,
   # Only say whether a run would start here. Changes nothing.
-  [switch]$Look
+  [switch]$Look,
+  # The new build to check. 0.6.1 was built on Linux and has never run on Windows.
+  [ValidateSet('0.6.0', '0.6.1')][string]$Version = '0.6.0'
 )
 if ($PSVersionTable.PSVersion.Major -ne 5) { throw 'Use Windows PowerShell (powershell.exe), not pwsh.' }
 . (Join-Path $PSScriptRoot 'common.ps1')
@@ -24,7 +26,7 @@ if ($Cleanup) {
 }
 
 $minutes = if ($Check -eq 'smoke') { 20 } else { 10 }
-$what = if ($Check -eq 'smoke') { 'the app tests' } else { 'updating 0.1.0 to 0.6.0' }
+$what = if ($Check -eq 'smoke') { 'the app tests' } else { "updating 0.1.0 to $Version" }
 Start-Run $Out $what $minutes -Yes:$Yes
 $board = $null
 $saved = $false
