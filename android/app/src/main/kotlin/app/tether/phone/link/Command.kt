@@ -49,6 +49,14 @@ sealed class Command(private val name: String) {
             put("on", on)
         }
     }
+    /** All three parts together; `sound` is `null` to leave the sound to Windows. */
+    data class SetTvSettings(val settings: TvSettings) : Command("set_tv_settings") {
+        override fun JsonObjectBuilder.arguments() {
+            put("screen", settings.screen.wire)
+            put("lights", settings.lights.wire)
+            put("sound", settings.sound?.id)
+        }
+    }
     data class SetPhoneAudioPaused(val paused: Boolean) : Command("set_phone_audio_paused") {
         override fun JsonObjectBuilder.arguments() {
             put("paused", paused)

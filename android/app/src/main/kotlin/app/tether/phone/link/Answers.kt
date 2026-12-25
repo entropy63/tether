@@ -80,6 +80,12 @@ data class PcState(
     val mixer: Boolean = false,
     /** The PC can hold Ctrl, Win, Alt and Shift, and press letters as keys. */
     val modifiers: Boolean = false,
+    /** What TV mode does; `null` from a PC that cannot be told. */
+    val tvSettings: TvSettings? = null,
+    /** TV mode is on and its sound output did not appear. */
+    val tvSoundMissing: Boolean = false,
+    /** A wait can also tell when the phone-audio pause changes on the PC. */
+    val audioWatch: Boolean = false,
 ) {
     /** The same JSON the core sends, for remembering the last state. */
     fun toJson(): String = buildJsonObject {
@@ -110,8 +116,41 @@ data class PcState(
         put("ring", ring)
         put("mixer", mixer)
         put("modifiers", modifiers)
+        tvSettings?.let { tv ->
+            putJsonObject("tv_settings") {
+                put("screen", tv.screen.wire)
+                put("lights", tv.lights.wire)
+                put("sound", tv.sound?.let { buildJsonObject { put("id", it.id); put("name", it.name) } } ?: JsonNull)
+            }
+        }
+        put("tv_note", if (tvSoundMissing) "sound_missing" else null)
+        put("audio_watch", audioWatch)
     }.toString()
 }
+
+/** What TV mode does to the screen. */
+enum class TvScreen(val wire: String, val label: String) {
+    SecondOnly("second_only", "Second screen only"),
+    Duplicate("duplicate", "Duplicate"),
+    Extend("extend", "Extend"),
+    Keep("keep", "Don't change"),
+}
+
+/** What TV mode does to the lights. */
+enum class TvLights(val wire: String, val label: String) {
+    Off("off", "Off"),
+    Color("color", "TV mode color set on the PC"),
+    Keep("keep", "Don't change"),
+}
+
+data class TvSound(val id: String, val name: String)
+
+/** `sound` is `null` when Windows is left to decide. */
+data class TvSettings(
+    val screen: TvScreen = TvScreen.SecondOnly,
+    val lights: TvLights = TvLights.Off,
+    val sound: TvSound? = null,
+)
 
 data class Opened(val handle: Long, val record: String)
 
@@ -258,6 +297,16 @@ object Answers {
         ring = o.number("ring"),
         mixer = o.flag("mixer") == true,
         modifiers = o.flag("modifiers") == true,
+        tvSettings = (o["tv_settings"] as? JsonObject)?.let { tv ->
+            TvSettings(
+                // Something newer than this app knows is shown as left alone.
+                screen = TvScreen.entries.firstOrNull { it.wire == tv.text("screen") } ?: TvScreen.Keep,
+                lights = TvLights.entries.firstOrNull { it.wire == tv.text("lights") } ?: TvLights.Keep,
+                sound = (tv["sound"] as? JsonObject)?.let { TvSound(it.text("id")!!, it.text("name").orEmpty()) },
+            )
+        },
+        tvSoundMissing = o.text("tv_note") == "sound_missing",
+        audioWatch = o.flag("audio_watch") == true,
     )
 
     private fun JsonObject.percent(key: String) = number(key)?.coerceIn(0, 100)?.toInt()
