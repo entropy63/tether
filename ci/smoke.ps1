@@ -394,12 +394,15 @@ Check 'log holds nothing that was copied' (-not (Select-String -Path $log -Patte
 # 8. The Phones page. Nothing is paired here; no power command is ever sent.
 Stop-Tether
 Start-Process $exe -ArgumentList '--autostart'; Start-Sleep 10
-Start-Process $exe; Start-Sleep 10
+Start-Process $exe
+# The window shows itself once its page takes clicks: wait for that, not for a time.
+foreach ($i in 1..60) { if ([Win]::IsWindowVisible((SettingsWindow))) { break }; Start-Sleep -Milliseconds 500 }
+Check 'the settings window is shown before it is clicked' ([Win]::IsWindowVisible((SettingsWindow)))
+Start-Sleep 2
 if (Invoke-Ui 'Phones') {
-  # A click right after the window opens can land before the page listens: click again.
-  foreach ($i in 1..3) {
+  foreach ($i in 1..2) {
     if (Select-String -Path $log -Pattern 'phones: page shown' -Quiet) { break }
-    Start-Sleep 5
+    Say 'NOTE  the Phones page did not open on the click: clicking again'
     [void](Invoke-Ui 'Phones')
   }
   Shot 'phones-dark'
