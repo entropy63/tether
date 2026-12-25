@@ -1,5 +1,10 @@
 package app.tether.phone.clip
 
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 /**
  * The rules of capture and sync, as plain functions so that they can be tested.
  * Nothing here is ever logged.
@@ -175,3 +180,10 @@ class LaunchGate(private val gapMs: Long = 600, private val most: Int = 12, priv
         return at - now
     }
 }
+
+/** Where the PC is known to be: the addresses of the pairing and the one that last worked. */
+internal fun pcAddresses(record: String): List<String> = runCatching {
+    val pc = Json.parseToJsonElement(record).jsonObject
+    pc["addresses"]?.jsonArray.orEmpty().map { it.jsonPrimitive.content } +
+        listOfNotNull((pc["last"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.substringBeforeLast(':'))
+}.getOrDefault(emptyList())

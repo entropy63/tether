@@ -1,8 +1,11 @@
 //! A pretend PC with a clipboard history, for testing the phone app's sync: a real
 //! history and hub behind a real link server on this machine only.
 //!
-//!     cargo run -p tether-jni --example fake-sync-pc -- <folder>
+//!     cargo run -p tether-jni --example fake-sync-pc -- <folder> [addresses in the code]
 //!
+//! The address is 127.0.0.1 unless given, commas between several (10.0.2.2 is this
+//! machine as an emulator sees it).
+//! `<folder>/requests.txt` counts the sync requests that have come in.
 //! It writes the pairing code to `<folder>/qr.txt` and its history to
 //! `<folder>/history.json`, and acts on files put into the folder:
 //! `copy.txt` (a text copied on the PC), `copy-file.txt` (the path of a file copied
@@ -11,6 +14,7 @@
 
 use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, UNIX_EPOCH};
 
@@ -32,7 +36,11 @@ impl Library for History {
     }
 }
 
-struct Pc(Arc<Hub<History>>);
+struct Pc {
+    hub: Arc<Hub<History>>,
+    folder: PathBuf,
+    requests: AtomicU64,
+}
 
 fn now() -> u64 {
     UNIX_EPOCH.elapsed().map_or(0, |d| d.as_millis() as u64)
@@ -55,7 +63,9 @@ impl Handler for Pc {
         true
     }
     fn sync(&self, _phone: Fingerprint, body: Value) -> Option<Value> {
-        Some(self.0.handle(body, now).0)
+        let asked = self.requests.fetch_add(1, Ordering::Relaxed) + 1;
+        put(&self.folder, "requests.txt", &asked.to_string());
+        Some(self.hub.handle(body, now).0)
     }
 }
 
@@ -67,13 +77,16 @@ fn take(path: &Path) -> Option<String> {
 }
 
 fn put(folder: &Path, name: &str, text: &str) {
-    let part = folder.join(format!("{name}.tmp"));
+    let part = folder.join(format!("{name}.{:?}.tmp", std::thread::current().id()));
     std::fs::write(&part, text).expect("write");
     std::fs::rename(&part, folder.join(name)).expect("rename");
 }
 
 fn main() {
     let folder = PathBuf::from(std::env::args().nth(1).expect("folder"));
+    let addresses: Vec<Ipv4Addr> = std::env::args()
+        .nth(2)
+        .map_or(vec![Ipv4Addr::LOCALHOST], |list| list.split(',').map(|a| a.parse().expect("address")).collect());
     std::fs::create_dir_all(&folder).expect("folder");
     let (mut store, _) = Store::open(&folder.join("history"), &KeyProtector::new(&[9; 32])).expect("history");
     store.set_device(Device::Pc);
@@ -82,8 +95,14 @@ fn main() {
     let phones = Arc::new(Mutex::new(PhoneStore::load(folder.join("phones.json"))));
     let identity = Identity::generate().expect("identity");
     let options = ServerOptions { port: 0, discovery_port: 0, loopback_only: true };
-    let server = Server::start(options, &identity, phones, Arc::new(Pc(hub.clone()))).expect("server");
-    let code = server.open_pairing(vec![Ipv4Addr::LOCALHOST]).expect("code");
+    let server = Server::start(
+        options,
+        &identity,
+        phones,
+        Arc::new(Pc { hub: hub.clone(), folder: folder.clone(), requests: AtomicU64::new(0) }),
+    )
+    .expect("server");
+    let code = server.open_pairing(addresses).expect("code");
     put(&folder, "qr.txt", &code.to_text());
 
     let mut on = true;

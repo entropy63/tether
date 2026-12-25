@@ -16,6 +16,7 @@ import app.tether.phone.clip.CopiedFiles
 import app.tether.phone.clip.Images
 import app.tether.phone.clip.LaunchGate
 import app.tether.phone.clip.LogWatcher
+import app.tether.phone.clip.pcAddresses
 import app.tether.phone.link.sameSubnet
 import app.tether.phone.clip.OWN_MARKER
 import app.tether.phone.clip.Parts
@@ -332,5 +333,13 @@ class ClipRulesTest {
         assertFalse(sameSubnet(own, 24, "10.0.0.1"))
         assertFalse(sameSubnet(own, 24, "pc.example"))
         assertFalse(sameSubnet(own, 0, "8.8.8.8"))
+    }
+
+    @Test
+    fun the_pcs_addresses_are_those_paired_and_the_last_that_worked() {
+        val record = """{"pc":"ab","addresses":["192.168.1.10"],"last":"192.168.1.20:47900"}"""
+        assertEquals(listOf("192.168.1.10", "192.168.1.20"), pcAddresses(record))
+        assertEquals(listOf("10.0.0.2"), pcAddresses("""{"addresses":["10.0.0.2"],"last":null}"""))
+        assertEquals(emptyList<String>(), pcAddresses("not a record"))
     }
 }

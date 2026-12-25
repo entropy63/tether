@@ -65,7 +65,7 @@ jobs:
   android:
     if: ${{ !startsWith(github.ref, 'refs/heads/ci-results') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
@@ -176,6 +176,20 @@ jobs:
           $adb logcat -d -b crash > ci-android/crashes.txt
           cat ci-android/crashes.txt
           $adb shell pidof app.tether.phone
+      # The release build again, this time used: a copy each way, no network, the
+      # permissions from adb, the process killed and the phone restarted.
+      - name: Clipboard sync on the emulator, against the pretend PC
+        if: always()
+        timeout-minutes: 25
+        shell: bash
+        run: |
+          mkdir -p ci-android
+          cargo build -p tether-jni --example fake-sync-pc --locked
+          (cd android && ./gradlew --no-daemon assembleDebug assembleDebugAndroidTest assembleRelease -PemulatorAbi=true)
+          key=$(find "$HOME" -name debug.keystore | head -1)
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" sign --ks "$key" --ks-pass pass:android \
+            --out "$RUNNER_TEMP/clip-release.apk" android/app/build/outputs/apk/release/app-release-unsigned.apk
+          python3 ci/clip-emulator.py --out ci-android --release "$RUNNER_TEMP/clip-release.apk"
       - name: Note the run
         if: always()
         run: |
@@ -198,15 +212,15 @@ jobs:
         with:
           name: windows-results
           path: out
-      - name: Push to the ci-results-sync branch
+      - name: Push to the ci-results-phone-sync branch
         working-directory: out
         env:
           TOKEN: ${{ github.token }}
         run: |
-          git init -q -b ci-results-sync
+          git init -q -b ci-results-phone-sync
           git add -A
           git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "results for $GITHUB_SHA"
-          git push -qf "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY" ci-results-sync
+          git push -qf "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY" ci-results-phone-sync
 
   publish-android:
     needs: android
@@ -219,12 +233,12 @@ jobs:
         with:
           name: android-results
           path: out
-      - name: Push to the ci-results-sync-android branch
+      - name: Push to the ci-results-phone-sync-android branch
         working-directory: out
         env:
           TOKEN: ${{ github.token }}
         run: |
-          git init -q -b ci-results-sync-android
+          git init -q -b ci-results-phone-sync-android
           git add -A
           git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "results for $GITHUB_SHA"
-          git push -qf "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY" ci-results-sync-android
+          git push -qf "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY" ci-results-phone-sync-android

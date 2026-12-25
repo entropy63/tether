@@ -601,12 +601,7 @@ class ClipboardEngine(
          */
         private fun atHome(): Boolean {
             if (inFront()) return true
-            val addresses = pcs.record()?.let { record ->
-                runCatching {
-                    Json.parseToJsonElement(record).jsonObject.getValue("addresses").jsonArray
-                        .map { it.jsonPrimitive.content }
-                }.getOrNull()
-            }
+            val addresses = pcs.record()?.let(::pcAddresses)
             return addresses.isNullOrEmpty() || wifi.near(addresses)
         }
 
