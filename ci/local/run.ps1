@@ -1,14 +1,16 @@
 # Checks that run on a PC in daily use. See README.md.
 param(
-  [ValidateSet('upgrade', 'smoke')][string]$Check = 'upgrade',
+  [ValidateSet('upgrade', 'smoke', 'leftovers')][string]$Check = 'upgrade',
   [string]$Out = (Join-Path $PSScriptRoot "..\..\local-results\$Check"),
   [switch]$Yes,
   # Only remove what an unfinished run left behind.
   [switch]$Cleanup,
   # Only say whether a run would start here. Changes nothing.
   [switch]$Look,
-  # The new build to check. 0.6.1 was built on Linux and has never run on Windows.
-  [ValidateSet('0.6.0', '0.6.1')][string]$Version = '0.6.0'
+  # The new build to check. 0.6.1 crashes at start on Windows. 0.6.2 is built with LLVM's tools.
+  [ValidateSet('0.6.0', '0.6.1', '0.6.2')][string]$Version = '0.6.0',
+  # For -Check upgrade: the version updated from.
+  [ValidateSet('0.1.0', '0.6.0', '0.6.2')][string]$From = '0.1.0'
 )
 if ($PSVersionTable.PSVersion.Major -ne 5) { throw 'Use Windows PowerShell (powershell.exe), not pwsh.' }
 . (Join-Path $PSScriptRoot 'common.ps1')
@@ -26,7 +28,7 @@ if ($Cleanup) {
 }
 
 $minutes = if ($Check -eq 'smoke') { 20 } else { 10 }
-$what = if ($Check -eq 'smoke') { 'the app tests' } else { "updating 0.1.0 to $Version" }
+$what = if ($Check -eq 'smoke') { 'the app tests' } else { "updating $From to $Version" }
 Start-Run $Out $what $minutes -Yes:$Yes
 $board = $null
 $saved = $false
@@ -45,6 +47,8 @@ try {
   # After Tether has stopped, so that it does not take the old content into a history.
   if ($saved) { try { Restore-Clipboard $board } catch { Say "NOTE  the clipboard could not be put back: $($_.Exception.Message)" } }
 }
-Say "DONE  failed: $($script:failed.Count)"
+# From 0.6.2 on a lost paste is a fault of Tether's, not a known one.
+if ($Version -eq '0.6.2') { Check 'no paste was lost' ($script:lost.Count -eq 0) }
+Say "DONE  failed: $($script:failed.Count), lost pastes: $($script:lost.Count)"
 Say "Results: $($script:out)"
 if ($script:failed.Count) { exit 1 }

@@ -6,7 +6,8 @@ installers in `ci/fixtures/`; nothing is built.
     powershell -ExecutionPolicy Bypass -File ci\local\run.ps1 -Look            # would it start here? changes nothing
     powershell -ExecutionPolicy Bypass -File ci\local\run.ps1 -Check upgrade   # 0.1.0 to 0.6.0, about 10 minutes
     powershell -ExecutionPolicy Bypass -File ci\local\run.ps1 -Check smoke     # the app tests, about 20 minutes
-    # the same two against 0.6.1 (built on Linux, not yet run on Windows): add -Version 0.6.1
+    # the same two against 0.6.2: add -Version 0.6.2 (any lost paste then fails the run)
+    powershell -ExecutionPolicy Bypass -File ci\local\run.ps1 -Check leftovers -Yes   # what each version's uninstall leaves
     powershell -ExecutionPolicy Bypass -File ci\local\run.ps1 -Cleanup         # only after a run that was killed
 
 `-Yes` skips the question (it then refuses if the keyboard or mouse was used in the last
@@ -37,4 +38,4 @@ rules), Win+V opening Tether (needs Explorer restarted), light theme screenshots
 ## ci-tool.exe
 
 The smoke test's helper (fills a history, turns Win+V on), cross-built on Linux from
-`crates/tether-win/examples/ci-tool.rs` of branch `candidate-0.6.0`; hash beside it.
+`crates/tether-win/examples/ci-tool.rs` of branch `pc-0.6.2`, built for `x86_64-pc-windows-gnullvm`; hash beside it.

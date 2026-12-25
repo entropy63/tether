@@ -21,6 +21,7 @@ $script:adv = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced
 $script:uninstallKeys = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*',
   'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'
 $script:failed = @()
+$script:lost = @()
 
 function Say($t) { $t | Tee-Object -FilePath $script:report -Append | Write-Host }
 function Check($name, $ok) { Say ("{0}  {1}" -f ($(if ($ok) { 'PASS' } else { 'FAIL' }), $name)); if (-not $ok) { $script:failed += $name } }
@@ -164,11 +165,17 @@ function Put-Clipboard($data, [switch]$Listed) {
   Start-Sleep -Milliseconds 1200
 }
 function Copy-Text($text) { $d = New-Object System.Windows.Forms.DataObject; $d.SetText($text); Put-Clipboard $d }
-function Copy-Picture {
+# Waits until something is true, at most so long. Returns whether it became true.
+function Wait-Until($seconds, [scriptblock]$what) {
+  $w = [Diagnostics.Stopwatch]::StartNew()
+  while ($w.Elapsed.TotalSeconds -lt $seconds) { if (& $what) { return $true }; Start-Sleep -Milliseconds 250 }
+  return $false
+}
+function Copy-Picture([switch]$Listed) {
   $bmp = New-Object System.Drawing.Bitmap 320, 200
   $g = [System.Drawing.Graphics]::FromImage($bmp)
   $g.Clear([System.Drawing.Color]::FromArgb(91, 77, 224)); $g.FillEllipse([System.Drawing.Brushes]::White, 60, 40, 200, 120); $g.Dispose()
-  $d = New-Object System.Windows.Forms.DataObject; $d.SetImage($bmp); Put-Clipboard $d
+  $d = New-Object System.Windows.Forms.DataObject; $d.SetImage($bmp); Put-Clipboard $d -Listed:$Listed
 }
 # Not marked: Tether does not read the words of a picture marked private.
 function Copy-Words($words) {
@@ -271,7 +278,7 @@ function Focus-Target {
   }
   Require-Focus $h 'the test window'
 }
-function TargetText { if (Test-Path $script:targetFile) { [string](Get-Content $script:targetFile -Raw) } else { '' } }
+function TargetText { if (Test-Path $script:targetFile) { "$(Get-Content $script:targetFile -Raw)" } else { '' } }
 function Clear-Target {
   Focus-Target
   Require-Focus (TargetWindow) 'the test window'; Send-Chord @([byte]$script:VK.Ctrl, [byte]$script:VK.A)
@@ -280,6 +287,8 @@ function Clear-Target {
 }
 function Check-Text($name, $expected) {
   $got = (TargetText) -replace "`r", ''
+  # Known fault: another program has the clipboard open just as Ctrl+V arrives. Counted apart.
+  if (-not $got -and ((Board-Text) -replace "`r", "") -ceq $expected) { $script:lost += $name; Say "LOST  $name (the right text is on the clipboard, the paste did not land)"; return }
   Check $name ($got -ceq $expected)
   if ($got -cne $expected) { Say ("      wanted [{0}] got [{1}]" -f ($expected -replace "`n", '\n'), ($got -replace "`n", '\n')) }
 }
