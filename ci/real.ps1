@@ -19,6 +19,8 @@ public static class Win {
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
   [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, IntPtr extra);
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
@@ -323,10 +325,20 @@ Start-Sleep 1
 $events = Join-Path $files 'events.json'
 $arabic = -join [char[]](0x645, 0x631, 0x62d, 0x628, 0x627)
 $words = "typed-by-phone $arabic"
+# As a person does it: the pointer is over the box, the phone clicks, then types.
+$r = New-Object Win+RECT
+[void][Win]::GetWindowRect($hwnd, [ref]$r)
+[void][Win]::SetCursorPos([int](($r.L + $r.R) / 2), [int](($r.T + $r.B) / 2))
+[IO.File]::WriteAllText($events, (ConvertTo-Json -Compress -InputObject @(@{ 'do' = 'click'; button = 'left' })))
+Phone-Say input $phone $events | Out-Null
+Start-Sleep 1
+Say ("NOTE  the window to type into is in front: {0}" -f ([Win]::GetForegroundWindow() -eq $hwnd))
 [IO.File]::WriteAllText($events, (ConvertTo-Json -Compress -InputObject @(@{ 'do' = 'text'; text = $words })))
 $said = Phone-Say input $phone $events
-Start-Sleep 2
+Start-Sleep 3
 $got = if (Test-Path $typed) { [IO.File]::ReadAllText($typed).TrimStart([char]0xFEFF) } else { '' }
+Say ("NOTE  the box holds {0} characters: {1}" -f $got.Length, (($got.ToCharArray() | ForEach-Object { '{0:x}' -f [int]$_ }) -join ' '))
+Shot 'typed' $hwnd
 Check 'keyboard: what the phone types, English and Arabic, appears in the window' ($got -ceq $words)
 Check 'keyboard: the phone is told nothing is in the way' (($said -join ' ') -match '"blocked":null')
 [void]$target.CloseMainWindow(); if (-not $target.WaitForExit(5000)) { Stop-Process -Id $target.Id -Force }
