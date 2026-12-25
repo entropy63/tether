@@ -202,6 +202,44 @@
         </receiver>
 
         <receiver
+            android:name=".widget.OneWidget"
+            android:exported="false"
+            android:label="@string/widget_one">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_one_info" />
+        </receiver>
+        <receiver
+            android:name=".widget.TwoWidget"
+            android:exported="false"
+            android:label="@string/widget_two">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_two_info" />
+        </receiver>
+        <!-- Which actions a small widget holds. Exported for the home screen, which opens it;
+             it does nothing for any id that is not one of Tether's own widgets. -->
+        <activity
+            android:name=".widget.PickActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Tether.Dialog">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+        <receiver
+            android:name=".widget.PinnedReceiver"
+            android:exported="false" />
+        <receiver
             android:name=".widget.WidgetActionReceiver"
             android:exported="false" />
 

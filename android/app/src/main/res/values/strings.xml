@@ -2,6 +2,10 @@
 <resources>
     <string name="app_name">Tether</string>
     <string name="widget_description">Control your PC from the home screen.</string>
+    <string name="widget_one">Tether · one action</string>
+    <string name="widget_two">Tether · two actions</string>
+    <string name="widget_one_description">One button for your PC.</string>
+    <string name="widget_two_description">Two buttons for your PC.</string>
     <string name="widget_not_paired">Open Tether to pair</string>
     <!-- The picture in the widget picker. -->
     <string name="preview_pc">My PC</string>

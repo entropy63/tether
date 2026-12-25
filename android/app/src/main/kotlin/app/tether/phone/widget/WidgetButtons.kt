@@ -42,9 +42,11 @@ object WidgetButtons {
 
     fun encode(buttons: List<WidgetButton>): String = buttons.joinToString(",") { it.name }
 
-    fun decode(text: String?): List<WidgetButton> = clean(
-        text.orEmpty().split(",").mapNotNull { name -> WidgetButton.entries.firstOrNull { it.name == name } },
-    )
+    /** The names in [text], as they are: nothing is added where there are none. */
+    fun read(text: String?): List<WidgetButton> =
+        text.orEmpty().split(",").mapNotNull { name -> WidgetButton.entries.firstOrNull { it.name == name } }
+
+    fun decode(text: String?): List<WidgetButton> = clean(read(text))
 
     /** The command for a tap, from the PC's current state; `null` if the PC cannot do it. */
     fun command(button: WidgetButton, state: PcState): Command? = when (button) {

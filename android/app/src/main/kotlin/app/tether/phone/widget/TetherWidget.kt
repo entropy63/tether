@@ -6,6 +6,7 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.view.View
 import android.widget.RemoteViews
 import app.tether.phone.MainActivity
@@ -105,8 +106,11 @@ fun widgetViews(context: Context, model: WidgetModel): RemoteViews {
     return views
 }
 
-/** Explicit and immutable. Restart and Shut down open the question first. */
-private fun tap(context: Context, button: WidgetButton): PendingIntent {
+/**
+ * Explicit and immutable. Restart and Shut down open the question first. [widget] is the
+ * small widget that was pressed, so that the outcome is written on that one.
+ */
+internal fun tap(context: Context, button: WidgetButton, widget: Int? = null): PendingIntent {
     val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
     val action = "app.tether.phone.widget.${button.name}"
     return if (WidgetButtons.needsConfirm(button)) {
@@ -115,20 +119,33 @@ private fun tap(context: Context, button: WidgetButton): PendingIntent {
             .putExtra(EXTRA_BUTTON, button.name)
             // A fresh question each time.
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+            .forWidget(widget)
         PendingIntent.getActivity(context, button.ordinal + 1, intent, flags)
     } else {
-        PendingIntent.getBroadcast(context, button.ordinal + 1, actionIntent(context, button), flags)
+        PendingIntent.getBroadcast(context, button.ordinal + 1, actionIntent(context, button, widget), flags)
     }
 }
 
 const val EXTRA_BUTTON = "button"
 
-fun actionIntent(context: Context, button: WidgetButton): Intent =
+/** The address tells one widget's press from another's. */
+private fun Intent.forWidget(widget: Int?): Intent = if (widget == null) {
+    this
+} else {
+    setData(Uri.parse("tether-widget://$widget")).putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widget)
+}
+
+fun widgetOf(intent: Intent): Int? = intent
+    .getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
+    .takeIf { it != AppWidgetManager.INVALID_APPWIDGET_ID }
+
+fun actionIntent(context: Context, button: WidgetButton, widget: Int? = null): Intent =
     Intent(context, WidgetActionReceiver::class.java)
         .setAction("app.tether.phone.widget.${button.name}")
         .putExtra(EXTRA_BUTTON, button.name)
         // The person is waiting for it.
         .addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
+        .forWidget(widget)
 
 class TetherWidget : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
@@ -150,6 +167,8 @@ class TetherWidget : AppWidgetProvider() {
         }
 
         fun update(app: TetherApp, note: String? = null) {
+            // With nothing of its own to say, the news is for the small ones too.
+            if (note == null) SmallWidgets.updateAll(app)
             val manager = app.getSystemService(AppWidgetManager::class.java) ?: return
             val ids = manager.getAppWidgetIds(ComponentName(app, TetherWidget::class.java))
             if (ids.isNotEmpty()) manager.updateAppWidget(ids, widgetViews(app, model(app).copy(note = note)))

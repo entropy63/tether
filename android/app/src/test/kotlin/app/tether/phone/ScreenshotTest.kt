@@ -61,6 +61,12 @@ import app.tether.phone.ui.setup.PermissionsScreen
 import app.tether.phone.ui.theme.LocalColors
 import app.tether.phone.ui.theme.TetherTheme
 import app.tether.phone.widget.ConfirmCard
+import app.tether.phone.widget.PickCard
+import app.tether.phone.widget.PlacedSmall
+import app.tether.phone.ui.settings.SmallWidgetTile
+import app.tether.phone.widget.SmallKind
+import app.tether.phone.widget.SmallRoom
+import app.tether.phone.widget.smallViews
 import app.tether.phone.widget.WidgetButton
 import app.tether.phone.widget.WidgetButtons
 import app.tether.phone.widget.WidgetModel
@@ -477,6 +483,79 @@ class ScreenshotTest(private val theme: String) {
             val frame = activity.findViewById<FrameLayout>(android.R.id.content).getChildAt(0) as FrameLayout
             frame.getChildAt(0).captureRoboImage(file(name))
         }
+    }
+
+    /** The 1×1 and 2×1 widgets at about the size of a cell of a Galaxy home screen. */
+    private fun small(name: String, fontScale: Float = 1f) {
+        RuntimeEnvironment.setQualifiers(if (dark) "+night" else "+notnight")
+        RuntimeEnvironment.setFontScale(fontScale)
+        val activity = compose.activity
+        compose.runOnUiThread {
+            val density = activity.resources.displayMetrics.density
+            fun px(dp: Int) = (dp * density).toInt()
+            val rows = android.widget.LinearLayout(activity).apply {
+                orientation = android.widget.LinearLayout.VERTICAL
+                setBackgroundColor(if (dark) 0xFF3A3F52.toInt() else 0xFF9AA3BD.toInt())
+                setPadding(px(8), px(8), px(8), px(8))
+            }
+            val scenes = listOf(
+                Triple(Phase.Online, null, listOf(WidgetButton.Lock, WidgetButton.TvMode)),
+                Triple(Phase.Off, null, listOf(WidgetButton.Wake, WidgetButton.Sleep)),
+                Triple(Phase.Online, "Done", listOf(WidgetButton.ShutDown, WidgetButton.Restart)),
+                Triple(Phase.NoWifi, null, listOf(WidgetButton.PhoneSound, WidgetButton.PlayPause)),
+                Triple(Phase.Online, "Can't reach PC", listOf(WidgetButton.Lights, WidgetButton.Mute)),
+            )
+            scenes.forEach { (phase, note, buttons) ->
+                val model = WidgetModel(true, "Ali-PC", phase, SampleState.copy(tvMode = true), buttons, ThemeChoice.System, note)
+                val row = android.widget.LinearLayout(activity)
+                listOf(SmallKind.One to 76, SmallKind.Two to 164).forEach { (kind, width) ->
+                    val frame = FrameLayout(activity)
+                    frame.addView(smallViews(activity, model, kind, 1, SmallRoom.Status).apply(activity, frame))
+                    row.addView(frame, android.widget.LinearLayout.LayoutParams(px(width), px(98)).apply { marginEnd = px(10) })
+                }
+                rows.addView(row, android.widget.LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = px(10) })
+            }
+            activity.setContentView(
+                FrameLayout(activity).apply { addView(rows, FrameLayout.LayoutParams(px(266), px(556))) },
+            )
+        }
+        compose.waitForIdle()
+        compose.runOnUiThread {
+            val frame = activity.findViewById<FrameLayout>(android.R.id.content).getChildAt(0) as FrameLayout
+            frame.getChildAt(0).captureRoboImage(file(name))
+        }
+    }
+
+    @Test
+    fun widget_small() = small("widget-small")
+
+    @Test
+    fun widget_small_large_text() = small("widget-small-large-text", 1.5f)
+
+    @Test
+    fun widget_pick() {
+        show {
+            Box(Modifier.fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.Center) {
+                PickCard(SmallKind.Two, listOf(WidgetButton.Wake, WidgetButton.Sleep), "Save", {}, {})
+            }
+        }
+        shot("widget-pick")
+    }
+
+    @Test
+    fun widget_settings() {
+        show {
+            Column {
+                SmallWidgetTile(
+                    listOf(
+                        PlacedSmall(1, SmallKind.One, listOf(WidgetButton.Lock)),
+                        PlacedSmall(2, SmallKind.Two, listOf(WidgetButton.Wake, WidgetButton.Sleep)),
+                    ),
+                    { _, _ -> true }, { _, _ -> },
+                )
+            }
+        }
+        shot("widget-settings")
     }
 
     @Test

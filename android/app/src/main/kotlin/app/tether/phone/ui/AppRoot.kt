@@ -54,6 +54,7 @@ import app.tether.phone.ui.setup.PermissionsScreen
 import app.tether.phone.ui.setup.Scanner
 import app.tether.phone.ui.stats.StatsTab
 import app.tether.phone.ui.theme.LocalColors
+import app.tether.phone.widget.SmallWidgets
 import app.tether.phone.widget.TetherWidget
 import app.tether.phone.widget.WidgetButtons
 import app.tether.phone.widget.requestWidget
@@ -78,8 +79,12 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
     val notifications = rememberNotifications()
     // Looked at again whenever the window is back, for example from the "add widget" box.
     var widgets by remember { mutableIntStateOf(widgetsPlaced(context)) }
+    var small by remember { mutableStateOf(SmallWidgets.placed(app)) }
     val focused = LocalWindowInfo.current.isWindowFocused
-    LaunchedEffect(focused) { widgets = widgetsPlaced(context) }
+    LaunchedEffect(focused, prefs.smallWidgets) {
+        widgets = widgetsPlaced(context)
+        small = SmallWidgets.placed(app)
+    }
     var screenLock by remember { mutableStateOf(check.available) }
     // It may have been set up or taken away in Android's settings.
     LifecycleResumeEffect(check) {
@@ -215,6 +220,7 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
                                 access = access,
                                 copy = copy,
                                 widgetsPlaced = widgets,
+                                smallWidgets = small,
                                 pcSound = prefs.pcSound,
                                 tileSaid = tileSaid,
                             ),
@@ -222,6 +228,8 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
                                 checkCopies = clipboard::allowLogs,
                                 tryOtherWays = clipboard::tryOtherWays,
                                 addWidget = { requestWidget(context) },
+                                addSmall = { kind, chosen -> SmallWidgets.request(context, kind, chosen) },
+                                changeSmall = { id, chosen -> SmallWidgets.choose(app, id, chosen) },
                                 theme = app::setTheme,
                                 toggleWidgetButton = {
                                     app.settings.setWidgetButtons(WidgetButtons.toggle(prefs.widgetButtons, it))

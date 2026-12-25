@@ -52,6 +52,8 @@ import app.tether.phone.ui.clip.SyncSetup
 import app.tether.phone.ui.home.statusText
 import app.tether.phone.ui.theme.LocalColors
 import app.tether.phone.ui.theme.inter
+import app.tether.phone.widget.PlacedSmall
+import app.tether.phone.widget.SmallKind
 import app.tether.phone.widget.WidgetButton
 import app.tether.phone.widget.WidgetButtons
 import java.text.DateFormat
@@ -74,6 +76,7 @@ data class SettingsUi(
     val access: ClipAccess,
     val copy: CopyCheck = CopyCheck(),
     val widgetsPlaced: Int = 0,
+    val smallWidgets: List<PlacedSmall> = emptyList(),
     val pcSound: Boolean = true,
     /** What Android answered to the last "Add". */
     val tileSaid: String? = null,
@@ -92,6 +95,8 @@ class SettingsActions(
     val tryOtherWays: () -> Unit = {},
     /** Asks for a widget on the home screen; `false` if Android would not. */
     val addWidget: () -> Boolean = { false },
+    val addSmall: (SmallKind, List<WidgetButton>) -> Boolean = { _, _ -> false },
+    val changeSmall: (Int, List<WidgetButton>) -> Unit = { _, _ -> },
     val pcSound: (Boolean) -> Unit = {},
     val addTile: (QuickTile) -> Unit = {},
 )
@@ -190,6 +195,7 @@ fun SettingsScreen(ui: SettingsUi, actions: SettingsActions, modifier: Modifier 
             }
 
             WidgetTile(ui.widgetButtons, ui.widgetsPlaced, actions.addWidget, actions.toggleWidgetButton)
+            SmallWidgetTile(ui.smallWidgets, actions.addSmall, actions.changeSmall)
 
             Tile(Modifier.fillMaxWidth()) {
                 Row {

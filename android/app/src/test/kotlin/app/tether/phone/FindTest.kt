@@ -437,6 +437,6 @@ class RingDeviceTest {
         val exported = (info.activities.orEmpty().toList() + info.receivers.orEmpty() + info.services.orEmpty())
             .filter { it.exported && it.name.startsWith("app.tether.phone.") }
             .map { it.name.substringAfterLast('.') }
-        assertEquals(setOf("MainActivity", "ShareActivity", "SendTileService", "SyncTileService", "AudioTileService"), exported.toSet())
+        assertEquals(setOf("MainActivity", "ShareActivity", "SendTileService", "SyncTileService", "AudioTileService", "PickActivity"), exported.toSet())
     }
 }

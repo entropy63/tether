@@ -12,6 +12,8 @@ enum class ThemeChoice { System, Dark, Light }
 data class Prefs(
     val theme: ThemeChoice = ThemeChoice.System,
     val widgetButtons: List<WidgetButton> = WidgetButtons.DEFAULT,
+    /** What each small widget holds, by Android's id for it. */
+    val smallWidgets: Map<Int, List<WidgetButton>> = emptyMap(),
     /** The permissions step has been seen. */
     val setupSeen: Boolean = false,
     /** Copies go to the PC and come from it. */
@@ -32,6 +34,11 @@ class Settings(context: Context) {
     private fun load() = Prefs(
         theme = ThemeChoice.entries.firstOrNull { it.name == store.getString(THEME, null) } ?: ThemeChoice.System,
         widgetButtons = WidgetButtons.decode(store.getString(WIDGET, null)),
+        smallWidgets = store.all.keys.filter { it.startsWith(SMALL) }.mapNotNull { key ->
+            val id = key.removePrefix(SMALL).toIntOrNull() ?: return@mapNotNull null
+            val buttons = WidgetButtons.read(store.getString(key, null))
+            if (buttons.isEmpty()) null else id to buttons
+        }.toMap(),
         setupSeen = store.getBoolean(SETUP, false),
         sync = store.getBoolean(SYNC, true),
         dots = store.getBoolean(DOTS, true),
@@ -43,6 +50,11 @@ class Settings(context: Context) {
 
     fun setWidgetButtons(buttons: List<WidgetButton>) =
         save { putString(WIDGET, WidgetButtons.encode(buttons)) }
+
+    fun setSmallWidget(id: Int, buttons: List<WidgetButton>) =
+        save { putString(SMALL + id, WidgetButtons.encode(buttons)) }
+
+    fun forgetWidget(id: Int) = save { remove(SMALL + id) }
 
     fun setSetupSeen() = save { putBoolean(SETUP, true) }
 
@@ -62,6 +74,7 @@ class Settings(context: Context) {
     private companion object {
         const val THEME = "theme"
         const val WIDGET = "widget_buttons"
+        const val SMALL = "small_widget_"
         const val SETUP = "setup_seen"
         const val SYNC = "clip_sync"
         const val DOTS = "clip_dots"
