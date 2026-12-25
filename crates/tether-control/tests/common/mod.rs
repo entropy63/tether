@@ -219,9 +219,14 @@ pub struct FakeApp {
     /// Names asked about; `decline` turns the answer to no.
     pub asked: Arc<Mutex<Vec<String>>>,
     pub decline: Arc<AtomicBool>,
+    /// Tether was run as administrator.
+    pub admin: Arc<AtomicBool>,
 }
 
 impl Hooks for FakeApp {
+    fn input_allowed(&self) -> bool {
+        !self.admin.load(Ordering::SeqCst)
+    }
     fn phone_audio_paused(&self) -> Option<bool> {
         *self.paused.lock().unwrap()
     }

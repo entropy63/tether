@@ -22,6 +22,8 @@ struct State {
     last_id: u64,
     /// How often a phone was removed, so its waiting requests leave.
     removed: HashMap<Fingerprint, u64>,
+    /// Counts each phone's blocking waits: only its newest one stays.
+    waits: HashMap<Fingerprint, u64>,
     closed: bool,
 }
 
@@ -96,8 +98,18 @@ impl Calls {
             self.changed.notify_all();
         }
         let removed = state.removed.get(&phone).copied();
+        // A wait that blocks replaces this phone's earlier one, so a phone never
+        // has more than one thread waiting here.
+        if !timeout.is_zero() {
+            *state.waits.entry(phone).or_default() += 1;
+            self.changed.notify_all();
+        }
+        let mine = state.waits.get(&phone).copied();
         loop {
             if state.closed || state.removed.get(&phone).copied() != removed {
+                return None;
+            }
+            if !timeout.is_zero() && state.waits.get(&phone).copied() != mine {
                 return None;
             }
             if let Some(id) = state.current(phone, clock(), valid).filter(|id| *id != seen) {

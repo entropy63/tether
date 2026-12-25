@@ -42,7 +42,14 @@ private class FakeDevice : RingDevice {
     var dismissed = 0
     /** Android refusing from the background, without a word. */
     var refuses = false
-    var timer: Pair<Long, () -> Unit>? = null
+    val timers = mutableListOf<Pair<Long, () -> Unit>>()
+    /** The one that ends the ringing. */
+    val timer get() = timers.lastOrNull { it.first == Ringer.RING_FOR_MS }
+
+    /** As if the time of every timer of this length had come. */
+    fun pass(millis: Long) {
+        timers.filter { it.first == millis }.forEach { timers.remove(it); it.second() }
+    }
 
     override fun volume() = level
     override fun maxVolume() = 7
@@ -63,8 +70,8 @@ private class FakeDevice : RingDevice {
     }
     override fun after(millis: Long, block: () -> Unit): () -> Unit {
         val mine = millis to block
-        timer = mine
-        return { if (timer === mine) timer = null }
+        timers.add(mine)
+        return { timers.remove(mine) }
     }
 }
 
@@ -102,6 +109,27 @@ class RingerTest {
         assertEquals(1, device.announced)
         assertTrue(ringer.ring(1002))
         assertEquals(2, device.announced)
+    }
+
+    @Test
+    fun calls_right_after_the_person_pressed_stop_are_not_rung() {
+        ringer.ring(1001)
+        ringer.stopByPerson()
+        assertFalse(ringer.ring(1002))
+        assertFalse(device.sound)
+        device.pass(Ringer.QUIET_MS)
+        assertTrue(ringer.ring(1003))
+    }
+
+    @Test
+    fun a_pc_cannot_keep_the_phone_ringing() {
+        repeat(Ringer.MOST_RINGS) {
+            assertTrue(ringer.ring(it + 1L))
+            ringer.stop()
+        }
+        assertFalse(ringer.ring(100))
+        device.pass(Ringer.RINGS_FORGOTTEN_MS)
+        assertTrue(ringer.ring(101))
     }
 
     @Test

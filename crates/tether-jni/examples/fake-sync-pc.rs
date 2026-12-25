@@ -55,13 +55,18 @@ impl Handler for Pc {
     fn state(&self) -> State {
         State { input: true, stats: true, ..State::default() }
     }
-    fn input(&self, _phone: Fingerprint, events: &[InputEvent]) -> Result<Option<Blocked>, CommandError> {
+    fn input(
+        &self,
+        _phone: Fingerprint,
+        _connection: u64,
+        events: &[InputEvent],
+    ) -> Result<Option<Blocked>, CommandError> {
         for event in events {
             self.note(&serde_json::to_string(event).map_err(|_| CommandError::Failed)?);
         }
         Ok(self.folder.join("locked").exists().then_some(Blocked::LockScreen))
     }
-    fn input_ended(&self, _phone: Fingerprint) {
+    fn input_ended(&self, _phone: Fingerprint, _connection: u64) {
         self.note("ended");
     }
     fn stats(&self) -> Option<Stats> {

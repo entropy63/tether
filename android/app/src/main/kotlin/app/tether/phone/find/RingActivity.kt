@@ -78,7 +78,7 @@ class RingActivity : ComponentActivity() {
 
     private fun stop() {
         // Also puts the volume back if that failed before.
-        app.ringer.stop()
+        app.ringer.stopByPerson()
         finish()
     }
 

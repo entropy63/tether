@@ -11,6 +11,7 @@ use serde_json::Value;
 
 use crate::identity::{Fingerprint, Identity};
 use crate::pairing::PairCode;
+use crate::store::clean_name;
 use crate::timed::Timed;
 use crate::types::{Blocked, Envelope, InputEvent, PcInfo, Refusal, Request, Response, State, Stats, WakeTarget};
 use crate::{discovery, frame, tls, Command, DISCOVERY_PORT, PROTOCOL};
@@ -176,7 +177,9 @@ impl Session {
 
     pub fn info(&mut self) -> Result<PcInfo, LinkError> {
         match self.request(Request::Hello)? {
-            Response::Info { info } if info.protocol == PROTOCOL => Ok(info),
+            Response::Info { info } if info.protocol == PROTOCOL => {
+                Ok(PcInfo { pc_name: pc_name(&info.pc_name), ..info })
+            }
             _ => Err(LinkError::Protocol),
         }
     }
@@ -228,6 +231,16 @@ impl Session {
     }
 }
 
+/// The PC's word for itself, made fit to show: short, on one line.
+fn pc_name(raw: &str) -> String {
+    let name = clean_name(raw);
+    if raw.trim().is_empty() {
+        "PC".to_string()
+    } else {
+        name
+    }
+}
+
 /// Where to shout "where are you": everywhere, and the PC's own networks.
 fn broadcast_targets(record: &PcRecord) -> Vec<Ipv4Addr> {
     let mut out = vec![Ipv4Addr::BROADCAST];
@@ -246,7 +259,7 @@ pub fn pair(identity: &Identity, qr_text: &str, phone_name: &str) -> Result<PcRe
     let code = PairCode::parse(qr_text).ok_or(LinkError::BadCode)?;
     let mut record = PcRecord {
         pc: code.pc,
-        name: code.pc_name.clone(),
+        name: pc_name(&code.pc_name),
         port: code.port,
         addresses: code.addresses.clone(),
         wake: Vec::new(),
@@ -256,7 +269,7 @@ pub fn pair(identity: &Identity, qr_text: &str, phone_name: &str) -> Result<PcRe
     let request = Request::Pair { secret: code.secret, name: phone_name.to_string() };
     match session.request(request)? {
         Response::Info { info } if info.protocol == PROTOCOL => {
-            record.name = info.pc_name;
+            record.name = pc_name(&info.pc_name);
             record.wake = info.wake;
             record.last = Some(session.address);
             Ok(record)

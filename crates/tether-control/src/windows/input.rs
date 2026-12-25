@@ -12,8 +12,8 @@ use tether_link::CommandError;
 use windows::core::PWSTR;
 use windows::Win32::Foundation::{CloseHandle, ERROR_ACCESS_DENIED, HANDLE, HWND, POINT};
 use windows::Win32::Security::{
-    GetSidSubAuthority, GetSidSubAuthorityCount, GetTokenInformation, TokenIntegrityLevel, TOKEN_MANDATORY_LABEL,
-    TOKEN_QUERY,
+    GetSidSubAuthority, GetSidSubAuthorityCount, GetTokenInformation, TokenElevationType, TokenElevationTypeFull,
+    TokenIntegrityLevel, TOKEN_ELEVATION_TYPE, TOKEN_MANDATORY_LABEL, TOKEN_QUERY,
 };
 use windows::Win32::System::StationsAndDesktops::{
     CloseDesktop, GetUserObjectInformationW, OpenInputDesktop, DESKTOP_CONTROL_FLAGS, DESKTOP_READOBJECTS, UOI_NAME,
@@ -170,6 +170,30 @@ fn own_integrity() -> Option<u32> {
     static OWN: OnceLock<Option<u32>> = OnceLock::new();
     // SAFETY: the current process may always be queried.
     *OWN.get_or_init(|| unsafe { integrity(GetCurrentProcess()) }.ok())
+}
+
+/// Whether someone chose "Run as administrator" for this program. With Windows'
+/// permission questions turned off there is no such choice, and this is `false`.
+pub fn run_as_administrator() -> bool {
+    let mut token = HANDLE::default();
+    let mut kind = TOKEN_ELEVATION_TYPE::default();
+    let mut length = 0;
+    // SAFETY: the current process may always be queried; the buffer is as long as
+    // said and the token is closed below.
+    unsafe {
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token).is_err() {
+            return false;
+        }
+        let read = GetTokenInformation(
+            token,
+            TokenElevationType,
+            Some((&mut kind as *mut TOKEN_ELEVATION_TYPE).cast()),
+            std::mem::size_of::<TOKEN_ELEVATION_TYPE>() as u32,
+            &mut length,
+        );
+        let _ = CloseHandle(token);
+        read.is_ok() && kind == TokenElevationTypeFull
+    }
 }
 
 /// What is in the way of input to this window.

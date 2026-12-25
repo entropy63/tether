@@ -18,6 +18,8 @@ use crate::machine::Machine;
 
 struct Hold {
     phone: Fingerprint,
+    /// The connection that pressed it.
+    connection: u64,
     /// As the phone named it: `Left` is the primary button.
     button: MouseButton,
     /// What was pressed, so the same one is let go even if the person swaps the
@@ -89,11 +91,20 @@ impl Input {
     }
 
     /// Do what one message from `phone` says. An empty one only says "still here".
-    pub fn apply<M: Machine>(&self, machine: &M, phone: Fingerprint, events: &[InputEvent]) -> Applied {
+    pub fn apply<M: Machine>(
+        &self,
+        machine: &M,
+        phone: Fingerprint,
+        connection: u64,
+        events: &[InputEvent],
+    ) -> Applied {
         let mut state = self.state();
         if state.closed {
             return Applied { result: Err(CommandError::Unavailable), watch: false };
         }
+        // A newer connection means the phone has given up on the older one and
+        // no longer thinks it holds anything.
+        state.let_go(machine, |h| h.phone == phone && h.connection < connection);
         let mut blocked = machine.input_blocked(false);
         let mut failed = false;
         for event in events {
@@ -129,7 +140,7 @@ impl Input {
                     };
                     if pressed.is_ok() {
                         state.unsent.retain(|b| *b != physical);
-                        state.held.push(Hold { phone, button: *button, physical });
+                        state.held.push(Hold { phone, connection, button: *button, physical });
                     }
                     pressed
                 }
@@ -151,9 +162,15 @@ impl Input {
         Applied { result, watch }
     }
 
-    /// Let go of everything `phone` holds: its connection ended or it was removed.
+    /// Let go of everything `phone` holds: it was removed.
     pub fn release<M: Machine>(&self, machine: &M, phone: Fingerprint) {
         self.state().let_go(machine, |h| h.phone == phone);
+        self.changed.notify_all();
+    }
+
+    /// Let go of what one connection of `phone` holds: it ended.
+    pub fn ended<M: Machine>(&self, machine: &M, phone: Fingerprint, connection: u64) {
+        self.state().let_go(machine, |h| h.phone == phone && h.connection == connection);
         self.changed.notify_all();
     }
 

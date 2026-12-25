@@ -138,7 +138,7 @@ fn a_held_button_is_let_go_when_the_phone_is_removed() {
 
     // Telling the controller alone is enough too.
     let rig = rig();
-    rig.controller.input(rig.phone.fingerprint(), &[LEFT_DOWN]).unwrap();
+    rig.controller.input(rig.phone.fingerprint(), 1, &[LEFT_DOWN]).unwrap();
     rig.controller.forget_phone(rig.phone.fingerprint());
     assert_eq!(rig.pc.input(), ["Left down", "Left up"]);
 }
@@ -148,28 +148,73 @@ fn a_held_button_is_let_go_when_tether_stops() {
     let pc = FakeMachine::default();
     let rig = rig();
     let other = controller(&pc, &rig.app, &rig.now, &rig.state_file);
-    other.input(another_phone(), &[LEFT_DOWN]).unwrap();
+    other.input(another_phone(), 1, &[LEFT_DOWN]).unwrap();
     assert!(other.watching());
     // The watching thread holds its own part, not the controller.
     drop(other);
     assert_eq!(pc.input(), ["Left down", "Left up"]);
 
-    rig.controller.input(rig.phone.fingerprint(), &[LEFT_DOWN]).unwrap();
+    rig.controller.input(rig.phone.fingerprint(), 1, &[LEFT_DOWN]).unwrap();
     rig.controller.stop();
     assert_eq!(rig.pc.input(), ["Left down", "Left up"]);
-    assert_eq!(rig.controller.input(rig.phone.fingerprint(), &[LEFT_CLICK]), Err(CommandError::Unavailable));
+    assert_eq!(rig.controller.input(rig.phone.fingerprint(), 1, &[LEFT_CLICK]), Err(CommandError::Unavailable));
     wait_until(|| !rig.controller.watching());
+}
+
+#[test]
+fn a_newer_connection_lets_go_of_what_the_older_one_held() {
+    let rig = rig();
+    let phone = rig.phone.fingerprint();
+    rig.controller.input(phone, 1, &[LEFT_DOWN]).unwrap();
+    // Wi-Fi blipped: the phone is on a new connection and holds nothing.
+    rig.controller.input(phone, 2, &[InputEvent::Move { dx: 1, dy: 0 }]).unwrap();
+    assert_eq!(rig.pc.input(), ["Left down", "Left up", "move 1 0"]);
+    // The old connection ending later changes nothing on the new one.
+    rig.controller.input(phone, 2, &[LEFT_DOWN]).unwrap();
+    rig.controller.input_ended(phone, 1);
+    assert_eq!(rig.pc.input().len(), 4);
+    rig.controller.input_ended(phone, 2);
+    assert_eq!(rig.pc.input().last().unwrap(), "Left up");
+}
+
+#[test]
+fn run_as_administrator_means_no_mouse_or_keyboard() {
+    let mut rig = rig();
+    rig.app.admin.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert!(!rig.session.state().unwrap().input);
+    let refused = rig.session.input(vec![LEFT_CLICK]).unwrap_err();
+    assert_eq!(refused, LinkError::Command(CommandError::Unavailable));
+    assert!(rig.pc.input().is_empty());
+}
+
+#[test]
+fn a_phone_has_only_its_newest_wait() {
+    let rig = rig();
+    let phone = rig.phone.fingerprint();
+    let controller = &rig.controller;
+    std::thread::scope(|scope| {
+        let started = Instant::now();
+        let old = scope.spawn(move || controller.wait_ring(phone, 0, Duration::from_secs(30)));
+        std::thread::sleep(Duration::from_millis(200));
+        // Asking without waiting leaves the waiting one alone.
+        assert_eq!(controller.wait_ring(phone, 0, Duration::ZERO), Some(None));
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(!old.is_finished());
+        assert_eq!(controller.wait_ring(phone, 0, Duration::from_millis(300)), Some(None));
+        assert_eq!(old.join().unwrap(), Some(None));
+        assert!(started.elapsed() < Duration::from_secs(10));
+    });
 }
 
 #[test]
 fn two_phones_share_the_one_mouse() {
     let rig = rig();
     let (one, two) = (another_phone(), another_phone());
-    rig.controller.input(one, &[LEFT_DOWN]).unwrap();
-    rig.controller.input(two, &[LEFT_DOWN]).unwrap();
-    rig.controller.input(one, &[LEFT_UP]).unwrap();
+    rig.controller.input(one, 1, &[LEFT_DOWN]).unwrap();
+    rig.controller.input(two, 2, &[LEFT_DOWN]).unwrap();
+    rig.controller.input(one, 1, &[LEFT_UP]).unwrap();
     assert_eq!(rig.pc.input(), ["Left down"], "the other still holds it");
-    rig.controller.input_ended(two);
+    rig.controller.input_ended(two, 2);
     assert_eq!(rig.pc.input(), ["Left down", "Left up"]);
 }
 
@@ -239,9 +284,9 @@ fn a_release_windows_refused_is_sent_again() {
     // Long enough that the silence does not come first on a busy machine.
     let rig = short_silence(2000);
     let phone = rig.phone.fingerprint();
-    rig.controller.input(phone, &[LEFT_DOWN]).unwrap();
+    rig.controller.input(phone, 1, &[LEFT_DOWN]).unwrap();
     rig.pc.pc().refuses_input = true;
-    rig.controller.input_ended(phone);
+    rig.controller.input_ended(phone, 1);
     std::thread::sleep(Duration::from_millis(400));
     assert_eq!(rig.pc.input(), ["Left down"]);
     rig.pc.pc().refuses_input = false;
@@ -285,12 +330,11 @@ fn the_pc_is_read_once_per_request_and_one_at_a_time() {
     let readers: Vec<_> = (0..4)
         .map(|_| {
             let controller = rig.controller.clone();
-            std::thread::spawn(move || controller.stats().unwrap())
+            std::thread::spawn(move || controller.stats())
         })
         .collect();
-    for reader in readers {
-        reader.join().unwrap();
-    }
+    let answered = readers.into_iter().filter_map(|r| r.join().unwrap()).count();
+    assert!(answered >= 1, "a reading asked during another is refused, not queued");
     assert_eq!(rig.pc.pc().reading, (0, 1), "never two together");
 
     // What cannot be right is left out.

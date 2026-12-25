@@ -5,7 +5,7 @@
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Shutdown, SocketAddr, SocketAddrV4, TcpListener, TcpStream, UdpSocket};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -51,13 +51,19 @@ pub trait Handler: Send + Sync + 'static {
     fn sync(&self, _phone: Fingerprint, _body: Value) -> Option<Value> {
         None
     }
-    /// Mouse and keyboard from a paired phone. `events` has passed
+    /// Mouse and keyboard from a paired phone, on its connection `connection` (a
+    /// later one has a higher number). `events` has passed
     /// [`InputEvent::batch_is_valid`]; it may be empty, which only says "still here".
-    fn input(&self, _phone: Fingerprint, _events: &[InputEvent]) -> Result<Option<Blocked>, CommandError> {
+    fn input(
+        &self,
+        _phone: Fingerprint,
+        _connection: u64,
+        _events: &[InputEvent],
+    ) -> Result<Option<Blocked>, CommandError> {
         Err(CommandError::Unavailable)
     }
     /// A connection that sent input has ended: let go of whatever it held.
-    fn input_ended(&self, _phone: Fingerprint) {}
+    fn input_ended(&self, _phone: Fingerprint, _connection: u64) {}
     /// Read the PC once. May take about a second. `None`: this PC does not tell.
     fn stats(&self) -> Option<Stats> {
         None
@@ -79,12 +85,13 @@ pub trait Handler: Send + Sync + 'static {
 struct InputUse<'a> {
     handler: &'a dyn Handler,
     phone: Option<Fingerprint>,
+    connection: u64,
 }
 
 impl Drop for InputUse<'_> {
     fn drop(&mut self) {
         if let Some(phone) = self.phone {
-            self.handler.input_ended(phone);
+            self.handler.input_ended(phone, self.connection);
         }
     }
 }
@@ -134,6 +141,7 @@ struct Shared {
     window: Mutex<Window>,
     live: Mutex<Vec<Live>>,
     next_id: AtomicU64,
+    input_gate: RwLock<()>,
     stop: AtomicBool,
     pc: Fingerprint,
 }
@@ -169,6 +177,7 @@ impl Server {
             window: Mutex::new(Window::default()),
             live: Mutex::new(Vec::new()),
             next_id: AtomicU64::new(1),
+            input_gate: RwLock::new(()),
             stop: AtomicBool::new(false),
             pc: identity.fingerprint(),
         });
@@ -227,6 +236,8 @@ impl Server {
     /// Forget a phone and cut its connections at once.
     pub fn remove_phone(&self, phone: Fingerprint) -> io::Result<bool> {
         let removed = lock(&self.shared.store).remove(phone);
+        // Wait out any input that was checked before the phone was removed.
+        drop(self.shared.input_gate.write().unwrap_or_else(|p| p.into_inner()));
         for live in lock(&self.shared.live).iter().filter(|l| l.phone == Some(phone)) {
             let _ = live.stream.shutdown(Shutdown::Both);
         }
@@ -350,7 +361,7 @@ fn serve(stream: TcpStream, config: Arc<ServerConfig>, shared: &Shared, id: u64)
 
     let mut last_seq = 0u64;
     let mut admitted = false;
-    let mut input = InputUse { handler: shared.handler.as_ref(), phone: None };
+    let mut input = InputUse { handler: shared.handler.as_ref(), phone: None, connection: id };
     loop {
         let message: Envelope<Request> = frame::read(&mut tls)?;
         if message.seq <= last_seq {
@@ -385,15 +396,19 @@ fn serve(stream: TcpStream, config: Arc<ServerConfig>, shared: &Shared, id: u64)
                     Request::GetState => Response::State { state: state_for(shared, phone) },
                     Request::Run { command } => run(shared, phone, &command),
                     Request::Input { events } => {
-                        let result = if InputEvent::batch_is_valid(&events) {
-                            input.phone = Some(phone);
-                            shared.handler.input(phone, &events)
+                        // Held while the input happens, so that "Remove" at the PC
+                        // returns only when nothing more of this phone can follow.
+                        let _gate = shared.input_gate.read().unwrap_or_else(|p| p.into_inner());
+                        if !lock(&shared.store).is_paired(phone) {
+                            Response::Refused { why: Refusal::NotPaired }
+                        } else if !InputEvent::batch_is_valid(&events) {
+                            Response::Refused { why: Refusal::Command(CommandError::Invalid) }
                         } else {
-                            Err(CommandError::Invalid)
-                        };
-                        match result {
-                            Ok(blocked) => Response::Input { blocked },
-                            Err(e) => Response::Refused { why: Refusal::Command(e) },
+                            input.phone = Some(phone);
+                            match shared.handler.input(phone, id, &events) {
+                                Ok(blocked) => Response::Input { blocked },
+                                Err(e) => Response::Refused { why: Refusal::Command(e) },
+                            }
                         }
                     }
                     Request::Stats => match shared.handler.stats() {

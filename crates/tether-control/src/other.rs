@@ -98,6 +98,10 @@ impl Machine for SystemMachine {
     }
 }
 
+pub fn run_as_administrator() -> bool {
+    false
+}
+
 pub fn public_network() -> bool {
     false
 }

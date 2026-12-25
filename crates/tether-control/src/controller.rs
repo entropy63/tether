@@ -27,6 +27,11 @@ pub trait Hooks: Send + Sync + 'static {
     /// Ask the person at the PC whether this phone may pair; blocks until answered.
     /// `name` is the phone's own word for itself. No default: silence is "no".
     fn approve_pairing(&self, name: &str) -> bool;
+    /// Whether phones may use the mouse and keyboard at all. The app says no when
+    /// someone ran it as administrator, so a phone never types into admin windows.
+    fn input_allowed(&self) -> bool {
+        true
+    }
     /// Answer a clipboard sync message from a paired phone (see `tether-sync`).
     /// `None`: this app does not sync.
     fn sync(&self, _body: Value) -> Option<Value> {
@@ -336,19 +341,24 @@ impl<M: Machine> Handler for Controller<M> {
             tv_mode: (projection.is_some() || saved.tv_mode).then_some(saved.tv_mode),
             timer: self.timer_state(),
             phone_audio_paused: self.inner.hooks.phone_audio_paused(),
-            input: machine.has_input(),
+            input: machine.has_input() && self.inner.hooks.input_allowed(),
             stats: machine.has_stats(),
             // The server fills this in for the phone that asked.
             ring: None,
         }
     }
 
-    fn input(&self, phone: Fingerprint, events: &[InputEvent]) -> Result<Option<Blocked>, CommandError> {
+    fn input(
+        &self,
+        phone: Fingerprint,
+        connection: u64,
+        events: &[InputEvent],
+    ) -> Result<Option<Blocked>, CommandError> {
         let inner = &self.inner;
-        if !inner.machine.has_input() {
+        if !inner.machine.has_input() || !inner.hooks.input_allowed() {
             return Err(CommandError::Unavailable);
         }
-        let applied = inner.input.apply(&inner.machine, phone, events);
+        let applied = inner.input.apply(&inner.machine, phone, connection, events);
         if applied.watch {
             let watched = inner.clone();
             let started = std::thread::Builder::new()
@@ -362,8 +372,8 @@ impl<M: Machine> Handler for Controller<M> {
         applied.result
     }
 
-    fn input_ended(&self, phone: Fingerprint) {
-        self.inner.input.release(&self.inner.machine, phone);
+    fn input_ended(&self, phone: Fingerprint, connection: u64) {
+        self.inner.input.ended(&self.inner.machine, phone, connection);
     }
 
     fn stats(&self) -> Option<Stats> {
@@ -371,7 +381,12 @@ impl<M: Machine> Handler for Controller<M> {
         if !machine.has_stats() {
             return None;
         }
-        let _one = lock(&self.inner.reading);
+        // One at a time, and none queued: a second request is refused.
+        let _one = match self.inner.reading.try_lock() {
+            Ok(guard) => guard,
+            Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => return None,
+        };
         Some(stats::tidy(machine.stats()))
     }
 

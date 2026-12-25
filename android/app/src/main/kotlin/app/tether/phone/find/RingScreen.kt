@@ -66,7 +66,8 @@ fun RingScreen(pcName: String, stop: () -> Unit, modifier: Modifier = Modifier) 
             ) { Glyph(R.drawable.ic_ring, 48.dp, colors.onAccent) }
         }
         Spacer(Modifier.height(48.dp))
-        Label("$pcName is looking\nfor this phone", inter(26f, 750), align = TextAlign.Center)
+        // A PC's name never pushes the Stop button off the screen.
+        Label("$pcName is looking\nfor this phone", inter(26f, 750), align = TextAlign.Center, lines = 4)
         Label(
             "Ringing at full volume", inter(15f, 450), Modifier.padding(top = 10.dp), colors.muted,
             TextAlign.Center,

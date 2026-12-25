@@ -19,7 +19,9 @@ use serde_json::Value;
 use tauri::{AppHandle, Emitter, Manager, State, Window, WindowEvent};
 use tether_clip::Protector;
 use tether_control::approval::{Approval, ANSWER_TIME};
-use tether_control::{firewall, net, public_network, Controller, Hooks, LightsSetting, Machine, SystemMachine};
+use tether_control::{
+    firewall, net, public_network, run_as_administrator, Controller, Hooks, LightsSetting, Machine, SystemMachine,
+};
 use tether_link::{CommandError, Fingerprint, Identity, PhoneStore, Server, ServerOptions};
 use tether_win::Dpapi;
 
@@ -48,6 +50,10 @@ impl Hooks for AppHooks {
         app.update(&self.0, |s| s.audio.paused = paused).map_err(|_| CommandError::Failed)?;
         commands::push_state(&self.0);
         Ok(())
+    }
+
+    fn input_allowed(&self) -> bool {
+        !run_as_administrator()
     }
 
     fn sync(&self, body: Value) -> Option<Value> {
@@ -445,6 +451,9 @@ fn watch(app: AppHandle, shown: u64) {
 
 /// Called once at start-up, after the app's own state is in place.
 pub fn start(app: &AppHandle, data: &Path, local: &Path) {
+    if run_as_administrator() {
+        log::warn!("phones: run as administrator, so the phone's mouse and keyboard are off");
+    }
     let controller = Arc::new(Controller::new(SystemMachine, AppHooks(app.clone()), local.join("phone-control.json")));
     let store = PhoneStore::load(data.join("phones.json"));
     let paired = !store.phones().is_empty();

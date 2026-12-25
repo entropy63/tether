@@ -19,6 +19,7 @@ use crate::machine::Machine;
 use crate::net::Adapter;
 
 pub use adapters::public_network;
+pub use input::run_as_administrator;
 
 /// Holds nothing: every call asks Windows afresh, from whatever thread it is on.
 #[derive(Default)]

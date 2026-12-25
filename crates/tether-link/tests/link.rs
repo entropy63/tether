@@ -18,6 +18,7 @@ struct FakePc {
     synced: Mutex<Vec<Fingerprint>>,
     inputs: Mutex<Vec<InputEvent>>,
     input_ended: Mutex<Vec<Fingerprint>>,
+    connections: Mutex<Vec<u64>>,
     ring: Mutex<Option<u64>>,
 }
 
@@ -50,11 +51,18 @@ impl Handler for FakePc {
         self.synced.lock().unwrap().push(phone);
         Some(json!({ "echo": body }))
     }
-    fn input(&self, _phone: Fingerprint, events: &[InputEvent]) -> Result<Option<Blocked>, CommandError> {
+    fn input(
+        &self,
+        _phone: Fingerprint,
+        connection: u64,
+        events: &[InputEvent],
+    ) -> Result<Option<Blocked>, CommandError> {
+        self.connections.lock().unwrap().push(connection);
         self.inputs.lock().unwrap().extend_from_slice(events);
         Ok(events.iter().any(|e| matches!(e, InputEvent::Key { key: Key::Escape })).then_some(Blocked::LockScreen))
     }
-    fn input_ended(&self, phone: Fingerprint) {
+    fn input_ended(&self, phone: Fingerprint, connection: u64) {
+        assert_eq!(self.connections.lock().unwrap().last(), Some(&connection));
         self.input_ended.lock().unwrap().push(phone);
     }
     fn stats(&self) -> Option<Stats> {
@@ -380,8 +388,15 @@ fn removing_a_phone_ends_its_input() {
     let mut session = Session::open(&phone, &record).unwrap();
     session.input(vec![InputEvent::Button { button: MouseButton::Left, down: true }]).unwrap();
     rig.server.remove_phone(phone.fingerprint()).unwrap();
+    assert_eq!(
+        session.input(vec![InputEvent::Click { button: MouseButton::Left }]).unwrap_err(),
+        LinkError::Unreachable
+    );
+    assert_eq!(rig.pc.inputs.lock().unwrap().len(), 1, "nothing gets in after the removal");
+    // Windows does not wake a read that is already waiting when the socket is shut
+    // down, so the connection is over once the phone lets go of it.
+    drop(session);
     assert!(until(|| *rig.pc.input_ended.lock().unwrap() == [phone.fingerprint()]));
-    assert_eq!(session.input(Vec::new()).unwrap_err(), LinkError::Unreachable);
 }
 
 #[test]

@@ -95,7 +95,6 @@ class RingLoop(
     private fun work(mine: Run) {
         var handle: Long? = null
         var failures = 0
-        var last: Long? = null
 
         fun close() {
             handle?.let { runCatching { port.close(it) } }
@@ -144,10 +143,10 @@ class RingLoop(
                         val number = answer.value
                         if (mine.stopped) break
                         if (number != null) ring(number)
-                        // A PC that answers at once, and with nothing new, is not asked in a loop.
-                        val soon = System.nanoTime() - asked < soonMs * 1_000_000
-                        if (soon && (number == null || number == last)) mine.poked.tryAcquire(soonMs, TimeUnit.MILLISECONDS)
-                        last = number ?: last
+                        // A PC that answers at once, whatever it says, is not asked in a loop.
+                        if (System.nanoTime() - asked < soonMs * 1_000_000) {
+                            mine.poked.tryAcquire(soonMs, TimeUnit.MILLISECONDS)
+                        }
                     }
                     is Answer.Error -> {
                         close()

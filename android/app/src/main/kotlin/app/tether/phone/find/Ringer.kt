@@ -33,6 +33,10 @@ class Ringer(private val device: RingDevice, private val memory: RingMemory) {
     private val _ringing = MutableStateFlow(false)
     val ringing: StateFlow<Boolean> = _ringing.asStateFlow()
     private var timeout: (() -> Unit)? = null
+    /** Calls that arrive just after the person pressed Stop are not rung. */
+    private var quiet = false
+    /** How often it started ringing lately, so no PC can keep it going. */
+    private var recent = 0
 
     val seen: Long
         @Synchronized get() = memory.seen
@@ -42,17 +46,40 @@ class Ringer(private val device: RingDevice, private val memory: RingMemory) {
     fun ring(number: Long): Boolean {
         if (number == memory.seen) return false
         memory.seen = number
+        if (quiet || (!_ringing.value && recent >= MOST_RINGS)) return false
         // A new call while ringing only starts the minute again.
         timeout?.invoke()
         timeout = device.after(RING_FOR_MS, ::stop)
         if (!_ringing.value) {
             if (memory.previousVolume == null) memory.previousVolume = device.volume()
             _ringing.value = true
+            recent++
+            device.after(RINGS_FORGOTTEN_MS, ::forgetOneRing)
             device.setVolume(device.maxVolume())
             device.startSound()
             device.announce()
         }
         return true
+    }
+
+    /** The person pressed Stop: the phone is in their hand. */
+    @Synchronized
+    fun stopByPerson() {
+        if (_ringing.value) {
+            quiet = true
+            device.after(QUIET_MS, ::endQuiet)
+        }
+        stop()
+    }
+
+    @Synchronized
+    private fun endQuiet() {
+        quiet = false
+    }
+
+    @Synchronized
+    private fun forgetOneRing() {
+        recent--
     }
 
     @Synchronized
@@ -98,5 +125,9 @@ class Ringer(private val device: RingDevice, private val memory: RingMemory) {
 
     companion object {
         const val RING_FOR_MS = 60_000L
+        const val QUIET_MS = 10_000L
+        /** Most ringings within [RINGS_FORGOTTEN_MS]. */
+        const val MOST_RINGS = 6
+        const val RINGS_FORGOTTEN_MS = 10 * 60_000L
     }
 }

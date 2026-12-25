@@ -30,9 +30,9 @@ pub use machine::Machine;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
-pub use windows::{firewall, public_network, SystemMachine};
+pub use windows::{firewall, public_network, run_as_administrator, SystemMachine};
 
 #[cfg(not(windows))]
 mod other;
 #[cfg(not(windows))]
-pub use other::{firewall, public_network, SystemMachine};
+pub use other::{firewall, public_network, run_as_administrator, SystemMachine};
