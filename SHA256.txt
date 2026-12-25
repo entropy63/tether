@@ -1,0 +1,2 @@
+cea6c4617349036a2518faaceaa2cd37b346ace9bbaf12d92d8581bcc0458b6b  Tether_0.9.4_x64-setup.exe
+a79189473680acd77bcad4c20dd6d999cf680d567b6746b8afec400c185feb0c  Tether-0.6.2.apk
