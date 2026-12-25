@@ -95,7 +95,8 @@ sealed interface ScreenPacket {
     class Picture(val key: Boolean, val data: ByteArray) : ScreenPacket
     data class Hidden(val hidden: Boolean) : ScreenPacket
     data object Beat : ScreenPacket
-    data class End(val stopped: Boolean) : ScreenPacket
+    /** [blind]: the PC found nothing to see, its screen off or its lid closed. */
+    data class End(val stopped: Boolean, val blind: Boolean = false) : ScreenPacket
     data class Sizes(val info: ScreenInfo) : ScreenPacket
 
     /** In parts of the screen, 0 to 1; `null` when the pointer is on another one. */
@@ -109,7 +110,7 @@ sealed interface ScreenPacket {
                 1 -> Picture(false, data)
                 2 -> Picture(true, data)
                 3 -> Hidden(second == 'h'.code)
-                5 -> End(second == 's'.code)
+                5 -> End(second == 's'.code, second == 'b'.code)
                 6 -> ScreenInfo.parse(data.decodeToString(1, data.size))?.let(::Sizes) ?: Beat
                 8 -> Pointer(
                     if (data.size < 5) {

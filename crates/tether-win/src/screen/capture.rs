@@ -1,5 +1,10 @@
-//! One screen as pictures on the graphics card: Desktop Duplication, then scaled
-//! and turned into NV12 by the card's video processor.
+//! One screen as pictures on the graphics card, scaled and turned into NV12 by the
+//! card's video processor. There are three ways to see it: Desktop Duplication
+//! first; where that hands out nothing (seen on a laptop with its lid closed),
+//! a plain copy of the desktop (GDI); and last Windows.Graphics.Capture, which
+//! Windows draws a yellow border around.
+
+use std::time::{Duration, Instant};
 
 use windows::core::{Interface, Result};
 use windows::Win32::Foundation::{E_FAIL, HMODULE, RECT};
@@ -8,15 +13,49 @@ use windows::Win32::Graphics::Direct3D10::ID3D10Multithread;
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Graphics::Dxgi::{
-    IDXGIOutputDuplication, IDXGIResource, DXGI_ERROR_WAIT_TIMEOUT, DXGI_OUTDUPL_FRAME_INFO,
+    Common::DXGI_MODE_ROTATION_IDENTITY, IDXGIOutputDuplication, IDXGIResource, DXGI_ERROR_WAIT_TIMEOUT,
+    DXGI_OUTDUPL_FRAME_INFO,
 };
 
+use super::gdi::Gdi;
+use super::graphics::Graphics;
 use super::outputs::Output;
 
 /// Pictures the encoder may still be reading while the next one is made.
 const RING: usize = 4;
 
-/// What the duplication has done, for the watchdog and for the probe.
+/// The way the screen is looked at.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Method {
+    Duplication,
+    Gdi,
+    Graphics,
+}
+
+impl Method {
+    pub const ALL: [Method; 3] = [Method::Duplication, Method::Gdi, Method::Graphics];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Method::Duplication => "desktop duplication",
+            Method::Gdi => "GDI copy",
+            Method::Graphics => "Windows.Graphics.Capture",
+        }
+    }
+
+    /// The one to try when this one shows nothing.
+    pub fn next(self) -> Option<Method> {
+        Self::ALL.get(self as usize + 1).copied()
+    }
+}
+
+enum Source {
+    Duplication(IDXGIOutputDuplication),
+    Gdi(Gdi),
+    Graphics(Graphics),
+}
+
+/// What the looking has done, for the watchdog and for the probe.
 #[derive(Default)]
 pub(super) struct Seen {
     pub tries: u32,
@@ -25,12 +64,16 @@ pub(super) struct Seen {
     pub new_images: u32,
     pub pointer_only: u32,
     pub scaled: u32,
+    /// Pictures that were all black, held back while nothing else had been seen.
+    pub black: u32,
+    /// The first picture came this long after the start.
+    pub first: Option<Duration>,
     /// The first failure of each call.
     pub errors: Vec<(&'static str, windows::core::Error)>,
 }
 
 impl Seen {
-    fn note<T>(&mut self, call: &'static str, result: Result<T>) -> Result<T> {
+    pub(super) fn note<T>(&mut self, call: &'static str, result: Result<T>) -> Result<T> {
         if let Err(e) = &result {
             if !self.errors.iter().any(|(c, _)| *c == call) {
                 self.errors.push((call, e.clone()));
@@ -43,7 +86,9 @@ impl Seen {
 pub(super) struct Capture {
     pub device: ID3D11Device,
     pub context: ID3D11DeviceContext,
-    duplication: IDXGIOutputDuplication,
+    source: Source,
+    pub method: Method,
+    started: Instant,
     /// The screen as last seen.
     last: ID3D11Texture2D,
     video: ID3D11VideoContext,
@@ -56,11 +101,11 @@ pub(super) struct Capture {
     pub seen: Seen,
 }
 
-fn missing() -> windows::core::Error {
+pub(super) fn missing() -> windows::core::Error {
     E_FAIL.into()
 }
 
-fn texture(
+pub(super) fn texture(
     device: &ID3D11Device,
     width: u32,
     height: u32,
@@ -87,7 +132,7 @@ fn texture(
 
 impl Capture {
     /// `width` and `height`: the size of the pictures wanted.
-    pub fn new(screen: &Output, width: u32, height: u32, fps: u32) -> Result<Self> {
+    pub fn new(method: Method, screen: &Output, width: u32, height: u32, fps: u32) -> Result<Self> {
         // SAFETY: COM calls with complete descriptions; every out-pointer is checked.
         unsafe {
             let (mut device, mut context) = (None, None);
@@ -106,10 +151,25 @@ impl Capture {
             let context: ID3D11DeviceContext = context.ok_or_else(missing)?;
             // The encoder uses the device from its own threads.
             let _ = device.cast::<ID3D10Multithread>()?.SetMultithreadProtected(true);
-            let duplication = screen.output.DuplicateOutput(&device)?;
-            let desc = duplication.GetDesc();
-            // Unturned, as the duplication gives it.
-            let (sw, sh) = (desc.ModeDesc.Width, desc.ModeDesc.Height);
+            // Unturned, as the duplication gives it; the other two see it as the
+            // person does.
+            let (source, sw, sh, rotation) = match method {
+                Method::Duplication => {
+                    let duplication = screen.output.DuplicateOutput(&device)?;
+                    let desc = duplication.GetDesc();
+                    let (w, h) = (desc.ModeDesc.Width, desc.ModeDesc.Height);
+                    (Source::Duplication(duplication), w, h, screen.rotation)
+                }
+                Method::Gdi => {
+                    let gdi = Gdi::new(screen)?;
+                    (Source::Gdi(gdi), screen.width, screen.height, DXGI_MODE_ROTATION_IDENTITY)
+                }
+                Method::Graphics => {
+                    let graphics = Graphics::new(&device, screen)?;
+                    let (w, h) = graphics.size();
+                    (Source::Graphics(graphics), w, h, DXGI_MODE_ROTATION_IDENTITY)
+                }
+            };
             let last = texture(
                 &device,
                 sw,
@@ -134,7 +194,7 @@ impl Capture {
             let enumerator = video_device.CreateVideoProcessorEnumerator(&content)?;
             let processor = video_device.CreateVideoProcessor(&enumerator, 0)?;
             // Turn it the way the person sees it.
-            let turn = match screen.rotation {
+            let turn = match rotation {
                 DXGI_MODE_ROTATION_ROTATE90 => Some(D3D11_VIDEO_PROCESSOR_ROTATION_90),
                 DXGI_MODE_ROTATION_ROTATE180 => Some(D3D11_VIDEO_PROCESSOR_ROTATION_180),
                 DXGI_MODE_ROTATION_ROTATE270 => Some(D3D11_VIDEO_PROCESSOR_ROTATION_270),
@@ -177,7 +237,9 @@ impl Capture {
             Ok(Self {
                 device,
                 context,
-                duplication,
+                source,
+                method,
+                started: Instant::now(),
                 last,
                 video,
                 processor,
@@ -194,33 +256,56 @@ impl Capture {
     /// error means the screen is gone for now: the lock screen, an administrator
     /// question, another size.
     pub fn grab(&mut self) -> Result<bool> {
-        // SAFETY: a frame that was acquired is released before returning.
-        unsafe {
-            let mut info = DXGI_OUTDUPL_FRAME_INFO::default();
-            let mut resource: Option<IDXGIResource> = None;
-            self.seen.tries += 1;
-            match self.duplication.AcquireNextFrame(0, &mut info, &mut resource) {
-                Ok(()) => {}
-                Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => {
-                    self.seen.nothing_new += 1;
-                    return Ok(false);
+        self.seen.tries += 1;
+        let changed = match &mut self.source {
+            // SAFETY: a frame that was acquired is released before returning.
+            Source::Duplication(duplication) => unsafe {
+                duplicated(duplication, &self.context, &self.last, self.empty, &mut self.seen)?
+            },
+            Source::Gdi(gdi) => gdi.grab(&self.context, &self.last, &mut self.seen)?,
+            Source::Graphics(graphics) => graphics.grab(&self.context, &self.last, &mut self.seen)?,
+        };
+        match changed {
+            Some(changed) => {
+                if changed {
+                    self.seen.first.get_or_insert_with(|| self.started.elapsed());
+                    self.empty = false;
                 }
-                Err(e) => return self.seen.note("AcquireNextFrame", Err(e)),
+                Ok(changed)
             }
-            self.seen.frames += 1;
-            self.seen.new_images += u32::from(info.LastPresentTime != 0);
-            self.seen.pointer_only += u32::from(info.LastPresentTime == 0);
-            // Zero: only the pointer moved.
-            let changed = info.LastPresentTime != 0 || self.empty;
-            let copied = match resource {
-                Some(r) if changed => r.cast::<ID3D11Texture2D>().map(|t| self.context.CopyResource(&self.last, &t)),
-                _ => Ok(()),
-            };
-            let released = self.duplication.ReleaseFrame();
-            self.seen.note("ReleaseFrame", released)?;
-            self.seen.note("frame as texture", copied)?;
-            self.empty &= !changed;
-            Ok(changed)
+            None => {
+                self.seen.nothing_new += 1;
+                Ok(false)
+            }
+        }
+    }
+
+    /// The average brightness of a picture from [`Capture::picture`]: 16 is black.
+    pub fn brightness(&mut self, picture: &ID3D11Texture2D) -> Result<u8> {
+        // SAFETY: the staging copy has the picture's size and format; the first
+        // `height` rows of an NV12 picture are its brightness.
+        unsafe {
+            let mut desc = D3D11_TEXTURE2D_DESC::default();
+            picture.GetDesc(&mut desc);
+            desc.Usage = D3D11_USAGE_STAGING;
+            desc.BindFlags = 0;
+            desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ.0 as u32;
+            desc.MiscFlags = 0;
+            let mut staging = None;
+            self.device.CreateTexture2D(&desc, None, Some(&mut staging))?;
+            let staging: ID3D11Texture2D = staging.ok_or_else(missing)?;
+            self.context.CopyResource(&staging, picture);
+            let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+            self.context.Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?;
+            let (mut sum, mut counted) = (0u64, 0u64);
+            for row in (0..desc.Height as usize).step_by(4) {
+                let start = (mapped.pData as *const u8).add(row * mapped.RowPitch as usize);
+                let line = std::slice::from_raw_parts(start, desc.Width as usize);
+                sum += line.iter().step_by(4).map(|&y| u64::from(y)).sum::<u64>();
+                counted += line.len().div_ceil(4) as u64;
+            }
+            self.context.Unmap(&staging, 0);
+            Ok((sum / counted.max(1)) as u8)
         }
     }
 
@@ -246,5 +331,40 @@ impl Capture {
             self.seen.scaled += 1;
         }
         Ok(picture.clone())
+    }
+}
+
+/// `None`: nothing came. Otherwise whether the picture changed.
+///
+/// # Safety
+/// The duplication and the textures belong to the context's device.
+unsafe fn duplicated(
+    duplication: &IDXGIOutputDuplication,
+    context: &ID3D11DeviceContext,
+    last: &ID3D11Texture2D,
+    empty: bool,
+    seen: &mut Seen,
+) -> Result<Option<bool>> {
+    unsafe {
+        let mut info = DXGI_OUTDUPL_FRAME_INFO::default();
+        let mut resource: Option<IDXGIResource> = None;
+        match duplication.AcquireNextFrame(0, &mut info, &mut resource) {
+            Ok(()) => {}
+            Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => return Ok(None),
+            Err(e) => return seen.note("AcquireNextFrame", Err(e)),
+        }
+        seen.frames += 1;
+        seen.new_images += u32::from(info.LastPresentTime != 0);
+        seen.pointer_only += u32::from(info.LastPresentTime == 0);
+        // Zero: only the pointer moved.
+        let changed = info.LastPresentTime != 0 || empty;
+        let copied = match resource {
+            Some(r) if changed => r.cast::<ID3D11Texture2D>().map(|t| context.CopyResource(last, &t)),
+            _ => Ok(()),
+        };
+        let released = duplication.ReleaseFrame();
+        seen.note("ReleaseFrame", released)?;
+        seen.note("frame as texture", copied)?;
+        Ok(Some(changed))
     }
 }

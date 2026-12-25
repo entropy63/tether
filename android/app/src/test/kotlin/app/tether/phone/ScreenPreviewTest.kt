@@ -107,6 +107,7 @@ class ScreenPreviewTest {
         assertEquals(ScreenPacket.Hidden(true), ScreenPacket.parse(bytes(3, 'h'.code)))
         assertEquals(ScreenPacket.End(true), ScreenPacket.parse(bytes(5, 's'.code)))
         assertEquals(ScreenPacket.End(false), ScreenPacket.parse(bytes(5, 'f'.code)))
+        assertEquals(ScreenPacket.End(false, blind = true), ScreenPacket.parse(bytes(5, 'b'.code)))
         assertEquals(ScreenPacket.Pointer(1f to 0f), ScreenPacket.parse(bytes(8, 255, 255, 0, 0)))
         assertEquals(ScreenPacket.Pointer(null), ScreenPacket.parse(bytes(8)))
         val sizes = ScreenPacket.parse(bytes(6) + INFO.encodeToByteArray()) as ScreenPacket.Sizes
@@ -139,6 +140,8 @@ class ScreenPreviewTest {
     fun a_pc_that_gives_up_before_its_first_picture_is_said_to_have_none() {
         val failed = bytes(5, 'f'.code)
         assertEquals(ScreenPhase.NoPicture, session(FakeScreenPort(null, failed)).ui.value.phase)
+        val nothing = session(FakeScreenPort(null, bytes(5, 'b'.code)))
+        assertEquals(ScreenPhase.NothingToSee, nothing.ui.value.phase)
         assertEquals(ScreenPhase.Lost, session(FakeScreenPort(null, bytes(2, 9), failed)).ui.value.phase)
     }
 

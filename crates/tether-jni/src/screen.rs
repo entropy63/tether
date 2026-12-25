@@ -53,7 +53,7 @@ pub fn start(handle: i64, ask: &str) -> String {
 /// The next packet as one byte of kind and the body; empty once the stream is over.
 /// Blocks up to [`screen::SILENCE`]. Kinds: 1 picture, 2 picture that stands on its
 /// own, 3 notice (`h` hidden, `v` visible), 4 nothing new, 5 the end (`s` stopped at
-/// the PC, `f` failed), 6 the sizes changed (JSON), 8 pointer (x and y in 65535ths,
+/// the PC, `f` failed, `b` nothing to see), 6 the sizes changed (JSON), 8 pointer (x and y in 65535ths,
 /// big-endian; empty when it is not on this screen).
 pub fn next(handle: i64) -> Vec<u8> {
     let Some(stream) = lock(streams()).get(&handle).cloned() else { return Vec::new() };
@@ -72,7 +72,14 @@ pub fn next(handle: i64) -> Vec<u8> {
         }
         Packet::Notice(n) => vec![3, if n == Notice::Hidden { b'h' } else { b'v' }],
         Packet::Beat => vec![4],
-        Packet::End(e) => vec![5, if e == End::Stopped { b's' } else { b'f' }],
+        Packet::End(e) => vec![
+            5,
+            match e {
+                End::Stopped => b's',
+                End::Failed => b'f',
+                End::Blind => b'b',
+            },
+        ],
         Packet::Info(info) => {
             let mut out = vec![6];
             out.extend(serde_json::to_vec(&info).unwrap_or_default());

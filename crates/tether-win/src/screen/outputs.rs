@@ -8,11 +8,13 @@ use windows::Win32::Devices::Display::{
     DISPLAYCONFIG_SOURCE_DEVICE_NAME, DISPLAYCONFIG_TARGET_DEVICE_NAME, QDC_ONLY_ACTIVE_PATHS,
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_MODE_ROTATION;
+use windows::Win32::Graphics::Gdi::HMONITOR;
 use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIAdapter1, IDXGIFactory1, IDXGIOutput1};
 
 pub(super) struct Output {
     pub adapter: IDXGIAdapter1,
     pub output: IDXGIOutput1,
+    pub monitor: HMONITOR,
     pub name: String,
     /// Where it is on the desktop, in real pixels.
     pub left: i32,
@@ -124,6 +126,7 @@ pub(super) fn list() -> Vec<Output> {
                 all.push(Output {
                     adapter: adapter.clone(),
                     output,
+                    monitor: desc.Monitor,
                     name: name.unwrap_or_default(),
                     left: r.left,
                     top: r.top,

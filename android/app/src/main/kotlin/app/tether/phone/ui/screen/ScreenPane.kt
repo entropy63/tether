@@ -52,13 +52,16 @@ import app.tether.phone.ui.theme.inter
 internal fun words(phase: ScreenPhase): Pair<String, Boolean>? = when (phase) {
     ScreenPhase.Connecting -> "Connecting…" to false
     ScreenPhase.Showing -> null
-    ScreenPhase.Hidden -> "Windows is locked or asking for permission. It shows this to nobody." to false
+    ScreenPhase.Hidden ->
+        "Nothing to show for now: Windows is locked or asking for permission, or the screen is off." to false
     ScreenPhase.SwitchedOff ->
         "On the PC, open Tether, Phones, and turn on “Let the phone see this screen”. Then tap here." to true
     ScreenPhase.Unavailable -> "This PC cannot show its screen." to false
     ScreenPhase.Stopped -> "Stopped on the PC, and the switch there is now off." to true
     ScreenPhase.Lost -> "The picture stopped. Tap to try again." to true
     ScreenPhase.NoPicture -> "The PC couldn't make a picture of its screen. Tap to try again." to true
+    ScreenPhase.NothingToSee ->
+        "The PC has nothing to show. Its screen may be off, or its lid closed. Tap to try again." to true
 }
 
 data class PaneUi(

@@ -129,6 +129,9 @@ pub enum End {
     /// "Stop" at the PC, or the switch turned off.
     Stopped,
     Failed,
+    /// There was nothing to see by any way of looking: the screen is off, or a
+    /// laptop's lid is closed.
+    Blind,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

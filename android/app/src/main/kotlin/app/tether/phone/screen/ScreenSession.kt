@@ -55,6 +55,8 @@ enum class ScreenPhase {
 
     /** The PC gave up before its first picture. */
     NoPicture,
+    /** The PC's screen is off or covered by its own lid: nothing to show. */
+    NothingToSee,
 }
 
 data class ScreenUi(
@@ -105,6 +107,7 @@ class ScreenSession(
                 is ScreenPacket.End -> return ended(
                     when {
                         packet.stopped -> ScreenPhase.Stopped
+                        packet.blind -> ScreenPhase.NothingToSee
                         shown -> ScreenPhase.Lost
                         else -> ScreenPhase.NoPicture
                     },
