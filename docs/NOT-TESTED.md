@@ -161,3 +161,23 @@ show that:
 - The uninstaller's offer to remove the firewall rule, and its permission prompt. A silent
   or passive uninstall leaves the rule.
 
+
+## Phone controls at the tray, away from home, sending a file (0.10.0)
+
+The page is tested in a browser with a stand-in, the placement and sync rules on
+Linux. The window itself needs real Windows (Wine has no WebView2):
+
+- Left click opens the controls beside the icon, second click, Esc and a click
+  elsewhere close them; right click still shows the menu; from the hidden-icons box.
+- Placement with scaling, a second screen and an auto-hiding taskbar.
+- Opening the icon from the keyboard (Win+B, Enter).
+- "Send a file": the Open box, and a real phone fetching the file.
+- "Clipboard history" from the controls pasting into the program that was in front.
+- A phone reaching the PC over Tailscale: the firewall rule, and Windows' profile
+  for Tailscale's adapter. No Tailscale network is available to the tests.
+
+## 0.10.1
+- Following the window in front (`SetWinEventHook`) has only its rules tested. Not
+  tried on real Windows: whether an administrator program's window is reported to it,
+  virtual desktops, and pasting after Alt+Tab.
+- The popup's background colour, against the white strip in its first frame.

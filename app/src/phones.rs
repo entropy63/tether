@@ -24,7 +24,7 @@ use tether_control::{
 };
 use tether_core::StatusKind;
 use tether_link::screen::{ScreenAsk, ScreenNo, ScreenSource};
-use tether_link::types::{MediaAction, TvLights, TvNote, TvScreen, TvSound};
+use tether_link::types::{MediaAction, PhoneMedia, TvLights, TvNote, TvScreen, TvSound};
 use tether_link::{CommandError, Fingerprint, Handler, Identity, PhoneStore, Server, ServerOptions};
 use tether_win::Dpapi;
 
@@ -167,6 +167,19 @@ pub struct SoundView {
     volume: Option<u8>,
     muted: Option<bool>,
     playing: Option<bool>,
+}
+
+/// The one phone the tray controls show.
+#[derive(Serialize, Default)]
+pub struct TrayPhone {
+    pub paired: bool,
+    pub connected: bool,
+    pub id: String,
+    pub name: String,
+    pub battery: Option<u8>,
+    pub charging: bool,
+    /// Only while the phone is there to take what is pressed.
+    pub media: Option<PhoneMedia>,
 }
 
 #[derive(Serialize)]
@@ -316,6 +329,32 @@ impl Phones {
         tray::set_sound(&self.app, sound.as_ref().map(|s| (s.connected, s.muted == Some(true))));
     }
 
+    /// The phone whose sound is controlled; else one that is connected, else the
+    /// first that is paired.
+    pub fn tray_phone(&self) -> TrayPhone {
+        let connected = self.connected();
+        let sound = self.controller.phone_sound();
+        let phones: Vec<(Fingerprint, String)> =
+            self.store().phones().iter().map(|p| (p.fingerprint, p.name.clone())).collect();
+        let is_connected = |id: Fingerprint| connected.iter().any(|c| c.0 == id);
+        let chosen = sound
+            .and_then(|s| phones.iter().find(|p| p.0 == s.phone))
+            .filter(|p| is_connected(p.0))
+            .or_else(|| phones.iter().find(|p| is_connected(p.0)))
+            .or_else(|| phones.first());
+        let Some((phone, name)) = chosen else { return TrayPhone::default() };
+        let battery = self.controller.phone_battery(*phone).filter(|_| is_connected(*phone));
+        TrayPhone {
+            paired: true,
+            connected: is_connected(*phone),
+            id: phone.to_hex(),
+            name: name.clone(),
+            battery: battery.map(|b| b.percent),
+            charging: battery.is_some_and(|b| b.charging),
+            media: sound.filter(|s| s.phone == *phone && s.reachable).and_then(|s| s.media),
+        }
+    }
+
     /// `None` until a paired phone has said it can, so nothing is shown for one
     /// that cannot.
     fn sound(&self) -> Option<SoundView> {
@@ -356,6 +395,7 @@ impl Phones {
             // The window may be gone by the time this runs; that is fine.
             let _ = self.app.emit_to(window::LABEL, SOUND, ());
         }
+        popup::phone_changed(&self.app);
         self.update_tray();
     }
 

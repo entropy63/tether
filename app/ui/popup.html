@@ -85,7 +85,7 @@
   <p class="hint" id="hint-mouse" hidden>Click an item to paste it. Tick items to paste them together.</p>
   <p class="hint" id="hint-keys" hidden><span class="key">&#8593;</span> <span class="key">&#8595;</span> move &#183; <span class="key">Enter</span> paste<span id="hint-space"> &#183; <span class="key">Space</span> tick</span></p>
 </main>
-<section class="tray" id="tray" aria-label="Phone controls" hidden>
+<section class="tray" id="tray" aria-label="Phone controls" tabindex="-1" hidden>
   <header>
     <span class="badge" id="t-badge"><svg width="20" height="20"><use href="#i-phone"/></svg></span>
     <div class="who">
@@ -121,6 +121,10 @@
   <div class="pair">
     <button type="button" class="tile" id="t-ring"><svg width="20" height="20"><use href="#i-ring"/></svg>Ring my phone</button>
     <button type="button" class="tile" id="t-send"><svg width="20" height="20"><use href="#i-send"/></svg>Send a file</button>
+  </div>
+  <div class="card file" id="t-file" hidden>
+    <p><span id="t-file-text" role="status"></span><button type="button" class="link" id="t-file-stop">Cancel</button></p>
+    <progress id="t-file-bar" max="100" value="0" aria-label="Sent"></progress>
   </div>
   <p class="why" id="t-note" role="status" hidden></p>
   <button type="button" class="history" id="t-history"><svg width="17" height="17"><use href="#i-clipboard"/></svg>Clipboard history</button>

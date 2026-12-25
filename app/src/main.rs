@@ -10,6 +10,7 @@ mod reading;
 mod screen;
 mod sync;
 mod tray;
+mod tray_view;
 mod window;
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -238,6 +239,12 @@ fn main() {
             phones::phones_pair,
             phones::phones_allow,
             phones::phones_allow_away,
+            tray_view::tray_state,
+            tray_view::tray_fit,
+            tray_view::tray_history,
+            tray_view::tray_settings,
+            tray_view::tray_send_file,
+            tray_view::tray_stop_send,
             phones::phones_cancel,
             phones::phones_ring,
             phones::ring_notice,

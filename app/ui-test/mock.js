@@ -96,6 +96,7 @@
     calls: [],
     fail: {}, // command -> message to throw
     delay: config.delay || 0,
+    sending: null, // the file being sent from the phone controls
     emit(name, payload) {
       (listeners[name] || []).forEach((f) => f({ event: name, payload }));
     },
@@ -137,18 +138,26 @@
 
   const commands = {
     reconnect_now: () => null,
-    tray_state: () => copy({ paired: phone.paired, id: "p1", name: phone.paired ? "Galaxy S23 Ultra" : "",
-      connected: phone.connected, battery: config.battery ?? null,
-      media: sound && { volume: sound.volume, muted: sound.muted, playing: sound.playing },
+    tray_state: () => copy({ paired: phone.paired, connected: phone.connected, id: "p1",
+      name: phone.paired ? settings.audio.phone.name : "", battery: config.battery ?? null, charging: false,
+      media: sound && sound.connected ? { volume: sound.volume, muted: sound.muted, playing: sound.playing } : null,
       audio: { chosen: !!settings.audio.phone, paused: settings.audio.paused,
-        connected: !!settings.audio.phone && !settings.audio.paused,
-        text: settings.audio.paused ? "Off" : "Playing through this PC" },
-      sync: clipboard.sync }),
+        can_reconnect: !!settings.audio.phone && !settings.audio.paused,
+        text: settings.audio.paused ? "Paused" : "Connected" },
+      sync: clipboard.sync, send: mock.sending }),
     tray_settings: () => null,
     tray_fit: () => null,
     tray_history: () => null,
-    tray_send_file: () => true,
-    phones_ring: () => true,
+    tray_send_file() {
+      if (config.oldPhone) return "transfer";
+      mock.sending = { name: "holiday.jpg", done: 0, total: 1000, state: "waiting" };
+      return "sending";
+    },
+    tray_stop_send() {
+      mock.sending = mock.sending && ["waiting", "moving"].includes(mock.sending.state)
+        ? { ...mock.sending, state: "cancelled" } : null;
+      return null;
+    },
     phone_sound: () => copy(sound),
     phone_sound_do: () => !!(sound && sound.connected),
     clip_list({ tab, query, offset, limit }) {

@@ -1,23 +1,55 @@
-//! The history popup. Its window is made once at start and only hidden, so that it
-//! can appear at once. While hidden, the web view is put to sleep to give memory back.
+//! The popup: the clipboard history at the text cursor, or the phone controls beside
+//! the tray icon. One window, made once at start and only hidden, so that it can
+//! appear at once. While hidden, the web view is put to sleep to give memory back.
 
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use tauri::window::Color;
 use tauri::{
-    AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+    AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, Theme, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
     WindowEvent,
 };
-use tether_win::Target;
+use tether_win::{Rect, Target};
 
 use crate::history::Clip;
 
 pub const LABEL: &str = "popup";
 const WIDTH: f64 = 400.0;
 const HEIGHT: f64 = 600.0;
+const PHONE_WIDTH: f64 = 340.0;
+/// Until the page says how tall the phone controls are.
+const PHONE_HEIGHT: f64 = 465.0;
+/// A click on the tray icon this soon after the controls lost the keyboard is the
+/// click that took it away: they stay closed.
+const JUST_LEFT: Duration = Duration::from_millis(400);
+/// The page normally says how tall it is within a moment; show the window anyway.
+const SHOW_BY: Duration = Duration::from_millis(600);
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum View {
+    #[default]
+    History,
+    Phone,
+}
 
 #[derive(Default)]
 struct State {
+    view: View,
+    /// The tray icon, as last clicked.
+    icon: Rect,
+    /// The target is the program remembered from before the tray was reached.
+    from_tray: bool,
+    /// The phone controls were open when the button went down on the icon.
+    pressed_open: bool,
+    /// When losing the keyboard last closed the phone controls.
+    left: Option<Instant>,
+    /// A box of ours is open: losing the keyboard to it does not close.
+    holding: bool,
+    /// How tall the page last said the phone controls are.
+    height: f64,
+    /// The window waits for that before it appears.
+    hidden_yet: bool,
     shown: Option<Instant>,
     /// Set until the page has drawn the list, to log how long that took.
     asked: Option<Instant>,
@@ -33,8 +65,18 @@ impl Popup {
     }
 
     /// The window that was in front when the popup was opened.
+    /// 0 when there is no window that is certainly the right one.
     pub fn target(&self) -> isize {
-        self.state().target.map(|t| t.window).unwrap_or(0)
+        let (window, from_tray) = {
+            let state = self.state();
+            (state.target.map(|t| t.window).unwrap_or(0), state.from_tray)
+        };
+        // Looked at again: it may have closed while the history was open.
+        if from_tray && tether_win::last_program() != window {
+            0
+        } else {
+            window
+        }
     }
 }
 
@@ -69,6 +111,7 @@ pub fn create(app: &AppHandle) {
         WindowEvent::Focused(false) => hide_if_left(&handle),
         _ => {}
     });
+    tether_win::watch_foreground(hwnd(&window));
 }
 
 fn hwnd(window: &WebviewWindow) -> isize {
@@ -89,47 +132,202 @@ fn hide_if_left(app: &AppHandle) {
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(120));
         let (Some(popup), Some(window)) = (app.try_state::<Popup>(), app.get_webview_window(LABEL)) else { return };
-        let fresh = popup.state().shown.is_none_or(|t| t.elapsed() < Duration::from_millis(100));
-        if !fresh && tether_win::foreground_window() != hwnd(&window) {
+        let stay = {
+            let state = popup.state();
+            state.holding || state.shown.is_none_or(|t| t.elapsed() < Duration::from_millis(100))
+        };
+        if !stay && tether_win::foreground_window() != hwnd(&window) {
+            let mut state = popup.state();
+            if state.view == View::Phone {
+                state.left = Some(Instant::now());
+            }
+            drop(state);
             hide(&app);
         }
     });
 }
 
+/// The shortcut: open the history, or close it if it is what shows.
 pub fn toggle(app: &AppHandle, target: Target) {
     let Some(popup) = app.try_state::<Popup>() else { return };
-    if popup.state().shown.is_some() {
+    let open = {
+        let state = popup.state();
+        state.shown.is_some() && state.view == View::History
+    };
+    if open {
         hide(app);
         return;
     }
-    popup.state().target = Some(target);
+    let mut target = target;
+    // Pressed with the phone controls in front: paste where the person was before.
+    let from_tray = app.get_webview_window(LABEL).is_some_and(|w| hwnd(&w) == target.window);
+    if from_tray {
+        target.window = tether_win::last_program();
+    }
+    {
+        let mut state = popup.state();
+        state.target = Some(target);
+        state.from_tray = from_tray;
+    }
     show(app);
 }
 
-/// Show at the typing position kept from the last shortcut press.
+/// The history, at the typing position kept from the last shortcut press.
 pub fn show(app: &AppHandle) {
     let (Some(popup), Some(window)) = (app.try_state::<Popup>(), app.get_webview_window(LABEL)) else { return };
-    let target = {
+    let spot = popup.state().target.map(|t| tether_win::place(WIDTH, HEIGHT, t.x, t.y, t.height, t.work, t.scale));
+    history(app, &window, &popup, spot);
+}
+
+fn history(app: &AppHandle, window: &WebviewWindow, popup: &Popup, spot: Option<(i32, i32, f64, f64)>) {
+    let was_phone = {
         let mut state = popup.state();
+        let was_phone = state.shown.is_some() && state.view == View::Phone;
+        state.view = View::History;
+        state.hidden_yet = false;
         state.shown = Some(Instant::now());
         state.asked = state.shown;
-        state.target
+        was_phone
     };
     // A history that failed to open (a full disk, a file held by a scanner) is tried again.
     if let Some(clip) = app.try_state::<Clip>() {
         clip.reopen();
     }
-    wake(&window);
-    if let Some(t) = target {
-        let (x, y, w, h) = tether_win::place(WIDTH, HEIGHT, t.x, t.y, t.height, t.work, t.scale);
-        // Position first: moving to a screen with another scale resizes the window.
-        let _ = window.set_position(PhysicalPosition::new(x, y));
-        let _ = window.set_size(LogicalSize::new(w, h));
-        let _ = window.set_position(PhysicalPosition::new(x, y));
+    wake(window);
+    paint(window);
+    match spot {
+        Some(spot) => put(window, spot),
+        None => {
+            let _ = window.set_size(LogicalSize::new(WIDTH, HEIGHT));
+        }
     }
     let _ = window.show();
     let _ = window.set_focus();
+    // It was not told of changes while the phone controls showed.
+    if was_phone {
+        let _ = app.emit_to(LABEL, "popup-open", ());
+    }
     let _ = app.emit_to(LABEL, "popup-show", ());
+}
+
+/// The page's own background (style.css), so that a part of the window the page has
+/// not drawn yet, as just after it grows, does not show white.
+fn paint(window: &WebviewWindow) {
+    let color = match window.theme() {
+        Ok(Theme::Dark) => Color(0x0E, 0x14, 0x28, 0xFF),
+        _ => Color(0xF3, 0xF5, 0xFC, 0xFF),
+    };
+    let _ = window.set_background_color(Some(color));
+}
+
+fn put(window: &WebviewWindow, (x, y, w, h): (i32, i32, f64, f64)) {
+    // Position first: moving to a screen with another scale resizes the window.
+    let _ = window.set_position(PhysicalPosition::new(x, y));
+    let _ = window.set_size(LogicalSize::new(w, h));
+    let _ = window.set_position(PhysicalPosition::new(x, y));
+}
+
+fn beside_icon(icon: Rect, width: f64, height: f64) -> (i32, i32, f64, f64) {
+    let (work, scale) = tether_win::screen_at((icon.left + icon.right) / 2, (icon.top + icon.bottom) / 2);
+    tether_win::place_tray(width, height, icon, work, scale)
+}
+
+pub fn tray_press(app: &AppHandle) {
+    let Some(popup) = app.try_state::<Popup>() else { return };
+    let mut state = popup.state();
+    state.pressed_open =
+        (state.shown.is_some() && state.view == View::Phone) || state.left.is_some_and(|at| at.elapsed() < JUST_LEFT);
+}
+
+/// A left click on the tray icon opens the phone controls, and a second closes them.
+pub fn tray_click(app: &AppHandle, icon: Rect) {
+    let (Some(popup), Some(window)) = (app.try_state::<Popup>(), app.get_webview_window(LABEL)) else { return };
+    let close = {
+        let mut state = popup.state();
+        state.icon = icon;
+        state.left = None;
+        std::mem::take(&mut state.pressed_open)
+    };
+    if close {
+        hide(app);
+        return;
+    }
+    let height = {
+        let mut state = popup.state();
+        state.view = View::Phone;
+        state.shown = Some(Instant::now());
+        state.asked = state.shown;
+        state.hidden_yet = !window.is_visible().unwrap_or(false);
+        if state.height > 0.0 {
+            state.height
+        } else {
+            PHONE_HEIGHT
+        }
+    };
+    wake(&window);
+    paint(&window);
+    put(&window, beside_icon(icon, PHONE_WIDTH, height));
+    let _ = app.emit_to(LABEL, "tray-show", ());
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(SHOW_BY);
+        reveal(&app);
+    });
+}
+
+/// The page says how tall the phone controls are.
+pub fn fit(app: &AppHandle, height: f64) {
+    let (Some(popup), Some(window)) = (app.try_state::<Popup>(), app.get_webview_window(LABEL)) else { return };
+    let icon = {
+        let mut state = popup.state();
+        if state.shown.is_none() || state.view != View::Phone || !height.is_finite() {
+            return;
+        }
+        state.height = height.clamp(200.0, 800.0);
+        state.icon
+    };
+    let height = popup.state().height;
+    put(&window, beside_icon(icon, PHONE_WIDTH, height));
+    reveal(app);
+}
+
+/// Put the phone controls on screen, if they are still waiting for that.
+fn reveal(app: &AppHandle) {
+    let (Some(popup), Some(window)) = (app.try_state::<Popup>(), app.get_webview_window(LABEL)) else { return };
+    {
+        let mut state = popup.state();
+        if state.shown.is_none() || !std::mem::take(&mut state.hidden_yet) {
+            return;
+        }
+        state.shown = Some(Instant::now());
+    }
+    let _ = window.show();
+    let _ = window.set_focus();
+}
+
+/// From the phone controls to the history, beside the tray. It pastes into the
+/// program the person was in before they reached for the tray.
+pub fn history_from_tray(app: &AppHandle) {
+    let (Some(popup), Some(window)) = (app.try_state::<Popup>(), app.get_webview_window(LABEL)) else { return };
+    let icon = popup.state().icon;
+    let before = tether_win::last_program();
+    let (work, scale) = tether_win::screen_at((icon.left + icon.right) / 2, (icon.top + icon.bottom) / 2);
+    {
+        let mut state = popup.state();
+        state.target = Some(Target { window: before, x: icon.left, y: icon.top, height: 0, work, scale });
+        state.from_tray = true;
+    }
+    history(app, &window, &popup, Some(tether_win::place_tray(WIDTH, HEIGHT, icon, work, scale)));
+}
+
+/// While the "Open" box is up, the popup stays; afterwards it takes the keyboard back.
+pub fn hold(app: &AppHandle, on: bool) -> isize {
+    let (Some(popup), Some(window)) = (app.try_state::<Popup>(), app.get_webview_window(LABEL)) else { return 0 };
+    popup.state().holding = on;
+    if !on && popup.state().shown.is_some() {
+        let _ = window.set_focus();
+    }
+    hwnd(&window)
 }
 
 pub fn hide(app: &AppHandle) {
@@ -142,8 +340,8 @@ pub fn hide(app: &AppHandle) {
     let _ = app.emit_to(LABEL, "popup-open", ());
 }
 
-/// The page has drawn. `keyboard`: whether it has the keyboard now.
-pub fn ready(app: &AppHandle, keyboard: bool) {
+/// The page has drawn.
+pub fn ready(app: &AppHandle) {
     let (Some(popup), Some(window)) = (app.try_state::<Popup>(), app.get_webview_window(LABEL)) else { return };
     let (visible, asked) = {
         let mut state = popup.state();
@@ -153,9 +351,8 @@ pub fn ready(app: &AppHandle, keyboard: bool) {
         sleep(&window);
     } else if let Some(t) = asked {
         log::info!("popup drawn in {} ms", t.elapsed().as_millis());
-        let yes = |b| if b { "yes" } else { "no" };
         let front = tether_win::foreground_window() == hwnd(&window);
-        log::info!("popup: shown, in front: {}, page has keyboard: {}", yes(front), yes(keyboard));
+        log::info!("popup: shown, in front: {}", if front { "yes" } else { "no" });
     }
 }
 
@@ -171,9 +368,32 @@ pub fn enter_seen(items: usize, busy: bool, repeat: bool, alt: bool, win: bool) 
     );
 }
 
+/// Tell whichever view is showing that something changed; neither is told while
+/// the popup is closed.
 pub fn history_changed(app: &AppHandle) {
-    if app.try_state::<Popup>().is_some_and(|p| p.state().shown.is_some()) {
-        let _ = app.emit_to(LABEL, "history-changed", ());
+    let Some(popup) = app.try_state::<Popup>() else { return };
+    let view = {
+        let state = popup.state();
+        state.shown.map(|_| state.view)
+    };
+    match view {
+        Some(View::History) => {
+            let _ = app.emit_to(LABEL, "history-changed", ());
+        }
+        Some(View::Phone) => {
+            let _ = app.emit_to(LABEL, "tray-changed", ());
+        }
+        None => {}
+    }
+}
+
+/// Something the phone controls show changed.
+pub fn phone_changed(app: &AppHandle) {
+    if app.try_state::<Popup>().is_some_and(|p| {
+        let state = p.state();
+        state.shown.is_some() && state.view == View::Phone
+    }) {
+        let _ = app.emit_to(LABEL, "tray-changed", ());
     }
 }
 

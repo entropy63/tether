@@ -788,8 +788,7 @@
     const tell = () => {
       if (told) return;
       told = true;
-      // For the log: whether keys pressed now would reach this page.
-      invoke("popup_ready", { keyboard: document.hasFocus() }).catch(() => {});
+      invoke("popup_ready").catch(() => {});
     };
     requestAnimationFrame(() => requestAnimationFrame(tell));
     setTimeout(tell, 100);

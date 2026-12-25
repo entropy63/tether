@@ -5,7 +5,7 @@ members = ["crates/tether-core", "crates/tether-clip", "crates/tether-control", 
 default-members = ["crates/tether-core", "crates/tether-clip", "crates/tether-control", "crates/tether-link", "crates/tether-jni", "crates/tether-sync", "crates/tether-win"]
 
 [workspace.package]
-version = "0.9.4"
+version = "0.10.1"
 edition = "2021"
 license = "UNLICENSED"
 publish = false

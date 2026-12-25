@@ -227,6 +227,11 @@ impl<M: Machine> Controller<M> {
     }
 
     /// Have that phone do something. `false` if it is not there to do it.
+    /// The battery as the phone last said; `None` from an older phone app.
+    pub fn phone_battery(&self, phone: Fingerprint) -> Option<Battery> {
+        lock(&self.inner.batteries).get(&phone).copied()
+    }
+
     pub fn phone_media_do(&self, action: MediaAction) -> bool {
         self.phone_sound().is_some_and(|s| self.inner.media.push(s.phone, action, self.inner.options.media_linger))
     }
