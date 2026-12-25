@@ -32,7 +32,11 @@ class Notices(private val context: Context) {
                 NotificationManager.IMPORTANCE_LOW,
             ).apply { setShowBadge(false) },
         )
-        return Notification.Builder(context, CHANNEL)
+        return builder(CHANNEL)
+    }
+
+    private fun builder(channel: String): Notification.Builder {
+        return Notification.Builder(context, channel)
             .setSmallIcon(R.drawable.ic_duplicate)
             .setContentIntent(open())
     }
@@ -49,13 +53,34 @@ class Notices(private val context: Context) {
     /** After a restart Android asks again before it shows the app the logs, and only in front. */
     fun resume() = post(
         RESUME_ID,
-        builder()
+        builder(resumeChannel())
             .setContentTitle(context.getString(R.string.clip_resume))
+            .setContentText(context.getString(R.string.clip_resume_then))
             .setContentIntent(open(ACTION_RESUME))
             .setAutoCancel(true)
             .setOnlyAlertOnce(true)
             .build(),
     )
+
+    /**
+     * A channel apart from the running service's: Android then shows this one above the
+     * silent notices and does not fold the two into a group that takes a second tap.
+     * Seen, not heard.
+     */
+    private fun resumeChannel(): String {
+        manager.createNotificationChannel(
+            NotificationChannel(
+                RESUME_CHANNEL,
+                context.getString(R.string.clip_resume_channel),
+                NotificationManager.IMPORTANCE_DEFAULT,
+            ).apply {
+                setShowBadge(false)
+                setSound(null, null)
+                enableVibration(false)
+            },
+        )
+        return RESUME_CHANNEL
+    }
 
     fun cancelResume() = manager.cancel(RESUME_ID)
 
@@ -86,6 +111,7 @@ class Notices(private val context: Context) {
             intent.action == ACTION_RESUME && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0
 
         private const val CHANNEL = "clipboard"
+        private const val RESUME_CHANNEL = "resume"
         const val SERVICE_ID = 41
         private const val RESUME_ID = 42
     }

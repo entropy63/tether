@@ -14,6 +14,8 @@
     <string name="clip_channel">Clipboard sync</string>
     <string name="clip_log_on">Log access is on. Now copy something in another app.</string>
     <string name="clip_resume">Tap to resume clipboard sync</string>
+    <string name="clip_resume_then">Then tap “Allow one-time access”.</string>
+    <string name="clip_resume_channel">Resume after a restart</string>
     <string name="clip_tile">Send clipboard</string>
     <string name="clip_status_off">Off</string>
     <string name="clip_status_no_local_network">Allow local network access in Tether</string>
