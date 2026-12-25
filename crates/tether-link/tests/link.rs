@@ -46,7 +46,7 @@ struct FakeScreen {
 
 impl ScreenSource for FakeScreen {
     fn info(&self) -> ScreenInfo {
-        let main = Screen { id: 0, name: "Main screen".into(), width: 2560, height: 1440, primary: true };
+        let main = Screen { id: 0, name: "Main screen".into(), width: 2560, height: 1440, primary: true, x: 0, y: 0 };
         ScreenInfo { screens: vec![main], screen: 0, width: 1280, height: 720, fps: 30 }
     }
     fn next(&mut self, wait: Duration) -> Option<Packet> {

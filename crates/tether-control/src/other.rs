@@ -5,7 +5,7 @@ use std::path::Path;
 use tether_link::types::{AudioOutput, Blocked, Key, Modifier, MouseButton, Stats};
 use tether_link::{CommandError, Projection};
 
-use crate::machine::Machine;
+use crate::machine::{Contact, Machine};
 use crate::net::Adapter;
 
 #[derive(Default)]
@@ -76,6 +76,9 @@ impl Machine for SystemMachine {
         Err(CommandError::Unavailable)
     }
     fn modifier(&self, _modifier: Modifier, _down: bool) -> Result<(), CommandError> {
+        Err(CommandError::Unavailable)
+    }
+    fn touch(&self, _contacts: &[Contact]) -> Result<(), CommandError> {
         Err(CommandError::Unavailable)
     }
     fn mask_tap(&self) -> Result<(), CommandError> {

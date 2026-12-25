@@ -19,7 +19,7 @@ pub use stats::report as stats_report;
 use tether_link::types::{AudioOutput, Blocked, Key, Modifier, MouseButton, Stats};
 use tether_link::{CommandError, Projection};
 
-use crate::machine::{Machine, SoundSession};
+use crate::machine::{Contact, Machine, SoundSession};
 use crate::net::Adapter;
 
 pub use adapters::public_network;
@@ -101,6 +101,9 @@ impl Machine for SystemMachine {
     }
     fn modifier(&self, modifier: Modifier, down: bool) -> Result<(), CommandError> {
         input::modifier(modifier, down)
+    }
+    fn touch(&self, contacts: &[Contact]) -> Result<(), CommandError> {
+        input::touch(contacts)
     }
     fn mask_tap(&self) -> Result<(), CommandError> {
         input::mask_tap()

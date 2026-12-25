@@ -1,7 +1,7 @@
 //! Mouse and keyboard from a phone.
 //!
-//! A mouse button and Ctrl, Alt, Shift and Win can be held down, and every one is
-//! let go again: by the phone, when its connection ends, when it falls silent, when
+//! A mouse button, Ctrl, Alt, Shift, Win and fingers on the touch screen can be
+//! held down, and every one is let go again: by the phone, when its connection ends, when it falls silent, when
 //! it is removed or when Tether stops. Other keys and text are pressed and let go
 //! in one call.
 //!
@@ -16,10 +16,13 @@ use std::collections::HashMap;
 use std::sync::{Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use tether_link::types::{Blocked, InputEvent, Key, Modifier, MouseButton};
+use tether_link::types::{Blocked, InputEvent, Key, Modifier, MouseButton, TouchPhase, MAX_FINGERS};
 use tether_link::{CommandError, Fingerprint};
 
-use crate::machine::Machine;
+use crate::machine::{Contact, Machine};
+
+/// Windows lifts a finger it hears nothing about, so a still one is said again.
+const TOUCH_REFRESH: Duration = Duration::from_millis(80);
 
 struct Hold {
     phone: Fingerprint,
@@ -40,6 +43,23 @@ struct KeyHold {
     used: bool,
 }
 
+struct Finger {
+    phone: Fingerprint,
+    connection: u64,
+    /// As the phone numbers it.
+    id: u8,
+    /// As Windows is told it: fingers of two phones must not share one.
+    slot: u8,
+    x: i32,
+    y: i32,
+}
+
+impl Finger {
+    fn contact(&self, phase: TouchPhase) -> Contact {
+        Contact { slot: self.slot, phase, x: self.x, y: self.y }
+    }
+}
+
 /// A release Windows did not take.
 #[derive(Clone, Copy, PartialEq)]
 enum Release {
@@ -51,6 +71,9 @@ enum Release {
 struct State {
     held: Vec<Hold>,
     keys: Vec<KeyHold>,
+    fingers: Vec<Finger>,
+    /// When the fingers were last said to Windows.
+    touched: Option<Instant>,
     heard: HashMap<Fingerprint, Instant>,
     /// Let go while Windows was not taking input: sent again once it does.
     unsent: Vec<Release>,
@@ -60,7 +83,7 @@ struct State {
 
 impl State {
     fn idle(&self) -> bool {
-        self.held.is_empty() && self.keys.is_empty() && self.unsent.is_empty()
+        self.held.is_empty() && self.keys.is_empty() && self.fingers.is_empty() && self.unsent.is_empty()
     }
 
     fn release<M: Machine>(&mut self, machine: &M, physical: MouseButton) {
@@ -109,9 +132,74 @@ impl State {
         }
     }
 
+    /// Say every finger that is down to Windows, and `changed`, whose finger is
+    /// new or gone. A frame Windows refuses takes all its fingers with it.
+    fn frame<M: Machine>(&mut self, machine: &M, changed: Option<Contact>) -> Result<(), CommandError> {
+        let mut contacts: Vec<Contact> = self
+            .fingers
+            .iter()
+            .filter(|f| changed.is_none_or(|c| c.slot != f.slot))
+            .map(|f| f.contact(TouchPhase::Move))
+            .collect();
+        contacts.extend(changed);
+        if contacts.is_empty() {
+            return Ok(());
+        }
+        let sent = machine.touch(&contacts);
+        self.touched = Some(Instant::now());
+        if sent.is_err() {
+            self.fingers.clear();
+        }
+        sent
+    }
+
+    fn lift<M: Machine>(&mut self, machine: &M, which: impl Fn(&Finger) -> bool) {
+        while let Some(i) = self.fingers.iter().position(&which) {
+            let finger = self.fingers.remove(i);
+            let _ = self.frame(machine, Some(finger.contact(TouchPhase::Up)));
+        }
+    }
+
+    /// What one [`InputEvent::Touch`] says.
+    fn touch<M: Machine>(
+        &mut self,
+        machine: &M,
+        phone: Fingerprint,
+        connection: u64,
+        (id, phase, x, y): (u8, TouchPhase, i32, i32),
+    ) -> Result<(), CommandError> {
+        let at = self.fingers.iter().position(|f| f.phone == phone && f.id == id);
+        match (phase, at) {
+            (TouchPhase::Down, None) => {
+                let Some(slot) = (0..MAX_FINGERS).find(|s| self.fingers.iter().all(|f| f.slot != *s)) else {
+                    return Ok(());
+                };
+                let finger = Finger { phone, connection, id, slot, x, y };
+                self.used();
+                let sent = self.frame(machine, Some(finger.contact(TouchPhase::Down)));
+                if sent.is_ok() {
+                    self.fingers.push(finger);
+                }
+                sent
+            }
+            (TouchPhase::Move, Some(i)) => {
+                (self.fingers[i].x, self.fingers[i].y) = (x, y);
+                self.frame(machine, None)
+            }
+            // Lifted where it was last said to be, as Windows wants.
+            (TouchPhase::Up, Some(i)) => {
+                let finger = self.fingers.remove(i);
+                self.frame(machine, Some(finger.contact(TouchPhase::Up)))
+            }
+            // Down twice, or about a finger that is not there.
+            _ => Ok(()),
+        }
+    }
+
     /// Everything one set of connections holds, keys first so that a drag ends
     /// without them.
     fn let_go_all<M: Machine>(&mut self, machine: &M, which: impl Fn(Fingerprint, u64) -> bool) {
+        self.lift(machine, |f| which(f.phone, f.connection));
         self.let_go(machine, |h| which(h.phone, h.connection));
         self.let_go_keys(machine, |h| which(h.phone, h.connection), &[]);
     }
@@ -146,7 +234,8 @@ fn again<M: Machine>(machine: &M, release: Release) -> Result<(), CommandError> 
 
 /// Every phone that holds something.
 fn holders(state: &State) -> impl Iterator<Item = Fingerprint> + '_ {
-    state.held.iter().map(|h| h.phone).chain(state.keys.iter().map(|h| h.phone))
+    let fingers = state.fingers.iter().map(|f| f.phone);
+    state.held.iter().map(|h| h.phone).chain(state.keys.iter().map(|h| h.phone)).chain(fingers)
 }
 
 /// The button of the mouse that does what the phone means.
@@ -212,7 +301,14 @@ impl Input {
                     state.let_go_keys(machine, |h| h.phone == phone && h.modifier == *modifier, &tapped);
                     Ok(())
                 }
+                InputEvent::Touch { id, phase: TouchPhase::Up, x, y } => {
+                    state.touch(machine, phone, connection, (*id, TouchPhase::Up, *x, *y))
+                }
                 _ if locked => Ok(()),
+                InputEvent::Touch { id, phase, x, y } => {
+                    blocked = blocked.or_else(|| machine.input_blocked(false));
+                    state.touch(machine, phone, connection, (*id, *phase, *x, *y))
+                }
                 InputEvent::Hold { modifier, down: true } => {
                     if state.keys.iter().any(|h| h.phone == phone && h.modifier == *modifier) {
                         continue;
@@ -334,11 +430,21 @@ impl Input {
                 break;
             }
             let next = holders(&state).map(|p| silence.saturating_sub(quiet_for(&state, p))).min();
-            let next = match next {
+            let mut next = match next {
                 Some(left) if state.unsent.is_empty() => left,
                 Some(left) => left.min(retry),
                 None => retry,
             };
+            if !state.fingers.is_empty() {
+                let still = state.touched.map_or(TOUCH_REFRESH, |at| at.elapsed());
+                if still >= TOUCH_REFRESH {
+                    let _ = state.frame(machine, None);
+                    if state.idle() {
+                        break;
+                    }
+                }
+                next = next.min(TOUCH_REFRESH.saturating_sub(state.touched.map_or(still, |at| at.elapsed())));
+            }
             state = self.changed.wait_timeout(state, next).unwrap_or_else(|p| p.into_inner()).0;
         }
         state.watching = false;

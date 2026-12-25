@@ -1,4 +1,5 @@
-//! Mouse and keyboard with `SendInput`, and whether Windows will take them.
+//! Mouse and keyboard with `SendInput`, fingers with the synthetic touch screen,
+//! and whether Windows will take them.
 //!
 //! Windows drops input meant for a program with administrator rights, or for the
 //! lock screen and its permission questions, and `SendInput` does not say so. It is
@@ -6,11 +7,14 @@
 //! Nothing here logs what is typed.
 
 use std::sync::OnceLock;
+use std::time::Duration;
 
-use tether_link::types::{Blocked, Key, Modifier, MouseButton};
+use tether_link::types::{Blocked, Key, Modifier, MouseButton, TouchPhase, MAX_FINGERS};
 use tether_link::CommandError;
+
+use crate::machine::Contact;
 use windows::core::PWSTR;
-use windows::Win32::Foundation::{CloseHandle, ERROR_ACCESS_DENIED, HANDLE, HWND, POINT};
+use windows::Win32::Foundation::{CloseHandle, ERROR_ACCESS_DENIED, ERROR_NOT_READY, HANDLE, HWND, POINT, RECT};
 use windows::Win32::Security::{
     GetSidSubAuthority, GetSidSubAuthorityCount, GetTokenInformation, TokenElevationType, TokenElevationTypeFull,
     TokenIntegrityLevel, TOKEN_ELEVATION_TYPE, TOKEN_MANDATORY_LABEL, TOKEN_QUERY,
@@ -22,14 +26,23 @@ use windows::Win32::System::Threading::{
     GetCurrentProcess, OpenProcess, OpenProcessToken, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
     PROCESS_QUERY_LIMITED_INFORMATION,
 };
+use windows::Win32::UI::Controls::{
+    CreateSyntheticPointerDevice, HSYNTHETICPOINTERDEVICE, POINTER_FEEDBACK_DEFAULT, POINTER_TYPE_INFO,
+    POINTER_TYPE_INFO_0,
+};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     MapVirtualKeyW, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYBD_EVENT_FLAGS,
     KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, MAPVK_VK_TO_VSC, MOUSEEVENTF_LEFTDOWN,
     MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_WHEEL, MOUSEINPUT,
     MOUSE_EVENT_FLAGS, VIRTUAL_KEY, VK_BACK, VK_DELETE, VK_ESCAPE, VK_RETURN, VK_TAB,
 };
+use windows::Win32::UI::Input::Pointer::{
+    InjectSyntheticPointerInput, POINTER_FLAGS, POINTER_FLAG_DOWN, POINTER_FLAG_INCONTACT, POINTER_FLAG_INRANGE,
+    POINTER_FLAG_UP, POINTER_FLAG_UPDATE, POINTER_INFO, POINTER_TOUCH_INFO,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, GetForegroundWindow, GetSystemMetrics, GetWindowThreadProcessId, WindowFromPoint, SM_SWAPBUTTON,
+    GetCursorPos, GetForegroundWindow, GetSystemMetrics, GetWindowThreadProcessId, WindowFromPoint, PT_TOUCH, SM_SWAPBUTTON,
+    TOUCH_MASK_CONTACTAREA, TOUCH_MASK_ORIENTATION, TOUCH_MASK_PRESSURE,
 };
 
 fn mouse(dx: i32, dy: i32, data: i32, flags: MOUSE_EVENT_FLAGS) -> INPUT {
@@ -85,6 +98,64 @@ pub fn move_by(dx: i32, dy: i32) -> Result<(), CommandError> {
 
 pub fn wheel(dy: i32) -> Result<(), CommandError> {
     send(&[mouse(0, 0, dy, MOUSEEVENTF_WHEEL)])
+}
+
+/// Windows' own pretend touch screen, made at the first touch and kept while
+/// Tether runs. No rights and no driver are needed.
+fn touch_screen() -> Option<HSYNTHETICPOINTERDEVICE> {
+    static DEVICE: OnceLock<Option<isize>> = OnceLock::new();
+    DEVICE
+        .get_or_init(|| {
+            // SAFETY: asks for a device; it is never destroyed while in use.
+            let made = unsafe {
+                CreateSyntheticPointerDevice(PT_TOUCH, u32::from(MAX_FINGERS), POINTER_FEEDBACK_DEFAULT)
+            };
+            made.ok().map(|d| d.0 as isize)
+        })
+        .map(|d| HSYNTHETICPOINTERDEVICE(d as *mut _))
+}
+
+fn finger(contact: &Contact) -> POINTER_TYPE_INFO {
+    let flags: POINTER_FLAGS = match contact.phase {
+        TouchPhase::Down => POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT | POINTER_FLAG_DOWN,
+        TouchPhase::Move => POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT | POINTER_FLAG_UPDATE,
+        TouchPhase::Up => POINTER_FLAG_UP,
+    };
+    let at = POINT { x: contact.x, y: contact.y };
+    let touch = POINTER_TOUCH_INFO {
+        pointerInfo: POINTER_INFO {
+            pointerType: PT_TOUCH,
+            pointerId: u32::from(contact.slot),
+            pointerFlags: flags,
+            ptPixelLocation: at,
+            ..Default::default()
+        },
+        touchFlags: 0,
+        touchMask: TOUCH_MASK_CONTACTAREA | TOUCH_MASK_ORIENTATION | TOUCH_MASK_PRESSURE,
+        rcContact: RECT { left: at.x - 4, top: at.y - 4, right: at.x + 4, bottom: at.y + 4 },
+        orientation: 90,
+        pressure: 512,
+        ..Default::default()
+    };
+    POINTER_TYPE_INFO { r#type: PT_TOUCH, Anonymous: POINTER_TYPE_INFO_0 { touchInfo: touch } }
+}
+
+pub fn touch(contacts: &[Contact]) -> Result<(), CommandError> {
+    let device = touch_screen().ok_or(CommandError::Unavailable)?;
+    let frame: Vec<POINTER_TYPE_INFO> = contacts.iter().map(finger).collect();
+    for _ in 0..3 {
+        // SAFETY: a device that exists and fully filled contacts.
+        match unsafe { InjectSyntheticPointerInput(device, &frame) } {
+            Ok(()) => return Ok(()),
+            // Two frames too close together: say it again a moment later.
+            Err(e) if e.code() == ERROR_NOT_READY.to_hresult() => std::thread::sleep(Duration::from_millis(1)),
+            Err(e) => {
+                log::warn!("control: Windows refused a touch: {e}");
+                break;
+            }
+        }
+    }
+    Err(CommandError::Failed)
 }
 
 /// The virtual key, and whether it is one of the extended ones. Fixed codes, so a

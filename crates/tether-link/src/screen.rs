@@ -83,6 +83,11 @@ pub struct Screen {
     pub width: u32,
     pub height: u32,
     pub primary: bool,
+    /// Its corner on the desktop, in pixels: where a touch on it goes.
+    #[serde(default)]
+    pub x: i32,
+    #[serde(default)]
+    pub y: i32,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]

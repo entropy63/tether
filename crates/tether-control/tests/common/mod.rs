@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use tether_control::net::Adapter;
-use tether_control::{Controller, Hooks, Machine, Options, SoundSession};
+use tether_control::{Contact, Controller, Hooks, Machine, Options, SoundSession};
 use tether_link::client::{self, LinkError, PcRecord};
 use tether_link::server::{Server, ServerOptions};
 use tether_link::types::{AudioOutput, Blocked, Key, Modifier, MouseButton, Stats};
@@ -226,6 +226,10 @@ impl Machine for FakeMachine {
     }
     fn modifier(&self, modifier: Modifier, down: bool) -> Result<(), CommandError> {
         self.press(format!("{modifier:?} {}", if down { "down" } else { "up" }))
+    }
+    fn touch(&self, contacts: &[Contact]) -> Result<(), CommandError> {
+        let each = |c: &Contact| format!("{} {:?} {} {}", c.slot, c.phase, c.x, c.y);
+        self.press(format!("touch {}", contacts.iter().map(each).collect::<Vec<_>>().join(", ")))
     }
     fn mask_tap(&self) -> Result<(), CommandError> {
         self.press("mask")

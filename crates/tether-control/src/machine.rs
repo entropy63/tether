@@ -1,7 +1,17 @@
-use tether_link::types::{AudioOutput, Blocked, Key, Modifier, MouseButton, Stats};
+use tether_link::types::{AudioOutput, Blocked, Key, Modifier, MouseButton, Stats, TouchPhase};
 use tether_link::{CommandError, Projection};
 
 use crate::net::Adapter;
+
+/// One finger in a frame of [`Machine::touch`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Contact {
+    /// 0 to 9; the same one as long as the finger is down.
+    pub slot: u8,
+    pub phase: TouchPhase,
+    pub x: i32,
+    pub y: i32,
+}
 
 /// One sound session on the output in use, as Windows lists it.
 #[derive(Clone, Debug, PartialEq)]
@@ -58,6 +68,9 @@ pub trait Machine: Send + Sync + 'static {
     fn buttons_swapped(&self) -> bool;
     /// Press or let go of one of the keys that are held.
     fn modifier(&self, modifier: Modifier, down: bool) -> Result<(), CommandError>;
+    /// One frame of the touch screen: every finger that is down or has just been
+    /// lifted, in desktop pixels.
+    fn touch(&self, contacts: &[Contact]) -> Result<(), CommandError>;
     /// Press and let go of a key that means nothing, so that letting go of Win or
     /// Alt next opens nothing.
     fn mask_tap(&self) -> Result<(), CommandError>;

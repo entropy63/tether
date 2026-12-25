@@ -73,6 +73,8 @@ impl Pipeline {
                 width: o.width,
                 height: o.height,
                 primary: o.primary(),
+                x: o.left,
+                y: o.top,
             })
             .collect();
         Ok(Self {

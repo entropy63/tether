@@ -187,7 +187,29 @@ pub enum InputEvent {
     Text {
         text: String,
     },
+    /// One finger of a touch screen, `id` telling the fingers apart. `x` and `y` are
+    /// desktop pixels, worked out from the screen the phone is being shown
+    /// ([`crate::screen::Screen`]). Lifted by the PC like a held button.
+    Touch {
+        id: u8,
+        phase: TouchPhase,
+        x: i32,
+        y: i32,
+    },
 }
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TouchPhase {
+    Down,
+    Move,
+    Up,
+}
+
+/// Most fingers at once.
+pub const MAX_FINGERS: u8 = 10;
+/// Farthest a finger can be from the main screen's corner.
+const MAX_DESKTOP: u32 = 100_000;
 
 /// Most events in one message.
 pub const MAX_INPUT_EVENTS: usize = 128;
@@ -203,6 +225,9 @@ impl InputEvent {
         match self {
             InputEvent::Move { dx, dy } => dx.unsigned_abs() <= MAX_MOVE as u32 && dy.unsigned_abs() <= MAX_MOVE as u32,
             InputEvent::Scroll { dy } => dy.unsigned_abs() <= MAX_SCROLL as u32,
+            InputEvent::Touch { id, x, y, .. } => {
+                *id < MAX_FINGERS && x.unsigned_abs() <= MAX_DESKTOP && y.unsigned_abs() <= MAX_DESKTOP
+            }
             // New lines and tabs are keys; no other control character is typed.
             InputEvent::Text { text } => !text.is_empty() && !text.chars().any(char::is_control),
             _ => true,
@@ -226,6 +251,7 @@ impl InputEvent {
 impl std::fmt::Debug for InputEvent {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
+            InputEvent::Touch { .. } => "Touch",
             InputEvent::Move { .. } => "Move",
             InputEvent::Scroll { .. } => "Scroll",
             InputEvent::Button { .. } => "Button",
