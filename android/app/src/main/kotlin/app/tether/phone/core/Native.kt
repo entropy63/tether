@@ -36,6 +36,9 @@ object Native {
 
     external fun close(handle: Long)
 
+    /** [close], even while another thread waits on this connection. */
+    external fun cut(handle: Long)
+
     external fun wake(record: String): String
 
     // The clipboard history and its sync (crates/tether-jni/src/clip.rs).

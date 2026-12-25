@@ -69,6 +69,11 @@ class SoundNativeTest {
                     .map { """{"volume":${it.volume},"muted":${it.muted},"playing":${it.playing}}""" },
                 log.readLines().take(2),
             )
+
+            // Switched off: the wait is hung up, and the PC notices long before its 120 seconds.
+            Thread.sleep(500)
+            loop?.stop()
+            until("the PC to notice") { log.readLines().last() == "gone" }
         } finally {
             loop?.stop()
             fake.destroy()

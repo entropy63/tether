@@ -22,6 +22,9 @@ interface SoundPort {
     fun report(handle: Long, media: PhoneMedia): Answer<Unit>
     fun wait(handle: Long, secs: Int): Answer<List<MediaAction>>
     fun close(handle: Long)
+
+    /** Shut a connection that a [wait] may be blocked on. */
+    fun cut(handle: Long)
 }
 
 class LinkSoundPort(private val link: Link) : SoundPort {
@@ -41,6 +44,7 @@ class LinkSoundPort(private val link: Link) : SoundPort {
 
     override fun wait(handle: Long, secs: Int) = Answers.media(link.mediaWait(handle, secs))
     override fun close(handle: Long) = link.close(handle)
+    override fun cut(handle: Long) = link.cut(handle)
 }
 
 /**
@@ -66,6 +70,8 @@ class SoundLoop(
         /** This PC has said it takes reports. */
         @Volatile var able = false
         @Volatile var stamp: String? = null
+        /** The connection a wait is held on. */
+        @Volatile var held: Long? = null
         val poked = Semaphore(0)
         val changed = Semaphore(0)
         var told: PhoneMedia? = null
@@ -91,6 +97,8 @@ class SoundLoop(
         old.poked.release()
         old.changed.release()
         device.stopWatching()
+        // Said to the PC by hanging up, so that it stops offering the controls.
+        old.held?.let { runCatching { port.cut(it) } }
     }
 
     /** Start over, if running: the connection is dead, or for another PC. */
@@ -121,6 +129,7 @@ class SoundLoop(
         fun close() {
             handle?.let { runCatching { port.close(it) } }
             handle = null
+            mine.held = null
             mine.able = false
         }
 
@@ -140,6 +149,8 @@ class SoundLoop(
                 is Answer.Error -> return null.also { pause(answer.code) }
             }
             handle = opened
+            // Before the next look at `stopped`, so that [stop] either cuts this or is seen.
+            mine.held = opened
             return when (val able = port.supported(opened)) {
                 is Answer.Error -> null.also {
                     close()

@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use serde::Serialize;
 use serde_json::json;
-use tether_link::client::{self, LinkError, PcRecord};
+use tether_link::client::{self, Closer, LinkError, PcRecord};
 use tether_link::types::{InputEvent, PhoneMedia};
 use tether_link::{wol, Command, Identity, Session};
 
@@ -69,6 +69,9 @@ pub fn open(identity: &[u8], record: &str) -> String {
         Ok((session, record)) => {
             static NEXT: AtomicI64 = AtomicI64::new(1);
             let handle = NEXT.fetch_add(1, Ordering::SeqCst);
+            if let Some(closer) = session.closer() {
+                lock(closers()).insert(handle, closer);
+            }
             lock(sessions()).insert(handle, Arc::new(Mutex::new(session)));
             ok(json!({ "handle": handle, "record": record }))
         }
@@ -144,6 +147,22 @@ pub fn media_wait(handle: i64, secs: u32) -> String {
 
 pub fn close(handle: i64) {
     lock(sessions()).remove(&handle);
+    lock(closers()).remove(&handle);
+}
+
+/// As [`close`], but also from under a call that is still waiting for the PC: the
+/// connection is shut, so the PC knows at once that nobody is there.
+pub fn cut(handle: i64) {
+    if let Some(closer) = lock(closers()).get(&handle) {
+        closer.close();
+    }
+    close(handle);
+}
+
+/// Kept apart from the sessions, which a waiting call holds locked.
+fn closers() -> &'static Mutex<HashMap<i64, Closer>> {
+    static CLOSERS: OnceLock<Mutex<HashMap<i64, Closer>>> = OnceLock::new();
+    CLOSERS.get_or_init(Mutex::default)
 }
 
 /// Send the wake packet to the PC in `record`.

@@ -70,9 +70,19 @@ impl Handler for Fake {
         writeln!(file, "{line}").is_ok()
     }
 
-    fn media_wait(&self, _phone: Fingerprint, timeout: Duration) -> Option<Vec<MediaAction>> {
+    fn media_wait(&self, _phone: Fingerprint, timeout: Duration, gone: &dyn Fn() -> bool) -> Option<Vec<MediaAction>> {
         if self.asked.swap(true, Ordering::SeqCst) {
-            std::thread::sleep(timeout);
+            let end = std::time::Instant::now() + timeout;
+            while std::time::Instant::now() < end {
+                if gone() {
+                    let file = std::fs::OpenOptions::new().append(true).open(self.log.with_file_name("media.log"));
+                    if let Ok(mut file) = file {
+                        let _ = writeln!(file, "gone");
+                    }
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
             return Some(Vec::new());
         }
         Some(vec![

@@ -15,6 +15,8 @@ interface Link {
     fun mediaReport(handle: Long, media: String): String
     fun mediaWait(handle: Long, secs: Int): String
     fun close(handle: Long)
+    /** [close], even while another thread waits on this connection. */
+    fun cut(handle: Long)
     fun wake(record: String): String
 }
 
@@ -30,5 +32,6 @@ class NativeLink : Link {
     override fun mediaReport(handle: Long, media: String) = Native.mediaReport(handle, media)
     override fun mediaWait(handle: Long, secs: Int) = Native.mediaWait(handle, secs)
     override fun close(handle: Long) = Native.close(handle)
+    override fun cut(handle: Long) = Native.cut(handle)
     override fun wake(record: String) = Native.wake(record)
 }

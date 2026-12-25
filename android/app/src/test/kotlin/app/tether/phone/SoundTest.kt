@@ -49,6 +49,7 @@ private class FakePc : SoundPort {
     @Volatile var takesSound = true
     val opened = CopyOnWriteArrayList<Long>()
     val closed = CopyOnWriteArrayList<Long>()
+    val cut = CopyOnWriteArrayList<Long>()
     val reports = CopyOnWriteArrayList<Pair<Long, PhoneMedia>>()
     val answers = LinkedBlockingQueue<Answer<List<MediaAction>>>()
     @Volatile var waits = 0
@@ -69,6 +70,11 @@ private class FakePc : SoundPort {
     }
     override fun close(handle: Long) {
         closed += handle
+    }
+    override fun cut(handle: Long) {
+        cut += handle
+        // As the real one: the wait on it ends.
+        answers += Answer.Error(LinkCode.Unreachable)
     }
 }
 
@@ -168,6 +174,17 @@ class SoundTest {
         loop.start()
         assertEquals("not started while off", null, sound.changed)
         assertEquals(1, pc.opened.size)
+    }
+
+    @Test
+    fun stopping_hangs_up_the_wait_at_once() {
+        loop.start()
+        until("waiting") { pc.waits == 1 }
+        loop.stop()
+        assertEquals(listOf(1L), pc.cut.toList())
+        until("closed") { 1L in pc.closed }
+        Thread.sleep(100)
+        assertEquals("nothing opened after", 1, pc.opened.size)
     }
 
     @Test

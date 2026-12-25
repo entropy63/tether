@@ -135,6 +135,11 @@ pub extern "system" fn Java_app_tether_phone_core_Native_mediaWait(
 }
 
 #[no_mangle]
+pub extern "system" fn Java_app_tether_phone_core_Native_cut(_env: JNIEnv, _class: JClass, handle: jlong) {
+    api::cut(handle);
+}
+
+#[no_mangle]
 pub extern "system" fn Java_app_tether_phone_core_Native_close(_env: JNIEnv, _class: JClass, handle: jlong) {
     api::close(handle);
 }
