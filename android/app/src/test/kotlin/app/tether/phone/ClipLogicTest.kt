@@ -182,7 +182,8 @@ class ClipLogicTest {
     fun the_chip_says_where_sync_stands() {
         assertEquals(
             listOf(
-                "Sync off", "Not paired", "Waiting", "Connecting", "Synced", "Off on PC", "Update needed", "Locked",
+                "Sync off", "No access", "Not paired", "Waiting", "Connecting", "Synced", "Off on PC", "Update needed",
+                "Locked",
             ),
             SyncStatus.entries.map { chip(it).text },
         )

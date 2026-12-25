@@ -83,7 +83,8 @@ private class Memory : RingMemory {
 class RingerTest {
     private val device = FakeDevice()
     private val memory = Memory()
-    private val ringer = Ringer(device, memory)
+    private var now = 0L
+    private val ringer = Ringer(device, memory) { now }
 
     @Test
     fun rings_at_full_volume_and_puts_it_back() {
@@ -105,7 +106,7 @@ class RingerTest {
         assertTrue(ringer.ring(1001))
         ringer.stop()
         assertFalse(ringer.ring(1001))
-        assertFalse(Ringer(device, memory).ring(1001))
+        assertFalse(Ringer(device, memory) { now }.ring(1001))
         assertEquals(1, device.announced)
         assertTrue(ringer.ring(1002))
         assertEquals(2, device.announced)
@@ -128,8 +129,15 @@ class RingerTest {
             ringer.stop()
         }
         assertFalse(ringer.ring(100))
-        device.pass(Ringer.RINGS_FORGOTTEN_MS)
+        // Also when the phone slept through those ten minutes.
+        now += Ringer.RINGS_FORGOTTEN_MS
         assertTrue(ringer.ring(101))
+    }
+
+    @Test
+    fun stop_takes_away_a_notification_left_by_a_killed_app() {
+        Ringer(device, memory) { now }.stopByPerson()
+        assertEquals(1, device.dismissed)
     }
 
     @Test

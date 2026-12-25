@@ -36,6 +36,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import java.io.File
 import java.util.concurrent.CompletableFuture
 
 /** Seals by flipping bits, which is enough to see that nothing is stored as it is. */
@@ -136,6 +137,15 @@ class RepositoryTest {
         assertEquals(Answer.Ok(Unit), repository.pair("tether1:x", "Phone"))
         repository.setVisible(true)
         runCurrent()
+    }
+
+    @Test
+    fun pairing_on_a_full_phone_says_so_instead_of_closing_the_app() = test { repository, store ->
+        // A folder where the new file would be written makes the write fail.
+        val place = folder.root.listFiles()!!.single()
+        File(place, "pc.json.new/in-the-way").mkdirs()
+        assertEquals(Answer.Error(LinkCode.Failed), repository.pair("tether1:x", "Phone"))
+        assertEquals(null, store.record())
     }
 
     @Test

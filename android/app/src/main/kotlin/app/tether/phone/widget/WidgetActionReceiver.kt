@@ -8,7 +8,10 @@ import android.widget.Toast
 import app.tether.phone.TetherApp
 import app.tether.phone.link.Answers
 import app.tether.phone.link.OnceResult
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** A widget tap: one short connection, the action, a redraw, done. Not exported. */
 class WidgetActionReceiver : BroadcastReceiver() {
@@ -17,19 +20,41 @@ class WidgetActionReceiver : BroadcastReceiver() {
         if (lockedOut(context)) return
         val app = context.applicationContext as TetherApp
         val pending = goAsync()
-        app.scope.launch {
-            try {
-                val name = app.store.record()?.let(Answers::pcName) ?: "the PC"
-                val result = if (button == WidgetButton.Wake) {
-                    app.repository.wakeOnce()
-                } else {
-                    app.repository.once { WidgetButtons.command(button, it) }
-                }
-                widgetMessage(button, result, name)?.let { Toast.makeText(app, it, Toast.LENGTH_SHORT).show() }
-                TetherWidget.update(app)
-            } finally {
-                pending.finish()
+        finishWithin(app.scope, BROADCAST_MS, pending::finish) {
+            val name = app.store.record()?.let(Answers::pcName) ?: "the PC"
+            val result = if (button == WidgetButton.Wake) {
+                app.repository.wakeOnce()
+            } else {
+                app.repository.once { WidgetButtons.command(button, it) }
             }
+            widgetMessage(button, result, name)?.let { Toast.makeText(app, it, Toast.LENGTH_SHORT).show() }
+            TetherWidget.update(app)
+        }
+    }
+
+    private companion object {
+        /** A broadcast may take 10 s before Android closes the app. */
+        const val BROADCAST_MS = 8_000L
+    }
+}
+
+/**
+ * Do [work] and call [finish] once: when it ends, or after [millis] if it is still going.
+ * The work itself goes on either way.
+ */
+fun finishWithin(scope: CoroutineScope, millis: Long, finish: () -> Unit, work: suspend () -> Unit) {
+    val done = AtomicBoolean()
+    val once = { if (done.compareAndSet(false, true)) finish() }
+    val limit = scope.launch {
+        delay(millis)
+        once()
+    }
+    scope.launch {
+        try {
+            work()
+        } finally {
+            limit.cancel()
+            once()
         }
     }
 }

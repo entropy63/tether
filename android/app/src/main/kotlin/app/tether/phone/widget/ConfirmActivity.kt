@@ -9,7 +9,9 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -70,6 +72,7 @@ fun ConfirmCard(question: Confirmation, onCancel: () -> Unit, onConfirm: () -> U
             .clip(shape)
             .background(colors.window)
             .border(1.dp, colors.line, shape)
+            .verticalScroll(rememberScrollState())
             .padding(22.dp),
     ) {
         ConfirmContent(question.icon, question.question, question.loss, question.action, onCancel, onConfirm)

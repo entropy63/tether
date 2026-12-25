@@ -55,6 +55,11 @@ class FakeProvider : ContentProvider() {
     val files = mutableMapOf<String, Entry>()
 
     override fun onCreate() = true
+
+    companion object {
+        /** As if the phone had no room for another file in Downloads. */
+        @Volatile var full = false
+    }
     private fun entry(uri: Uri) = files.getValue(uri.lastPathSegment!!)
     override fun getType(uri: Uri) = files[uri.lastPathSegment]?.type
 
@@ -67,6 +72,7 @@ class FakeProvider : ContentProvider() {
         ParcelFileDescriptor.open(entry(uri).file, ParcelFileDescriptor.parseMode(mode))
 
     override fun insert(uri: Uri, values: ContentValues?): Uri {
+        check(!full) { "no room left" }
         val key = "${files.size}"
         val name = values!!.getAsString(MediaStore.MediaColumns.DISPLAY_NAME)
         val folder = values.getAsString(MediaStore.MediaColumns.RELATIVE_PATH)
@@ -270,20 +276,36 @@ class ClipNativeTest {
             assertTrue(runBlocking { sync.copy(listOf(away.id)) })
             assertEquals(MediaStore.AUTHORITY, clipboard.primaryClip!!.getItemAt(0).uri.authority)
 
+            // No room in Downloads: the file stays in the app, and moves at the next start.
+            FakeProvider.full = true
+            val second = folder.newFile("late.bin").apply { writeBytes(ByteArray(50_000) { 5 }) }
+            tell("copy-file.txt", second.path)
+            until("shown on the phone") { sync.history().any { it.preview == "late.bin" && it.away } }
+            val stuck = sync.history().first { it.preview == "late.bin" }
+            sync.transfer(stuck.id)
+            until("the move failed") { sync.transfers.value[stuck.id]?.failed == true }
+            FakeProvider.full = false
+            sync.serviceStopped()
+            val restarted = engine(pcs).also { engine = it }
+            restarted.serviceStarted()
+            val moved = File(app.cacheDir, "media/Download/Tether/late.bin")
+            until("moved after the restart") { moved.length() == 50_000L }
+            until("synced again") { restarted.status.value == SyncStatus.Synced }
+
             // The screen goes off and on again.
             val power = shadowOf(app.getSystemService(PowerManager::class.java))
             power.turnScreenOn(false)
             app.sendBroadcast(Intent(Intent.ACTION_SCREEN_OFF))
-            until("waiting") { sync.status.value == SyncStatus.Waiting }
+            until("waiting") { restarted.status.value == SyncStatus.Waiting }
             power.turnScreenOn(true)
             app.sendBroadcast(Intent(Intent.ACTION_SCREEN_ON))
-            until("synced again") { sync.status.value == SyncStatus.Synced }
+            until("synced again") { restarted.status.value == SyncStatus.Synced }
 
             tell("off", "off")
             until("off on the PC") {
-                sync.appShown()
+                restarted.appShown()
                 Thread.sleep(200)
-                sync.status.value == SyncStatus.OffOnPc
+                restarted.status.value == SyncStatus.OffOnPc
             }
         } finally {
             engine?.serviceStopped()

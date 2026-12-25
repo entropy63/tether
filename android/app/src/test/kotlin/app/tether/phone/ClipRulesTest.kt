@@ -283,7 +283,7 @@ class ClipRulesTest {
         assertEquals(SyncStatus.Off, idleStatus(good.copy(sync = false), true))
         assertEquals(SyncStatus.Locked, idleStatus(good.copy(historyOpen = false), false))
         assertEquals(SyncStatus.NotPaired, idleStatus(good.copy(paired = false), true))
-        assertEquals(SyncStatus.Waiting, idleStatus(good.copy(localNetwork = false), true))
+        assertEquals(SyncStatus.NoLocalNetwork, idleStatus(good.copy(localNetwork = false), true))
         assertEquals(SyncStatus.Waiting, idleStatus(good.copy(wifi = false), true))
         assertEquals(SyncStatus.Waiting, idleStatus(good.copy(interactive = false), false))
         assertNull("a transfer goes on with the screen off", idleStatus(good.copy(interactive = false), true))

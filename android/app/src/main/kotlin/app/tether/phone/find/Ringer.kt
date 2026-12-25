@@ -1,5 +1,6 @@
 package app.tether.phone.find
 
+import android.os.SystemClock
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -29,14 +30,18 @@ interface RingMemory {
 }
 
 /** "Find my phone": rings once for each call, for a minute at most. */
-class Ringer(private val device: RingDevice, private val memory: RingMemory) {
+class Ringer(
+    private val device: RingDevice,
+    private val memory: RingMemory,
+    private val clock: () -> Long = SystemClock::elapsedRealtime,
+) {
     private val _ringing = MutableStateFlow(false)
     val ringing: StateFlow<Boolean> = _ringing.asStateFlow()
     private var timeout: (() -> Unit)? = null
     /** Calls that arrive just after the person pressed Stop are not rung. */
     private var quiet = false
-    /** How often it started ringing lately, so no PC can keep it going. */
-    private var recent = 0
+    /** When it started ringing lately, so no PC can keep it going. */
+    private val recent = ArrayDeque<Long>()
 
     val seen: Long
         @Synchronized get() = memory.seen
@@ -46,15 +51,16 @@ class Ringer(private val device: RingDevice, private val memory: RingMemory) {
     fun ring(number: Long): Boolean {
         if (number == memory.seen) return false
         memory.seen = number
-        if (quiet || (!_ringing.value && recent >= MOST_RINGS)) return false
+        // By a clock that runs on while the phone sleeps.
+        while (recent.isNotEmpty() && clock() - recent.first() >= RINGS_FORGOTTEN_MS) recent.removeFirst()
+        if (quiet || (!_ringing.value && recent.size >= MOST_RINGS)) return false
         // A new call while ringing only starts the minute again.
         timeout?.invoke()
         timeout = device.after(RING_FOR_MS, ::stop)
         if (!_ringing.value) {
             if (memory.previousVolume == null) memory.previousVolume = device.volume()
             _ringing.value = true
-            recent++
-            device.after(RINGS_FORGOTTEN_MS, ::forgetOneRing)
+            recent.addLast(clock())
             device.setVolume(device.maxVolume())
             device.startSound()
             device.announce()
@@ -70,16 +76,13 @@ class Ringer(private val device: RingDevice, private val memory: RingMemory) {
             device.after(QUIET_MS, ::endQuiet)
         }
         stop()
+        // The notification can outlive the app that was ringing.
+        device.dismiss()
     }
 
     @Synchronized
     private fun endQuiet() {
         quiet = false
-    }
-
-    @Synchronized
-    private fun forgetOneRing() {
-        recent--
     }
 
     @Synchronized

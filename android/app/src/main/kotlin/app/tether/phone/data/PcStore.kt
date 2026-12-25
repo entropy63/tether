@@ -38,8 +38,7 @@ class PcStore(
     @Synchronized
     fun saveRecord(record: String) {
         if (record == record()) return
-        write(recordFile, record.encodeToByteArray())
-        onStatusChanged()
+        if (rebuildable(recordFile, record)) onStatusChanged()
     }
 
     @Synchronized
@@ -60,7 +59,8 @@ class PcStore(
         set(value) {
             if (value) {
                 folder.mkdirs()
-                forgottenFile.createNewFile()
+                // On a full phone the PC simply says it again next time.
+                runCatching { forgottenFile.createNewFile() }
             } else {
                 forgottenFile.delete()
             }
@@ -75,8 +75,7 @@ class PcStore(
         // rest is worth writing.
         val json = state.copy(timer = null, ring = null).toJson()
         if (json == read(stateFile)?.decodeToString()) return
-        write(stateFile, json.encodeToByteArray())
-        onStatusChanged()
+        if (rebuildable(stateFile, json)) onStatusChanged()
     }
 
     @Synchronized
@@ -87,8 +86,7 @@ class PcStore(
     @Synchronized
     fun saveStatus(phase: Phase) {
         if (phase == status()) return
-        write(statusFile, phase.name.encodeToByteArray())
-        onStatusChanged()
+        if (rebuildable(statusFile, phase.name)) onStatusChanged()
     }
 
     @Synchronized
@@ -102,6 +100,17 @@ class PcStore(
         file.readFully()
     } catch (e: IOException) {
         null
+    }
+
+    /**
+     * For what the next connection tells again: a phone with no room left keeps the old
+     * copy instead of closing the app. The pairing itself does throw.
+     */
+    private fun rebuildable(file: AtomicFile, text: String): Boolean = try {
+        write(file, text.encodeToByteArray())
+        true
+    } catch (e: IOException) {
+        false
     }
 
     private fun write(file: AtomicFile, bytes: ByteArray) {

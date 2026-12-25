@@ -32,6 +32,8 @@ class ClipService : Service() {
             return stop(startId)
         }
         if (!app.settings.prefs.value.sync) return stop(startId)
+        // Android starts the service again after killing the app, also in mid-ring.
+        app.ringer.restore()
         engine.serviceStarted()
         return START_STICKY
     }

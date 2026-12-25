@@ -15,8 +15,10 @@ import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import app.tether.phone.clip.ClipAccess
+import app.tether.phone.clip.ClipKind
 import app.tether.phone.clip.ClipTab
 import app.tether.phone.clip.SyncStatus
+import app.tether.phone.clip.Transfer
 import app.tether.phone.ui.clip.CheckResult
 import app.tether.phone.ui.clip.ClipboardTab
 import app.tether.phone.ui.clip.HistoryLock
@@ -204,6 +206,17 @@ class ClipScreenTest {
         click("Cancel")
         assertEquals(listOf("transfer invoice", "cancel invoice"), clipboard.calls)
         compose.onNodeWithText("Transfer").assertExists()
+    }
+
+    @Test
+    fun a_file_that_arrived_but_was_not_moved_can_be_tried_again() {
+        val here = FakeClipboard(
+            history = listOf(clip("report", "report.pdf", ClipKind.File, bytes = 10)),
+            transfers = mapOf("report" to Transfer(0, 0, failed = true)),
+        )
+        show(here)
+        click("Try again")
+        assertEquals(listOf("transfer report"), here.calls)
     }
 
     @Test

@@ -62,14 +62,15 @@ import app.tether.phone.ui.Dot
 import app.tether.phone.ui.Glyph
 import app.tether.phone.ui.Label
 import app.tether.phone.ui.SwitchKnob
+import app.tether.phone.ui.TextUpTo
 import app.tether.phone.ui.Tile
 import app.tether.phone.ui.TileTitle
 import app.tether.phone.ui.dashedBorder
 import app.tether.phone.ui.theme.LocalColors
 import app.tether.phone.ui.theme.inter
-import kotlinx.coroutines.delay
 import java.text.DateFormat
 import java.util.Date
+import kotlinx.coroutines.delay
 
 class HomeActions(
     val wake: () -> Unit = {},
@@ -303,7 +304,7 @@ private fun PowerButton(
         verticalArrangement = Arrangement.spacedBy(5.dp),
     ) {
         Glyph(icon, 22.dp, ink)
-        Label(label, inter(10.5f, 600), color = ink, lines = 1, align = TextAlign.Center)
+        TextUpTo { Label(label, inter(10.5f, 600), color = ink, lines = 2, align = TextAlign.Center) }
     }
 }
 
@@ -393,7 +394,7 @@ private fun Outputs(ui: HomeUi, run: (Command) -> Unit, modifier: Modifier) {
                         horizontalArrangement = Arrangement.spacedBy(9.dp),
                     ) {
                         Glyph(outputIcon(output.name), 18.dp)
-                        Label(output.name, inter(13f, 600), lines = 2)
+                        TextUpTo(1.15f) { Label(output.name, inter(13f, 600), lines = 2) }
                     }
                 }
             }
@@ -466,10 +467,12 @@ private fun HalfSwitch(
         ) {
             Glyph(icon, iconSize)
             Column(Modifier.weight(1f)) {
-                Label(
-                    title, inter(12.5f, 650),
-                    color = if (highlight) colors.onSelected else colors.muted, lines = 1,
-                )
+                TextUpTo {
+                    Label(
+                        title, inter(12.5f, 650),
+                        color = if (highlight) colors.onSelected else colors.muted, lines = 2,
+                    )
+                }
                 Label(
                     when (switch.on) {
                         true -> "On"
@@ -542,7 +545,7 @@ private fun TimerSetup(enabled: Boolean, modifier: Modifier, run: (Command) -> U
                     },
                     enabled = enabled,
                     modifier = Modifier.weight(1f),
-                ) { Label(label, inter(11.5f, 600), lines = 1) }
+                ) { TextUpTo { Label(label, inter(11.5f, 600), lines = 2, align = TextAlign.Center) } }
             }
             Choice(
                 selected = custom,
@@ -550,7 +553,12 @@ private fun TimerSetup(enabled: Boolean, modifier: Modifier, run: (Command) -> U
                 enabled = enabled,
                 modifier = Modifier.weight(1f),
             ) {
-                Label(if (custom) durationText(minutes * 60L) else "Custom", inter(11.5f, 600), lines = 1)
+                TextUpTo {
+                    Label(
+                        if (custom) durationText(minutes * 60L) else "Custom", inter(11.5f, 600),
+                        lines = 2, align = TextAlign.Center,
+                    )
+                }
             }
         }
         Row(Modifier.padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {

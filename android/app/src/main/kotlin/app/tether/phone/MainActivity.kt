@@ -9,16 +9,28 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.tether.phone.data.ThemeChoice
+import app.tether.phone.find.RingActivity
 import app.tether.phone.ui.AppRoot
 import app.tether.phone.ui.theme.TetherTheme
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val app get() = application as TetherApp
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Without notifications or "appear on top" no screen comes up by itself when the
+        // phone rings: opening Tether then shows the one with the Stop button.
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                app.ringer.ringing.collect { if (it) startActivity(RingActivity.intent(this@MainActivity)) }
+            }
+        }
         setContent {
             val prefs by app.settings.prefs.collectAsStateWithLifecycle()
             val dark = when (prefs.theme) {

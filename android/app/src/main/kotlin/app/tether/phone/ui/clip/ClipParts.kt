@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import app.tether.phone.R
 import app.tether.phone.ui.Glyph
 import app.tether.phone.ui.Label
+import app.tether.phone.ui.TextUpTo
 import app.tether.phone.ui.theme.LocalColors
 import app.tether.phone.ui.theme.inter
 
@@ -59,7 +60,8 @@ fun SmallButton(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             if (icon != null) Glyph(icon, 15.dp, ink)
-            Label(text, inter(12f, 700), color = ink, lines = 1)
+            // It shares its row with the name of what it acts on.
+            TextUpTo { Label(text, inter(12f, 700), color = ink, lines = 1) }
         }
     }
 }
