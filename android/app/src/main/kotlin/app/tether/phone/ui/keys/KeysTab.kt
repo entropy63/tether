@@ -96,7 +96,11 @@ fun KeysTab(
             },
         ),
         modifier = modifier,
-        preview = screen?.let { tools -> { ScreenPreview(tools, allowed = state?.screen == true) } },
+        preview = screen?.let { tools ->
+            { inline ->
+                ScreenPreview(tools, allowed = state?.screen == true, inline = inline, send = { session?.send(it) })
+            }
+        },
     )
 }
 

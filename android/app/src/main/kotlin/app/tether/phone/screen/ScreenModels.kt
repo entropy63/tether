@@ -49,7 +49,16 @@ data class Quality(val height: Int, val fps: Int) {
     }
 }
 
-data class PcScreen(val id: Int, val name: String, val primary: Boolean)
+/** [x], [y], [width] and [height] are its place on the PC's desktop, in pixels. */
+data class PcScreen(
+    val id: Int,
+    val name: String,
+    val primary: Boolean,
+    val x: Int = 0,
+    val y: Int = 0,
+    val width: Int = 0,
+    val height: Int = 0,
+)
 
 /** The screens there are, which one is sent and how big its pictures are. */
 data class ScreenInfo(val screens: List<PcScreen>, val screen: Int, val width: Int, val height: Int) {
@@ -63,6 +72,10 @@ data class ScreenInfo(val screens: List<PcScreen>, val screen: Int, val width: I
                         s.number("id"),
                         s.getValue("name").jsonPrimitive.content,
                         s.getValue("primary").jsonPrimitive.booleanOrNull == true,
+                        x = s["x"]?.jsonPrimitive?.intOrNull ?: 0,
+                        y = s["y"]?.jsonPrimitive?.intOrNull ?: 0,
+                        width = s["width"]?.jsonPrimitive?.intOrNull ?: 0,
+                        height = s["height"]?.jsonPrimitive?.intOrNull ?: 0,
                     )
                 },
                 screen = o.number("screen"),

@@ -5,6 +5,8 @@ import app.tether.phone.screen.Quality
 import app.tether.phone.screen.ScreenInfo
 import app.tether.phone.screen.ScreenPhase
 import app.tether.phone.screen.ScreenUi
+import app.tether.phone.ui.screen.FullActions
+import app.tether.phone.ui.screen.FullScreenContent
 import app.tether.phone.ui.screen.PaneUi
 import app.tether.phone.ui.screen.PreviewSettings
 import app.tether.phone.ui.screen.ScreenPane
@@ -396,20 +398,20 @@ class ScreenshotTest(private val theme: String) {
 
     private val pane: @Composable () -> Unit = {
         val info = ScreenInfo(listOf(PcScreen(0, "Screen 1", true), PcScreen(1, "Screen 2", false)), 0, 1280, 720)
-        ScreenPane(PaneUi(ScreenUi(ScreenPhase.Showing, info, 0.5f to 0.5f), Quality.WIFI), {}, {}, {})
+        ScreenPane(PaneUi(ScreenUi(ScreenPhase.Showing, info, 0.5f to 0.5f), Quality.WIFI), { _, _ -> }, {}, {})
     }
 
     private val previewing = KeysUi("Ali-PC", enabled = true, modifiers = true, screen = true)
 
     @Test
     fun keys_preview() {
-        show { WithBar(Tab.Keys) { KeysScreen(previewing, {}, preview = pane) } }
+        show { WithBar(Tab.Keys) { KeysScreen(previewing, {}, preview = { pane() }) } }
         shot("keys-preview")
     }
 
     @Test
     fun keys_preview_with_large_text() {
-        show { large { WithBar(Tab.Keys) { KeysScreen(previewing, {}, preview = pane) } }() }
+        show { large { WithBar(Tab.Keys) { KeysScreen(previewing, {}, preview = { pane() }) } }() }
         shot("keys-preview-large")
     }
 
@@ -417,7 +419,7 @@ class ScreenshotTest(private val theme: String) {
     @Test
     @Config(qualifiers = "w412dp-h560dp-xhdpi")
     fun keys_preview_while_typing() {
-        show { KeysScreen(previewing, {}, preview = pane) }
+        show { KeysScreen(previewing, {}, preview = { pane() }) }
         shot("keys-preview-typing")
     }
 
@@ -426,7 +428,7 @@ class ScreenshotTest(private val theme: String) {
         show {
             WithBar(Tab.Keys) {
                 KeysScreen(previewing, {}, preview = {
-                    ScreenPane(PaneUi(ScreenUi(ScreenPhase.SwitchedOff), Quality.METERED), {}, {}, {})
+                    ScreenPane(PaneUi(ScreenUi(ScreenPhase.SwitchedOff), Quality.METERED), { _, _ -> }, {}, {})
                 })
             }
         }
@@ -439,6 +441,21 @@ class ScreenshotTest(private val theme: String) {
         show { Column(Modifier.padding(18.dp)) { PreviewSettings(Quality.WIFI, false, screens, 0, {}, {}) } }
         shot("preview-settings")
     }
+
+    private fun full(name: String, touch: Boolean, menu: Boolean) {
+        val screens = listOf(PcScreen(0, "Main screen", true), PcScreen(1, "TV", false))
+        val ui = ScreenUi(ScreenPhase.Showing, ScreenInfo(screens, 0, 1280, 720), 0.5f to 0.5f)
+        show { FullScreenContent(PaneUi(ui, Quality.WIFI), touch, { _, _ -> }, FullActions(), menu) }
+        shot(name)
+    }
+
+    @Test
+    @Config(qualifiers = "w824dp-h384dp-land-xhdpi")
+    fun full_screen() = full("full-screen", touch = false, menu = false)
+
+    @Test
+    @Config(qualifiers = "w824dp-h384dp-land-xhdpi")
+    fun full_screen_menu() = full("full-screen-menu", touch = true, menu = true)
 
     @Test
     fun keys_toggles() {

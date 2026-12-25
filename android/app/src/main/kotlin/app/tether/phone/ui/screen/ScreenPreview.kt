@@ -13,10 +13,12 @@ import androidx.compose.ui.Modifier
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LifecycleStartEffect
+import app.tether.phone.input.InputEvent
 import app.tether.phone.screen.ScreenPrefs
 import app.tether.phone.screen.ScreenSession
 import app.tether.phone.screen.ScreenUi
 import app.tether.phone.screen.VideoDecoder
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 
 /** What the preview needs of the app. */
@@ -29,10 +31,17 @@ class ScreenTools(
 /**
  * The preview at work: a viewing runs while this is on the screen and the app is in
  * front, and ends with it. [allowed] is the PC's switch: turning it on there starts
- * the picture here.
+ * the picture here. [inline] is off when there is no room for the small picture;
+ * what a finger does in full screen goes to [send].
  */
 @Composable
-fun ScreenPreview(tools: ScreenTools, allowed: Boolean, modifier: Modifier = Modifier) {
+fun ScreenPreview(
+    tools: ScreenTools,
+    allowed: Boolean,
+    modifier: Modifier = Modifier,
+    inline: Boolean = true,
+    send: (List<InputEvent>) -> Unit = {},
+) {
     var metered by remember { mutableStateOf(tools.metered()) }
     var quality by remember { mutableStateOf(tools.prefs.quality(metered)) }
     var screen by remember { mutableStateOf<Int?>(null) }
@@ -40,22 +49,26 @@ fun ScreenPreview(tools: ScreenTools, allowed: Boolean, modifier: Modifier = Mod
     var tapped by remember { mutableStateOf(!metered) }
     var tries by remember { mutableIntStateOf(0) }
     var settings by remember { mutableStateOf(false) }
+    var full by remember { mutableStateOf(false) }
+    var leaving by remember { mutableStateOf(false) }
+    var touch by remember { mutableStateOf(tools.prefs.touch) }
     val decoder = remember { VideoDecoder() }
     var session by remember { mutableStateOf<ScreenSession?>(null) }
+    val active = inline || full
 
     var wasAllowed by remember { mutableStateOf(allowed) }
     LaunchedEffect(allowed) {
         if (allowed && !wasAllowed) tries++
         wasAllowed = allowed
     }
-    LifecycleStartEffect(metered, quality, screen, tapped, tries) {
+    LifecycleStartEffect(metered, quality, screen, tapped, tries, active) {
         // The phone may have changed networks since the last look.
         val now = tools.metered()
         if (now != metered) {
             metered = now
             quality = tools.prefs.quality(now)
             tapped = !now
-        } else if (tapped) {
+        } else if (tapped && active) {
             session = tools.session(decoder, quality.ask(screen))
         }
         onStopOrDispose {
@@ -65,22 +78,61 @@ fun ScreenPreview(tools: ScreenTools, allowed: Boolean, modifier: Modifier = Mod
     }
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { if (metered) tapped = false }
     DisposableEffect(decoder) { onDispose { decoder.release() } }
+    // Out of full screen only once the phone has turned back, so the picture stays.
+    LaunchedEffect(leaving, inline) {
+        if (!leaving) return@LaunchedEffect
+        if (!inline) delay(TURNING_MS)
+        full = false
+        leaving = false
+    }
 
     val none = remember { MutableStateFlow(ScreenUi()) }
     val ui by (session?.ui ?: none).collectAsState()
-    ScreenPane(
-        PaneUi(ui, quality, waiting = !tapped),
-        onSurface = {
-            decoder.show(it)
-            if (it != null) session?.redraw()
-        },
-        start = {
-            tapped = true
-            tries++
-        },
-        settings = { settings = true },
-        modifier = modifier,
-    )
+    val pane = PaneUi(ui, quality, waiting = !tapped)
+    val onSurface = remember(decoder) {
+        OnSurface { surface, here ->
+            if (here) {
+                decoder.show(surface)
+                session?.redraw()
+            } else {
+                decoder.lose(surface)
+            }
+        }
+    }
+    val start: () -> Unit = {
+        tapped = true
+        tries++
+    }
+    if (inline && !full) {
+        ScreenPane(
+            pane, onSurface, start,
+            settings = { settings = true },
+            modifier = modifier,
+            fullScreen = { full = true },
+        )
+    }
+    if (full) {
+        if (!leaving) LyingDown()
+        FullScreen(
+            pane, touch, onSurface,
+            FullActions(
+                send = send,
+                start = start,
+                touchMode = {
+                    touch = it
+                    tools.prefs.touch = it
+                },
+                settings = { settings = true },
+                nextScreen = {
+                    ui.info?.let { info ->
+                        val at = info.screens.indexOfFirst { it.id == info.screen }
+                        screen = info.screens[(at + 1) % info.screens.size].id
+                    }
+                },
+                exit = { leaving = true },
+            ),
+        )
+    }
     if (settings) {
         PreviewSettingsSheet(
             quality, metered, ui.info?.screens.orEmpty(), ui.info?.screen,
@@ -93,3 +145,6 @@ fun ScreenPreview(tools: ScreenTools, allowed: Boolean, modifier: Modifier = Mod
         )
     }
 }
+
+/** About the time the phone takes to turn its screen. */
+private const val TURNING_MS = 700L

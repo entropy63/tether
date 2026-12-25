@@ -1,5 +1,16 @@
 package app.tether.phone
 
+import app.tether.phone.ui.screen.PaneUi
+import app.tether.phone.ui.screen.FullScreenContent
+import app.tether.phone.ui.screen.FullActions
+import app.tether.phone.screen.ScreenUi
+import app.tether.phone.screen.PcScreen
+import app.tether.phone.input.toJson
+import app.tether.phone.input.TouchPhase
+import app.tether.phone.input.InputQueue
+import app.tether.phone.input.InputEvent
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -180,5 +191,102 @@ class ScreenPreviewTest {
         compose.onNodeWithTag("preview").assertExists()
         assertTrue(tools.prefs.on)
         assertEquals(1, port.asked.size)
+    }
+
+    private val main = PcScreen(0, "Screen 1", true, x = -1920, y = 0, width = 1920, height = 1080)
+
+    private fun full(touch: Boolean, sent: MutableList<InputEvent>, actions: FullActions? = null) {
+        val info = ScreenInfo(listOf(main), 0, 1280, 720)
+        val pane = PaneUi(ScreenUi(ScreenPhase.Showing, info), Quality.WIFI)
+        compose.setContent {
+            TetherTheme(dark = true) {
+                FullScreenContent(pane, touch, { _, _ -> }, actions ?: FullActions(send = { sent += it }))
+            }
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w800dp-h450dp-land-xhdpi")
+    fun fingers_on_the_picture_are_fingers_on_that_screen_of_the_pc() {
+        val sent = mutableListOf<InputEvent>()
+        full(touch = true, sent)
+        compose.onNodeWithTag("full picture").performTouchInput {
+            down(0, Offset(width / 2f, height / 2f))
+            down(1, Offset(0f, 0f))
+            moveTo(0, Offset(width.toFloat() + 50, height / 2f))
+            up(1)
+            up(0)
+        }
+        compose.waitForIdle()
+        assertEquals(
+            listOf(
+                InputEvent.Touch(0, TouchPhase.Down, -960, 540),
+                InputEvent.Touch(1, TouchPhase.Down, -1920, 0),
+                // Past the edge it stays on the edge.
+                InputEvent.Touch(0, TouchPhase.Move, -1, 540),
+                InputEvent.Touch(1, TouchPhase.Up, -1920, 0),
+                InputEvent.Touch(0, TouchPhase.Up, -1, 540),
+            ),
+            sent,
+        )
+    }
+
+    @Test
+    @Config(qualifiers = "w800dp-h450dp-land-xhdpi")
+    fun as_a_touchpad_the_picture_moves_the_pointer() {
+        val sent = mutableListOf<InputEvent>()
+        full(touch = false, sent)
+        compose.onNodeWithTag("full").performTouchInput {
+            down(Offset(200f, 200f))
+            repeat(5) { moveBy(Offset(20f, 0f)) }
+            up()
+        }
+        compose.waitForIdle()
+        assertTrue(sent.isNotEmpty())
+        assertTrue(sent.all { it is InputEvent.Move && it.dx > 0 })
+    }
+
+    @Test
+    @Config(qualifiers = "w800dp-h450dp-land-xhdpi")
+    fun the_options_switch_how_touch_works_and_leave() {
+        val asked = mutableListOf<String>()
+        full(
+            touch = false, mutableListOf(),
+            FullActions(
+                touchMode = { asked += "touch $it" },
+                settings = { asked += "settings" },
+                exit = { asked += "exit" },
+            ),
+        )
+        compose.onNodeWithContentDescription("Options").performClick()
+        compose.onNodeWithText("Touch").performClick()
+        compose.onNodeWithText("Preview settings").performClick()
+        compose.onNodeWithContentDescription("Options").performClick()
+        compose.onNodeWithText("Exit full screen").performClick()
+        assertEquals(listOf("touch true", "settings", "exit"), asked)
+    }
+
+    @Test
+    fun a_waiting_move_of_a_finger_is_replaced_and_fingers_are_lifted_at_the_end() {
+        val queue = InputQueue()
+        fun at(id: Int, phase: TouchPhase, x: Int) = InputEvent.Touch(id, phase, x, 0)
+        queue.add(at(0, TouchPhase.Down, 1))
+        queue.add(at(0, TouchPhase.Move, 2))
+        queue.add(at(1, TouchPhase.Down, 9))
+        queue.add(at(0, TouchPhase.Move, 3))
+        queue.add(at(0, TouchPhase.Up, 3))
+        queue.add(at(0, TouchPhase.Down, 4))
+        queue.add(at(0, TouchPhase.Move, 5))
+        assertEquals(
+            listOf(
+                at(0, TouchPhase.Down, 1), at(0, TouchPhase.Move, 3), at(1, TouchPhase.Down, 9),
+                at(0, TouchPhase.Up, 3), at(0, TouchPhase.Down, 4), at(0, TouchPhase.Move, 5),
+            ),
+            queue.take(),
+        )
+        assertEquals(
+            """[{"do":"touch","id":0,"phase":"down","x":-1,"y":2}]""",
+            listOf(InputEvent.Touch(0, TouchPhase.Down, -1, 2)).toJson(),
+        )
     }
 }

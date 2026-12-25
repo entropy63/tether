@@ -35,11 +35,13 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import app.tether.phone.R
 import app.tether.phone.screen.PcScreen
 import app.tether.phone.screen.Quality
 import app.tether.phone.screen.ScreenPhase
 import app.tether.phone.screen.ScreenUi
 import app.tether.phone.ui.Choice
+import app.tether.phone.ui.Glyph
 import app.tether.phone.ui.Label
 import app.tether.phone.ui.Sheet
 import app.tether.phone.ui.TextUpTo
@@ -47,7 +49,7 @@ import app.tether.phone.ui.theme.LocalColors
 import app.tether.phone.ui.theme.inter
 
 /** What the preview shows instead of a picture, and whether a tap tries again. */
-private fun words(phase: ScreenPhase): Pair<String, Boolean>? = when (phase) {
+internal fun words(phase: ScreenPhase): Pair<String, Boolean>? = when (phase) {
     ScreenPhase.Connecting -> "Connecting…" to false
     ScreenPhase.Showing -> null
     ScreenPhase.Hidden -> "Windows is locked or asking for permission. It shows this to nobody." to false
@@ -65,17 +67,23 @@ data class PaneUi(
     val waiting: Boolean = false,
 )
 
+/** A place to draw on has come ([here]) or gone. */
+fun interface OnSurface {
+    fun changed(surface: Surface, here: Boolean)
+}
+
 /**
  * The small picture of the PC above the touchpad, in the screen's own shape, and the
- * row of its choices. [onSurface] gets the place to draw on, and `null` when it goes.
+ * row of its choices.
  */
 @Composable
 fun ScreenPane(
     ui: PaneUi,
-    onSurface: (Surface?) -> Unit,
+    onSurface: OnSurface,
     start: () -> Unit,
     settings: () -> Unit,
     modifier: Modifier = Modifier,
+    fullScreen: () -> Unit = {},
 ) {
     val colors = LocalColors.current
     val info = ui.screen.info
@@ -106,6 +114,19 @@ fun ScreenPane(
                     Picture(onSurface)
                     Pointer(ui.screen.pointer)
                 }
+                if (message == null) {
+                    Box(
+                        Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(8.dp)
+                            .size(44.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(SHADE)
+                            .clickable(role = Role.Button, onClick = fullScreen)
+                            .semantics { contentDescription = "Full screen" },
+                        Alignment.Center,
+                    ) { Glyph(R.drawable.ic_fullscreen, 22.dp, Color.White) }
+                }
                 if (message != null) {
                     Box(
                         Modifier
@@ -134,6 +155,9 @@ fun ScreenPane(
     }
 }
 
+/** Behind a button that lies on the picture. */
+internal val SHADE = Color(0x99000000)
+
 @Composable
 private fun Chip(label: String, description: String, modifier: Modifier, onClick: () -> Unit) {
     val colors = LocalColors.current
@@ -149,7 +173,7 @@ private fun Chip(label: String, description: String, modifier: Modifier, onClick
 }
 
 @Composable
-private fun Picture(onSurface: (Surface?) -> Unit) {
+internal fun Picture(onSurface: OnSurface) {
     val view = LocalView.current
     // Watching is not touching: the phone's screen stays on meanwhile.
     DisposableEffect(view) {
@@ -160,9 +184,9 @@ private fun Picture(onSurface: (Surface?) -> Unit) {
         { context ->
             SurfaceView(context).apply {
                 holder.addCallback(object : SurfaceHolder.Callback {
-                    override fun surfaceCreated(holder: SurfaceHolder) = onSurface(holder.surface)
+                    override fun surfaceCreated(holder: SurfaceHolder) = onSurface.changed(holder.surface, true)
                     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = Unit
-                    override fun surfaceDestroyed(holder: SurfaceHolder) = onSurface(null)
+                    override fun surfaceDestroyed(holder: SurfaceHolder) = onSurface.changed(holder.surface, false)
                 })
             }
         },
@@ -172,7 +196,7 @@ private fun Picture(onSurface: (Surface?) -> Unit) {
 
 /** An arrow where the PC's pointer is: it is sent apart from the video. */
 @Composable
-private fun Pointer(at: Pair<Float, Float>?) {
+internal fun Pointer(at: Pair<Float, Float>?) {
     if (at == null) return
     Canvas(Modifier.fillMaxSize()) {
         val (x, y) = size.width * at.first to size.height * at.second

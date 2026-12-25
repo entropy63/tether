@@ -33,6 +33,15 @@ class VideoDecoder : PictureSink {
         }
     }
 
+    /** A surface went away; another may already have taken its place. */
+    fun lose(on: Surface) {
+        synchronized(lock) {
+            if (surface !== on) return
+            stop()
+            surface = null
+        }
+    }
+
     override fun sizes(width: Int, height: Int) {
         synchronized(lock) {
             if (width == this.width && height == this.height) return

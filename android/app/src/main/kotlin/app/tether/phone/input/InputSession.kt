@@ -76,6 +76,8 @@ class InputSession(
     /** Buttons that are down, as far as what was queued says. */
     private val held = LinkedHashSet<MouseButton>()
     private val modifiers = Modifiers(clock)
+    /** Fingers that are down on the PC's touch screen, where each was last said to be. */
+    private val fingers = LinkedHashMap<Int, InputEvent.Touch>()
     @Volatile private var closed = false
     private val signal = Channel<Unit>(Channel.CONFLATED)
 
@@ -99,6 +101,10 @@ class InputSession(
                     // No second "down", and no "up" for a button that is not held.
                     val changes = if (event.down) held.add(event.button) else held.remove(event.button)
                     if (!changes) return@forEach
+                }
+                if (event is InputEvent.Touch) {
+                    if ((event.phase == TouchPhase.Down) == (event.id in fingers)) return@forEach
+                    if (event.phase == TouchPhase.Up) fingers.remove(event.id) else fingers[event.id] = event
                 }
                 modifiers.apply(event, held.isNotEmpty()).forEach(queue::add)
             }
@@ -145,6 +151,8 @@ class InputSession(
     }
 
     private fun release() {
+        fingers.values.forEach { queue.add(it.copy(phase = TouchPhase.Up)) }
+        fingers.clear()
         held.forEach { queue.add(InputEvent.Button(it, false)) }
         held.clear()
         modifiers.release().forEach(queue::add)
@@ -177,7 +185,7 @@ class InputSession(
             var holding = false
             var ending = false
             val batch = synchronized(lock) {
-                holding = held.isNotEmpty() || modifiers.holding
+                holding = held.isNotEmpty() || modifiers.holding || fingers.isNotEmpty()
                 ending = closed
                 queue.take()
             }

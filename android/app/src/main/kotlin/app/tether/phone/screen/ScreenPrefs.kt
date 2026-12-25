@@ -10,6 +10,11 @@ class ScreenPrefs(context: Context) {
         get() = prefs.getBoolean("on", false)
         set(value) = prefs.edit().putBoolean("on", value).apply()
 
+    /** In full screen, a finger touches the PC's screen instead of sliding the pointer. */
+    var touch: Boolean
+        get() = prefs.getBoolean("touch", false)
+        set(value) = prefs.edit().putBoolean("touch", value).apply()
+
     /** Kept apart for networks that count bytes, so mobile data stays frugal. */
     fun quality(metered: Boolean): Quality {
         val start = if (metered) Quality.METERED else Quality.WIFI

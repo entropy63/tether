@@ -17,6 +17,8 @@ object Limits {
 
 enum class MouseButton(val wire: String) { Left("left"), Right("right") }
 
+enum class TouchPhase(val wire: String) { Down("down"), Move("move"), Up("up") }
+
 /**
  * A key the PC presses as a key. Only the ones named here can be asked for, by the name
  * `Key` in tether-link gives them; the PC presses the key at that place whatever its
@@ -84,6 +86,9 @@ sealed interface InputEvent {
     /** Hold or let go of Ctrl, Win, Alt or Shift. */
     data class Hold(val modifier: PcModifier, val down: Boolean) : InputEvent
 
+    /** One finger of the PC's touch screen; [x] and [y] are pixels of its desktop. */
+    data class Touch(val id: Int, val phase: TouchPhase, val x: Int, val y: Int) : InputEvent
+
     /** What was typed. It must never reach a log, so it does not print itself. */
     class Text(val text: String) : InputEvent {
         override fun equals(other: Any?) = other is Text && other.text == text
@@ -120,6 +125,13 @@ private fun JsonObjectBuilder.event(event: InputEvent) {
             put("do", "hold")
             put("modifier", event.modifier.wire)
             put("down", event.down)
+        }
+        is InputEvent.Touch -> {
+            put("do", "touch")
+            put("id", event.id)
+            put("phase", event.phase.wire)
+            put("x", event.x)
+            put("y", event.y)
         }
         is InputEvent.Text -> {
             put("do", "text")
@@ -170,6 +182,19 @@ class InputQueue {
                 if (last is InputEvent.Text) {
                     events.removeLast()
                     events.addLast(InputEvent.Text(last.text + event.text))
+                } else {
+                    events.addLast(event)
+                }
+            }
+            is InputEvent.Touch -> {
+                // Only where a finger is now matters: a waiting move of the same one is replaced.
+                val at = if (event.phase == TouchPhase.Move) {
+                    events.indexOfLast { it is InputEvent.Touch && it.id == event.id }
+                } else {
+                    -1
+                }
+                if (at >= 0 && (events[at] as InputEvent.Touch).phase == TouchPhase.Move) {
+                    events[at] = event
                 } else {
                     events.addLast(event)
                 }

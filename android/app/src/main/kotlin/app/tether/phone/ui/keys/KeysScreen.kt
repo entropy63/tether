@@ -127,8 +127,11 @@ fun KeysScreen(
     send: (List<InputEvent>) -> Unit,
     modifier: Modifier = Modifier,
     actions: KeysActions = KeysActions(),
-    /** The picture of the PC, above the pad while [KeysUi.screen] is on. */
-    preview: (@Composable () -> Unit)? = null,
+    /**
+     * The picture of the PC, above the pad while [KeysUi.screen] is on. Not inline
+     * (the phone is lying down) it shows nothing there, but its full screen stays.
+     */
+    preview: (@Composable (inline: Boolean) -> Unit)? = null,
 ) {
     val colors = LocalColors.current
     val context = LocalContext.current
@@ -171,7 +174,7 @@ fun KeysScreen(
         val message = ui.blocked?.let(::blockedMessage) ?: ui.notice
         // Upright only: lying down, the pad would be left no room.
         val upright = LocalConfiguration.current.orientation != Configuration.ORIENTATION_LANDSCAPE
-        WithPreview(preview.takeIf { ui.screen == true && upright }, Modifier.weight(1f)) { inner ->
+        WithPreview(preview.takeIf { ui.screen == true }, upright, Modifier.weight(1f)) { inner ->
         BoxWithConstraints(inner.alpha(if (ui.enabled) 1f else FADED)) {
             val clicks = @Composable {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -285,7 +288,8 @@ private val SMALLEST_PREVIEW = 110.dp
 /** [content] with [preview] above it. The pad and the rows under it come first: the picture gets what is left. */
 @Composable
 private fun WithPreview(
-    preview: (@Composable () -> Unit)?,
+    preview: (@Composable (Boolean) -> Unit)?,
+    inline: Boolean,
     modifier: Modifier,
     content: @Composable (Modifier) -> Unit,
 ) {
@@ -293,8 +297,8 @@ private fun WithPreview(
     BoxWithConstraints(modifier) {
         val most = (maxHeight - UNDER_THE_PAD - 96.dp - 10.dp).coerceAtLeast(SMALLEST_PREVIEW)
         Column {
-            Box(Modifier.heightIn(max = most)) { preview() }
-            Spacer(Modifier.height(10.dp))
+            Box(Modifier.heightIn(max = most)) { preview(inline) }
+            if (inline) Spacer(Modifier.height(10.dp))
             content(Modifier.weight(1f))
         }
     }
@@ -353,7 +357,7 @@ private fun Banner(message: String, warning: Boolean) {
 }
 
 /** The fingers on the pad, in dp, handed to [Touchpad]. */
-private suspend fun PointerInputScope.fingers(touchpad: Touchpad, lifted: () -> Unit) {
+internal suspend fun PointerInputScope.fingers(touchpad: Touchpad, lifted: () -> Unit) {
     try {
         awaitPointerEventScope {
             while (true) {
