@@ -9,6 +9,10 @@ permissions:
 
 jobs:
   measure:
+    strategy:
+      fail-fast: false
+      matrix:
+        order: [target-last, target-first]
     runs-on: windows-latest
     timeout-minutes: 55
     steps:
@@ -21,5 +25,5 @@ jobs:
         shell: pwsh
         run: |
           mkdir ci-out | Out-Null
-          ./ci/probe.ps1 -Out ci-out
-          Get-Content ci-out/smoke.txt
+          ./ci/probe.ps1 -Out ci-out -Order ${{ matrix.order }}
+          Select-String -Path ci-out/smoke.txt -Pattern '^(BUILD|SEED|SKIP|WRONG|TRY)' | ForEach-Object { "RESULT $($_.Line)" }

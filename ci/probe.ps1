@@ -2,7 +2,7 @@
 # can be checked without Bluetooth hardware: it starts, the settings window opens
 # and is destroyed, the clipboard history copies, pastes into a real window and keeps
 # nothing readable on disk, speed, memory and processor use, Win+V, clean uninstall.
-param([Parameter(Mandatory)][string]$Out)
+param([Parameter(Mandatory)][string]$Out, [string]$Order = 'target-last')
 $ErrorActionPreference = 'Stop'
 New-Item -ItemType Directory -Force $Out | Out-Null
 $report = Join-Path $Out 'smoke.txt'
@@ -122,7 +122,10 @@ function Open-Popup($keys = @([byte]$VK.Win, [byte]$VK.Alt, [byte]$VK.V), [switc
 }
 
 # Is the slow first opening with 5,000 items real or the build machine? The same
-# trial, many times, taking the builds in turn on one machine.
+# trial, many times, taking the builds in turn on one machine. Each build runs as
+# tether.exe from its own folder, so that only one of them is ever running.
+# target-last: the paste target starts after the wait, as in the full check.
+# target-first: it is already there.
 $builds = [ordered]@{ 'history 0.2.0' = 'ci-results-clip'; 'phone 0.3.0' = 'ci-results-phone'; 'sync 0.4.0' = 'ci-results-sync' }
 $exe = Join-Path $env:LOCALAPPDATA 'Tether\tether.exe'
 $log = Join-Path $env:LOCALAPPDATA 'app.tether.pc\logs\tether.log'
@@ -138,28 +141,30 @@ foreach ($name in $builds.Keys) {
   cmd /c "git show FETCH_HEAD:$file > `"$setup`""
   Start-Process $setup -ArgumentList '/S' -Wait
   Start-Sleep 5; Stop-Tether
-  $copy = Join-Path $env:RUNNER_TEMP ($branch + '.exe')
-  Copy-Item $exe $copy -Force
-  $copies[$name] = $copy
+  $folder = Join-Path $env:RUNNER_TEMP $branch
+  New-Item -ItemType Directory -Force $folder | Out-Null
+  Copy-Item (Join-Path (Split-Path $exe) '*') $folder -Recurse -Force
+  $copies[$name] = Join-Path $folder 'tether.exe'
   Say "BUILD $name from $branch`: $file, $(git log -1 --format=%s FETCH_HEAD)"
 }
 Remove-Item $history -Recurse -Force -ErrorAction SilentlyContinue
 & target\release\examples\ci-tool.exe seed $history 5000 | ForEach-Object { Say "SEED  $_" }
-Start-Target
-foreach ($idle in 100, 3) {
-  foreach ($round in 1..4) {
-    foreach ($name in $copies.Keys) {
-      Start-Process $copies[$name] -ArgumentList '--autostart'
-      Start-Sleep 20; Start-Sleep $idle
-      $before = (Measure-Tether 'before').PrivateMB
-      Focus-Target
-      $seen = @(Select-String -Path $log -Pattern 'popup drawn in (\d+) ms').Count
-      foreach ($i in 1..3) { Open-Popup -NoFocus | Out-Null; Press 'Esc'; Start-Sleep 3 }
-      $drawn = @(Select-String -Path $log -Pattern 'popup drawn in (\d+) ms' | Select-Object -Skip $seen | ForEach-Object { [int]$_.Matches[0].Groups[1].Value })
-      $after = (Measure-Tether 'after').PrivateMB
-      Say ("TRY   idle {0,3} s  round {1}  {2,-14} drawn {3} ms   private {4:N1} -> {5:N1} MB" -f $idle, $round, $name, ($drawn -join ', '), $before, $after)
-      Stop-Tether
-    }
+if ($Order -eq 'target-first') { Start-Target }
+foreach ($round in 1..4) {
+  foreach ($name in $copies.Keys) {
+    Start-Process $copies[$name] -ArgumentList '--autostart'
+    Start-Sleep 160
+    $running = @(Get-Process tether).Path | Select-Object -Unique
+    if ($running -ne $copies[$name]) { Say "WRONG $running is running, not $name" }
+    $before = (Measure-Tether 'before').PrivateMB
+    if ($Order -eq 'target-last') { Start-Target }
+    Focus-Target
+    $seen = @(Select-String -Path $log -Pattern 'popup drawn in (\d+) ms').Count
+    foreach ($i in 1..3) { Open-Popup -NoFocus | Out-Null; Press 'Esc'; Start-Sleep 3 }
+    $drawn = @(Select-String -Path $log -Pattern 'popup drawn in (\d+) ms' | Select-Object -Skip $seen | ForEach-Object { [int]$_.Matches[0].Groups[1].Value })
+    $after = (Measure-Tether 'after').PrivateMB
+    Say ("TRY   {0}  round {1}  {2,-14} drawn {3} ms   private {4:N1} -> {5:N1} MB" -f $Order, $round, $name, ($drawn -join ', '), $before, $after)
+    Stop-Tether
+    if ($Order -eq 'target-last') { Stop-Process -Id $target.Id -Force; Start-Sleep 3 }
   }
 }
-Stop-Process -Id $target.Id -Force
