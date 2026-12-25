@@ -54,8 +54,11 @@ machine. The Windows test run drives the installed app with a pretend phone
   as the first step of Reconnect. Not tried on real Bluetooth: whether the entry is
   found, whether its meter shows the phone's sound, and whether this brings it back.
   No more than three such restarts in a row without sound.
-- Reconnect now keeps the link closed for ten seconds. Whether the time matters is a
-  guess.
+- Reconnect (when the mute brought nothing) closes the link, opens another paired
+  device for a moment and opens the phone again ten seconds after the press. On the
+  main PC the person's own fix was that switch, very likely to a paired watch. Not
+  tried: Tether doing it, and whether the switch or the time is what matters. It is
+  only done for the button, never by itself.
 - If Tether is ended from Task Manager in that one second, the phone's entry stays
   muted in the volume mixer until it is unmuted there.
 
@@ -69,6 +72,7 @@ Press **Reconnect** while it is silent, with the phone playing, then read the li
 | `audio repair (...): still nothing after the restart` | not the stall, or the restart does not reach it |
 | `audio repair (...): the phone is not in the Windows mixer` | Windows made no stream for the phone |
 | `audio repair (...): the phone is muted or at zero on the PC` | the mixer's own setting |
+| sound after `audio: switched to another paired device` | the switch released a stream that closing alone did not |
 | `audio check (after the link closed): phone source active` | something else (another receiver app) holds the link open too |
 | `audio check (Reconnect pressed): phone source unplugged` or `not present` | Windows says it is connected but the sound source is not there |
 | `... phone source active, PC output silent` | the link looks right, but the phone is not sending, or not to this PC |

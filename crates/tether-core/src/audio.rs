@@ -11,8 +11,9 @@
 //! * Phone drops or a try fails: try again after 2 s, then 4, 8, 16 ... up to 2 min.
 //! * Phone seen in range again: try now, but not within 30 s of the last try, and
 //!   without restarting the slow-down (Windows may report this often).
-//! * "Reconnect": close, wait ten seconds, open again. For sound that has stopped
-//!   while the link still says it is open. (The app first tries `repair`.)
+//! * "Reconnect": close, open another paired device for a moment if there is one,
+//!   and open again ten seconds after the press. For sound that has stopped while
+//!   the link still says it is open. (The app first tries `repair`.)
 //! * "Disconnect" in the UI holds the connection off until "Connect" is pressed,
 //!   the app restarts, or a related setting changes.
 
@@ -59,6 +60,8 @@ pub enum AudioEvent {
 pub enum Command {
     Connect(String),
     Disconnect,
+    /// Open another paired device for a moment and close it again.
+    Detour,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -287,6 +290,7 @@ impl Controller {
                 if self.can_try() && self.phase != Phase::Connecting {
                     if self.phase == Phase::Connected {
                         out.push(Command::Disconnect);
+                        out.push(Command::Detour);
                     }
                     self.held = false;
                     self.manual_once = !self.cfg.auto_connect;
@@ -691,7 +695,9 @@ mod tests {
     #[test]
     fn reconnect_closes_waits_a_moment_and_opens_again() {
         let mut c = connected();
-        assert_eq!(c.handle(AudioEvent::Reconnect, 50_000), vec![Command::Disconnect]);
+        // The other paired device is opened for a moment in between: it is what has
+        // brought silent sound back.
+        assert_eq!(c.handle(AudioEvent::Reconnect, 50_000), vec![Command::Disconnect, Command::Detour]);
         assert_eq!(c.next_wake(), Some(60_000));
         // Nothing hurries it: the phone needs the time.
         assert!(c.handle(AudioEvent::InRange, 55_000).is_empty());

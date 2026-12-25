@@ -42,13 +42,18 @@ mod probe {
     }
 
     /// Feeds the entry until `stop`; a quiet tone while `tone`, silence otherwise.
-    fn play(tone: Arc<AtomicBool>, stop: Arc<AtomicBool>, volume: Arc<Mutex<Option<bool>>>) -> windows::core::Result<()> {
+    fn play(
+        tone: Arc<AtomicBool>,
+        stop: Arc<AtomicBool>,
+        volume: Arc<Mutex<Option<bool>>>,
+    ) -> windows::core::Result<()> {
         // SAFETY: plain COM calls; the buffer is written only up to the frames Windows
         // gave, with the float samples the shared mix format uses.
         unsafe {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
             let devices: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
-            let client: IAudioClient = devices.GetDefaultAudioEndpoint(eRender, eConsole)?.Activate(CLSCTX_ALL, None)?;
+            let client: IAudioClient =
+                devices.GetDefaultAudioEndpoint(eRender, eConsole)?.Activate(CLSCTX_ALL, None)?;
             let format = client.GetMixFormat()?;
             let (channels, rate, bits) =
                 ((*format).nChannels as usize, (*format).nSamplesPerSec, (*format).wBitsPerSample);
