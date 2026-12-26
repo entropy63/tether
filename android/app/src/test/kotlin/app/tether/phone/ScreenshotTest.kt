@@ -65,6 +65,7 @@ import app.tether.phone.ui.keys.Strip
 import app.tether.phone.ui.stats.StatsScreen
 import app.tether.phone.ui.stats.StatsUi
 import app.tether.phone.link.LinkUi
+import app.tether.phone.link.Mic
 import app.tether.phone.link.MixerApp
 import app.tether.phone.link.MixerUi
 import app.tether.phone.ui.Sheet
@@ -77,6 +78,7 @@ import app.tether.phone.link.TimerState
 import app.tether.phone.ui.home.HomeActions
 import app.tether.phone.ui.home.HomeScreen
 import app.tether.phone.ui.home.homeUi
+import app.tether.phone.ui.home.micUi
 import app.tether.phone.ui.settings.SettingsActions
 import app.tether.phone.ui.settings.SettingsScreen
 import app.tether.phone.ui.settings.SettingsUi
@@ -180,9 +182,9 @@ class ScreenshotTest(private val theme: String) {
     }
 
     @Composable
-    private fun Home(phase: Phase, state: PcState? = SampleState, last: PcState? = SampleState) {
+    private fun Home(phase: Phase, state: PcState? = SampleState, last: PcState? = SampleState, pc: String = "Ali-PC") {
         HomeScreen(
-            homeUi(LinkUi(phase, "Ali-PC", state.takeIf { phase == Phase.Online }, last)),
+            homeUi(LinkUi(phase, pc, state.takeIf { phase == Phase.Online }, last)),
             HomeActions(),
             phoneName = "Galaxy S23 Ultra",
             // 14:05 UTC, 108 seconds after the timer in the sample began.
@@ -466,6 +468,104 @@ class ScreenshotTest(private val theme: String) {
         }
         shots("mixer-menu")
     }
+
+    private val sounds = SampleState.copy(
+        mixer = true, mic = Mic(70, muted = false),
+        outputs = listOf("Speakers", "Headphones", "TV", "Monitor", "Earbuds")
+            .mapIndexed { i, name -> AudioOutput(name, name, i == 0) },
+    )
+    private val hushed = sounds.copy(mic = Mic(70, muted = true))
+
+    @Composable
+    private fun Sounds(state: PcState = sounds, phase: Phase = Phase.Online) = Home(phase, state, state, "My-PC")
+
+    @Test
+    fun home_with_a_microphone_and_five_outputs() {
+        show { Sounds() }
+        shots("home-sound")
+    }
+
+    @Test
+    fun home_with_the_microphone_muted() {
+        show { Sounds(hushed) }
+        shots("home-mic-muted")
+    }
+
+    @Test
+    fun home_with_a_microphone_out_of_reach() {
+        show { Sounds(hushed, Phase.Off) }
+        shots("home-sound-off")
+    }
+
+    @Test
+    fun home_connecting() {
+        show { Sounds(phase = Phase.Connecting) }
+        shots("home-connecting")
+    }
+
+    private val longNames = hushed.copy(
+        outputs = listOf(
+            AudioOutput("a", "Speakers (High Definition Audio Device)", false),
+            AudioOutput("b", "Headset (Wireless Headset Audio Device)", false),
+            AudioOutput("c", "Living room TV (High Definition Audio)", true),
+        ),
+    )
+
+    @Test
+    fun home_with_long_names() {
+        show { Sounds(longNames) }
+        shot("home-outputs-long")
+    }
+
+    @Test
+    fun home_with_large_text() {
+        show { sized(2f) { Sounds(hushed) } }
+        shots("home-large")
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h711dp-xhdpi")
+    fun home_on_a_narrow_phone() {
+        var text by mutableStateOf(1f)
+        show { sized(text) { Sounds(longNames) } }
+        shot("home-narrow")
+        text = 2f
+        shot("home-narrow-large")
+    }
+
+    private fun outputSheet(name: String, state: PcState, text: Float = 1f) {
+        // A sheet is a window of its own and takes the size of its text from the phone.
+        RuntimeEnvironment.setFontScale(text)
+        show { Sounds(state) }
+        compose.onNodeWithTag("all outputs").performScrollTo().performClick()
+        shots(name)
+    }
+
+    @Test
+    fun output_sheet() = outputSheet("output-sheet", sounds)
+
+    @Test
+    fun output_sheet_with_long_names_and_large_text() = outputSheet("output-sheet-large", longNames, text = 2f)
+
+    private fun micSheet(name: String, state: PcState, ui: MixerUi, notice: String? = null) {
+        show {
+            Sounds(state)
+            Sheet({}) { MixerContent("My-PC", ui, {}, micUi(LinkUi(Phase.Online, "My-PC", state)), notice = notice) }
+        }
+        shots(name)
+    }
+
+    private val playing = MixerUi(listOf(MixerApp("a1", "Spotify", 80, playing = true), MixerApp("a2", "Discord", 100, muted = true)), 1)
+
+    @Test
+    fun mixer_menu_with_the_microphone() = micSheet("mic-sheet", sounds, playing)
+
+    @Test
+    fun mixer_menu_with_the_microphone_muted_and_refused() =
+        micSheet("mic-sheet-refused", hushed, playing, "The PC could not do that.")
+
+    @Test
+    fun mixer_menu_with_the_microphone_and_no_apps_yet() = micSheet("mic-sheet-asking", sounds, MixerUi())
 
     @Test
     fun keys() {

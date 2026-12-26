@@ -73,7 +73,15 @@ data class LinkUi(
     val lastState: PcState? = null,
     /** When [state] arrived, on the clock given to the repository. */
     val stateAt: Long = 0,
+    /** The sound output in use before the one in use now, by its id. */
+    val outputBefore: String? = null,
 )
+
+/** The sound output in use when the PC was last seen, and the one before it, by their ids. */
+data class OutputUse(val now: String? = null, val before: String? = null) {
+    /** None in use, as for a moment between two, teaches nothing. */
+    fun seen(id: String?): OutputUse = if (id == null || id == now) this else OutputUse(id, now)
+}
 
 /** What one widget tap came to. */
 sealed interface OnceResult {
@@ -118,6 +126,7 @@ class PcRepository(
     /** The last call the PC was told this phone rang for. */
     private var answered: Long? = null
     private var forgotten = store.forgotten
+    private var used = store.outputUse()
     /** Goes up with every pairing started or cancelled; only the newest may be kept. */
     @Volatile private var pairing = 0
 
@@ -134,6 +143,7 @@ class PcRepository(
             phase = if (store.forgotten) Phase.Forgotten else Phase.Connecting,
             pcName = Answers.pcName(record).orEmpty(),
             lastState = store.lastState(),
+            outputBefore = used.before,
         )
     }
 
@@ -255,7 +265,18 @@ class PcRepository(
         wakingUntil = null
         failures = 0
         store.saveLastState(state)
-        _ui.update { it.copy(phase = Phase.Online, state = state, lastState = state, stateAt = clock()) }
+        // Whoever changed it: the phone, a widget or somebody at the PC.
+        val use = used.seen(state.outputs.firstOrNull { it.current }?.id)
+        if (use != used) {
+            used = use
+            store.saveOutputUse(use)
+        }
+        _ui.update {
+            it.copy(
+                phase = Phase.Online, state = state, lastState = state, stateAt = clock(),
+                outputBefore = use.before,
+            )
+        }
         store.saveStatus(Phase.Online)
     }
 
@@ -321,6 +342,10 @@ class PcRepository(
                         failed(answer.code)
                         refresh()
                     }
+                    // With two microphones on the PC one may have changed and the other not, and the
+                    // no comes without a new state: "Mic muted" must not stand while one hears.
+                    LinkCode.Failed, LinkCode.Unavailable ->
+                        if (command is Command.SetMicMuted || command is Command.SetMicVolume) refresh()
                     else -> Unit
                 }
             }
@@ -407,6 +432,7 @@ class PcRepository(
                     drop()
                     forgotten = false
                     wakingUntil = null
+                    used = OutputUse()
                     try {
                         store.savePaired(record)
                     } catch (e: IOException) {
@@ -432,6 +458,7 @@ class PcRepository(
             drop()
             forgotten = false
             wakingUntil = null
+            used = OutputUse()
             store.clear()
             _ui.value = LinkUi()
         }

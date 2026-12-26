@@ -2,6 +2,7 @@ package app.tether.phone.ui.home
 
 import app.tether.phone.link.AudioOutput
 import app.tether.phone.link.LinkUi
+import app.tether.phone.link.Mic
 import app.tether.phone.link.PcState
 import app.tether.phone.link.Phase
 import app.tether.phone.link.Projection
@@ -21,6 +22,21 @@ enum class WakeStyle {
 /** A switch the PC has. `on == null`: not known, shown as a dash. */
 data class Switch(val on: Boolean?)
 
+/** The PC's microphone as it was last told of. */
+data class MicUi(
+    val mic: Mic,
+    /** The PC is there, so this is how it is now and it can be changed. */
+    val live: Boolean,
+    /** When the PC said so. */
+    val heard: Long,
+)
+
+/** `null` for a PC that tells of no microphone: then nothing about one is shown or sent. */
+fun micUi(link: LinkUi): MicUi? {
+    val live = link.state.takeIf { link.phase == Phase.Online }
+    return (live ?: link.lastState)?.mic?.let { MicUi(it, live != null, link.stateAt) }
+}
+
 /** Everything the home screen shows. A `null` control is not shown at all. */
 data class HomeUi(
     val pcName: String,
@@ -36,7 +52,10 @@ data class HomeUi(
     val volume: Int?,
     val muteShown: Boolean,
     val muted: Boolean?,
+    /** All of them. */
     val outputs: List<AudioOutput>,
+    /** Those in the tile, see [outputRows]. */
+    val outputRows: List<AudioOutput>,
     val projectionShown: Boolean,
     val projection: Projection?,
     val lights: Switch?,
@@ -53,6 +72,7 @@ data class HomeUi(
     val tvOptions: TvOptions? = null,
     /** Not at home, with no away address to try. */
     val offerAway: Boolean = false,
+    val mic: MicUi? = null,
 )
 
 /** Shown before the PC has ever answered: assume it can do everything. */
@@ -84,6 +104,8 @@ fun homeUi(link: LinkUi): HomeUi {
     val live = link.state.takeIf { link.phase == Phase.Online }
     // What the PC can do: from the live state, else from the last one seen.
     val shape = live ?: link.lastState ?: Everything
+    // Which one is in use is only known now.
+    fun known(outputs: List<AudioOutput>) = if (live != null) outputs else outputs.map { it.copy(current = false) }
     return HomeUi(
         pcName = link.pcName.ifBlank { "Your PC" },
         status = statusText(link.phase),
@@ -118,7 +140,8 @@ fun homeUi(link: LinkUi): HomeUi {
         tvOptions = live?.takeIf { it.tvMode != null }?.let { pc ->
             pc.tvSettings?.let { TvOptions(it, pc.outputs, pc.lights != null, pc.tvSoundMissing) }
         },
-        outputs = live?.outputs ?: shape.outputs.map { it.copy(current = false) },
+        outputs = known(shape.outputs),
+        outputRows = known(outputRows(shape.outputs, link.outputBefore)),
         projectionShown = shape.projection != null,
         projection = live?.projection,
         lights = shape.lights?.let { Switch(live?.lights) },
@@ -129,7 +152,20 @@ fun homeUi(link: LinkUi): HomeUi {
         offerPairAgain = link.phase == Phase.Forgotten,
         offerLocalNetwork = link.phase == Phase.NoPermission,
         offerAway = link.phase == Phase.NoAway,
+        mic = micUi(link),
     )
+}
+
+/**
+ * The two outputs in the tile: the one in use, and the one used [before] it or else the first
+ * other. In the order of [outputs], so that a tapped row stays where it is.
+ */
+fun outputRows(outputs: List<AudioOutput>, before: String?): List<AudioOutput> {
+    if (outputs.size <= 2) return outputs
+    val earlier = outputs.firstOrNull { it.id == before }
+    val first = outputs.firstOrNull { it.current } ?: earlier ?: outputs.first()
+    val second = earlier?.takeIf { it != first } ?: outputs.firstOrNull { it != first }
+    return outputs.filter { it == first || it == second }.take(2)
 }
 
 /** Seconds still to go, counted down on the phone between two reads. */
