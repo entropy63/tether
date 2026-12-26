@@ -470,15 +470,38 @@ class ScreenshotTest(private val theme: String) {
         shot("keys-preview-narrow")
     }
 
+    // The most common size of a phone, with the sizes of text next to the normal one.
+    @Test
+    @Config(qualifiers = "w360dp-h780dp-xhdpi")
+    fun keys_preview_on_a_smaller_phone() {
+        var text by mutableStateOf(1f)
+        show { sized(text) { WithBar(Tab.Keys) { KeysScreen(previewing, {}, preview = { pane() }) } } }
+        shot("keys-preview-360")
+        text = 1.1f
+        shot("keys-preview-360-text-110")
+        text = 1.3f
+        shot("keys-preview-360-text-130")
+    }
+
+    @Composable
+    private fun sized(text: Float, content: @Composable () -> Unit) {
+        val density = LocalDensity.current.density
+        CompositionLocalProvider(LocalDensity provides Density(density, text), content = content)
+    }
+
     private fun picker(name: String, screens: List<PcScreen>, text: Float = 1f) {
-        show {
-            val density = LocalDensity.current.density
-            CompositionLocalProvider(LocalDensity provides Density(density, text)) {
-                Column(Modifier.padding(18.dp)) { ScreenPicker(screens, 0) {} }
-            }
-        }
+        show { sized(text) { Column(Modifier.padding(18.dp)) { ScreenPicker(screens, 0) {} } } }
         shot(name)
     }
+
+    @Test
+    fun screen_picker_without_sizes() = picker("screen-picker-no-sizes", twoScreens)
+
+    @Test
+    fun screen_picker_with_an_upright_screen_on_the_left() = picker(
+        "screen-picker-upright",
+        listOf(PcScreen(0, "Main screen", true, 0, 0, 2560, 1440), PcScreen(1, "Screen 2", false, -1080, -240, 1080, 1920)),
+    )
 
     private val sideBySide = listOf(
         PcScreen(0, "Main screen", true, 0, 0, 2560, 1440), PcScreen(1, "Screen 2", false, 2560, 0, 2560, 1440),

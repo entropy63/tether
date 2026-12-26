@@ -3,6 +3,7 @@ package app.tether.phone.ui.screen
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -16,6 +17,7 @@ import androidx.lifecycle.compose.LifecycleStartEffect
 import app.tether.phone.input.InputEvent
 import app.tether.phone.link.Command
 import app.tether.phone.link.ScreenScale
+import app.tether.phone.screen.PcScreen
 import app.tether.phone.screen.ScreenPrefs
 import app.tether.phone.screen.ScreenSession
 import app.tether.phone.screen.ScreenUi
@@ -37,7 +39,8 @@ class ScreenTools(
  * the picture here. [inline] is off when there is no room for the small picture;
  * what a finger does in full screen goes to [send], and its touchpad has this [feel]
  * and says when the fingers [lifted]. The PC shows its [chosen] screen, `null` for its
- * main one; another is asked for with [choose].
+ * main one; another is asked for with [choose]. [known] keeps the PC's screens while there
+ * is no picture: one that cannot be shown can still be left for another.
  */
 @Composable
 fun ScreenPreview(
@@ -52,6 +55,7 @@ fun ScreenPreview(
     lifted: () -> Unit = {},
     chosen: Int? = null,
     choose: (Int) -> Unit = {},
+    known: MutableState<List<PcScreen>> = remember { mutableStateOf(emptyList()) },
 ) {
     var metered by remember { mutableStateOf(tools.metered()) }
     var quality by remember { mutableStateOf(tools.prefs.quality(metered)) }
@@ -99,12 +103,16 @@ fun ScreenPreview(
 
     val none = remember { MutableStateFlow(ScreenUi()) }
     val ui by (session?.ui ?: none).collectAsState()
-    // The one of the screen in the picture; before there is a picture, only a PC with
-    // one screen says which that is.
-    val shown = ui.info?.let { info -> info.screens.firstOrNull { it.id == info.screen } }
+    val told = ui.info?.screens
+    LaunchedEffect(told) { if (told != null) known.value = told }
+    val screens = told ?: known.value
+    // The one in the picture; before there is a picture, the one asked for.
+    val shown = screens.firstOrNull { it.id == (ui.info?.screen ?: chosen) }
+        ?: screens.firstOrNull { it.primary }
+    // While no screens are known, only a PC with one says which scale is meant.
     val scale = if (shown == null) scales.singleOrNull()
     else scales.firstOrNull { it.x == shown.x && it.y == shown.y }
-    val pane = PaneUi(ui, quality, waiting = !tapped, scale = scale)
+    val pane = PaneUi(ui, quality, waiting = !tapped, scale = scale, screens = screens, shown = shown)
     val onSurface = remember(decoder) {
         OnSurface { surface, here ->
             if (here) {
@@ -141,12 +149,7 @@ fun ScreenPreview(
                     tools.prefs.touch = it
                 },
                 settings = { settings = true },
-                nextScreen = {
-                    ui.info?.let { info ->
-                        val at = info.screens.indexOfFirst { it.id == info.screen }
-                        choose(info.screens[(at + 1) % info.screens.size].id)
-                    }
-                },
+                nextScreen = { choose(screens[(screens.indexOf(shown) + 1) % screens.size].id) },
                 exit = { leaving = true },
                 feel = feel,
                 lifted = lifted,
@@ -165,13 +168,12 @@ fun ScreenPreview(
             run = run,
         )
     }
-    val screens = ui.info?.screens.orEmpty()
-    // Unplugged meanwhile, or the picture starts again: nothing to choose from.
+    // Unplugged meanwhile: nothing to choose from.
     LaunchedEffect(screens.size > 1) { if (screens.size < 2) picking = false }
     if (picking && screens.size > 1) {
-        ScreenPickerSheet(screens, ui.info?.screen, {
+        ScreenPickerSheet(screens, shown?.id, {
             // The main one is shown without a choice: the picture need not start again for it.
-            if (it != ui.info?.screen || chosen != null) choose(it)
+            if (it != shown?.id || chosen != null) choose(it)
             picking = false
         }) { picking = false }
     }

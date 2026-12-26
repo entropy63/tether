@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -42,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import app.tether.phone.R
+import app.tether.phone.screen.PcScreen
 import app.tether.phone.screen.Quality
 import app.tether.phone.screen.ScreenPhase
 import app.tether.phone.screen.ScreenUi
@@ -78,6 +80,10 @@ data class PaneUi(
     val waiting: Boolean = false,
     /** The display scale of the screen shown, when the PC lets it be changed. */
     val scale: ScreenScale? = null,
+    /** The PC's screens, also while a picture is only on its way. */
+    val screens: List<PcScreen> = screen.info?.screens.orEmpty(),
+    /** The one of [screens] in the picture, or asked for. */
+    val shown: PcScreen? = screens.firstOrNull { it.id == screen.info?.screen },
 )
 
 /** A place to draw on has come ([here]) or gone. */
@@ -105,22 +111,24 @@ fun ScreenPane(
     val info = ui.screen.info
     val shape = if (info == null) 16f / 9f else info.width.toFloat() / info.height
     BoxWithConstraints(modifier.fillMaxWidth()) {
-    // Short of room (the phone's keyboard is up): the picture alone.
+    // Short of room (the phone's keyboard is up): without the row, and the full screen
+    // button beside the picture. Its place is kept free also while there is no picture.
     val roomy = maxHeight >= 180.dp
+    val beside = if (roomy) 0.dp else 56.dp
     Column {
         val message = if (ui.waiting) "Tap to show the screen. It uses mobile data." to true
         else words(ui.screen.phase)
-        // Without the row, the full screen button stands beside the picture.
-        val beside = !roomy && message == null
-        BoxWithConstraints(Modifier.weight(1f, fill = false).fillMaxWidth(), Alignment.Center) {
+        BoxWithConstraints(Modifier.weight(1f, fill = false).fillMaxWidth().heightIn(min = if (roomy) 0.dp else 48.dp)) {
             // As wide as the phone; a screen on its side is no taller than a wide one.
             val tallest = minOf(maxWidth * 9 / 16, maxHeight)
-            val widest = if (beside) maxWidth - 56.dp else maxWidth
-            val width = minOf(widest, tallest * shape)
+            val width = minOf(maxWidth - beside, tallest * shape)
+            // In the middle, or as far from it as the button needs.
+            val left = minOf((maxWidth - width) / 2, maxWidth - beside - width)
             val frame = RoundedCornerShape(14.dp)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
             Box(
                 Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(start = left)
                     .width(width)
                     .height(width / shape)
                     .clip(frame)
@@ -152,8 +160,7 @@ fun ScreenPane(
                     }
                 }
             }
-            if (beside) FullScreenButton(48.dp, fullScreen)
-            }
+            if (!roomy && message == null) FullScreenButton(48.dp, Modifier.align(Alignment.BottomEnd), fullScreen)
         }
         if (roomy) {
             Buttons(Modifier.fillMaxWidth().padding(top = 8.dp)) {
@@ -167,15 +174,19 @@ fun ScreenPane(
                         run(Command.SetScale(scale.x, scale.y, scale.undo))
                     }
                 } else {
-                    val screens = info?.screens.orEmpty()
-                    if (screens.size > 1) {
-                        val name = screens.firstOrNull { it.id == info?.screen }?.name ?: "Screen"
-                        Chip(name, "Screen to show", Modifier.layoutId(Part.Name), R.drawable.ic_monitor, pick)
+                    if (ui.screens.size > 1) {
+                        val name = ui.shown?.name ?: "Screen"
+                        Chip(name, "Screen to show, $name", Modifier.layoutId(Part.Name), R.drawable.ic_monitor, pick)
                     }
                     Chip(ui.quality.label, "Preview settings", onClick = settings)
                     if (scale != null) Chip("Scale ${scale.percent}%", "PC display scale", onClick = settings)
                 }
-                if (message == null) FullScreenButton(CHIP, fullScreen, Modifier.layoutId(Part.Full))
+                if (message == null) {
+                    FullScreenButton(CHIP, Modifier.layoutId(Part.Full), fullScreen)
+                } else if (!ui.waiting && ui.screen.phase == ScreenPhase.Connecting) {
+                    // It comes in a moment: nothing moves then.
+                    Spacer(Modifier.layoutId(Part.Full).size(48.dp, CHIP))
+                }
             }
         }
     }
@@ -191,9 +202,9 @@ private val CHIP = 40.dp
 private enum class Part { Name, Full }
 
 /**
- * The buttons under the picture, as wide as each other if their words allow it, else each
- * as wide as its words need. A long name gives way; what then still finds no room, on a
- * narrow phone with large text, goes to a second line. The text grows a little less than
+ * The buttons under the picture: each as wide as its words, with some air, and the name of
+ * the screen takes what is left. A long name gives way; what then still finds no room, on
+ * a narrow phone with large text, goes to a second line. The text grows a little less than
  * elsewhere: so "Main screen" is still whole beside the others.
  */
 @Composable
@@ -201,48 +212,48 @@ private fun Buttons(modifier: Modifier, content: @Composable () -> Unit) = TextU
     Layout(content, modifier) { all, constraints ->
         val gap = 6.dp.roundToPx()
         val room = constraints.maxWidth
+        val full = all.indexOfFirst { it.layoutId == Part.Full }
+        val name = all.indexOfFirst { it.layoutId == Part.Name }
         val wanted = all.map { it.maxIntrinsicWidth(Constraints.Infinity) }
-        // The icon and about "Screen 1".
-        val name = (34.dp + 60.sp.toDp()).roundToPx()
-        val least = all.mapIndexed { i, each -> if (each.layoutId == Part.Name) minOf(wanted[i], name) else wanted[i] }
-        val lines = mutableListOf(mutableListOf<Int>())
+        // Of the name, the icon and about "Main screen" at least.
+        val least = wanted.mapIndexed { i, wide -> if (i == name) minOf(wide, (28.dp + 80.sp.toDp()).roundToPx()) else wide }
+        fun fits(line: List<Int>) = line.sumOf { least[it] } + gap * (line.size - 1) <= room
+        val lines = mutableListOf(listOf<Int>())
         for (i in all.indices) {
             val line = lines.last()
-            if (line.isNotEmpty() && line.sumOf { least[it] + gap } + least[i] > room) lines += mutableListOf(i) else line += i
-        }
-        // Full screen does not stand alone.
-        if (lines.size > 1 && lines.last().size == 1) lines.last().add(0, lines[lines.size - 2].let { it.removeAt(it.lastIndex) })
-
-        val widths = IntArray(all.size)
-        for (line in lines) {
-            val (full, others) = line.partition { all[it].layoutId == Part.Full }
-            full.forEach { widths[it] = wanted[it] }
-            if (others.isEmpty()) continue
-            val free = (room - gap * (line.size - 1) - full.sumOf { wanted[it] }).coerceAtLeast(0)
-            val alike = others.all { wanted[it] <= free / others.size }
-            val spare = free - others.sumOf { wanted[it] }
-            for (i in others) {
-                val wide = when {
-                    alike -> free / others.size
-                    spare >= 0 -> wanted[i] + spare / others.size
-                    all[i].layoutId == Part.Name -> wanted[i] + spare
-                    else -> wanted[i]
+            when {
+                line.isEmpty() || fits(line + i) -> lines[lines.lastIndex] = line + i
+                // Full screen does not stand alone.
+                i == full && line.size > 1 && fits(listOf(line.last(), i)) -> {
+                    lines[lines.lastIndex] = line.dropLast(1)
+                    lines += listOf(line.last(), i)
                 }
-                widths[i] = wide.coerceIn(0, free)
+                else -> lines += listOf(i)
             }
         }
         val high = CHIP.roundToPx()
         // So far apart that each has its 48 dp for a finger.
         val step = 48.dp.roundToPx()
-        val placed = all.mapIndexed { i, each -> each.measure(Constraints.fixed(widths[i], high)) }
+        val placed = lines.map { line ->
+            val chips = line - full
+            val spare = room - gap * (line.size - 1) - line.sumOf { wanted[it] }
+            val each = if (chips.isEmpty()) 0 else spare / chips.size
+            val air = if (name in line) each.coerceIn(0, 20.dp.roundToPx()) else each
+            line.map { i ->
+                val more = when (i) {
+                    full -> 0
+                    name -> spare - air * (chips.size - 1)
+                    else -> air
+                }
+                all[i].measure(Constraints.fixed((wanted[i] + more).coerceIn(0, room), high))
+            }
+        }
         layout(room, step * (lines.size - 1) + high) {
-            lines.forEachIndexed { row, line ->
-                // Full screen ends where the picture does.
+            placed.forEachIndexed { row, line ->
                 var x = 0
-                for (i in line) {
-                    val last = all[i].layoutId == Part.Full
-                    placed[i].placeRelative(if (last) room - widths[i] else x, row * step)
-                    x += widths[i] + gap
+                for (button in line) {
+                    button.placeRelative(x, row * step)
+                    x += button.width + gap
                 }
             }
         }
@@ -250,7 +261,7 @@ private fun Buttons(modifier: Modifier, content: @Composable () -> Unit) = TextU
 }
 
 @Composable
-private fun FullScreenButton(high: Dp, onClick: () -> Unit, modifier: Modifier = Modifier) {
+private fun FullScreenButton(high: Dp, modifier: Modifier, onClick: () -> Unit) {
     val colors = LocalColors.current
     Box(
         modifier
@@ -279,10 +290,10 @@ private fun Chip(
             .background(colors.card)
             .clickable(role = Role.Button, onClick = onClick)
             .semantics { contentDescription = description }
-            .padding(horizontal = 6.dp),
+            .padding(horizontal = 4.dp),
         Alignment.Center,
     ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
             if (icon != null) Glyph(icon, 16.dp, colors.text)
             Label(label, inter(13f, 700), lines = 1)
         }

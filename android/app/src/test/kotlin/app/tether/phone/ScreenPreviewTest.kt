@@ -43,6 +43,7 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.dp
 import app.tether.phone.input.InputPort
 import app.tether.phone.input.InputSession
@@ -70,6 +71,7 @@ import app.tether.phone.ui.theme.TetherTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -296,6 +298,8 @@ class ScreenPreviewTest {
         assertEquals(listOf<Command>(Command.SetScale(-1920, 0, 200)), run)
     }
 
+    private var phase by mutableStateOf(ScreenPhase.Showing)
+
     private fun pane(
         count: Int,
         scale: ScreenScale? = null,
@@ -305,8 +309,9 @@ class ScreenPreviewTest {
         text: Float = 1f,
     ) {
         val screens = (0 until count).map { PcScreen(it, name(it), it == 0, it * 1920, 0, 1920, 1080) }
-        val ui = PaneUi(ScreenUi(ScreenPhase.Showing, ScreenInfo(screens, 0, 1280, 720)), Quality.WIFI, scale = scale)
+        val info = ScreenInfo(screens, 0, 1280, 720)
         compose.setContent {
+            val ui = PaneUi(ScreenUi(phase, info.takeIf { phase == ScreenPhase.Showing }), Quality.WIFI, false, scale, screens, screens[0])
             val density = LocalDensity.current.density
             CompositionLocalProvider(LocalDensity provides Density(density, text)) {
                 TetherTheme(dark = true) {
@@ -367,6 +372,11 @@ class ScreenPreviewTest {
     @Config(qualifiers = "w384dp-h800dp-xhdpi")
     fun the_name_the_pc_gives_its_main_screen_is_whole_in_large_text_too() = mainScreen(text = 2f)
 
+    // A phone of 360.
+    @Test
+    @Config(qualifiers = "w332dp-h800dp-xhdpi")
+    fun the_name_the_pc_gives_its_main_screen_is_whole_on_a_smaller_phone() = mainScreen(text = 1f)
+
     private fun mainScreen(text: Float) {
         pane(2, scaled, name = { if (it == 0) "Main screen" else "Screen 2" }, text = text)
         for (each in listOf("Main screen", "720p · 30", "Scale 150%")) assertTrue(each, whole(each))
@@ -420,6 +430,63 @@ class ScreenPreviewTest {
         assertTrue(full.right <= 220.dp)
     }
 
+    /** The picture's bounds, in dp, while connecting and while showing. */
+    private fun stands(high: Dp): DpRect {
+        phase = ScreenPhase.Connecting
+        pane(2, high = high)
+        val connecting = box(compose.onNodeWithTag("preview"))
+        phase = ScreenPhase.Showing
+        compose.waitForIdle()
+        val showing = box(compose.onNodeWithTag("preview"))
+        assertEquals(connecting, showing)
+        return showing
+    }
+
+    @Test
+    @Config(qualifiers = "w384dp-h800dp-xhdpi")
+    fun while_typing_the_picture_is_in_the_middle_and_the_button_at_the_edge() {
+        val picture = stands(high = 120.dp)
+        assertEquals(192f, (picture.left + picture.right).value / 2, 0.5f)
+        val full = box(compose.onNodeWithContentDescription("Full screen"))
+        assertEquals(384f, full.right.value, 0.5f)
+        assertEquals(picture.bottom.value, full.bottom.value, 0.5f)
+    }
+
+    @Test
+    @Config(qualifiers = "w384dp-h800dp-xhdpi")
+    fun while_typing_the_picture_gives_way_no_more_than_the_button_needs() {
+        // 170 high and 302 wide: in the middle it would leave 41.
+        val picture = stands(high = 170.dp)
+        assertEquals(384f - 56, picture.right.value, 0.5f)
+        assertEquals(302f, (picture.right - picture.left).value, 1f)
+    }
+
+    @Test
+    @Config(qualifiers = "w220dp-h800dp-xhdpi")
+    fun on_a_narrow_phone_the_picture_does_not_jump_either() {
+        stands(high = 170.dp)
+        phase = ScreenPhase.Connecting
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Full screen").assertDoesNotExist()
+    }
+
+    @Test
+    @Config(qualifiers = "w332dp-h800dp-xhdpi")
+    fun the_row_does_not_move_while_the_picture_starts_again() {
+        pane(2, scaled, name = { if (it == 0) "Main screen" else "Screen 2" }, text = 1.2f)
+        fun row() = listOf("Main screen", "720p · 30", "Scale 150%").map { box(compose.onNodeWithText(it)) }
+        val showing = row()
+        phase = ScreenPhase.Connecting
+        compose.waitForIdle()
+        assertEquals(showing, row())
+    }
+
+    @Test
+    fun a_screen_reader_hears_which_screen_is_shown() {
+        pane(2)
+        compose.onNodeWithContentDescription("Screen to show, Screen 1").assertExists()
+    }
+
     @Test
     fun the_chosen_screen_is_asked_for_and_holds_when_the_preview_was_away() {
         val port = FakeScreenPort(ScreenPhase.Lost)
@@ -442,25 +509,40 @@ class ScreenPreviewTest {
 
     private fun screenIn(ask: String) = Regex(""""screen":(\w+)""").find(ask)!!.groupValues[1]
 
+    private fun slow(port: ScreenPort) = ScreenTools(ScreenPrefs(RuntimeEnvironment.getApplication()), { false }) { decoder, ask ->
+        ScreenSession(port, decoder, ask, CoroutineScope(Dispatchers.IO), Dispatchers.IO)
+    }
+
+    /** What the sheet asked for. */
+    private val picks = mutableListOf<Int>()
+
     /** The preview of a PC with two screens, its sheet open. */
     private fun picking(port: TwoScreensPort): (Boolean) -> Unit {
-        val tools = ScreenTools(ScreenPrefs(RuntimeEnvironment.getApplication()), { false }) { decoder, ask ->
-            ScreenSession(port, decoder, ask, CoroutineScope(Dispatchers.IO), Dispatchers.IO)
-        }
+        val tools = slow(port)
         var allowed by mutableStateOf(true)
         var chosen by mutableStateOf<Int?>(null)
         compose.setContent {
-            TetherTheme(dark = true) { ScreenPreview(tools, allowed, chosen = chosen, choose = { chosen = it }) }
+            TetherTheme(dark = true) {
+                ScreenPreview(tools, allowed, chosen = chosen, choose = {
+                    chosen = it
+                    picks += it
+                })
+            }
         }
-        compose.waitUntil(10_000) { compose.onAllNodesWithText("Screen 1").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("Screen 1").performClick()
-        compose.onNodeWithText("Screen to show").assertExists()
+        open("Screen 1")
         return { allowed = it }
     }
 
-    private fun closed() = compose.waitUntil(10_000) {
-        compose.onAllNodesWithText("Screen to show").fetchSemanticsNodes().isEmpty()
+    private fun there(text: String) = compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+
+    /** Open the sheet from the row, where [name] is the screen shown. */
+    private fun open(name: String) {
+        compose.waitUntil(10_000) { there(name) }
+        compose.onNodeWithText(name).performClick()
+        compose.onNodeWithText("Screen to show").assertExists()
     }
+
+    private fun closed() = compose.waitUntil(10_000) { !there("Screen to show") }
 
     @Test
     fun a_tap_in_the_sheet_asks_for_that_screen_and_closes_it() {
@@ -478,29 +560,106 @@ class ScreenPreviewTest {
         picking(port)
         compose.onNode(hasText("Screen 1") and isSelected()).performClick()
         closed()
+        assertEquals(emptyList<Int>(), picks)
         assertEquals(1, port.asked.size)
+    }
+
+    @Test
+    fun a_screen_the_pc_cannot_open_can_be_left_for_another() {
+        val port = TwoScreensPort()
+        picking(port)
+        port.refuse = ScreenPhase.NoPicture
+        compose.onNodeWithText("Screen 2").performClick()
+        closed()
+        compose.waitUntil(10_000) { there("The PC couldn't make a picture of its screen. Tap to try again.") }
+        // The row names the one that was chosen, and the sheet marks it.
+        open("Screen 2")
+        compose.onNode(hasText("Screen 2") and isSelected()).assertExists()
+        port.refuse = null
+        compose.onNodeWithText("Screen 1").performClick()
+        compose.waitUntil(10_000) { port.asked.size == 3 }
+        assertEquals(listOf("null", "1", "0"), port.asked.map(::screenIn))
     }
 
     @Test
     fun the_sheet_goes_when_the_other_screen_is_unplugged() {
         val port = TwoScreensPort()
-        picking(port)
+        val allow = picking(port)
         port.packets += bytes(6) + INFO.encodeToByteArray()
         closed()
-        compose.waitUntil(10_000) { compose.onAllNodesWithText("Screen 1").fetchSemanticsNodes().isEmpty() }
+        compose.waitUntil(10_000) { !there("Screen 1") }
         compose.onNodeWithText("720p · 30").assertExists()
+        // Nor does it come back while the PC says nothing.
+        port.refuse = ScreenPhase.Lost
+        allow(false)
+        compose.waitForIdle()
+        allow(true)
+        compose.waitForIdle()
+        compose.waitUntil(10_000) { port.asked.size == 2 }
+        compose.waitForIdle()
+        compose.onNodeWithText("Screen 1").assertDoesNotExist()
     }
 
     @Test
-    fun the_sheet_goes_when_the_picture_starts_again_and_the_pc_says_nothing_yet() {
+    fun the_sheet_stays_when_the_picture_starts_again() {
         val port = TwoScreensPort()
         val allow = picking(port)
         port.refuse = ScreenPhase.Lost
         allow(false)
         compose.waitForIdle()
         allow(true)
-        closed()
-        assertEquals(2, port.asked.size)
+        compose.waitForIdle()
+        compose.waitUntil(10_000) { port.asked.size == 2 }
+        compose.waitForIdle()
+        compose.onNodeWithText("Screen to show").assertExists()
+        compose.onNodeWithText("Screen 2").performClick()
+        compose.waitUntil(10_000) { port.asked.size == 3 }
+        assertEquals("1", screenIn(port.asked.last()))
+    }
+
+    @Test
+    fun the_screens_are_known_as_long_as_the_page_is_open_and_the_pc_the_same() {
+        val port = TwoScreensPort()
+        val tools = slow(port)
+        tools.prefs.on = true
+        fun pc(name: String) = LinkUi(Phase.Online, name, SampleState.copy(input = true, screen = true))
+        var link by mutableStateOf(pc("My-PC"))
+        var here by mutableStateOf(true)
+        compose.setContent {
+            TetherTheme(dark = true) {
+                if (here) {
+                    KeysTab(link, { InputSession(NoInput, CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined) { 0L } }, {}, screen = tools)
+                }
+            }
+        }
+        val switch = compose.onNodeWithContentDescription("Show the PC's screen")
+        /** The preview away and back, with a PC that says nothing: whether the row still has its screens. */
+        fun known(away: (Boolean) -> Unit): Boolean {
+            val before = port.asked.size
+            away(true)
+            compose.waitForIdle()
+            away(false)
+            compose.waitForIdle()
+            compose.waitUntil(10_000) { port.asked.size > before }
+            compose.waitForIdle()
+            return there("Screen 1")
+        }
+        compose.waitUntil(10_000) { there("Screen 1") }
+        port.refuse = ScreenPhase.Lost
+        assertTrue(known { switch.performClick() })
+        assertFalse(known {
+            if (it) switch.performClick()
+            else {
+                link = pc("Other-PC")
+                switch.performClick()
+            }
+        })
+        // Known again, and then the page is left.
+        port.refuse = null
+        known { switch.performClick() }
+        compose.waitUntil(10_000) { there("Screen 1") }
+        port.refuse = ScreenPhase.Lost
+        assertFalse(known { here = !it })
     }
 
     private val main = PcScreen(0, "Screen 1", true, x = -1920, y = 0, width = 1920, height = 1080)

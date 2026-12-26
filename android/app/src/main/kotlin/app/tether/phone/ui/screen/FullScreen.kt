@@ -166,7 +166,7 @@ fun FullScreenContent(
         // A touch beside the menu only closes it.
         if (menu) Box(Modifier.fillMaxSize().pointerInput(Unit) { awaitDown { menu = false } })
         Row(Modifier.align(Alignment.TopEnd).padding(10.dp), Arrangement.spacedBy(10.dp)) {
-            if (menu) Menu(ui, touch, shown, actions) { menu = false }
+            if (menu) Menu(ui, touch, actions) { menu = false }
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 SideButton(R.drawable.ic_more, "Options", menu) { menu = !menu }
                 SideButton(R.drawable.ic_keyboard, "Keyboard", false) {
@@ -200,7 +200,7 @@ private fun SideButton(icon: Int, description: String, chosen: Boolean, onClick:
 }
 
 @Composable
-private fun Menu(ui: PaneUi, touch: Boolean, shown: PcScreen?, actions: FullActions, close: () -> Unit) {
+private fun Menu(ui: PaneUi, touch: Boolean, actions: FullActions, close: () -> Unit) {
     val colors = LocalColors.current
     TextUpTo {
         Column(
@@ -232,8 +232,8 @@ private fun Menu(ui: PaneUi, touch: Boolean, shown: PcScreen?, actions: FullActi
                 close()
                 actions.settings()
             }
-            if ((ui.screen.info?.screens?.size ?: 0) > 1) {
-                MenuRow(R.drawable.ic_monitor, "Screen: ${shown?.name.orEmpty()}", actions.nextScreen)
+            if (ui.screens.size > 1) {
+                MenuRow(R.drawable.ic_monitor, "Screen: ${ui.shown?.name.orEmpty()}", actions.nextScreen)
             }
             MenuRow(R.drawable.ic_fullscreen_exit, "Exit full screen", actions.exit)
         }

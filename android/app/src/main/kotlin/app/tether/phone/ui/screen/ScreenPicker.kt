@@ -16,13 +16,16 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import app.tether.phone.screen.PcScreen
 import app.tether.phone.ui.Label
@@ -38,14 +41,17 @@ data class ScreenBox(val screen: PcScreen, val x: Float, val y: Float, val width
 /** What a finger needs. */
 private const val LEAST = 48f
 
+/** Whether the PC says how large [screens] are and where they stand. */
+private fun standing(screens: List<PcScreen>) =
+    screens.all { it.width > 0 && it.height > 0 } && screens.map { it.x to it.y }.distinct().size == screens.size
+
 /**
  * Boxes for [screens] as Windows has them, at most [width] wide and about [tallest] high.
  * To scale, unless one would be too small to touch: then the large ones give way.
  */
 fun place(screens: List<PcScreen>, width: Float, tallest: Float): List<ScreenBox> {
     if (screens.isEmpty()) return emptyList()
-    val known = screens.all { it.width > 0 && it.height > 0 } && screens.map { it.x to it.y }.distinct().size == screens.size
-    if (!known) {
+    if (!standing(screens)) {
         val each = maxOf(width / screens.size, LEAST)
         val high = (each * 9 / 16).coerceIn(LEAST, tallest)
         return screens.mapIndexed { i, screen -> ScreenBox(screen, i * each, 0f, each, high) }
@@ -91,7 +97,15 @@ fun ScreenPickerSheet(screens: List<PcScreen>, shown: Int?, pick: (Int) -> Unit,
 /** One box for each of [screens], placed as they stand on the desk. */
 @Composable
 fun ScreenPicker(screens: List<PcScreen>, shown: Int?, pick: (Int) -> Unit) {
-    Label("Screen to show", inter(19f, 750), Modifier.padding(bottom = 14.dp))
+    val hint = remember(screens) { (if (standing(screens)) "Placed as they are on your PC. " else "") + "Tap one." }
+    Label("Screen to show", inter(19f, 750))
+    Label(hint, inter(12f, 450, 1.4f), Modifier.padding(top = 4.dp, bottom = 14.dp), LocalColors.current.muted)
+    // What stands left on the desk is drawn left, also where the phone's language runs from the right.
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) { Desk(screens, shown, pick) }
+}
+
+@Composable
+private fun Desk(screens: List<PcScreen>, shown: Int?, pick: (Int) -> Unit) {
     BoxWithConstraints(Modifier.fillMaxWidth(), Alignment.TopCenter) {
         val room = maxWidth.value
         val boxes = remember(screens, room) { place(screens, room, 200f) }
