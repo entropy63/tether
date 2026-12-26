@@ -21,6 +21,10 @@ a request it does not know.
   whether it is the same one.
 - Answered at once, not held. The PC reads Windows' list when it is asked and the last
   reading is older than 5 seconds. Nothing watches or polls; ask when the page opens.
+- When Windows is too slow for the whole list, as the first time after a start of the PC,
+  the last whole one is answered. Without one it is the part that was read, and the next
+  request has the PC read it again. Nothing marks a part, but its `rev` is another one,
+  so ask each time the page opens.
 - `id`: 16 small hex digits, the same after a restart of the PC, so it can be stored.
 - `stamp`: another number when the icon may be another one. Keep icons by `id` and `stamp`.
 - In order of name, without regard to capitals. At most 400 apps and 64 characters a
@@ -47,10 +51,18 @@ a request it does not know.
 {"type":"run","command":{"do":"open_app","id":"9f2c51d07a3be846"}}
 ```
 
-Answered with the state. `invalid`: not in the list (removed): ask for the list again.
-`unavailable`: the PC is locked, or showing a permission question. `failed`: Windows said
-no. When the app needs administrator rights, Windows asks the person at the PC, and the
-answer to the phone does not wait for that.
+Answered with the state, after 6 seconds at most. Send it over the connection of the page
+with the apps, not over Home's: nothing else is answered there meanwhile.
+
+`invalid`: not in the list (removed): ask for the list again. `unavailable`: the PC is
+locked, or phones may not use its mouse and keyboard. While Windows shows a question about
+administrator rights, the PC counts as locked. `failed`: Windows said no, or the PC could
+not try it in time (then it is not started later either), or it could not read enough of
+its list to know whether the app is still there.
+
+An app that needs administrator rights has Windows ask the person at the PC. The answer to
+the phone waits 3 seconds for the start and then says that it went well, so the phone is
+not told of an app that fails later, or of a "no" to that question.
 
 ## Rust
 

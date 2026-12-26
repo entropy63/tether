@@ -33,6 +33,8 @@ by its Start menu entry on a hidden desktop. What that did not show:
 - That the new window comes to the front of the others.
 - Starting an app from the Store, a game from a shop, or a program that needs
   administrator rights (Windows' question should show on the PC).
+- That Windows' question about administrator rights reads as a locked PC (`unavailable`), and
+  that a start that fails after 3 seconds is not told to the phone: both are meant so.
 - A really locked PC, and entries whose files are on a network drive that is away: both are
   tested with a pretend PC only.
 - Entries in other languages called "Hilfe" or "Désinstaller": those with a document or an
