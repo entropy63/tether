@@ -44,7 +44,6 @@ import app.tether.phone.apps.Said
 import app.tether.phone.apps.Saying
 import app.tether.phone.data.PcStore
 import app.tether.phone.link.Answer
-import app.tether.phone.link.Command
 import app.tether.phone.link.LinkUi
 import app.tether.phone.link.PcApp
 import app.tether.phone.link.PcApps
@@ -449,7 +448,7 @@ class AppsScreenTest {
     /** The page with its own feed, before a PC that answers at once. */
     private inner class Live(var apps: List<PcApp> = SampleApps) : AppsPort {
         val asked = mutableListOf<String>()
-        val sent = mutableListOf<Command>()
+        val opened = mutableListOf<String>()
         /** The feed's clock. */
         var now = 10_000L
         var link by mutableStateOf(LinkUi(Phase.Online, "My-PC", SampleState.copy(apps = true)))
@@ -460,6 +459,10 @@ class AppsScreenTest {
         override fun list(handle: Long, seen: Long) = Answer.Ok(PcApps(++rev, apps)).also { asked += "list" }
         override fun icons(handle: Long, ids: List<String>): Answer<Map<String, ByteArray?>> =
             Answer.Ok(ids.associateWith { null }).also { asked += "icons" }
+        override fun openApp(handle: Long, id: String): Answer<Unit> {
+            opened += id
+            return Answer.Ok(Unit)
+        }
         override fun cut(handle: Long) {
             asked += "cut"
         }
@@ -468,7 +471,6 @@ class AppsScreenTest {
             .apply { savePaired("""{"pc":"ab","name":"My-PC"}""") }
         private val feed = AppsFeed(
             this, AppShelf(folder.newFolder("kept"), folder.newFolder("cache"), store::record),
-            { sent += it; Answer.Ok(PcState()) },
             CoroutineScope(SupervisorJob() + Dispatchers.Unconfined), Dispatchers.Unconfined, { now }, { null },
         )
 
@@ -491,8 +493,6 @@ class AppsScreenTest {
             compose.runOnUiThread { feed.refresh() }
             compose.waitForIdle()
         }
-
-        fun opened() = sent.map { (it as Command.OpenApp).id }
     }
 
     private fun toBackground() = compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
@@ -543,12 +543,12 @@ class AppsScreenTest {
         assertEquals(place, tile("New").fetchSemanticsNode().boundsInRoot)
         pc.now += 499
         tap()
-        assertEquals(emptyList<String>(), pc.opened())
+        assertEquals(emptyList<String>(), pc.opened)
         compose.onNodeWithTag("message").assertDoesNotExist()
         // By now the person has seen what is there.
         pc.now += 1
         tap()
-        assertEquals(listOf("%016x".format(45)), pc.opened())
+        assertEquals(listOf("%016x".format(45)), pc.opened)
     }
 
     @Test
@@ -557,15 +557,15 @@ class AppsScreenTest {
         pc.show()
         pc.change(many(30, stamp = 7))
         tile("App 5").performClick()
-        assertEquals(1, pc.opened().size)
+        assertEquals(1, pc.opened.size)
         pc.now += 5_000
         pc.change(many(30).withNew())
         tile("App 6").performTouchInput { longClick() }
         // It names the app it opens.
         compose.onNodeWithText("Open on My-PC").performClick()
         compose.waitForIdle()
-        assertEquals("%016x".format(60), pc.opened().last())
-        assertEquals(2, pc.opened().size)
+        assertEquals("%016x".format(60), pc.opened.last())
+        assertEquals(2, pc.opened.size)
     }
 
     private fun home(phase: Phase, state: PcState?, last: PcState?, opened: () -> Unit) = compose.setContent {

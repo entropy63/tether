@@ -12,7 +12,6 @@ import app.tether.phone.link.LinkCode
 import app.tether.phone.link.Network
 import app.tether.phone.link.PcApp
 import app.tether.phone.link.PcApps
-import app.tether.phone.link.PcState
 import app.tether.phone.link.isIcon
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -27,10 +26,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 
-/** The connection the PC's apps are asked for on. Every call blocks. */
+/** The connection the PC's apps are asked for and opened on. Every call blocks. */
 interface AppsPort {
     fun open(): Answer<Long>
 
@@ -39,6 +39,8 @@ interface AppsPort {
 
     /** As many as the PC sent; see [Answers.appIcons]. */
     fun icons(handle: Long, ids: List<String>): Answer<Map<String, ByteArray?>>
+
+    fun openApp(handle: Long, id: String): Answer<Unit>
 
     /** Shut the connection, even under one of the calls above. */
     fun cut(handle: Long)
@@ -65,6 +67,9 @@ class LinkAppsPort(
 
     override fun icons(handle: Long, ids: List<String>) =
         Answers.appIcons(link.appIcons(handle, JsonArray(ids.map(::JsonPrimitive)).toString()), ids)
+
+    /** The PC's state comes with the answer. Home asks for that itself. */
+    override fun openApp(handle: Long, id: String) = Answers.done(link.run(handle, Command.OpenApp(id).json()))
 
     override fun cut(handle: Long) = link.cut(handle)
 }
@@ -101,14 +106,13 @@ data class AppsUi(
 
 /**
  * The PC's apps for the page that shows them. Only from [start] to [stop] does it ask the PC,
- * on a connection of its own, so that Home's own calls never wait for an icon: the list
- * once, then icons as [want] names them. To be used from one thread, the main one.
+ * on a connection of its own, so that Home's own calls never wait for an icon or for an app
+ * that is slow to open: the list once, then icons as [want] names them, and between two
+ * questions what was tapped. To be used from one thread, the main one.
  */
 class AppsFeed(
     private val port: AppsPort,
     private val shelf: AppShelf,
-    /** On the app's own connection. */
-    private val run: suspend (Command) -> Answer<PcState>,
     /** Outlives the page: a tap and a pin count also when it closes right after. */
     private val scope: CoroutineScope,
     private val io: CoroutineDispatcher,
@@ -142,7 +146,7 @@ class AppsFeed(
     /** [online]: the PC can be asked. Otherwise only what the phone has is shown. */
     fun start(online: Boolean) {
         if (job != null) return
-        val line = Line(port).also { line = it }
+        val line = if (online) Line(port, io, clock).also { line = it } else null
         job = scope.launch {
             val pc = pc ?: withContext(io) { shelf.pc() } ?: return@launch
             this@AppsFeed.pc = pc
@@ -152,7 +156,7 @@ class AppsFeed(
                 _ui.update { it.copy(apps = list?.apps, pins = pins, looked = true) }
             }
             launch { lookOnPhone(pc) }
-            if (online) askPc(pc, line)
+            if (line != null) askPc(pc, line)
         }
     }
 
@@ -161,9 +165,15 @@ class AppsFeed(
         job = null
         // What was said goes by itself: it may be why the PC is no longer reached.
         _ui.update { it.copy(lost = false) }
-        val open = line ?: return
+        val old = line ?: return
         line = null
-        scope.launch(io) { open.end() }
+        // What was tapped is still sent, on this connection or not at all.
+        val opening = old.opening?.takeIf { it.isActive && old.isOpen }
+        if (opening == null) old.close()
+        scope.launch {
+            if (opening != null) withTimeoutOrNull(LEAVE_MS) { opening.join() }
+            withContext(io) { old.end() }
+        }
     }
 
     /** The apps whose icons are on the screen or soon will be, the most urgent first. */
@@ -195,9 +205,11 @@ class AppsFeed(
         if (!named) moved?.let { if (now - it < SETTLE_MS) return }
         tapped?.let { if (now - it < AGAIN_MS) return }
         tapped = now
+        val line = line ?: return say(Said.NoAnswer)
+        val before = line.lost
         say(Said.Opening(app.name))
-        scope.launch {
-            val answer = run(Command.OpenApp(app.id))
+        line.opening = scope.launch {
+            val answer = line.askOnce(before) { port.openApp(it, app.id) }
             if (answer !is Answer.Error || job == null) return@launch
             say(
                 when (answer.code) {
@@ -217,6 +229,8 @@ class AppsFeed(
         silence?.cancel()
         silence = scope.launch {
             delay(if (words is Said.Opening) 2_500 else 4_000)
+            // An app that is slow to open is still being opened.
+            if (words is Said.Opening) line?.opening?.join()
             _ui.update { if (it.said === saying) it.copy(said = null) else it }
         }
     }
@@ -274,7 +288,7 @@ class AppsFeed(
     }
 
     private suspend fun askList(pc: String, line: Line): Boolean {
-        val answer = withContext(io) { line.ask { port.list(it, rev) } }
+        val answer = line.ask { port.list(it, rev) }
         if (answer !is Answer.Ok) return false
         val list = answer.value ?: return true
         rev = list.rev
@@ -289,14 +303,14 @@ class AppsFeed(
 
     private suspend fun askIcons(pc: String, line: Line, apps: List<PcApp>): Boolean {
         val byId = apps.associateBy { it.id }
+        val answer = line.ask { port.icons(it, byId.keys.toList()) }
+        if (answer !is Answer.Ok) return false
         val pictures = withContext(io) {
-            val answer = line.ask { port.icons(it, byId.keys.toList()) }
-            if (answer !is Answer.Ok) return@withContext null
             val come = answer.value.mapKeys { byId.getValue(it.key) }
             val decoded = come.mapValues { (_, png) -> png?.let(decode) }
             shelf.saveIcons(pc, buildMap { come.forEach { (app, png) -> if (png != null && decoded[app] != null) put(app, png) } })
             decoded
-        } ?: return false
+        }
         without += pictures.filterValues { it == null }.keys
         // Once it has scrolled far away the phone is looked at first.
         notKept -= pictures.keys - without
@@ -323,30 +337,62 @@ class AppsFeed(
         }
     }
 
-    /** The one connection of a [start], opened with its first question. */
-    private class Line(private val port: AppsPort) {
+    /** The one connection of a [start], opened with its first question. One question at a time, in their order. */
+    private class Line(private val port: AppsPort, private val io: CoroutineDispatcher, private val clock: () -> Long) {
+        private val turn = Mutex()
         private var held: Long? = null
         private var ended = false
+        /** When the PC last answered. */
+        private var heard = 0L
         val isOpen @Synchronized get() = held != null
 
-        /** Blocks. After an answer that is none the next question makes a new connection. */
-        fun <T> ask(question: (Long) -> Answer<T>): Answer<T> = try {
-            val answer = when (val handle = handle()) {
-                is Answer.Error -> handle
-                is Answer.Ok -> question(handle.value)
+        /** How often a connection was lost or could not be made. */
+        @Volatile var lost = 0
+            private set
+
+        /** The last app that was tapped, until the PC has answered. */
+        var opening: Job? = null
+
+        /** After an answer that is none the next question makes a new connection. */
+        suspend fun <T> ask(question: (Long) -> Answer<T>): Answer<T> =
+            turn.withLock { withContext(io) { put(question) } }
+
+        /**
+         * For what must not be done late or twice: not put at all once a connection was lost
+         * since there were [before] of them, and never again. A no of the PC leaves the connection as it is.
+         */
+        suspend fun <T> askOnce(before: Int, question: (Long) -> Answer<T>): Answer<T> = turn.withLock {
+            withContext(io) {
+                if (lost != before) return@withContext Answer.Error(LinkCode.Unreachable)
+                // The PC may have ended it by now, and that would show only after the question.
+                if (clock() - heard > SILENT_MS) hangUp()
+                put(question, NOES)
             }
-            if (answer is Answer.Error) hangUp()
-            answer
-        } catch (e: RuntimeException) {
-            // Never crash the app over one question.
-            hangUp()
-            Answer.Error(LinkCode.Protocol)
+        }
+
+        private fun <T> put(question: (Long) -> Answer<T>, noes: Set<LinkCode> = emptySet()): Answer<T> {
+            val answer = try {
+                when (val handle = handle()) {
+                    is Answer.Error -> handle
+                    is Answer.Ok -> question(handle.value)
+                }
+            } catch (e: RuntimeException) {
+                // Never crash the app over one question.
+                Answer.Error(LinkCode.Protocol)
+            }
+            if (answer is Answer.Error && answer.code !in noes) {
+                synchronized(this) { lost++ }
+                hangUp()
+            } else {
+                heard = clock()
+            }
+            return answer
         }
 
         private fun handle(): Answer<Long> {
             synchronized(this) {
-                held?.let { return Answer.Ok(it) }
                 if (ended) return Answer.Error(LinkCode.Unreachable)
+                held?.let { return Answer.Ok(it) }
             }
             val opened = port.open()
             if (opened is Answer.Ok) {
@@ -367,14 +413,26 @@ class AppsFeed(
             if (handle != null) port.cut(handle)
         }
 
+        /** No more questions. */
+        @Synchronized
+        fun close() {
+            ended = true
+        }
+
         /** For good, also under a question. */
         fun end() {
-            synchronized(this) { ended = true }
+            close()
             hangUp()
         }
     }
 
     private companion object {
+        /** How long a page that was closed waits for the app that was tapped just before. */
+        const val LEAVE_MS = 8_000L
+        /** The PC ends a connection after 90 s without a question. */
+        const val SILENT_MS = 60_000L
+        /** To opening an app: the PC is locked, has no such app, or Windows would not. */
+        val NOES = setOf(LinkCode.Unavailable, LinkCode.Invalid, LinkCode.Failed)
         /** A second tap within this does nothing. */
         const val AGAIN_MS = 1_000L
         /** For so long after the apps moved a tap may have been meant for another. */

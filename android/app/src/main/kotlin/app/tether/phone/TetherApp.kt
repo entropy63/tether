@@ -82,11 +82,10 @@ class TetherApp : Application() {
     /** What is kept of the PC's apps: their names and icons, and which are pinned. */
     private val appShelf by lazy { AppShelf(File(noBackupFilesDir, "apps"), File(cacheDir, "apps"), store::record) }
 
-    /** For one visit to "Open an app": the list and icons come on a connection of its own. */
+    /** For one visit to "Open an app": all it asks the PC goes over a connection of its own. */
     fun appsFeed() = AppsFeed(
         LinkAppsPort(link, store, AndroidNetwork(this)) { hasLocalNetwork(this) },
         appShelf,
-        repository::run,
         scope,
         Dispatchers.IO,
         SystemClock::elapsedRealtime,
