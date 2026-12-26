@@ -56,6 +56,7 @@ import app.tether.phone.ui.WithBottomBar
 import app.tether.phone.ui.Tab
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.performTouchInput
+import app.tether.phone.ui.keys.AirUi
 import app.tether.phone.ui.keys.ArrangeScreen
 import app.tether.phone.ui.keys.KeysScreen
 import app.tether.phone.ui.keys.KeysUi
@@ -121,6 +122,9 @@ import org.junit.Test
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.runtime.CompositionLocalProvider
+import app.tether.phone.input.AirMouse
+import app.tether.phone.input.AirMove
+import app.tether.phone.input.AirSettings
 import app.tether.phone.input.Latch
 import app.tether.phone.input.PadSettings
 import app.tether.phone.input.PcModifier
@@ -698,6 +702,7 @@ class ScreenshotTest(private val theme: String) {
         scale: ScreenScale = trial.copy(percent = 150, undo = null),
         page: KeysUi = previewing,
         layout: PadLayout = PadLayout(),
+        air: AirUi? = null,
     ) {
         val screens = listOf(
             PcScreen(0, "Main screen", true, 0, 0, size.first, size.second), PcScreen(1, "Screen 2", false, 2560, 0, 2560, 1440),
@@ -712,7 +717,7 @@ class ScreenshotTest(private val theme: String) {
             sized(text) {
                 Phone {
                     KeysScreen(
-                        page, {}, settings = PadSettings(layout),
+                        page, {}, settings = PadSettings(layout), air = air,
                         preview = { inline -> if (inline) ScreenPane(ui, { _, _ -> }, {}, {}) },
                     )
                 }
@@ -761,6 +766,10 @@ class ScreenshotTest(private val theme: String) {
         page("typing-$name-only-clicks", keyboard = keyboard, text = 2f, layout = clicks)
         val none = PadLayout(hidden = setOf(PadRow.Keys, PadRow.Modifiers, PadRow.Clicks))
         page("typing-$name-no-rows", keyboard = keyboard, layout = none)
+        val moving = AirSettings(AirMove.Toggle)
+        val mouse = AirMouse(FakeMotion()) { 0L }.apply { settings = moving; on = true; start() }
+        page("typing-$name-air-picture", keyboard = keyboard, air = AirUi(mouse, true, moving))
+        page("typing-$name-air", keyboard = keyboard, page = toggled, air = AirUi(mouse, true, moving))
     }
 
     @Test
