@@ -23,6 +23,8 @@ interface Link {
     fun mediaReport(handle: Long, media: String): String
     fun mediaWait(handle: Long, secs: Int): String
     fun mixerWait(handle: Long, secs: Int, seen: Long): String
+    fun apps(handle: Long, seen: Long): String
+    fun appIcons(handle: Long, ids: String): String
     fun screenStart(handle: Long, ask: String): String = """{"error":"protocol"}"""
     fun screenNext(handle: Long): ByteArray = ByteArray(0)
     fun screenKey(handle: Long) {}
@@ -48,6 +50,8 @@ class NativeLink : Link {
     override fun mediaReport(handle: Long, media: String) = Native.mediaReport(handle, media)
     override fun mediaWait(handle: Long, secs: Int) = Native.mediaWait(handle, secs)
     override fun mixerWait(handle: Long, secs: Int, seen: Long) = Native.mixerWait(handle, secs, seen)
+    override fun apps(handle: Long, seen: Long) = Native.apps(handle, seen)
+    override fun appIcons(handle: Long, ids: String) = Native.appIcons(handle, ids)
     override fun screenStart(handle: Long, ask: String) = Native.screenStart(handle, ask)
     override fun screenNext(handle: Long) = Native.screenNext(handle) ?: ByteArray(0)
     override fun screenKey(handle: Long) = Native.screenKey(handle)

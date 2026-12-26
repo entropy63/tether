@@ -87,6 +87,8 @@ private class FakeLink : Link {
     override fun mediaWait(handle: Long, secs: Int) = answer { "[]" }
     override fun cut(handle: Long) = close(handle)
     override fun mixerWait(handle: Long, secs: Int, seen: Long) = answer { "null" }
+    override fun apps(handle: Long, seen: Long) = answer { "null" }
+    override fun appIcons(handle: Long, ids: String) = answer { "[]" }
     /** While set, the PC says no to every command. */
     var refuses: String? = null
     override fun run(handle: Long, command: String): String {

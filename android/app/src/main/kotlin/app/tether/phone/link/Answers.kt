@@ -1,6 +1,8 @@
 package app.tether.phone.link
 
 import app.tether.phone.sound.MediaAction
+import java.nio.ByteBuffer
+import java.util.Base64
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -69,6 +71,53 @@ data class MixerApp(
 /** The PC's volume mixer. [rev] only says which list this is. */
 data class Mixer(val rev: Long, val apps: List<MixerApp>)
 
+/** One app of the PC's Start menu. [id] is opaque; with another [stamp] its icon may be another one. */
+data class PcApp(val id: String, val name: String, val stamp: Long)
+
+/** The PC's Start menu, in the PC's order. [rev] only says which list this is. */
+data class PcApps(val rev: Long, val apps: List<PcApp>) {
+    /** The same JSON the core sends, for keeping the list. */
+    fun toJson(): String = buildJsonObject {
+        put("rev", rev.toULong().toString())
+        putJsonArray("apps") {
+            apps.forEach {
+                addJsonObject {
+                    put("id", it.id)
+                    put("name", it.name)
+                    put("stamp", it.stamp)
+                }
+            }
+        }
+    }.toString()
+
+    companion object {
+        /** More is no Start menu. */
+        const val MOST = 400
+        const val NAME_LENGTH = 64
+        /** Icons in one request. */
+        const val ICONS_AT_ONCE = 12
+        private val ID = Regex("[0-9a-fA-F]{16}")
+
+        /** Icons are stored under this name, so it is never anything else. */
+        fun isId(text: String) = ID.matches(text)
+    }
+}
+
+/** An app's icon as the PC sends it, before any of it is decoded: a PNG, and a small one. */
+fun isIcon(png: ByteArray): Boolean {
+    if (png.size !in PNG_HEAD.size + 8..ICON_BYTES) return false
+    if (PNG_HEAD.indices.any { png[it] != PNG_HEAD[it] }) return false
+    val sizes = ByteBuffer.wrap(png, PNG_HEAD.size, 8)
+    return sizes.getInt() in 1..ICON_SIDE && sizes.getInt() in 1..ICON_SIDE
+}
+
+private const val ICON_SIDE = 96
+private const val ICON_BYTES = 40 * 1024
+
+/** What every PNG begins with, up to its width. */
+private val PNG_HEAD =
+    byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13) + "IHDR".encodeToByteArray()
+
 /** What the PC is like now. `null` means the PC cannot do or tell that. */
 data class PcState(
     val volume: Int? = null,
@@ -105,6 +154,8 @@ data class PcState(
     val scales: List<ScreenScale> = emptyList(),
     /** `null` from a PC without a microphone, and from an older one. */
     val mic: Mic? = null,
+    /** This phone may list the PC's apps and open one. */
+    val apps: Boolean = false,
 ) {
     /** The same JSON the core sends, for remembering the last state. */
     fun toJson(): String = buildJsonObject {
@@ -160,6 +211,7 @@ data class PcState(
             }
         }
         put("mic", mic?.let { buildJsonObject { put("volume", it.volume); put("muted", it.muted) } } ?: JsonNull)
+        put("apps", apps)
     }.toString()
 }
 
@@ -311,6 +363,51 @@ object Answers {
         )
     }
 
+    /** The PC's Start menu, or `null` when it is still the list named. */
+    fun apps(text: String): Answer<PcApps?> = read(text) { if (it is JsonNull) null else appsOf(it as JsonObject) }
+
+    fun storedApps(json: String): PcApps? = runCatching { appsOf(Json.parseToJsonElement(json) as JsonObject) }.getOrNull()
+
+    private fun appsOf(o: JsonObject): PcApps {
+        val list = o.getValue("apps") as JsonArray
+        require(list.size <= PcApps.MOST)
+        return PcApps(
+            // All 64 bits of it, as with the mixer.
+            rev = o.primitive("rev")!!.content.toULong().toLong(),
+            // One that cannot be shown or opened does not cost the others.
+            apps = list.mapNotNull { app(it as? JsonObject) }.distinctBy { it.id },
+        )
+    }
+
+    private fun app(o: JsonObject?): PcApp? {
+        val id = o?.text("id")?.takeIf(PcApps::isId) ?: return null
+        val stamp = o.number("stamp")?.takeIf { it in 0..0xFFFF_FFFF } ?: return null
+        val line = o.text("name").orEmpty().map { if (it.isISOControl()) ' ' else it }.joinToString("").trim()
+        if (line.isEmpty()) return null
+        val end = if (line.codePointCount(0, line.length) <= PcApps.NAME_LENGTH) line.length
+        else line.offsetByCodePoints(0, PcApps.NAME_LENGTH)
+        return PcApp(id, line.substring(0, end), stamp)
+    }
+
+    /**
+     * The icons for some of the apps [asked] about. `null` for one that has none, or none
+     * that can be shown. One that is not there must be asked for again.
+     */
+    fun appIcons(text: String, asked: List<String>): Answer<Map<String, ByteArray?>> = read(text) { ok ->
+        val list = ok as JsonArray
+        require(list.size <= PcApps.ICONS_AT_ONCE)
+        val icons = list.mapNotNull { it as? JsonObject }
+            .mapNotNull { one -> one.text("id")?.takeIf { it in asked }?.let { it to picture(one["png"]) } }
+            .toMap()
+        // Else the same question would be asked for ever.
+        require(icons.isNotEmpty())
+        icons
+    }
+
+    private fun picture(png: JsonElement?): ByteArray? = runCatching {
+        Base64.getDecoder().decode((png as JsonPrimitive).contentOrNull!!)
+    }.getOrNull()?.takeIf(::isIcon)
+
     fun stats(text: String): Answer<PcStats> = read(text) { statsOf(it as JsonObject) }
 
     /** The record to store. */
@@ -396,6 +493,7 @@ object Answers {
         mic = (o["mic"] as? JsonObject)?.let { mic ->
             mic.percent("volume")?.let { Mic(it, muted = mic.flag("muted") == true) }
         },
+        apps = o.flag("apps") == true,
     )
 
     private fun JsonObject.percent(key: String) = number(key)?.coerceIn(0, 100)?.toInt()

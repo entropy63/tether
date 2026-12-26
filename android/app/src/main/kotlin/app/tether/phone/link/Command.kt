@@ -97,6 +97,13 @@ sealed class Command(private val name: String) {
     }
     data object KeepScale : Command("keep_scale")
 
+    /** An app of the PC's Start menu; `id` is one the PC listed. Only while [PcState.apps]. */
+    data class OpenApp(val id: String) : Command("open_app") {
+        override fun JsonObjectBuilder.arguments() {
+            put("id", id)
+        }
+    }
+
     protected open fun JsonObjectBuilder.arguments() {}
 
     fun json(): String = buildJsonObject {
