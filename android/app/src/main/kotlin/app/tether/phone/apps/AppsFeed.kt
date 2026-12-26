@@ -13,6 +13,7 @@ import app.tether.phone.link.Network
 import app.tether.phone.link.PcApp
 import app.tether.phone.link.PcApps
 import app.tether.phone.link.PcState
+import app.tether.phone.link.isIcon
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -93,7 +94,7 @@ data class AppsUi(
     val icons: Map<String, AppIcon> = emptyMap(),
     /** The phone has looked for the list it kept. */
     val looked: Boolean = false,
-    /** The PC did not answer the last question; another follows. */
+    /** The PC did not answer when asked for its list; it is asked again. */
     val lost: Boolean = false,
     val said: Saying? = null,
 )
@@ -133,6 +134,8 @@ class AppsFeed(
     private val without = mutableSetOf<PcApp>()
     private val tries = mutableMapOf<PcApp, Int>()
     private var tapped: Long? = null
+    /** When a new list moved the apps that were shown. */
+    private var moved: Long? = null
     private var silence: Job? = null
     private val saving = Mutex()
 
@@ -185,8 +188,11 @@ class AppsFeed(
         }
     }
 
-    fun open(app: PcApp) {
+    /** [named]: the person was shown which one, and did not only tap a place in the grid. */
+    fun open(app: PcApp, named: Boolean = false) {
         val now = clock()
+        // The finger was on its way to what was there before.
+        if (!named) moved?.let { if (now - it < SETTLE_MS) return }
         tapped?.let { if (now - it < AGAIN_MS) return }
         tapped = now
         say(Said.Opening(app.name))
@@ -261,7 +267,7 @@ class AppsFeed(
             // The PC ends a connection that was silent for a while. A new one, then, at once.
             if (used) continue
             icons.forEach { tries.merge(it, 1, Int::plus) }
-            _ui.update { it.copy(lost = true) }
+            if (list) _ui.update { it.copy(lost = true) }
             delay(PAUSES[failures.coerceAtMost(PAUSES.lastIndex)])
             failures++
         }
@@ -272,7 +278,9 @@ class AppsFeed(
         if (answer !is Answer.Ok) return false
         val list = answer.value ?: return true
         rev = list.rev
+        val shown = _ui.value.apps.orEmpty()
         _ui.update { it.copy(apps = list.apps) }
+        if (shown.isNotEmpty() && shown.map { it.id } != list.apps.map { it.id }) moved = clock()
         // An icon may have another stamp now.
         look.trySend(Unit)
         withContext(io) { shelf.saveList(pc, list) }
@@ -369,6 +377,8 @@ class AppsFeed(
     private companion object {
         /** A second tap within this does nothing. */
         const val AGAIN_MS = 1_000L
+        /** For so long after the apps moved a tap may have been meant for another. */
+        const val SETTLE_MS = 500L
         val PAUSES = longArrayOf(1_000, 2_000, 5_000, 10_000, 30_000)
         /** One icon the PC chokes on must not hold up the others for ever. */
         const val TRIES = 3
@@ -377,9 +387,12 @@ class AppsFeed(
     }
 }
 
-/** [Answers] has looked at its size already. */
-private fun decodeIcon(png: ByteArray): ImageBitmap? = BitmapFactory.decodeByteArray(png, 0, png.size)?.run {
-    // Hand it to the graphics side here and not in the middle of a scroll.
-    prepareToDraw()
-    asImageBitmap()
+/** Android would show the first half of a picture that was cut off, and nothing for the rest. */
+internal fun decodeIcon(png: ByteArray): ImageBitmap? {
+    if (!isIcon(png)) return null
+    return BitmapFactory.decodeByteArray(png, 0, png.size)?.run {
+        // Hand it to the graphics side here and not in the middle of a scroll.
+        prepareToDraw()
+        asImageBitmap()
+    }
 }

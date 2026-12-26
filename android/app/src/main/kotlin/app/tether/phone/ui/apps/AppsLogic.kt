@@ -24,10 +24,10 @@ private val MARKS = Regex("\\p{Mn}+")
 fun plain(text: String): String =
     Normalizer.normalize(text, Normalizer.Form.NFKD).replace(MARKS, "").lowercase(Locale.ROOT)
 
-/** Every word of [query] is somewhere in the name. */
-fun found(apps: List<PcApp>, query: String): List<PcApp> {
+/** Every word of [query] is somewhere in the name. [names]: those of [apps], [plain]. */
+fun found(apps: List<PcApp>, query: String, names: List<String> = apps.map { plain(it.name) }): List<PcApp> {
     val words = plain(query).split(' ').filter { it.isNotEmpty() }
-    return apps.filter { app -> plain(app.name).let { name -> words.all { it in name } } }
+    return apps.filterIndexed { i, _ -> words.all { it in names[i] } }
 }
 
 fun foundText(count: Int): String = when (count) {
@@ -36,9 +36,15 @@ fun foundText(count: Int): String = when (count) {
     else -> "$count apps"
 }
 
-fun cells(apps: List<PcApp>, pins: List<String>, query: String): List<Cell> = buildList {
+/** [names]: as for [found], and read only for a search. */
+fun cells(
+    apps: List<PcApp>,
+    pins: List<String>,
+    query: String,
+    names: Lazy<List<String>> = lazy { apps.map { plain(it.name) } },
+): List<Cell> = buildList {
     if (query.isNotBlank()) {
-        val found = found(apps, query)
+        val found = found(apps, query, names.value)
         add(Cell.Heading("found", foundText(found.size)))
         found.mapTo(this) { Cell.App(it, pinned = false) }
         return@buildList
@@ -83,9 +89,9 @@ fun noAppsText(ui: AppsUi, reach: Reach, pc: String): String? = when {
     else -> "Reading the apps of $pc…"
 }
 
-/** What is said for as long as the PC cannot be asked and its last list is shown. */
-fun oldListText(reach: Reach, pc: String): String? = when (reach) {
-    Reach.Online -> null
+/** What is said over the list from last time for as long as the PC cannot be asked, or keeps silent ([lost]). */
+fun oldListText(reach: Reach, lost: Boolean, pc: String): String? = when (reach) {
+    Reach.Online -> if (lost) "$pc did not answer. Trying again." else null
     Reach.Connecting -> "Connecting to $pc…"
     Reach.Away -> "Can't reach $pc. These are its apps from last time."
 }

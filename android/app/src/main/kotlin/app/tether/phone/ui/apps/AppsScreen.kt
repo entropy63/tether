@@ -100,7 +100,10 @@ private val ICON = 46.dp
 
 class AppsActions(
     val back: () -> Unit = {},
+    /** One in the grid was tapped. */
     val open: (PcApp) -> Unit = {},
+    /** From the sheet, which names it. */
+    val openNamed: (PcApp) -> Unit = open,
     val pin: (PcApp, Boolean) -> Unit = { _, _ -> },
     /** The apps whose icons are needed now, by id. */
     val want: (List<String>) -> Unit = {},
@@ -115,15 +118,24 @@ fun AppsTab(link: LinkUi, newFeed: () -> AppsFeed, back: () -> Unit) {
         link.phase == Phase.Connecting || link.phase == Phase.Waking -> Reach.Connecting
         else -> Reach.Away
     }
-    val online = reach == Reach.Online
-    LifecycleStartEffect(feed, online) {
-        feed.start(online)
+    // A PC that took the right away while the app was in the background is not asked again.
+    val may = reach == Reach.Online && link.state?.apps == true
+    LifecycleStartEffect(feed, may) {
+        feed.start(may)
         onStopOrDispose { feed.stop() }
     }
     val ui by feed.ui.collectAsStateWithLifecycle()
     AppsScreen(
         ui, link.pcName.ifBlank { "Your PC" }, reach,
-        remember(feed, back) { AppsActions(back, feed::open, { app, on -> feed.pin(app.id, on) }, feed::want) },
+        remember(feed, back) {
+            AppsActions(
+                back,
+                open = { feed.open(it) },
+                openNamed = { feed.open(it, named = true) },
+                pin = { app, on -> feed.pin(app.id, on) },
+                want = feed::want,
+            )
+        },
     )
 }
 
@@ -134,9 +146,12 @@ fun AppsScreen(ui: AppsUi, pcName: String, reach: Reach, actions: AppsActions, m
     /** The app whose sheet is open. */
     var held by rememberSaveable { mutableStateOf<String?>(null) }
     BackHandler(query.isNotEmpty()) { search.clearText() }
+    val back = { if (search.text.isNotEmpty()) search.clearText() else actions.back() }
 
     val apps = ui.apps.orEmpty()
-    val cells = remember(apps, ui.pins, query) { cells(apps, ui.pins, query) }
+    // Once for a list, and not for every letter that is typed.
+    val names = remember(apps) { lazy(LazyThreadSafetyMode.NONE) { apps.map { plain(it.name) } } }
+    val cells = remember(apps, ui.pins, query) { cells(apps, ui.pins, query, names) }
     val grid = rememberLazyGridState()
     KeepPlace(grid, cells, query)
     AskForIcons(grid, cells, actions.want)
@@ -149,11 +164,11 @@ fun AppsScreen(ui: AppsUi, pcName: String, reach: Reach, actions: AppsActions, m
             // Lying down there is no height for two rows.
             if (LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE) {
                 Row(Modifier.padding(start = 8.dp, end = SIDES), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
-                    Header(pcName, online, actions.back, Modifier.weight(1f))
+                    Header(pcName, online, back, Modifier.weight(1f))
                     Search(search, "Search apps on $pcName", Modifier.weight(1f))
                 }
             } else {
-                Header(pcName, online, actions.back, Modifier.padding(start = 8.dp, end = SIDES + 4.dp))
+                Header(pcName, online, back, Modifier.padding(start = 8.dp, end = SIDES + 4.dp))
                 Search(search, "Search apps on $pcName", Modifier.padding(horizontal = SIDES))
             }
             val nothing = noAppsText(ui, reach, pcName)
@@ -200,7 +215,7 @@ fun AppsScreen(ui: AppsUi, pcName: String, reach: Reach, actions: AppsActions, m
                     app, ui.icons[id]?.picture, pcName, online, pinned = id in ui.pins,
                     open = {
                         held = null
-                        actions.open(app)
+                        actions.openNamed(app)
                     },
                     pin = {
                         held = null
@@ -235,8 +250,11 @@ private fun AskForIcons(grid: LazyGridState, cells: List<Cell>, want: (List<Stri
     LaunchedEffect(grid) {
         snapshotFlow {
             val seen = grid.layoutInfo.visibleItemsInfo
-            if (seen.isEmpty()) emptyList() else soonSeen(now, seen.first().index, seen.last().index)
-        }.distinctUntilChanged().collect { ask(it) }
+            if (seen.isEmpty()) null else Triple(now, seen.first().index, seen.last().index)
+        }
+            // The layout is new with every bit of a scroll, and the rows on the screen are not.
+            .distinctUntilChanged()
+            .collect { seen -> ask(if (seen == null) emptyList() else soonSeen(seen.first, seen.second, seen.third)) }
     }
 }
 
@@ -284,7 +302,9 @@ private fun Search(search: TextFieldState, hint: String, modifier: Modifier) {
     val empty = search.text.isEmpty()
     BasicTextField(
         state = search,
-        modifier = modifier.fillMaxWidth().testTag("search").semantics { contentDescription = hint },
+        modifier = modifier.fillMaxWidth().testTag("search")
+            // Only while it is empty: after that it would be read in place of what was typed.
+            .semantics { if (empty) contentDescription = hint },
         textStyle = inter(14f, 550).copy(color = colors.text),
         cursorBrush = SolidColor(colors.accent),
         lineLimits = TextFieldLineLimits.SingleLine,
@@ -417,17 +437,14 @@ private fun message(ui: AppsUi, reach: Reach, pcName: String): Note? {
             else -> Note(text, null, colors.warnFill, colors.warn)
         }
     }
-    // Coming back to the app connects in a moment, and that is not worth a word.
-    var slow by remember { mutableStateOf(false) }
-    LaunchedEffect(reach) {
-        slow = false
-        if (reach == Reach.Connecting) {
-            delay(1_000)
-            slow = true
-        }
+    // Coming back to the app connects in a moment, and a question may be lost once. Neither is worth a word.
+    var slow by remember(reach, ui.lost) { mutableStateOf(false) }
+    LaunchedEffect(reach, ui.lost) {
+        delay(if (reach == Reach.Connecting) 1_000 else 2_000)
+        slow = true
     }
-    if (ui.apps.isNullOrEmpty() || reach == Reach.Connecting && !slow) return null
-    return oldListText(reach, pcName)?.let { Note(it, null, colors.raise, colors.text) }
+    if (ui.apps.isNullOrEmpty() || reach != Reach.Away && !slow) return null
+    return oldListText(reach, ui.lost, pcName)?.let { Note(it, null, colors.raise, colors.text) }
 }
 
 @Composable

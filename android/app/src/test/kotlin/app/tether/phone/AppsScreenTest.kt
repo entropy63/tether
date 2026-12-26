@@ -24,6 +24,7 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
@@ -43,6 +44,7 @@ import app.tether.phone.apps.Said
 import app.tether.phone.apps.Saying
 import app.tether.phone.data.PcStore
 import app.tether.phone.link.Answer
+import app.tether.phone.link.Command
 import app.tether.phone.link.LinkUi
 import app.tether.phone.link.PcApp
 import app.tether.phone.link.PcApps
@@ -63,7 +65,6 @@ import app.tether.phone.ui.theme.TetherTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -142,11 +143,13 @@ class AppsScreenTest {
     private var reach by mutableStateOf(Reach.Online)
     private var text by mutableStateOf(1f)
     private val opened = mutableListOf<String>()
+    private var left = 0
     private val pinned = mutableListOf<Pair<String, Boolean>>()
     private var wanted = emptyList<String>()
 
     private fun show() {
         val actions = AppsActions(
+            back = { left++ },
             open = { opened += it.name },
             pin = { app, on -> pinned += app.name to on },
             want = { wanted = it },
@@ -290,7 +293,74 @@ class AppsScreenTest {
         ui = ui.copy(apps = (1..4).map { PcApp("%016x".format(it), "Aa $it", 0) } + ui.apps!!)
         compose.waitForIdle()
         assertEquals(before, top())
+        // With one more the apps move on by one place, and the first of the screen stays in its row.
+        fun firstRow() = compose.onNodeWithTag("apps").fetchSemanticsNode().children
+            .filter { it.boundsInRoot.bottom > 0 }.minOf { it.boundsInRoot.top }
+        val row = firstRow()
+        ui = ui.copy(apps = ui.apps!!.withNew())
+        compose.waitForIdle()
+        assertEquals(row, firstRow())
+        assertTrue(tile("App 90").getUnclippedBoundsInRoot().top - before in 0.dp..150.dp)
     }
+
+    @Test
+    fun at_the_top_the_first_row_stays_when_one_app_is_new() {
+        ui = AppsUi(many(200), looked = true)
+        show()
+        val before = tile("App 1").getUnclippedBoundsInRoot()
+        ui = ui.copy(apps = ui.apps!!.withNew())
+        compose.waitForIdle()
+        assertEquals(before, tile("App 1").getUnclippedBoundsInRoot())
+        // One before all others is seen, not hidden above.
+        ui = ui.copy(apps = listOf(PcApp("%016x".format(1), "Aa", 0)) + ui.apps!!)
+        compose.waitForIdle()
+        assertEquals(before, tile("Aa").getUnclippedBoundsInRoot())
+    }
+
+    @Test
+    fun a_list_that_keeps_failing_is_said_over_the_kept_one() {
+        ui = ui.copy(lost = true)
+        show()
+        // Once is no news.
+        compose.onNodeWithTag("message").assertDoesNotExist()
+        compose.mainClock.advanceTimeBy(2_500)
+        compose.onNodeWithText("My-PC did not answer. Trying again.").assertExists()
+        tile("Music").assertIsEnabled()
+        ui = ui.copy(lost = false)
+        compose.waitForIdle()
+        compose.onNodeWithTag("message").assertDoesNotExist()
+    }
+
+    @Test
+    fun a_question_lost_once_does_not_flash_a_message() {
+        show()
+        compose.mainClock.advanceTimeBy(10_000)
+        compose.mainClock.autoAdvance = false
+        ui = ui.copy(lost = true)
+        repeat(20) {
+            compose.mainClock.advanceTimeByFrame()
+            compose.onNodeWithTag("message").assertDoesNotExist()
+        }
+    }
+
+    private fun arrowEmptiesTheSearch() {
+        show()
+        compose.onNodeWithTag("search").performTextInput("zzz")
+        compose.onNodeWithText("No app with that name").assertExists()
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("All apps").assertExists()
+        assertEquals(0, left)
+        compose.onNodeWithContentDescription("Back").performClick()
+        assertEquals(1, left)
+    }
+
+    @Test
+    fun the_arrow_empties_the_search_before_it_leaves() = arrowEmptiesTheSearch()
+
+    @Test
+    @Config(qualifiers = "w824dp-h384dp-land-xhdpi")
+    fun the_arrow_empties_the_search_lying_down_too() = arrowEmptiesTheSearch()
 
     @Test
     fun at_the_top_a_new_pin_is_seen() {
@@ -359,10 +429,13 @@ class AppsScreenTest {
     @Test
     fun everything_that_is_touched_is_large_enough_and_has_a_name() {
         show()
+        // The hint is its name only while it is empty: then what was typed is read.
+        compose.onNodeWithContentDescription("Search apps on My-PC").assertExists()
         compose.onNodeWithTag("search").performTextInput("c")
         compose.waitForIdle()
         assertTargets()
-        for (name in listOf("Back", "Clear", "Calculator, opens on My-PC", "Search apps on My-PC")) {
+        compose.onNodeWithContentDescription("Search apps on My-PC").assertDoesNotExist()
+        for (name in listOf("Back", "Clear", "Calculator, opens on My-PC")) {
             compose.onNodeWithContentDescription(name).assertExists()
         }
         compose.onNode(isHeading() and hasText("Open an app")).assertExists()
@@ -373,27 +446,36 @@ class AppsScreenTest {
         assertTargets()
     }
 
-    @Test
-    fun the_pc_is_asked_only_while_the_page_is_on_the_screen() {
+    /** The page with its own feed, before a PC that answers at once. */
+    private inner class Live(var apps: List<PcApp> = SampleApps) : AppsPort {
         val asked = mutableListOf<String>()
-        val port = object : AppsPort {
-            override fun open() = Answer.Ok(1L).also { asked += "open" }
-            override fun list(handle: Long, seen: Long) = Answer.Ok(PcApps(1, SampleApps)).also { asked += "list" }
-            override fun icons(handle: Long, ids: List<String>): Answer<Map<String, ByteArray?>> =
-                Answer.Ok(ids.associateWith { null }).also { asked += "icons" }
-            override fun cut(handle: Long) {
-                asked += "cut"
-            }
+        val sent = mutableListOf<Command>()
+        /** The feed's clock. */
+        var now = 10_000L
+        var link by mutableStateOf(LinkUi(Phase.Online, "My-PC", SampleState.copy(apps = true)))
+        var there by mutableStateOf(true)
+        private var rev = 0L
+
+        override fun open() = Answer.Ok(1L).also { asked += "open" }
+        override fun list(handle: Long, seen: Long) = Answer.Ok(PcApps(++rev, apps)).also { asked += "list" }
+        override fun icons(handle: Long, ids: List<String>): Answer<Map<String, ByteArray?>> =
+            Answer.Ok(ids.associateWith { null }).also { asked += "icons" }
+        override fun cut(handle: Long) {
+            asked += "cut"
         }
-        val store = PcStore(folder.newFolder("pc"), FlipBox()).apply { savePaired("""{"pc":"ab","name":"My-PC"}""") }
-        val shelf = AppShelf(folder.newFolder("kept"), folder.newFolder("cache"), store::record)
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
-        val feed = AppsFeed(port, shelf, { error("nothing was tapped") }, scope, Dispatchers.Unconfined, { 0 }, { null })
-        var link by mutableStateOf(LinkUi(Phase.Online, "My-PC", SampleState, SampleState))
-        var there by mutableStateOf(false)
-        compose.setContent { TetherTheme(dark = true) { if (there) AppsTab(link, { feed }) {} } }
-        compose.waitForIdle()
-        assertEquals(emptyList<String>(), asked)
+
+        private val store = PcStore(folder.newFolder("pc"), FlipBox())
+            .apply { savePaired("""{"pc":"ab","name":"My-PC"}""") }
+        private val feed = AppsFeed(
+            this, AppShelf(folder.newFolder("kept"), folder.newFolder("cache"), store::record),
+            { sent += it; Answer.Ok(PcState()) },
+            CoroutineScope(SupervisorJob() + Dispatchers.Unconfined), Dispatchers.Unconfined, { now }, { null },
+        )
+
+        fun show() {
+            compose.setContent { TetherTheme(dark = true) { if (there) AppsTab(link, { feed }) {} } }
+            compose.waitForIdle()
+        }
 
         /** What was asked while [change] was made, and that all of it was over at the end. */
         fun during(change: () -> Unit): List<String> {
@@ -402,17 +484,88 @@ class AppsScreenTest {
             compose.waitForIdle()
             return asked.toList()
         }
-        assertEquals(listOf("open", "list", "icons"), during { there = true }.distinct())
+
+        /** The PC has other apps now, and the page hears of it. */
+        fun change(apps: List<PcApp>) {
+            this.apps = apps
+            compose.runOnUiThread { feed.refresh() }
+            compose.waitForIdle()
+        }
+
+        fun opened() = sent.map { (it as Command.OpenApp).id }
+    }
+
+    private fun toBackground() = compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+    private fun toFront() = compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+
+    @Test
+    fun the_pc_is_asked_only_while_the_page_is_on_the_screen() {
+        val pc = Live().apply { there = false }
+        pc.show()
+        assertEquals(emptyList<String>(), pc.asked)
+        assertEquals(listOf("open", "list", "icons"), pc.during { pc.there = true }.distinct())
         tile("Music").assertIsEnabled()
-        assertEquals(listOf("cut"), during { there = false }.distinct())
-        assertEquals("open", during { there = true }.first())
+        assertEquals(listOf("cut"), pc.during { pc.there = false }.distinct())
+        assertEquals("open", pc.during { pc.there = true }.first())
         // The app is left, with the page still in it.
-        assertEquals(listOf("cut"), during { compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED) }.distinct())
-        assertEquals("open", during { compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED) }.first())
+        assertEquals(listOf("cut"), pc.during { toBackground() }.distinct())
+        assertEquals("open", pc.during { toFront() }.first())
         // No PC to ask.
-        assertEquals(listOf("cut"), during { link = LinkUi(Phase.Off, "My-PC", null, SampleState) }.distinct())
+        assertEquals(listOf("cut"), pc.during { pc.link = LinkUi(Phase.Off, "My-PC", null, SampleState) }.distinct())
         tile("Music").assertIsNotEnabled()
-        scope.cancel()
+    }
+
+    @Test
+    fun a_pc_that_took_the_right_away_meanwhile_is_not_asked() {
+        val pc = Live()
+        pc.show()
+        pc.during { toBackground() }
+        assertEquals(emptyList<String>(), pc.during { pc.link = LinkUi(Phase.Online, "My-PC", SampleState) })
+        assertEquals(emptyList<String>(), pc.during { toFront() })
+        // Given again, with the page still there.
+        val given = LinkUi(Phase.Online, "My-PC", SampleState.copy(apps = true))
+        assertEquals("open", pc.during { pc.link = given }.first())
+    }
+
+    /** One new app, between "App 4" and "App 5". */
+    private fun List<PcApp>.withNew() = (this + PcApp("%016x".format(45), "New", 0)).sortedBy { it.id }
+
+    @Test
+    fun a_new_list_never_puts_another_app_under_the_finger() {
+        val pc = Live(many(30))
+        pc.show()
+        val place = tile("App 5").fetchSemanticsNode().boundsInRoot
+        fun tap() {
+            compose.onRoot().performTouchInput { click(place.center) }
+            compose.waitForIdle()
+        }
+        pc.change(many(30).withNew())
+        assertEquals(place, tile("New").fetchSemanticsNode().boundsInRoot)
+        pc.now += 499
+        tap()
+        assertEquals(emptyList<String>(), pc.opened())
+        compose.onNodeWithTag("message").assertDoesNotExist()
+        // By now the person has seen what is there.
+        pc.now += 1
+        tap()
+        assertEquals(listOf("%016x".format(45)), pc.opened())
+    }
+
+    @Test
+    fun a_list_in_the_same_order_and_the_sheet_wait_for_nothing() {
+        val pc = Live(many(30))
+        pc.show()
+        pc.change(many(30, stamp = 7))
+        tile("App 5").performClick()
+        assertEquals(1, pc.opened().size)
+        pc.now += 5_000
+        pc.change(many(30).withNew())
+        tile("App 6").performTouchInput { longClick() }
+        // It names the app it opens.
+        compose.onNodeWithText("Open on My-PC").performClick()
+        compose.waitForIdle()
+        assertEquals("%016x".format(60), pc.opened().last())
+        assertEquals(2, pc.opened().size)
     }
 
     private fun home(phase: Phase, state: PcState?, last: PcState?, opened: () -> Unit) = compose.setContent {

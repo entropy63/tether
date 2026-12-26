@@ -219,6 +219,30 @@ class AppsFeedTest {
     }
 
     @Test
+    fun an_icon_the_pc_was_too_slow_for_is_asked_for_again_at_the_next_visit() = runTest {
+        pc.without += app(2).id
+        val feed = feed()
+        feed.want(ids(1..3))
+        feed.start(online = true)
+        runCurrent()
+        // The same page, back from the background: it does not ask again.
+        feed.stop()
+        feed.start(online = true)
+        runCurrent()
+        assertEquals(listOf(ids(1..3)), pc.batches)
+        feed.stop()
+        runCurrent()
+
+        pc.without.clear()
+        val next = feed()
+        next.want(ids(1..3))
+        next.start(online = true)
+        runCurrent()
+        assertEquals(listOf(ids(1..3), ids(2..2)), pc.batches)
+        assertNotNull(next.ui.value.icons[app(2).id])
+    }
+
+    @Test
     fun a_connection_the_pc_ended_is_made_anew_without_a_word() = runTest {
         val feed = feed()
         feed.start(online = true)
@@ -260,6 +284,9 @@ class AppsFeedTest {
         )
         feed.want(ids(1..16))
         feed.start(online = true)
+        runCurrent()
+        // The list is there: a missing picture is no word to the person.
+        assertEquals(false, feed.ui.value.lost)
         advanceTimeBy(60_000)
         assertEquals(ids(13..16).toSet(), feed.ui.value.icons.keys)
     }
