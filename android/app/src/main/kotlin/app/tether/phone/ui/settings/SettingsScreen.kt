@@ -47,6 +47,8 @@ import app.tether.phone.ui.Dot
 import app.tether.phone.ui.Glyph
 import app.tether.phone.ui.Label
 import app.tether.phone.ui.LocalBottomCover
+import app.tether.phone.ui.PAGE_TITLE
+import app.tether.phone.ui.PageHeader
 import app.tether.phone.ui.SwitchKnob
 import app.tether.phone.ui.Tile
 import app.tether.phone.ui.TileTitle
@@ -120,7 +122,7 @@ fun SettingsScreen(ui: SettingsUi, actions: SettingsActions, modifier: Modifier 
                 .padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 20.dp + LocalBottomCover.current),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Label("Settings", inter(22f, 750), Modifier.padding(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 2.dp))
+            PageHeader(spaced = 10.dp) { Label("Settings", PAGE_TITLE) }
 
             if (ui.localNetworkMissing) {
                 Tile(Modifier.fillMaxWidth()) {

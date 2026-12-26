@@ -71,7 +71,10 @@ import app.tether.phone.ui.Glyph
 import app.tether.phone.ui.Label
 import app.tether.phone.ui.LocalBottomCover
 import app.tether.phone.ui.BottomFade
+import app.tether.phone.ui.PAGE_TITLE
+import app.tether.phone.ui.PageHeader
 import app.tether.phone.ui.Sheet
+import app.tether.phone.ui.headerChip
 import app.tether.phone.ui.theme.LocalColors
 import app.tether.phone.ui.theme.inter
 import kotlinx.coroutines.CoroutineDispatcher
@@ -451,16 +454,10 @@ fun ClipboardScreen(
 private fun Header(status: SyncStatus) {
     val colors = LocalColors.current
     val chip = chip(status)
-    Row(
-        Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Label("Clipboard", inter(22f, 750), Modifier.weight(1f))
+    PageHeader {
+        Label("Clipboard", PAGE_TITLE, Modifier.weight(1f))
         Row(
-            Modifier
-                .clip(CircleShape)
-                .background(if (chip.tone == Tone.Warn) colors.warnFill else colors.card)
-                .padding(horizontal = 12.dp, vertical = 7.dp),
+            Modifier.headerChip(if (chip.tone == Tone.Warn) colors.warnFill else colors.card),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(7.dp),
         ) {

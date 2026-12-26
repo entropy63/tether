@@ -471,7 +471,8 @@ class TouchpadPanelTest {
                 val button = compose.onNodeWithContentDescription("Touchpad settings").getUnclippedBoundsInRoot()
                 assertEquals(48f, (button.right - button.left).value, 0.6f)
                 assertEquals(48f, (button.bottom - button.top).value, 0.6f)
-                assertEquals(panel.right.value - 4, button.right.value, 0.6f)
+                // It takes a finger 4 dp around what is drawn.
+                assertEquals(panel.right.value, button.right.value, 0.6f)
                 assertTrue(title.getUnclippedBoundsInRoot().right < button.left)
             }
         }

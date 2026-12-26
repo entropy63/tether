@@ -25,7 +25,10 @@ import app.tether.phone.ui.BottomFade
 import app.tether.phone.ui.Dot
 import app.tether.phone.ui.Label
 import app.tether.phone.ui.LocalBottomCover
+import app.tether.phone.ui.PAGE_TITLE
+import app.tether.phone.ui.PageHeader
 import app.tether.phone.ui.Tile
+import app.tether.phone.ui.headerChip
 import app.tether.phone.ui.theme.LocalColors
 import app.tether.phone.ui.theme.inter
 import java.text.DateFormat
@@ -50,18 +53,12 @@ fun StatsScreen(
                 .padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 20.dp + LocalBottomCover.current),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Row(
-                Modifier.padding(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Label("Stats", inter(22f, 750), Modifier.weight(1f), lines = 1)
+            PageHeader(spaced = 10.dp) {
+                Label("Stats", PAGE_TITLE, Modifier.weight(1f), lines = 1)
                 ui.readAt?.let { at ->
                     val time = DateFormat.getTimeInstance(DateFormat.MEDIUM).format(Date(at))
                     Row(
-                        Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(colors.card)
-                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                        Modifier.headerChip(colors.card),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {

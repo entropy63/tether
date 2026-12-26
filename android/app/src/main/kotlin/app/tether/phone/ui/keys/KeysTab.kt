@@ -304,7 +304,7 @@ internal fun uprightRoom(): Float {
 }
 
 /** The header, the page's own edges and the bottom bar. */
-private const val AROUND_THE_ROWS = 156f
+private const val AROUND_THE_ROWS = 148f
 
 /** Wi-Fi power saving adds a delay to every move; off while this is on the screen. */
 @Composable

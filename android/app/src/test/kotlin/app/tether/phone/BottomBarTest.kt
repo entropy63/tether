@@ -342,7 +342,7 @@ class BottomBarTest {
             setInsets(WindowInsetsCompat.Type.navigationBars(), Insets.of(0, 0, 0, px(navigation)))
         }
         assertEquals(drawn, most, 1.5f)
-        assertEquals(824f - 36 - navigation - 156 - 246, most, 1.5f)
+        assertEquals(824f - 36 - navigation - 148 - 246, most, 1.5f)
     }
 
     @Test
@@ -360,7 +360,7 @@ class BottomBarTest {
             setInsets(WindowInsetsCompat.Type.displayCutout(), Insets.of(px(36), 0, 0, 0))
             setInsets(WindowInsetsCompat.Type.navigationBars(), Insets.of(0, 0, px(48), 0))
         }
-        assertEquals(824f - 36 - 48 - 156 - 246, most, 1.5f)
+        assertEquals(824f - 36 - 48 - 148 - 246, most, 1.5f)
     }
 
     @Test
