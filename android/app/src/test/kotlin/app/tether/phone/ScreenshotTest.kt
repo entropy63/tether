@@ -648,6 +648,42 @@ class ScreenshotTest(private val theme: String) {
         shot("keys-rearranged-land")
     }
 
+    private fun tuning(name: String, ui: KeysUi = previewing, text: Float = 1f) {
+        show {
+            val density = LocalDensity.current.density
+            CompositionLocalProvider(LocalDensity provides Density(density, text)) {
+                WithBar(Tab.Keys) {
+                    KeysScreen(
+                        ui, {}, tuning = true, preview = { inline -> if (inline) pane() },
+                        settings = PadSettings(sensitivity = 120, smooth = true),
+                    )
+                }
+            }
+        }
+        shot(name)
+    }
+
+    @Test
+    fun keys_tuning() = tuning("keys-tuning")
+
+    @Test
+    fun keys_tuning_with_large_text() = tuning("keys-tuning-large", text = 2f)
+
+    @Test
+    @Config(qualifiers = "w824dp-h384dp-land-xhdpi")
+    fun keys_tuning_lying_down() = tuning("keys-tuning-land")
+
+    @Test
+    fun keys_tuning_with_an_old_pc() = tuning("keys-tuning-old-pc", previewing.copy(oldForSmooth = true))
+
+    @Test
+    @Config(qualifiers = "w360dp-h640dp-xhdpi")
+    fun keys_tuning_on_a_small_phone() = tuning("keys-tuning-small")
+
+    @Test
+    @Config(qualifiers = "w320dp-h711dp-xhdpi")
+    fun keys_tuning_on_a_narrow_phone() = tuning("keys-tuning-narrow", previewing.copy(enabled = false), text = 2f)
+
     @Test
     fun stats() {
         val gb = 1L shl 30

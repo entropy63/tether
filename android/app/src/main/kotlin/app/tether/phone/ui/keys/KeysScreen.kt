@@ -1,7 +1,11 @@
 package app.tether.phone.ui.keys
 
 import android.content.res.Configuration
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -37,6 +41,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalConfiguration
@@ -45,6 +50,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -82,6 +89,8 @@ data class KeysUi(
     val mods: Map<PcModifier, Latch> = emptyMap(),
     /** The screen preview is on; `null` when this PC cannot show its screen. */
     val screen: Boolean? = null,
+    /** The PC is there and too old to smooth the pointer. */
+    val oldForSmooth: Boolean = false,
 )
 
 /** What the toggles and the Start key ask for, and when a finger left the pad. */
@@ -109,6 +118,8 @@ fun blockedMessage(blocked: Blocked): String = when (blocked) {
 
 private const val FADED = 0.42f
 
+internal const val NEEDS_UPDATE = "Update Tether on the PC to use this phone as its mouse and keyboard."
+
 /** "Keys & mouse": the phone as the PC's touchpad and keyboard. */
 @Composable
 fun KeysScreen(
@@ -123,6 +134,9 @@ fun KeysScreen(
     preview: (@Composable (inline: Boolean) -> Unit)? = null,
     feel: TouchFeel = TouchFeel(),
     settings: PadSettings = PadSettings(),
+    /** Touchpad settings is open: only the touch area is beside it. */
+    tuning: Boolean = false,
+    tune: TuneActions = TuneActions(),
 ) {
     val context = LocalContext.current
     val field = remember { TypingField(context) }
@@ -146,78 +160,99 @@ fun KeysScreen(
     LaunchedEffect(ui.lost) { field.clear() }
     // The keyboard does not outlive the screen it types from.
     DisposableEffect(field) { onDispose { field.hide() } }
+    BackHandler(tuning) { tune.toggle() }
+    LaunchedEffect(tuning) { if (tuning) field.hide() }
 
     // Nothing here scrolls, so the pad and the buttons stay clear of the bar.
     val cover = LocalBottomCover.current
     Column(modifier.fillMaxSize().padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 8.dp + cover)) {
-        Header(ui, actions.screen)
-        if (ui.needsUpdate) {
+        Header(ui, actions.screen, tuning, tune.toggle)
+        if (ui.needsUpdate && !tuning) {
             Tile(Modifier.fillMaxWidth()) {
-                Label(
-                    "Update Tether on the PC to use this phone as its mouse and keyboard.",
-                    inter(14f, 550, 1.4f),
-                )
+                Label(NEEDS_UPDATE, inter(14f, 550, 1.4f))
             }
-            return@Column
-        }
-        val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
-        val message = (ui.blocked?.let(::blockedMessage) ?: ui.notice)?.let { it to (ui.blocked != null) }
-        val layout = settings.layout
-        // Upright only: lying down, the pad would be left no room.
-        val upright = LocalConfiguration.current.orientation != Configuration.ORIENTATION_LANDSCAPE
-        val under = layout.under(layout.visible)
-        WithPreview(preview.takeIf { ui.screen == true }, under.dp, upright, Modifier.weight(1f)) { inner ->
-        BoxWithConstraints(inner.alpha(if (ui.enabled) 1f else FADED)) {
-            val row = @Composable { which: PadRow ->
-                when (which) {
-                    PadRow.Pad -> Pad(ui.enabled, feel, layout.strip, message, ::act) { lifted() }
-                    PadRow.Clicks -> ClicksRow(ui.enabled, ::act)
-                    PadRow.Modifiers -> ModifiersRow(ui, actions.tap)
-                    PadRow.Keys -> KeysRow(ui, ::act) {
-                        field.clear()
-                        actions.start()
-                    }
-                    PadRow.Keyboard -> KeyboardRow(ui.enabled, typing) { if (typing) field.hide() else field.show() }
-                }
-            }
-            // Lying down, a hidden row does not put the area back on top of the others.
-            val rows = if (upright) under else layout.under(PadRow.entries)
-            val short = maxHeight.value - rows < PadLayout.ROOMY
-            // Then the touch area is beside the rows.
-            val side = if (short && maxWidth >= 480.dp) layout.side() else null
-            val fitted = if (side == null) layout.fit(maxHeight.value) else Fitted(listOf(PadRow.Pad), maxHeight.value)
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Column(Modifier.weight(1f)) {
-                    fitted.rows.forEachIndexed { i, each ->
-                        if (i > 0) Spacer(Modifier.height(gap(fitted.rows[i - 1], each).dp))
-                        // Keeps what a finger holds the same one, wherever it goes.
-                        key(each) {
-                            if (each == PadRow.Pad) {
-                                // Above the rows: a long message goes on over them. The weight has it measured
-                                // last, so that pixels lost to rounding are its own and not the last row's.
-                                Box(
-                                    Modifier.zIndex(1f).weight(1f, fill = false).fillMaxWidth().height(fitted.pad.dp),
-                                ) { row(each) }
-                            } else {
-                                row(each)
+        } else {
+            val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+            val message = (ui.blocked?.let(::blockedMessage) ?: ui.notice)?.let { it to (ui.blocked != null) }
+            val layout = settings.layout
+            // Upright only: lying down, the pad would be left no room.
+            val upright = LocalConfiguration.current.orientation != Configuration.ORIENTATION_LANDSCAPE
+            val under = layout.under(layout.visible)
+            // While tuning, the picture is off, but not forgotten: its choices are there when it comes back.
+            val inline = upright && !tuning
+            WithPreview(preview.takeIf { ui.screen == true }, under.dp, inline, Modifier.weight(1f)) { inner ->
+                BoxWithConstraints(inner.alpha(if (ui.enabled || tuning) 1f else FADED)) {
+                    val row = @Composable { which: PadRow ->
+                        when (which) {
+                            PadRow.Pad -> Pad(ui.enabled, feel, layout.strip, message, ::act) { lifted() }
+                            PadRow.Clicks -> ClicksRow(ui.enabled, ::act)
+                            PadRow.Modifiers -> ModifiersRow(ui, actions.tap)
+                            PadRow.Keys -> KeysRow(ui, ::act) {
+                                field.clear()
+                                actions.start()
+                            }
+                            PadRow.Keyboard -> KeyboardRow(ui.enabled, typing) {
+                                if (typing) field.hide() else field.show()
                             }
                         }
                     }
-                }
-                if (!side.isNullOrEmpty()) {
-                    Column(
-                        Modifier.width(280.dp).fillMaxHeight().verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) { side.forEach { row(it) } }
+                    // Lying down, a hidden row does not put the area back on top of the others.
+                    val rows = if (upright) under else layout.under(PadRow.entries)
+                    val short = maxHeight.value - rows < PadLayout.ROOMY
+                    // Then the touch area is beside the rows; beside the settings whenever the phone lies down.
+                    val beside = maxWidth >= 480.dp && (short || tuning && !upright)
+                    val fitted = if (beside || tuning) Fitted(listOf(PadRow.Pad), maxHeight.value)
+                    else layout.fit(maxHeight.value)
+                    val most = (maxHeight - PadLayout.LEAST_HEIGHT.dp - 10.dp).coerceAtLeast(LEAST_PANEL)
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Column(Modifier.weight(1f)) {
+                            fitted.rows.forEachIndexed { i, each ->
+                                if (i > 0) Spacer(Modifier.height(gap(fitted.rows[i - 1], each).dp))
+                                // Keeps what a finger holds the same one, wherever it goes.
+                                key(each) {
+                                    if (each == PadRow.Pad) {
+                                        // Above the rows: a long message goes on over them. The weight has it
+                                        // measured last, so that pixels lost to rounding are its own and not the
+                                        // last row's. The settings below it are not faded with it.
+                                        Box(
+                                            Modifier
+                                                .zIndex(1f)
+                                                .weight(1f, fill = false)
+                                                .fillMaxWidth()
+                                                .height(fitted.pad.dp)
+                                                .alpha(if (tuning && !ui.enabled) FADED else 1f),
+                                        ) { row(each) }
+                                    } else {
+                                        row(each)
+                                    }
+                                }
+                            }
+                            if (tuning && !beside) {
+                                Spacer(Modifier.height(10.dp))
+                                TouchpadPanel(ui, settings, tune, Modifier.fillMaxWidth().heightIn(max = most))
+                            }
+                        }
+                        val side = if (beside) layout.side() else emptyList()
+                        if (tuning) {
+                            if (beside) TouchpadPanel(ui, settings, tune, Modifier.width(320.dp).fillMaxHeight())
+                        } else if (side.isNotEmpty()) {
+                            Column(
+                                Modifier.width(280.dp).fillMaxHeight().verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) { side.forEach { row(it) } }
+                        }
+                    }
                 }
             }
-        }
         }
         // There, but not seen: the keyboard writes into it.
         AndroidView({ field }, Modifier.size(1.dp).graphicsLayer { alpha = 0f })
     }
     LaunchedEffect(ui.enabled) { if (!ui.enabled) field.hide() }
 }
+
+/** Touchpad settings gets no less than this: its title and some of what scrolls under it. */
+private val LEAST_PANEL = 120.dp
 
 /** The picture gets no less than this, even with the phone's keyboard up. */
 private val SMALLEST_PREVIEW = 110.dp
@@ -249,27 +284,59 @@ private fun WithPreview(
 }
 
 @Composable
-private fun Header(ui: KeysUi, toggleScreen: () -> Unit) {
-    // With the screen's switch beside it, very large text would cut the title off.
-    if (ui.screen == null) HeaderRow(ui, toggleScreen) else TextUpTo { HeaderRow(ui, toggleScreen) }
+private fun Header(ui: KeysUi, toggleScreen: () -> Unit, tuning: Boolean, toggleTuning: () -> Unit) {
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current.density
+    val title = remember(measurer, density) {
+        (measurer.measure(TITLE, TITLE_STYLE, density = Density(density)).size.width / density).dp
+    }
+    BoxWithConstraints {
+        // The title is always whole, and the PC's name gives way. On a narrow phone the text is
+        // also a little smaller, so that something is left of the name; else only its dot stays.
+        val buttons = if (ui.screen == null) 1 else 2
+        val room = maxWidth - 8.dp - 12.dp - 52.dp * buttons - 38.dp
+        val most = (room / (title + SHORT_NAME)).coerceIn(0.8f, 1.3f)
+        TextUpTo(most) {
+            val named = room - title * minOf(LocalDensity.current.fontScale, most) >= 24.dp
+            HeaderRow(ui, named, toggleScreen, tuning, toggleTuning)
+        }
+    }
 }
 
+private const val TITLE = "Keys & mouse"
+private val TITLE_STYLE = inter(22f, 750)
+
+/** About what "My-PC" takes. */
+private val SHORT_NAME = 46.dp
+
 @Composable
-private fun HeaderRow(ui: KeysUi, toggleScreen: () -> Unit) {
+private fun HeaderRow(
+    ui: KeysUi,
+    named: Boolean,
+    toggleScreen: () -> Unit,
+    tuning: Boolean,
+    toggleTuning: () -> Unit,
+) {
     val colors = LocalColors.current
     Row(
         Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Label("Keys & mouse", inter(22f, 750), Modifier.weight(1f), lines = 1)
-        Row(
-            Modifier.clip(RoundedCornerShape(50)).background(colors.card).padding(horizontal = 12.dp, vertical = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp),
-        ) {
-            Dot(if (ui.enabled || ui.needsUpdate) colors.ok else colors.muted)
-            Label(ui.pcName, inter(12.5f, 650), color = colors.muted, lines = 1)
+        Label(TITLE, TITLE_STYLE, lines = 1)
+        Box(Modifier.weight(1f), Alignment.CenterEnd) {
+            Row(
+                Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(colors.card)
+                    .padding(horizontal = 12.dp, vertical = 7.dp)
+                    .then(if (named) Modifier else Modifier.semantics { contentDescription = ui.pcName }),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+            ) {
+                Dot(if (ui.enabled || ui.needsUpdate) colors.ok else colors.muted)
+                if (named) Label(ui.pcName, inter(12.5f, 650), color = colors.muted, lines = 1)
+            }
         }
         ui.screen?.let { on ->
             Box(
@@ -282,7 +349,31 @@ private fun HeaderRow(ui: KeysUi, toggleScreen: () -> Unit) {
                 Alignment.Center,
             ) { Glyph(R.drawable.ic_monitor, 20.dp, if (on) colors.onAccent else colors.text) }
         }
+        val touches = remember { MutableInteractionSource() }
+        // Clipped only inside, so that a finger has 48 dp of it.
+        Box(
+            Modifier
+                .withoutHeight()
+                .size(40.dp)
+                .toggleable(tuning, touches, indication = null, role = Role.Button) { toggleTuning() }
+                .semantics { contentDescription = "Touchpad settings" },
+        ) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(if (tuning) colors.accent else colors.card)
+                    .indication(touches, LocalIndication.current),
+                Alignment.Center,
+            ) { Glyph(R.drawable.ic_tune, 20.dp, if (tuning) colors.onAccent else colors.text) }
+        }
     }
+}
+
+/** Reaches into the margins above and below: a small window has no height to spare for it. */
+private fun Modifier.withoutHeight() = layout { measurable, constraints ->
+    val all = measurable.measure(constraints)
+    layout(all.width, 0) { all.place(0, -all.height / 2) }
 }
 
 /** Where something that fingers hold is now: when it moves under them, they have not moved. */

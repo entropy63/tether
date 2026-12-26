@@ -4,11 +4,13 @@ import android.content.Context
 import android.net.wifi.WifiManager
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -81,9 +83,14 @@ fun KeysTab(
     val context = LocalContext.current
     val prefs = remember { TouchpadPrefs(context) }
     var pad by remember { mutableStateOf(prefs.read()) }
+    var tuning by rememberSaveable { mutableStateOf(false) }
+    val canSmooth = state?.smooth == true
+    SideEffect { session?.smooth = pad.smooth && canSmooth }
 
-    val feel = remember(session, state?.modifiers, state?.middle) {
-        TouchFeel(zoom = session?.zoom?.takeIf { state?.modifiers == true }, middle = state?.middle == true)
+    val feel = remember(session, state?.modifiers, state?.middle, pad.sensitivity) {
+        TouchFeel(
+            pad.sensitivity / 100f, session?.zoom?.takeIf { state?.modifiers == true }, state?.middle == true,
+        )
     }
 
     KeysScreen(
@@ -97,6 +104,7 @@ fun KeysTab(
             modifiers = state?.modifiers == true,
             mods = input.mods,
             screen = showScreen.takeIf { screen != null && canShow },
+            oldForSmooth = state != null && !canSmooth,
         ),
         send = { session?.send(it) },
         actions = KeysActions(
@@ -127,6 +135,14 @@ fun KeysTab(
         },
         feel = feel,
         settings = pad,
+        tuning = tuning,
+        tune = TuneActions(
+            toggle = { tuning = !tuning },
+            change = {
+                pad = it
+                prefs.save(it)
+            },
+        ),
     )
 }
 

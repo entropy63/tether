@@ -187,6 +187,33 @@ class KeysLayoutTest {
     }
 
     @Test
+    fun a_drag_begun_after_the_pc_came_does_not_jump_when_a_row_above_goes() {
+        val sent = mutableListOf<InputEvent>()
+        var ui by mutableStateOf(KeysUi("My-PC", enabled = false, modifiers = true))
+        var layout by mutableStateOf(PadLayout(listOf(Clicks, Pad, Modifiers, Keys, Keyboard)))
+        compose.setContent {
+            TetherTheme(dark = true) { KeysScreen(ui, { sent += it }, settings = PadSettings(layout)) }
+        }
+        compose.waitForIdle()
+        ui = ui.copy(enabled = true)
+        compose.waitForIdle()
+        compose.onNodeWithTag("touchpad").performTouchInput {
+            down(Offset(60f, 60f))
+            repeat(5) { moveBy(Offset(20f, 0f)) }
+        }
+        compose.waitForIdle()
+        assertTrue("$sent", sent.isNotEmpty() && sent.all { it is InputEvent.Move && it.dy == 0 })
+        val top = tag("touchpad").top
+        sent.clear()
+        layout = layout.copy(hidden = setOf(Clicks))
+        compose.waitForIdle()
+        assertTrue("the area went up", tag("touchpad").top < top)
+        compose.onNodeWithTag("touchpad").performTouchInput { moveBy(Offset(1f, 1f)) }
+        compose.waitForIdle()
+        assertSmall(sent)
+    }
+
+    @Test
     @Config(qualifiers = "w412dp-h330dp-xhdpi")
     fun a_long_message_is_not_cut_off_by_a_short_area() {
         compose.setContent {
