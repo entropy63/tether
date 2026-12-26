@@ -88,6 +88,8 @@ class HomeActions(
     val allowLocalNetwork: () -> Unit = {},
     /** The menu with each PC app's volume. */
     val mixer: () -> Unit = {},
+    /** The page with the PC's apps. */
+    val apps: () -> Unit = {},
 )
 
 /** How far a title and the link beside it grow with the size of the text. */
@@ -181,6 +183,7 @@ fun HomeScreen(
             } else {
                 TimerSetup(ui.enabled, Modifier.alpha(dim), actions.run)
             }
+            if (ui.appsShown) OpenAnApp(ui.enabled, Modifier.alpha(dim), actions.apps)
         }
 
         val headerGone = with(LocalDensity.current) { 56.dp.roundToPx() }
@@ -632,6 +635,25 @@ private fun PhoneSound(
                 Label(named, inter(12f, 450), Modifier.padding(top = 2.dp), colors.muted)
             }
             SwitchKnob(switch.on == true)
+        }
+    }
+}
+
+@Composable
+private fun OpenAnApp(enabled: Boolean, modifier: Modifier, open: () -> Unit) {
+    Tile(modifier.fillMaxWidth(), padding = PaddingValues(0.dp)) {
+        Row(
+            Modifier
+                .clickable(enabled = enabled, role = Role.Button, onClick = open)
+                .heightIn(min = 60.dp)
+                .testTag("open an app")
+                .padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Glyph(R.drawable.ic_apps, 24.dp)
+            Label("Open an app", inter(14f, 650), Modifier.weight(1f))
+            Glyph(R.drawable.ic_chevron, 20.dp)
         }
     }
 }

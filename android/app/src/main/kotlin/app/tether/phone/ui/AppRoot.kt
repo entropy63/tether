@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -35,6 +36,7 @@ import app.tether.phone.link.LinkCode
 import app.tether.phone.link.awayAddresses
 import app.tether.phone.link.Phase
 import app.tether.phone.quick.addTile
+import app.tether.phone.ui.apps.AppsTab
 import app.tether.phone.ui.clip.CheckResult
 import app.tether.phone.ui.clip.ClipboardTab
 import app.tether.phone.ui.clip.PhoneCheck
@@ -68,7 +70,7 @@ fun phoneName(context: Context): String =
     Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME)
         ?.takeIf { it.isNotBlank() } ?: Build.MODEL
 
-private enum class Screen { Home, Clipboard, Keys, Stats, Settings, PairAgain }
+private enum class Screen { Home, Apps, Clipboard, Keys, Stats, Settings, PairAgain }
 
 @Composable
 fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCheck = rememberPhoneCheck()) {
@@ -95,6 +97,7 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
     }
     var screen by rememberSaveable { mutableStateOf(Screen.Home) }
     var mixerOpen by rememberSaveable { mutableStateOf(false) }
+    val homeScroll = rememberScrollState()
     /** The rows of "Keys & mouse" are being arranged. */
     var arranging by rememberSaveable { mutableStateOf(false) }
 
@@ -131,6 +134,12 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
     val onKeys = !unpaired && screen == Screen.Keys
     // Leaving the tab ends it; turning the phone or coming back to the app does not.
     LaunchedEffect(onKeys) { if (!onKeys) arranging = false }
+    // Back from the apps, Home is where their row is; from anywhere else it begins at its top.
+    LaunchedEffect(screen) { if (screen != Screen.Home && screen != Screen.Apps) homeScroll.scrollTo(0) }
+    // Not for this phone, or not any more: another PC, or its right was taken away.
+    if (screen == Screen.Apps && (unpaired || link.state?.apps == false)) {
+        LaunchedEffect(Unit) { screen = Screen.Home }
+    }
     val bare = typing || arranging && onKeys
     // The pages under the bar run to the bottom edge; everything else stays clear of it.
     val underBar = !unpaired && screen != Screen.PairAgain && !bare
@@ -198,7 +207,7 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
 
                 WithBottomBar(
                     selected = when (screen) {
-                        Screen.Home -> Tab.Home
+                        Screen.Home, Screen.Apps -> Tab.Home
                         Screen.Clipboard -> Tab.Clipboard
                         Screen.Keys -> Tab.Keys
                         Screen.Stats -> Tab.Stats
@@ -294,6 +303,8 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
 
                         Screen.Stats -> StatsTab(link, repository::stats)
 
+                        Screen.Apps -> AppsTab(link, app::appsFeed) { screen = Screen.Home }
+
                         else -> HomeScreen(
                             ui = homeUi(link),
                             actions = HomeActions(
@@ -302,10 +313,12 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
                                 pairAgain = { ownerFirst("Pair again") { screen = Screen.PairAgain } },
                                 allowLocalNetwork = localNetwork.allow,
                                 mixer = { mixerOpen = true },
+                                apps = { screen = Screen.Apps },
                             ),
                             clock = SystemClock::elapsedRealtime,
                             phoneName = remember { phoneName(context) },
                             notice = notice,
+                            scroll = homeScroll,
                         )
                     }
                 }

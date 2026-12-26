@@ -39,6 +39,12 @@ object Native {
     /** Blocks. The PC's volume mixer once it differs from the list `seen`. */
     external fun mixerWait(handle: Long, secs: Int, seen: Long): String
 
+    /** The apps of the PC's Start menu, or `null` when it is still the list `seen`. */
+    external fun apps(handle: Long, seen: Long): String
+
+    /** `ids` is a JSON list of at most 12. The PC answers with as many icons as fit. */
+    external fun appIcons(handle: Long, ids: String): String
+
     /**
      * Turns the connection into the PC's screen. [ask] is `{"screen":null,"height":720,"fps":30}`.
      * After this the handle takes only [screenNext], [screenKey] and [cut].
