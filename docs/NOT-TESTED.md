@@ -37,6 +37,8 @@ by its Start menu entry on a hidden desktop. What that did not show:
   that a start that fails after 3 seconds is not told to the phone: both are meant so.
 - A really locked PC, and entries whose files are on a network drive that is away: both are
   tested with a pretend PC only.
+- A Windows part that hangs only after its answer, while its thread ends: that thread keeps one
+  of the six places for reading, or for opening, until Tether is started again.
 - Entries in other languages called "Hilfe" or "Désinstaller": those with a document or an
   uninstaller behind them are left out, the others stay.
 

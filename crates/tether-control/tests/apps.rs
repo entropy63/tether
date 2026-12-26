@@ -484,6 +484,63 @@ fn part_of_the_list_never_replaces_what_a_phone_has() {
 }
 
 #[test]
+fn icons_of_apps_that_a_part_lacks_are_not_said_to_be_none() {
+    let mut rig = slow_rig();
+    // The phone has the whole list from before.
+    let last = id(&list(&mut rig_of(vec![app("App 9")])), "App 9");
+    let first = list(&mut rig).apps[0].id.clone();
+    let asked_for = vec![first.clone(), last.clone(), first.clone()];
+    let icons = rig.session.app_icons(asked_for).unwrap();
+    assert_eq!(icons, [AppIcon::new(&first, Some(b"App 0 1"))]);
+    assert_eq!(asked(&rig, "keys"), 1);
+    // The first one asked for: the list is read again, and if that does not help, nothing
+    // is said of it.
+    let no = LinkError::Command(CommandError::Unavailable);
+    assert_eq!(rig.session.app_icons(vec![last.clone()]).unwrap_err(), no);
+    assert_eq!(asked(&rig, "keys"), 2);
+    rig.pc.pc().slow = Duration::ZERO;
+    let unknown = "0000000000000000".to_string();
+    let icons = rig.session.app_icons(vec![last.clone(), unknown.clone()]).unwrap();
+    assert_eq!(icons, [AppIcon::new(&last, Some(b"App 9 1")), AppIcon::new(&unknown, None)]);
+    assert_eq!(asked(&rig, "keys"), 3);
+}
+
+#[test]
+fn an_entry_left_early_is_not_waited_for_past_the_end() {
+    let mut rig = rig_timed(ten(), |t| {
+        t.list = ms(200);
+        t.whole = ms(400);
+    });
+    rig.pc.pc().hangs = vec!["read Vendor.App 3".into()];
+    assert_eq!(list(&mut rig).apps.len(), 3);
+    let began = Instant::now();
+    assert_eq!(open(&mut rig, "0000000000000000"), Err(CommandError::Failed));
+    assert!(began.elapsed() < ms(900), "{:?}", began.elapsed());
+    let began = Instant::now();
+    assert_eq!(list(&mut rig).apps.len(), 3);
+    assert!(began.elapsed() < ms(900), "{:?}", began.elapsed());
+    rig.pc.pc().hangs.clear();
+}
+
+#[test]
+fn a_start_that_never_ends_counts_as_opened_only_for_a_while() {
+    let mut rig = rig_timed(menu(), |t| {
+        t.open = ms(50);
+        t.pending = ms(600);
+    });
+    let paint = id(&list(&mut rig), "Paint");
+    rig.pc.pc().hangs = vec!["open Vendor.Paint".into()];
+    assert_eq!(open(&mut rig, &paint), Ok(()));
+    assert_eq!(open(&mut rig, &paint), Ok(()));
+    std::thread::sleep(ms(650));
+    assert_eq!(open(&mut rig, &paint), Err(CommandError::Failed));
+    assert_eq!(asked(&rig, "open"), 1);
+    rig.pc.pc().hangs.clear();
+    wait_until(|| rig.controller.start_menu_holds().1 == 0);
+    assert_eq!(open(&mut rig, &paint), Ok(()));
+}
+
+#[test]
 fn a_whole_list_is_better_than_part_of_a_new_one() {
     let mut rig = rig_timed(ten(), |t| {
         t.list = ms(300);

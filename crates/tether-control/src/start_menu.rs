@@ -42,6 +42,8 @@ pub struct AppTimes {
     /// The longest for the answer with the list, and for opening an app: also with waiting
     /// for another reading and with reading the list first.
     pub whole: Duration,
+    /// How long a start that Windows has not answered counts as one that may still come.
+    pub pending: Duration,
 }
 
 impl Default for AppTimes {
@@ -54,6 +56,7 @@ impl Default for AppTimes {
             icons: Duration::from_secs(3),
             open: Duration::from_secs(3),
             whole: Duration::from_secs(6),
+            pending: Duration::from_secs(2 * 60),
         }
     }
 }
@@ -73,6 +76,13 @@ struct Reading {
     list: AppList,
     /// What Windows calls the app behind each id.
     keys: HashMap<String, String>,
+}
+
+impl Reading {
+    /// Whether it tells about this app: that it is there, or that it is not.
+    fn knows(&self, id: &str) -> bool {
+        self.whole || self.keys.contains_key(id)
+    }
 }
 
 struct Drawn {
@@ -145,12 +155,13 @@ impl Crew {
     }
 
     /// The entries that threads which were left are still at. One that was left before its
-    /// entry had `entry` for itself is given that time first.
-    fn stuck(&self, what: What, entry: Duration) -> HashSet<String> {
+    /// entry had `entry` for itself is given that time first, but not past `end`.
+    fn stuck(&self, what: What, entry: Duration, end: Instant) -> HashSet<String> {
         let mut threads = lock(&self.threads);
         loop {
             let stuck = || threads.1.values().filter(|t| t.left && t.what == what);
             let more = stuck().map(|t| entry.saturating_sub(t.since.elapsed())).max().unwrap_or_default();
+            let more = more.min(end.saturating_duration_since(Instant::now()));
             if more.is_zero() {
                 return stuck().map(|t| t.key.clone()).collect();
             }
@@ -166,9 +177,13 @@ struct Place {
 }
 
 impl Place {
-    /// Say what comes next. `false`: nobody waits for it.
+    /// Say what comes next. `false`: nobody waits for it, and it is not to be done. Only
+    /// opening is, since that was decided before this.
     fn at(&self, what: What, key: &str) -> bool {
         lock(&self.crew.threads).1.get_mut(&self.number).is_some_and(|thread| {
+            if thread.left && what != What::Open {
+                return false;
+            }
             (thread.what, thread.key, thread.since) = (what, key.into(), Instant::now());
             !thread.left
         })
@@ -262,22 +277,28 @@ impl StartMenu {
         Some((better && list.rev != seen).then(|| list.clone()))
     }
 
-    /// The icons of these ids, in this order, as far as the time goes.
-    pub fn icons(&self, shell: &Shell, times: &AppTimes, ids: &[String]) -> Option<Vec<AppIcon>> {
+    /// The icons of these ids, in this order, as far as the time goes and the list is known:
+    /// the phone can have more of it than was read here. `None` also when that ends before
+    /// the first.
+    pub fn icons(&self, shell: &Shell, times: &AppTimes, mut ids: &[String]) -> Option<Vec<AppIcon>> {
         self.asked(times.keep);
         let _one = lock(&self.drawing);
+        let began = Instant::now();
+        let Some(first) = ids.first() else { return Some(Vec::new()) };
         // However old the list is: the phone has these ids from it.
-        if lock(&self.kept).reading.is_none() {
-            self.read(shell, times, false, Instant::now() + times.list);
+        if !lock(&self.kept).reading.as_ref().is_some_and(|r| r.knows(first)) {
+            self.read(shell, times, false, began + times.list);
         }
-        let stuck = self.crew.stuck(What::Icon, times.entry);
+        // Leaves one entry its time.
+        let stuck = self.crew.stuck(What::Icon, times.entry, began + times.whole.saturating_sub(times.entry));
         // Id, stamp, and whether it may be tried again.
         let mut wanted: Vec<(String, u32, bool)> = Vec::new();
         let mut keys: Vec<String> = Vec::new();
         {
             let mut kept = lock(&self.kept);
             let Kept { reading, icons, .. } = &mut *kept;
-            let reading = reading.as_ref()?;
+            let reading = reading.as_ref().filter(|r| r.knows(first))?;
+            ids = &ids[..ids.iter().position(|id| !reading.knows(id)).unwrap_or(ids.len())];
             for id in ids {
                 let Some(app) = reading.list.apps.iter().find(|a| a.id == *id) else { continue };
                 let Some(key) = reading.keys.get(id).filter(|key| !keys.contains(key)) else { continue };
@@ -293,7 +314,7 @@ impl StartMenu {
             }
         }
         if !keys.is_empty() {
-            let end = Instant::now() + times.icons;
+            let end = (Instant::now() + times.icons).min(began + times.whole);
             let drawn = self.work(shell, Of::These(keys), |shell, key| shell.icon(key), times.entry, end)?;
             let mut kept = lock(&self.kept);
             for ((id, stamp, again), (_, png)) in wanted.into_iter().zip(drawn.done) {
@@ -335,9 +356,10 @@ impl StartMenu {
                 find().ok_or_else(|| self.missing(id))?
             }
         };
-        if lock(&self.crew.threads).1.values().any(|t| t.left && t.what == What::Open && t.key == key) {
-            // Windows still has its question from the last time on the screen.
-            return Ok(());
+        let pending = |t: &&Thread| t.left && t.what == What::Open && t.key == key;
+        if let Some(last) = lock(&self.crew.threads).1.values().find(pending) {
+            // Windows still has its question from the last time on the screen, or it hangs.
+            return if last.since.elapsed() < times.pending { Ok(()) } else { Err(CommandError::Failed) };
         }
         let left = end.saturating_duration_since(Instant::now());
         if left.is_zero() {
@@ -382,7 +404,8 @@ impl StartMenu {
     /// the PC, since a phone then takes it for removed.
     fn missing(&self, id: &str) -> CommandError {
         let sure = lock(&self.kept).reading.as_ref().is_some_and(|r| r.sure);
-        let hangs = || self.crew.stuck(What::Read, Duration::ZERO).iter().any(|key| apps::id_of(key) == id);
+        let hangs =
+            || self.crew.stuck(What::Read, Duration::ZERO, Instant::now()).iter().any(|key| apps::id_of(key) == id);
         if sure && !hangs() {
             CommandError::Invalid
         } else {
@@ -406,8 +429,9 @@ impl StartMenu {
         if there() {
             return;
         }
-        let work = if self.crew.stuck(What::Shell, Duration::ZERO).is_empty() {
-            let of = Of::AllBut(self.crew.stuck(What::Read, times.entry));
+        let hangs = !self.crew.stuck(What::Shell, times.entry, end).is_empty();
+        let of = Of::AllBut(self.crew.stuck(What::Read, times.entry, end));
+        let work = if !hangs && Instant::now() < end {
             let end = end.min(Instant::now() + times.list);
             self.work(shell, of, |shell, key| shell.read(key), times.entry, end)
         } else {

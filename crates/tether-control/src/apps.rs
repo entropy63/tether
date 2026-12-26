@@ -139,7 +139,7 @@ pub fn left_out(app: &StartApp) -> Option<LeftOut> {
         return None;
     }
     // What a program is called counts for less: "Total Uninstall" uninstalls others.
-    let is_program = ending == "exe";
+    let is_program = ending == "exe" && !VIEWERS.contains(&file.as_str());
     let words = words(&app.name);
     if words.iter().position(|w| w == "uninstall").is_some_and(|at| at == 0 || !is_program) {
         return Some(LeftOut::Uninstaller);
@@ -264,6 +264,7 @@ mod tests {
             ("Remove Editor", r"C:\Windows\System32\msiexec.exe", "/x {0-0}", Some(Uninstaller)),
             // By name.
             ("Editor Help", "", "", Some(Reading)),
+            ("Editor Help", r"C:\Windows\hh.exe", "ref.chm -mapid 10", Some(Reading)),
             ("HELP", "", "", Some(Reading)),
             ("Editor Help 3.2 (64-bit)", "", "", Some(Reading)),
             ("Editor User Manual v2", "", "", Some(Reading)),

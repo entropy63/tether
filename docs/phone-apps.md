@@ -45,6 +45,9 @@ a request it does not know.
   such app.
 - In the order asked, as many as fit in one message and as the PC had ready, and always at
   least one. Ask again for the rest.
+- While the PC has read only part of its list, the answer ends before the first app that is
+  not in it. When that is the first one asked for, the list is read again, and if it still
+  is not there the answer is `unavailable`.
 
 ## Opening one
 
