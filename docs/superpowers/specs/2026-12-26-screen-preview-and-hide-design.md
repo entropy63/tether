@@ -31,6 +31,25 @@ Short of room (under 180 dp, when typing) the row is left out as today, and the 
 button stands to the right of the picture, level with its lower edge. The picture is made
 narrower if the button would not fit beside it.
 
+### From edge to edge (phone 0.8.1)
+
+Upright, the picture runs from the left edge of the phone's screen to the right one, with
+sharp corners and no line around it. A 16:9 screen is then 9/16 of the phone's width high;
+other screens that are wider than high are as high as their shape makes them. The header, the
+row of buttons and everything below keep their 14 dp from the edges.
+
+- **Room:** the touch area gives way first, down to 56 dp (before: 96), and no row goes. Only
+  then does the picture get narrower. While typing it is 96 dp as before. On a low touch area
+  the word "Scroll" and then the mouse icon are left out rather than cut off.
+- **Narrower than the phone** (typing, or no room): the picture stands in the middle of a plain
+  band that runs from edge to edge. An upright screen does too; its band is as high as a 16:9
+  picture. While typing the full screen button lies on the band, 14 dp from the edge.
+- **Words** in place of a picture have the whole band. It has the shape of the screen that is
+  shown or asked for, and 16:9 as long as that is not known, so nothing jumps when the picture
+  comes. Only the first picture of a screen with another shape can move what is below it.
+
+Full screen, and the phone lying down, are as they were.
+
 ### Screen to show
 
 A sheet with one box for each screen, to scale and placed as Windows has them (`x`, `y`,

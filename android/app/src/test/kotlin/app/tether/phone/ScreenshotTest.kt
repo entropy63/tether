@@ -684,6 +684,61 @@ class ScreenshotTest(private val theme: String) {
         shot("screen-picker-sheet")
     }
 
+    private var first = true
+
+    /** The page as it stands on a phone; with a picture there is something to see in it. */
+    private fun page(
+        name: String,
+        size: Pair<Int, Int> = 1280 to 720,
+        phase: ScreenPhase = ScreenPhase.Showing,
+        waiting: Boolean = false,
+        keyboard: Int = 0,
+        text: Float = 1f,
+    ) {
+        val screens = listOf(
+            PcScreen(0, "Main screen", true, 0, 0, size.first, size.second), PcScreen(1, "Screen 2", false, 2560, 0, 2560, 1440),
+        )
+        val info = ScreenInfo(screens, 0, size.first, size.second).takeIf { phase == ScreenPhase.Showing && !waiting }
+        val ui = PaneUi(
+            ScreenUi(phase, info, 0.25f to 0.5f), Quality.WIFI, waiting, trial.copy(percent = 150, undo = null),
+            screens, screens[0],
+        )
+        black = false
+        val content = @Composable {
+            sized(text) {
+                Phone { KeysScreen(previewing, {}, preview = { ScreenPane(ui, { _, _ -> }, {}, {}) }) }
+            }
+        }
+        if (first) show(content) else scene = content
+        first = false
+        compose.insets(compose.activity, navigation = 16, keyboard = keyboard, status = 30)
+        surface(compose.activity.window.decorView)?.foreground = Desktop
+        shots(name)
+    }
+
+    /** Every state of the small picture on a phone of [wide] dp. */
+    private fun pages(wide: Int) {
+        page("page-$wide-picture")
+        page("page-$wide-connecting", phase = ScreenPhase.Connecting)
+        page("page-$wide-tap", waiting = true)
+        page("page-$wide-switched-off", phase = ScreenPhase.SwitchedOff)
+        page("page-$wide-typing", keyboard = 290)
+        page("page-$wide-typing-words", phase = ScreenPhase.SwitchedOff, keyboard = 290)
+        page("page-$wide-upright", size = 720 to 1280)
+        page("page-$wide-upright-typing", size = 720 to 1280, keyboard = 290)
+        page("page-$wide-16-10", size = 1152 to 720)
+        page("page-$wide-large-text", text = 1.5f)
+    }
+
+    // The owner's phone, and the most common narrow one.
+    @Test
+    @Config(qualifiers = "w384dp-h824dp-xhdpi")
+    fun the_page_with_the_picture() = pages(384)
+
+    @Test
+    @Config(qualifiers = "w360dp-h780dp-xhdpi")
+    fun the_page_with_the_picture_on_a_narrow_phone() = pages(360)
+
     // About the room that is left above the phone's keyboard.
     @Test
     @Config(qualifiers = "w412dp-h560dp-xhdpi")

@@ -385,17 +385,13 @@ class ScreenPreviewTest {
     private val scaled = ScreenScale(0, 0, 150, 150, listOf(100, 125, 150))
 
     @Test
-    // As wide as the page is on a phone of 412.
-    @Config(qualifiers = "w384dp-h800dp-xhdpi")
     fun the_name_the_pc_gives_its_main_screen_is_whole() = mainScreen(text = 1f)
 
     @Test
-    @Config(qualifiers = "w384dp-h800dp-xhdpi")
     fun the_name_the_pc_gives_its_main_screen_is_whole_in_large_text_too() = mainScreen(text = 2f)
 
-    // A phone of 360.
     @Test
-    @Config(qualifiers = "w332dp-h800dp-xhdpi")
+    @Config(qualifiers = "w360dp-h800dp-xhdpi")
     fun the_name_the_pc_gives_its_main_screen_is_whole_on_a_smaller_phone() = mainScreen(text = 1f)
 
     private fun mainScreen(text: Float) {
@@ -406,7 +402,7 @@ class ScreenPreviewTest {
     }
 
     @Test
-    @Config(qualifiers = "w284dp-h800dp-xhdpi")
+    @Config(qualifiers = "w312dp-h800dp-xhdpi")
     fun on_a_narrow_phone_with_large_text_everything_is_read_and_touched() {
         val asked = mutableListOf<String>()
         pane(2, scaled, asked = asked, text = 2f)
@@ -416,14 +412,14 @@ class ScreenPreviewTest {
         }
         compose.onNodeWithContentDescription("Full screen").performClick()
         assertEquals(listOf("pick", "settings", "settings", "full"), asked)
-        assertTrue(box(compose.onNodeWithContentDescription("Full screen")).right <= 284.dp)
+        assertTrue(box(compose.onNodeWithContentDescription("Full screen")).right <= 298.dp)
     }
 
     @Test
     fun a_long_name_leaves_the_others_their_room() {
         pane(2, scaled, name = { "A monitor with a very long name $it" })
         for (text in listOf("720p · 30", "Scale 150%")) assertTrue(text, whole(text))
-        assertTrue(box(compose.onNodeWithContentDescription("Full screen")).right <= 412.dp)
+        assertTrue(box(compose.onNodeWithContentDescription("Full screen")).right <= 398.dp)
     }
 
     @Test
@@ -469,7 +465,7 @@ class ScreenPreviewTest {
         val picture = stands(high = 120.dp)
         assertEquals(192f, (picture.left + picture.right).value / 2, 0.5f)
         val full = box(compose.onNodeWithContentDescription("Full screen"))
-        assertEquals(384f, full.right.value, 0.5f)
+        assertEquals(384f - 14, full.right.value, 0.5f)
         assertEquals(picture.bottom.value, full.bottom.value, 0.5f)
     }
 
@@ -478,7 +474,7 @@ class ScreenPreviewTest {
     fun while_typing_the_picture_gives_way_no_more_than_the_button_needs() {
         // 170 high and 302 wide: in the middle it would leave 41.
         val picture = stands(high = 170.dp)
-        assertEquals(384f - 56, picture.right.value, 0.5f)
+        assertEquals(384f - 14 - 56, picture.right.value, 0.5f)
         assertEquals(302f, (picture.right - picture.left).value, 1f)
     }
 
@@ -492,7 +488,7 @@ class ScreenPreviewTest {
     }
 
     @Test
-    @Config(qualifiers = "w332dp-h800dp-xhdpi")
+    @Config(qualifiers = "w360dp-h800dp-xhdpi")
     fun the_row_does_not_move_while_the_picture_starts_again() {
         pane(2, scaled, name = { if (it == 0) "Main screen" else "Screen 2" }, text = 1.2f)
         fun row() = listOf("Main screen", "720p · 30", "Scale 150%").map { box(compose.onNodeWithText(it)) }

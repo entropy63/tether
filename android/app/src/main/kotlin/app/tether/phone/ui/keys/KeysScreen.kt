@@ -118,6 +118,9 @@ fun blockedMessage(blocked: Blocked): String = when (blocked) {
 
 private const val FADED = 0.42f
 
+/** How far everything on the page is from the phone's edges, except the picture of the PC. */
+internal val KEYS_SIDES = 14.dp
+
 internal const val NEEDS_UPDATE = "Update Tether on the PC to use this phone as its mouse and keyboard."
 
 /** "Keys & mouse": the phone as the PC's touchpad and keyboard. */
@@ -165,10 +168,11 @@ fun KeysScreen(
 
     // Nothing here scrolls, so the pad and the buttons stay clear of the bar.
     val cover = LocalBottomCover.current
-    Column(modifier.fillMaxSize().padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 8.dp + cover)) {
-        Header(ui, preview != null, actions.screen, tuning, tune.toggle)
+    val sides = Modifier.padding(horizontal = KEYS_SIDES)
+    Column(modifier.fillMaxSize().padding(top = 6.dp, bottom = 8.dp + cover)) {
+        Header(ui, preview != null, actions.screen, tuning, tune.toggle, sides)
         if (ui.needsUpdate && !tuning) {
-            Tile(Modifier.fillMaxWidth()) {
+            Tile(sides.fillMaxWidth()) {
                 Label(NEEDS_UPDATE, inter(14f, 550, 1.4f))
             }
         } else {
@@ -180,8 +184,12 @@ fun KeysScreen(
             val under = layout.under(layout.visible)
             // While tuning, the picture is off, but not forgotten: its choices are there when it comes back.
             val inline = upright && !tuning
-            WithPreview(preview.takeIf { ui.screen == true }, under.dp, inline, Modifier.weight(1f)) { inner ->
-                BoxWithConstraints(inner.alpha(if (ui.enabled || tuning) 1f else FADED)) {
+            val picture = preview.takeIf { ui.screen == true }
+            // For a picture as wide as the phone the area gives way further than for a row.
+            // Not while typing: there is no room for that picture anyway.
+            val least = if (picture != null && inline && !typing) PadLayout.SMALLEST else PadLayout.ROOMY
+            WithPreview(picture, under.dp, least.dp, inline, Modifier.weight(1f)) { inner ->
+                BoxWithConstraints(inner.then(sides).alpha(if (ui.enabled || tuning) 1f else FADED)) {
                     val row = @Composable { which: PadRow ->
                         when (which) {
                             PadRow.Pad -> Pad(ui.enabled, feel, layout.strip, message, ::act) { lifted() }
@@ -198,11 +206,11 @@ fun KeysScreen(
                     }
                     // Lying down, a hidden row does not put the area back on top of the others.
                     val rows = if (upright) under else layout.under(PadRow.entries)
-                    val short = maxHeight.value - rows < PadLayout.ROOMY
+                    val short = maxHeight.value - rows < least
                     // Then the touch area is beside the rows; beside the settings whenever the phone lies down.
                     val beside = maxWidth >= 480.dp && (short || tuning && !upright)
                     val fitted = if (beside || tuning) Fitted(listOf(PadRow.Pad), maxHeight.value)
-                    else layout.fit(maxHeight.value)
+                    else layout.fit(maxHeight.value, least)
                     val most = (maxHeight - PadLayout.LEAST_HEIGHT.dp - 10.dp).coerceAtLeast(LEAST_PANEL)
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Column(Modifier.weight(1f)) {
@@ -257,12 +265,14 @@ private val LEAST_PANEL = 120.dp
 /** The picture gets no less than this, even with the phone's keyboard up. */
 private val SMALLEST_PREVIEW = 110.dp
 
-/** [content] with [preview] above it. The pad and the other rows come first: the picture gets what is left. */
+/** [content] with [preview] above it. The rows and [least] of the pad come first: the picture gets what is left. */
 @Composable
 private fun WithPreview(
     preview: (@Composable (Boolean) -> Unit)?,
     /** What the rows take, without the pad. */
     under: Dp,
+    /** What the pad keeps. */
+    least: Dp,
     inline: Boolean,
     modifier: Modifier,
     content: @Composable (Modifier) -> Unit,
@@ -271,9 +281,9 @@ private fun WithPreview(
     BoxWithConstraints(modifier) {
         val most = with(LocalDensity.current) {
             // In whole pixels: a part of one too few, and [PadLayout.fit] would have a row go.
-            var least = (under + PadLayout.ROOMY.dp).roundToPx()
-            while (least.toDp() - under < PadLayout.ROOMY.dp) least++
-            (constraints.maxHeight - least - 10.dp.roundToPx()).toDp().coerceAtLeast(SMALLEST_PREVIEW)
+            var kept = (under + least).roundToPx()
+            while (kept.toDp() - under < least) kept++
+            (constraints.maxHeight - kept - 10.dp.roundToPx()).toDp().coerceAtLeast(SMALLEST_PREVIEW)
         }
         Column {
             Box(Modifier.heightIn(max = most)) { preview(inline) }
@@ -291,13 +301,14 @@ private fun Header(
     toggleScreen: () -> Unit,
     tuning: Boolean,
     toggleTuning: () -> Unit,
+    modifier: Modifier,
 ) {
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current.density
     val title = remember(measurer, density) {
         (measurer.measure(TITLE, TITLE_STYLE, density = Density(density)).size.width / density).dp
     }
-    BoxWithConstraints {
+    BoxWithConstraints(modifier) {
         // The title is always whole, and the PC's name gives way. On a narrow phone the text is
         // also a little smaller, so that something is left of the name; else only its dot stays.
         // The screen button counts also while the PC is away: the title must not change its size with it.

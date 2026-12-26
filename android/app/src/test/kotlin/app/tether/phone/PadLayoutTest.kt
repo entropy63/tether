@@ -40,6 +40,14 @@ class PadLayoutTest {
     }
 
     @Test
+    fun for_a_picture_the_area_shrinks_further_before_a_row_goes() {
+        val fitted = usual.fit(246f + 56f, PadLayout.SMALLEST)
+        assertEquals(all, fitted.rows)
+        assertEquals(56f, fitted.pad, 0f)
+        assertEquals(all - Clicks, usual.fit(246f + 55f, PadLayout.SMALLEST).rows)
+    }
+
+    @Test
     fun rows_go_in_the_order_of_before_and_the_keyboard_stays() {
         assertEquals(all - Clicks, usual.fit(300f).rows)
         assertEquals(listOf(Pad, Modifiers, Keyboard), usual.fit(230f).rows)

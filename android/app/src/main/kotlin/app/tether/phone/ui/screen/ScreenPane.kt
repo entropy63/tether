@@ -5,7 +5,6 @@ import android.view.SurfaceView
 import android.view.Surface
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,16 +15,15 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -54,6 +52,7 @@ import app.tether.phone.link.ScreenScale
 import app.tether.phone.ui.Label
 import app.tether.phone.ui.Sheet
 import app.tether.phone.ui.TextUpTo
+import app.tether.phone.ui.keys.KEYS_SIDES
 import app.tether.phone.ui.theme.LocalColors
 import app.tether.phone.ui.theme.inter
 
@@ -92,8 +91,8 @@ fun interface OnSurface {
 }
 
 /**
- * The small picture of the PC above the touchpad, in the screen's own shape, and the
- * row of its choices.
+ * The small picture of the PC above the touchpad, in the screen's own shape and from one
+ * edge of the phone to the other, and the row of its choices.
  */
 @Composable
 fun ScreenPane(
@@ -110,38 +109,49 @@ fun ScreenPane(
 ) {
     val colors = LocalColors.current
     val info = ui.screen.info
-    val shape = if (info == null) 16f / 9f else info.width.toFloat() / info.height
+    val known = ui.shown?.takeIf { it.width > 0 && it.height > 0 }
+    val shape = when {
+        info != null -> info.width.toFloat() / info.height
+        // Before the picture comes, its place is already the right one.
+        known != null -> known.width.toFloat() / known.height
+        else -> 16f / 9f
+    }
     BoxWithConstraints(modifier.fillMaxWidth()) {
     // Short of room (the phone's keyboard is up): without the row, and the full screen
     // button beside the picture. Its place is kept free also while there is no picture.
     val roomy = maxHeight >= 180.dp
-    val beside = if (roomy) 0.dp else 56.dp
+    val beside = if (roomy) 0.dp else 56.dp + KEYS_SIDES
     Column {
         val message = if (ui.waiting) "Tap to show the screen. It uses mobile data." to true
         else words(ui.screen.phase)
-        BoxWithConstraints(Modifier.weight(1f, fill = false).fillMaxWidth().heightIn(min = if (roomy) 0.dp else 48.dp)) {
-            // As wide as the phone; a screen on its side is no taller than a wide one.
-            val tallest = minOf(maxWidth * 9 / 16, maxHeight)
+        BoxWithConstraints(Modifier.weight(1f, fill = false)) {
+            // As wide as the phone, if there is the height for it; an upright screen is no taller
+            // than a wide one.
+            val tallest = if (shape >= 1f) maxHeight else minOf(maxWidth * 9 / 16, maxHeight)
             val width = minOf(maxWidth - beside, tallest * shape)
             // In the middle, or as far from it as the button needs.
             val left = minOf((maxWidth - width) / 2, maxWidth - beside - width)
-            val frame = RoundedCornerShape(14.dp)
+            // The band has what the picture leaves of the phone's width, and all of it for words.
             Box(
                 Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(start = left)
-                    .width(width)
-                    .height(width / shape)
-                    .clip(frame)
+                    .fillMaxWidth()
+                    .height(maxOf(width / shape, if (roomy) 0.dp else 48.dp))
                     .background(colors.card)
-                    .border(1.dp, colors.line, frame)
-                    .testTag("preview")
-                    .semantics { contentDescription = "The PC's screen" },
-                Alignment.Center,
+                    .testTag("preview band"),
             ) {
-                if (!ui.waiting) {
-                    Picture(onSurface)
-                    Pointer(pointer)
+                Box(
+                    Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(start = left)
+                        .size(width, width / shape)
+                        .clipToBounds()
+                        .testTag("preview")
+                        .semantics { contentDescription = "The PC's screen" },
+                ) {
+                    if (!ui.waiting) {
+                        Picture(onSurface)
+                        Pointer(pointer)
+                    }
                 }
                 if (message != null) {
                     Box(
@@ -159,12 +169,16 @@ fun ScreenPane(
                             Label(message.first, inter(13f, 550, 1.4f), color = colors.muted, align = TextAlign.Center)
                         }
                     }
+                } else if (!roomy) {
+                    // On the band, so one step lighter than it.
+                    FullScreenButton(
+                        48.dp, Modifier.align(Alignment.BottomEnd).padding(end = KEYS_SIDES), fullScreen, colors.raise,
+                    )
                 }
             }
-            if (!roomy && message == null) FullScreenButton(48.dp, Modifier.align(Alignment.BottomEnd), fullScreen)
         }
         if (roomy) {
-            Buttons(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+            Buttons(Modifier.fillMaxWidth().padding(start = KEYS_SIDES, end = KEYS_SIDES, top = 8.dp)) {
                 val scale = ui.scale
                 if (scale?.undo != null) {
                     // A new scale is on trial, wherever it was chosen.
@@ -262,17 +276,21 @@ private fun Buttons(modifier: Modifier, content: @Composable () -> Unit) = TextU
 }
 
 @Composable
-private fun FullScreenButton(high: Dp, modifier: Modifier, onClick: () -> Unit) {
-    val colors = LocalColors.current
+private fun FullScreenButton(
+    high: Dp,
+    modifier: Modifier,
+    onClick: () -> Unit,
+    fill: Color = LocalColors.current.card,
+) {
     Box(
         modifier
             .size(48.dp, high)
             .clip(RoundedCornerShape(12.dp))
-            .background(colors.card)
+            .background(fill)
             .clickable(role = Role.Button, onClick = onClick)
             .semantics { contentDescription = "Full screen" },
         Alignment.Center,
-    ) { Glyph(R.drawable.ic_fullscreen, 22.dp, colors.text) }
+    ) { Glyph(R.drawable.ic_fullscreen, 22.dp, LocalColors.current.text) }
 }
 
 @Composable

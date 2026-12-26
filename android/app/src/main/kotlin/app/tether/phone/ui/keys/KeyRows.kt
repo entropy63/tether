@@ -7,6 +7,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.absolutePadding
@@ -36,6 +37,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
@@ -113,7 +115,8 @@ internal fun Pad(
                 .dots(colors)
                 .border(1.dp, colors.line, shape),
         ) {
-            Column(
+            WhatFits(
+                extra = 0, spread = false,
                 Modifier
                     .fillMaxSize()
                     .testTag("touchpad")
@@ -124,14 +127,13 @@ internal fun Pad(
                         } else {
                             Modifier
                         },
-                    ),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
+                    )
+                    .padding(vertical = 4.dp),
             ) {
-                Glyph(R.drawable.ic_mouse, 30.dp, colors.muted)
+                Box(Modifier.padding(bottom = 8.dp)) { Glyph(R.drawable.ic_mouse, 30.dp, colors.muted) }
                 Label(
-                    "Drag to move.\nTap to click.", inter(13.5f, 450, 1.5f), Modifier.padding(top = 8.dp),
-                    colors.muted, TextAlign.Center,
+                    "Drag to move.\nTap to click.", inter(13.5f, 450, 1.5f),
+                    color = colors.muted, align = TextAlign.Center,
                 )
             }
             // Left is left also on a phone that reads from right to left.
@@ -144,6 +146,28 @@ internal fun Pad(
         }
         // Not clipped with the area: when that is too short for it, it goes on over what is below.
         if (message != null) Banner(message.first, message.second, strip)
+    }
+}
+
+/**
+ * One under the other, in the middle or [spread] from top to bottom. The area can be low:
+ * nothing is drawn in part. First the child [extra] goes, then all of them.
+ */
+@Composable
+private fun WhatFits(extra: Int, spread: Boolean, modifier: Modifier, content: @Composable () -> Unit) {
+    Layout(content, modifier) { all, constraints ->
+        val (wide, high) = constraints.maxWidth to constraints.maxHeight
+        val measured = all.map { it.measure(Constraints(maxWidth = wide)) }
+        val shown = listOf(measured, measured.filterIndexed { i, _ -> i != extra }, emptyList())
+            .first { some -> some.sumOf { it.height } <= high }
+        val spare = high - shown.sumOf { it.height }
+        layout(wide, high) {
+            var y = if (spread) 0 else spare / 2
+            for (each in shown) {
+                each.place((wide - each.width) / 2, y)
+                y += each.height + if (spread && shown.size > 1) spare / (shown.size - 1) else 0
+            }
+        }
     }
 }
 
@@ -233,22 +257,24 @@ internal fun ScrollStrip(
                     }
                 },
             )
-            .absolutePadding(
-                left = if (onLeft) 10.dp else 8.dp, right = if (onLeft) 8.dp else 10.dp, top = 16.dp, bottom = 16.dp,
-            ),
+            .absolutePadding(left = if (onLeft) 10.dp else 8.dp, right = if (onLeft) 8.dp else 10.dp),
     ) {
-        Column(
-            Modifier
-                .fillMaxSize()
-                .clip(RoundedCornerShape(15.dp))
-                .background(colors.raise)
-                .padding(vertical = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Glyph(R.drawable.ic_up, 16.dp, colors.muted)
-            Label("Scroll", inter(11f, 600), Modifier.turned(), colors.muted, lines = 1)
-            Glyph(R.drawable.ic_down, 16.dp, colors.muted)
+        BoxWithConstraints {
+            // On a low area it needs all the height there is.
+            val low = maxHeight < 116.dp
+            WhatFits(
+                extra = 1, spread = true,
+                Modifier
+                    .fillMaxSize()
+                    .padding(vertical = if (low) 8.dp else 16.dp)
+                    .clip(RoundedCornerShape(15.dp))
+                    .background(colors.raise)
+                    .padding(vertical = if (low) 4.dp else 8.dp),
+            ) {
+                Glyph(R.drawable.ic_up, 16.dp, colors.muted)
+                Label("Scroll", inter(11f, 600), Modifier.turned(), colors.muted, lines = 1)
+                Glyph(R.drawable.ic_down, 16.dp, colors.muted)
+            }
         }
     }
 }
