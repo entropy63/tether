@@ -51,7 +51,7 @@ sealed interface Answer<out T> {
 
 data class AudioOutput(val id: String, val name: String, val current: Boolean)
 
-/** The PC's microphone. [muted] only when nothing on the PC hears. */
+/** The PC's microphone. [muted] only when Windows' default one and the one for calls both are. */
 data class Mic(val volume: Int, val muted: Boolean)
 
 data class TimerState(val then: TimerAction, val totalSecs: Long, val remainingSecs: Long)

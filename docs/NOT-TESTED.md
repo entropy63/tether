@@ -217,7 +217,8 @@ Only the real phone and PC show:
 ## Microphone, Black and the power button (PC 0.11.0, phone 0.8.0)
 
 - Muting and setting a real microphone, two different default microphones (one for calls),
-  a PC without one, and a program that sets its own level.
+  a PC without one, and a program that sets its own level. A program set by hand to a third
+  microphone still hears while the phone says "Mic muted".
 - Black on a real AMOLED screen, and the start picture on a phone. On the PC a card on black
   is very faint (1.08:1), and names wrap in a narrow window.
 - The PC app itself with a theme: a flash in the first frame, Windows changing between light

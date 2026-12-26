@@ -132,6 +132,8 @@ most about ten a second.
 
 # The PC's microphone: mute and level
 
+For PC 0.11.0 and phone 0.8.0.
+
 `State` gets `"mic":{"volume":70,"muted":false}`, or `null` on a PC without a
 microphone. An older PC does not send it. **The phone shows the microphone, and
 sends the two commands below, only when it is there.**

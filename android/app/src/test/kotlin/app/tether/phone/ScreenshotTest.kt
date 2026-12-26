@@ -182,7 +182,7 @@ class ScreenshotTest(private val theme: String) {
     }
 
     @Composable
-    private fun Home(phase: Phase, state: PcState? = SampleState, last: PcState? = SampleState, pc: String = "Ali-PC") {
+    private fun Home(phase: Phase, state: PcState? = SampleState, last: PcState? = SampleState, pc: String = "My-PC") {
         HomeScreen(
             homeUi(LinkUi(phase, pc, state.takeIf { phase == Phase.Online }, last)),
             HomeActions(),
