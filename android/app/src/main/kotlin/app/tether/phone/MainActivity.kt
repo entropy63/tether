@@ -1,6 +1,7 @@
 package app.tether.phone
 
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.os.Bundle
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
@@ -28,6 +29,10 @@ class MainActivity : ComponentActivity(), GivesVolumeKeys {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Android keeps the direction that the full preview or the air mouse asked for when it ends the app
+        // behind another one. While the app goes on, a new activity may come of just that direction.
+        if (!app.opened) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        app.opened = true
         if (savedInstanceState == null) resumeAsked = Notices.asksToResume(intent)
         // Without notifications or "appear on top" no screen comes up by itself when the
         // phone rings: opening Tether then shows the one with the Stop button.

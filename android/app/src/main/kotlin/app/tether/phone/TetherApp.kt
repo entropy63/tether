@@ -54,6 +54,9 @@ class TetherApp : Application() {
             onStatusChanged = { TetherWidget.update(this@TetherApp) }
         }
     }
+    /** Whether the app's own screen was made since the app started. */
+    var opened = false
+
     /** Every connection to the PC is made here. */
     val link by lazy {
         Dialer(NativeLink(), AndroidNetwork(this), typed = { store.awayByHand() }, inFront = ::isInFront)

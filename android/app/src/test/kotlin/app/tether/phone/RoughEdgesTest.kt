@@ -1,6 +1,7 @@
 package app.tether.phone
 
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.media.AudioManager
 import android.provider.Settings
 import androidx.compose.runtime.Composable
@@ -199,6 +200,19 @@ class RoughEdgesTest {
         shadowOf(android.os.Looper.getMainLooper()).idle()
         assertEquals(RingActivity::class.java.name, shadowOf(app).nextStartedActivity?.component?.className)
         app.ringer.stop()
+    }
+
+    /** Android keeps what was asked for the screen's direction when it ends the app behind another. */
+    @Test
+    fun only_the_first_activity_of_the_app_frees_a_direction_that_was_left() {
+        fun begun(): Int {
+            val it = Robolectric.buildActivity(MainActivity::class.java)
+            it.get().requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            return it.create().get().requestedOrientation
+        }
+        assertEquals("the app was ended", ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED, begun())
+        // Made anew by the turn that the full preview asked for: freed, it would turn back.
+        assertEquals("the app goes on", ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE, begun())
     }
 
     @Test
