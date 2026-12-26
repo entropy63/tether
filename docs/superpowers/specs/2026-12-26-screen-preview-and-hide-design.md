@@ -89,8 +89,9 @@ reader is on, or when they stand on a bar.
 - An app is told that its notice was cleared, not whether by Clear all or by a swipe.
 - An app is not allowed to cancel the notice of its own running foreground service. This was
   read from a summary of Android's source, not from the lines themselves. An ordinary notice
-  with another number should be free to be cancelled. **Both must be proven on the phone
-  before anything else of this section is built.**
+  with another number should be free to be cancelled. Tried on a Galaxy S23 Ultra
+  (Android 17) on 26 December 2026: a cleared notice came back each time, Hide took it away
+  for good, and the service went on.
 
 ### What happens
 

@@ -8,13 +8,15 @@ import app.tether.phone.TetherApp
 import app.tether.phone.clip.Notices
 import kotlinx.coroutines.launch
 
-/** The buttons on Tether's notification. Not exported: only that notification reaches it. */
+/** The buttons on Tether's notification, and its clearing. Not exported: only that notification reaches it. */
 class SwitchReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val app = context.applicationContext as TetherApp
         val notices = Notices(context)
         when (intent.action) {
             CANCEL_FILE -> intent.getStringExtra(EXTRA_ID)?.let(app.clipboard::cancelTransfer)
+            CLEARED -> app.clipboard.noticeCleared()
+            HIDE -> app.clipboard.hideNotice()
             SYNC_ON -> app.switches.setSync(true)
             SYNC_OFF -> {
                 app.switches.setSync(false)
@@ -45,6 +47,8 @@ class SwitchReceiver : BroadcastReceiver() {
         const val AUDIO_ON = "app.tether.phone.AUDIO_ON"
         const val AUDIO_OFF = "app.tether.phone.AUDIO_OFF"
         const val CANCEL_FILE = "app.tether.phone.CANCEL_FILE"
+        const val CLEARED = "app.tether.phone.NOTICE_CLEARED"
+        const val HIDE = "app.tether.phone.HIDE_NOTICE"
         const val EXTRA_ID = "id"
     }
 }

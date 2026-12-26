@@ -103,6 +103,7 @@ class ClipboardEngine(
     private val intake = Intake(app, store, files)
     private val writer = ClipWriter(app)
     private val notices = Notices(app)
+    private val notice = SyncNotice(notices)
     private val clipboard = app.getSystemService(ClipboardManager::class.java)
 
     private val prefs = app.getSharedPreferences("clipboard", Context.MODE_PRIVATE)
@@ -615,7 +616,11 @@ class ClipboardEngine(
 
     fun serviceNotification() = notices.service(_status.value, app.audioOn())
 
-    private fun showStatus() = notices.update(_status.value, app.audioOn())
+    private fun showStatus() = notice.show(_status.value, app.audioOn())
+
+    override fun noticeCleared() = notice.cleared(_status.value, app.audioOn())
+
+    override fun hideNotice() = notice.hide()
 
     /** Ask the PC about the phone's sound, so that the notification's button is right. */
     private fun lookAtAudio() {
@@ -625,6 +630,8 @@ class ClipboardEngine(
     private var audioWatch: Job? = null
 
     fun serviceStarted() {
+        // The service has just shown its own, also when it was already running.
+        notice.started()
         if (serving) return
         serving = true
         resumeMoves()
@@ -659,6 +666,7 @@ class ClipboardEngine(
     fun serviceStopped() {
         if (!serving) return
         serving = false
+        notice.stopped()
         audioWatch?.cancel()
         app.unregisterReceiver(screen)
         network.stopWatching()

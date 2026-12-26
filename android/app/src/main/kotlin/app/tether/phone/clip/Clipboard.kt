@@ -59,4 +59,9 @@ interface Clipboard {
 
     /** The network or the way to the PC changed: connect afresh. */
     fun networkChanged() {}
+
+    /** Sync's notification was cleared by the person. */
+    fun noticeCleared() {}
+    /** Its button Hide. */
+    fun hideNotice() {}
 }

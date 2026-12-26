@@ -44,19 +44,33 @@ class Notices(private val context: Context) {
     }
 
     /** [audioOn] is what the PC last said of the phone's sound; `null` shows no button for it. */
-    fun service(status: SyncStatus, audioOn: Boolean? = null): Notification {
+    fun service(status: SyncStatus, audioOn: Boolean? = null): Notification = running(status, audioOn, hide = false)
+
+    fun update(status: SyncStatus, audioOn: Boolean? = null) = post(SERVICE_ID, service(status, audioOn))
+
+    fun serviceShown() = manager.activeNotifications.any { it.id == SERVICE_ID }
+
+    /** In place of the service's own, once that was cleared. */
+    fun returned(status: SyncStatus, audioOn: Boolean?) = post(RETURNED_ID, running(status, audioOn, hide = true))
+
+    fun cancelReturned() = manager.cancel(RETURNED_ID)
+
+    private fun running(status: SyncStatus, audioOn: Boolean?, hide: Boolean): Notification {
         val connected = status == SyncStatus.Synced || status == SyncStatus.OffOnPc
         return builder()
             .setContentTitle(context.getString(R.string.clip_channel))
             .setContentText(context.getString(line(status)))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
+            .setDeleteIntent(tell(SwitchReceiver.CLEARED))
+            .apply {
+                // Hiding changes nothing but this notice, so it needs no unlocking.
+                if (hide) addAction(button(R.drawable.ic_close, R.string.quick_hide, SwitchReceiver.HIDE, unlock = false))
+            }
             .addAction(button(R.drawable.ic_sync_off, R.string.quick_sync_off, SwitchReceiver.SYNC_OFF))
             .apply { if (connected) audioButton(audioOn)?.let(::addAction) }
             .build()
     }
-
-    fun update(status: SyncStatus, audioOn: Boolean? = null) = post(SERVICE_ID, service(status, audioOn))
 
     /** Left behind when sync is switched off from the notification; it can be swiped away. */
     fun syncOff(audioOn: Boolean?) = post(
@@ -77,17 +91,19 @@ class Notices(private val context: Context) {
         null -> null
     }
 
-    /** Asks for the phone to be unlocked first. */
-    private fun button(icon: Int, label: Int, what: String) = Notification.Action.Builder(
+    /** Asks for the phone to be unlocked first, unless [unlock] says it need not be. */
+    private fun button(icon: Int, label: Int, what: String, unlock: Boolean = true) = Notification.Action.Builder(
         Icon.createWithResource(context, icon),
         context.getString(label),
-        PendingIntent.getBroadcast(
-            context,
-            0,
-            Intent(context, SwitchReceiver::class.java).setAction(what),
-            PendingIntent.FLAG_IMMUTABLE,
-        ),
-    ).setAuthenticationRequired(true).build()
+        tell(what),
+    ).setAuthenticationRequired(unlock).build()
+
+    private fun tell(what: String) = PendingIntent.getBroadcast(
+        context,
+        0,
+        Intent(context, SwitchReceiver::class.java).setAction(what),
+        PendingIntent.FLAG_IMMUTABLE,
+    )
 
     /** After a restart Android asks again before it shows the app the logs, and only in front. */
     fun resume() = post(
@@ -210,5 +226,6 @@ class Notices(private val context: Context) {
         const val OFF_ID = 43
         private const val FILE_CHANNEL = "files"
         private const val FILE_ID = 44
+        const val RETURNED_ID = 45
     }
 }
