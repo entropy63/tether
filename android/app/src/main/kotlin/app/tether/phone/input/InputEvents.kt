@@ -13,9 +13,11 @@ object Limits {
     const val TEXT = 512
     const val MOVE = 5_000
     const val SCROLL = 2_400
+    /** Milliseconds one move may have taken. */
+    const val OVER = 1_000
 }
 
-enum class MouseButton(val wire: String) { Left("left"), Right("right") }
+enum class MouseButton(val wire: String) { Left("left"), Right("right"), Middle("middle") }
 
 enum class TouchPhase(val wire: String) { Down("down"), Move("move"), Up("up") }
 
@@ -72,7 +74,8 @@ value class PcKey private constructor(val wire: String) {
 
 /** One thing the touchpad or keyboard did. */
 sealed interface InputEvent {
-    data class Move(val dx: Int, val dy: Int) : InputEvent
+    /** [over]: how many milliseconds the finger took. 0 says nothing of it. */
+    data class Move(val dx: Int, val dy: Int, val over: Int = 0) : InputEvent
     /** 120 is one notch of the wheel; positive is away from the person (up). */
     data class Scroll(val dy: Int) : InputEvent
     data class Button(val button: MouseButton, val down: Boolean) : InputEvent
@@ -103,6 +106,7 @@ private fun JsonObjectBuilder.event(event: InputEvent) {
             put("do", "move")
             put("dx", event.dx)
             put("dy", event.dy)
+            if (event.over > 0) put("over", event.over)
         }
         is InputEvent.Scroll -> {
             put("do", "scroll")
@@ -162,11 +166,12 @@ class InputQueue {
             is InputEvent.Move -> {
                 val dx = event.dx.coerceIn(-Limits.MOVE, Limits.MOVE)
                 val dy = event.dy.coerceIn(-Limits.MOVE, Limits.MOVE)
+                val over = event.over.coerceIn(0, Limits.OVER)
                 if (last is InputEvent.Move && fits(last.dx + dx, Limits.MOVE) && fits(last.dy + dy, Limits.MOVE)) {
                     events.removeLast()
-                    put(InputEvent.Move(last.dx + dx, last.dy + dy))
+                    put(InputEvent.Move(last.dx + dx, last.dy + dy, (last.over + over).coerceAtMost(Limits.OVER)))
                 } else {
-                    put(InputEvent.Move(dx, dy))
+                    put(InputEvent.Move(dx, dy, over))
                 }
             }
             is InputEvent.Scroll -> {
