@@ -10,22 +10,29 @@
 //! It lists made-up apps with made-up icons. Three of them cannot be opened: "Locked App"
 //! answers as a locked PC, "Removed App" as one that is gone, "Broken App" as Windows
 //! saying no. "Plain App" has no icon.
+//!
+//! Its two screens show bands of colour that move up, in every size the phone may ask for.
+//! The mouse and the keyboard are taken and do nothing.
 
 use std::io::Write;
 use std::net::Ipv4Addr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use tether_link::screen::{self, Packet, Screen, ScreenAsk, ScreenInfo, ScreenNo, ScreenSource};
 use tether_link::server::{Handler, Server, ServerOptions};
 use tether_link::types::AudioOutput;
 use tether_link::types::{
-    AppEntry, AppIcon, AppList, DiskStats, GpuStats, MediaAction, Mic, Mixer, MixerApp, PhoneMedia, Stats, TvSettings,
-    TvSound, Usage,
+    AppEntry, AppIcon, AppList, Blocked, DiskStats, GpuStats, InputEvent, MediaAction, Mic, Mixer, MixerApp,
+    PhoneMedia, Stats, TvSettings, TvSound, Usage,
 };
 use tether_link::Fingerprint;
 use tether_link::{Command, CommandError, Identity, PhoneStore, Projection, State, WakeTarget};
+
+#[path = "fake-pc-screen/bands.rs"]
+mod bands;
 
 struct Fake {
     state: Mutex<State>,
@@ -101,6 +108,39 @@ fn disc(n: usize) -> Option<Vec<u8>> {
     Some(png)
 }
 
+/// Two pictures a second, each once the phone has shown those before it.
+struct Bands {
+    info: ScreenInfo,
+    on_the_way: u32,
+    n: u32,
+    next: Instant,
+}
+
+impl ScreenSource for Bands {
+    fn info(&self) -> ScreenInfo {
+        self.info.clone()
+    }
+
+    fn next(&mut self, wait: Duration) -> Option<Packet> {
+        if self.on_the_way > 1 || Instant::now() < self.next {
+            std::thread::sleep(wait);
+            return None;
+        }
+        self.on_the_way += 1;
+        self.n += 1;
+        self.next = Instant::now() + Duration::from_millis(500);
+        Some(Packet::Video { key: true, data: bands::picture(self.info.width, self.info.height, self.n) })
+    }
+
+    fn told(&mut self, byte: u8) {
+        match byte {
+            screen::SHOWN => self.on_the_way = self.on_the_way.saturating_sub(1),
+            // Its decoder begins anew: what was on the way is not shown any more.
+            _ => self.on_the_way = 0,
+        }
+    }
+}
+
 impl Fake {
     fn change_app(&self, id: &str, change: impl FnOnce(&mut MixerApp)) -> Result<(), CommandError> {
         let mut mixer = self.mixer.lock().unwrap();
@@ -141,6 +181,29 @@ impl Handler for Fake {
 
     fn state(&self) -> State {
         self.state.lock().unwrap().clone()
+    }
+
+    fn input(
+        &self,
+        _phone: Fingerprint,
+        _connection: u64,
+        _events: &[InputEvent],
+    ) -> Result<Option<Blocked>, CommandError> {
+        Ok(None)
+    }
+
+    fn screen(&self, _phone: Fingerprint, ask: &ScreenAsk) -> Result<Box<dyn ScreenSource>, ScreenNo> {
+        let screen =
+            |id, name: &str, x, primary| Screen { id, name: name.into(), width: 2560, height: 1440, primary, x, y: 0 };
+        let height = u32::from(ask.height);
+        let info = ScreenInfo {
+            screens: vec![screen(0, "Main screen", 0, true), screen(1, "Screen 2", 2560, false)],
+            screen: ask.screen.unwrap_or(0).min(1),
+            width: height * 16 / 9,
+            height,
+            fps: ask.fps,
+        };
+        Ok(Box::new(Bands { info, on_the_way: 0, n: 0, next: Instant::now() }))
     }
 
     fn run(&self, command: &Command) -> Result<(), CommandError> {
@@ -296,11 +359,11 @@ fn main() {
         modifiers: true,
         smooth: true,
         middle: true,
-        p1440: false,
+        p1440: true,
         tv_settings: Some(TvSettings::default()),
         tv_note: None,
         audio_watch: false,
-        screen: None,
+        screen: Some(true),
         scales: vec![tether_link::types::ScreenScale {
             x: 0,
             y: 0,
