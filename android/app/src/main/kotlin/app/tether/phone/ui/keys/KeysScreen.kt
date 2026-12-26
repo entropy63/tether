@@ -4,8 +4,11 @@ import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -44,10 +47,10 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
@@ -55,12 +58,12 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -78,14 +81,20 @@ import app.tether.phone.input.Zoom
 import app.tether.phone.link.Blocked
 import app.tether.phone.ui.Dot
 import app.tether.phone.ui.Glyph
+import app.tether.phone.ui.HEADER_HIGH
+import app.tether.phone.ui.HEADER_UNDER
 import app.tether.phone.ui.Label
 import app.tether.phone.ui.LocalBottomCover
+import app.tether.phone.ui.PAGE_TITLE
+import app.tether.phone.ui.PageHeader
 import app.tether.phone.ui.TextUpTo
 import app.tether.phone.ui.Tile
+import app.tether.phone.ui.headerChip
 import app.tether.phone.ui.keyboardOpen
 import app.tether.phone.ui.phoneKeyboard
 import app.tether.phone.ui.theme.LocalColors
 import app.tether.phone.ui.theme.inter
+import app.tether.phone.ui.touchAround
 import kotlin.math.roundToInt
 
 data class KeysUi(
@@ -175,6 +184,7 @@ fun KeysScreen(
     // A click or a key may move the caret on the PC: the keyboard starts afresh.
     fun act(events: List<InputEvent>) {
         if (events.any { it is InputEvent.Click || it is InputEvent.Button || it is InputEvent.Key }) field.clear()
+        air?.mouse?.let { events.forEach(it::heard) }
         currentSend(events)
     }
     SideEffect { air?.mouse?.out = { act(listOf(it)) } }
@@ -400,13 +410,13 @@ private fun Header(
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current.density
     val title = remember(measurer, density) {
-        (measurer.measure(TITLE, TITLE_STYLE, density = Density(density)).size.width / density).dp
+        (measurer.measure(TITLE, PAGE_TITLE, density = Density(density)).size.width / density).dp
     }
     BoxWithConstraints(modifier) {
         // The title is always whole, and the PC's name gives way. On a narrow phone the text is
         // also a little smaller, so that something is left of the name; else only its dot stays.
         // The screen button counts also while the PC is away: the title must not change its size with it.
-        fun room(buttons: Int) = maxWidth - 8.dp - 12.dp - (HEADER_BUTTON + HEADER_GAP) * buttons - 31.dp
+        fun room(buttons: Int) = maxWidth - 8.dp - 12.dp - (HEADER_HIGH + HEADER_GAP) * buttons - 31.dp
         val others = if (air == null) 1 else 2
         val shown = if (ui.screen == null) others else others + 1
         val most = (room(if (preview) others + 1 else shown) / (title + SHORT_NAME)).coerceIn(0.8f, 1.3f)
@@ -418,9 +428,10 @@ private fun Header(
 }
 
 private const val TITLE = "Keys"
-private val TITLE_STYLE = inter(22f, 750)
-private val HEADER_BUTTON = 48.dp
-private val HEADER_GAP = 6.dp
+private val HEADER_GAP = 8.dp
+private val LOW_WINDOW = 320.dp
+
+private val HEADER_SHAPE = RoundedCornerShape(12.dp)
 
 /** About what "My-PC" takes. */
 private val SHORT_NAME = 46.dp
@@ -435,18 +446,14 @@ private fun HeaderRow(
     air: AirUi?,
 ) {
     val colors = LocalColors.current
-    Row(
-        Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(HEADER_GAP),
-    ) {
-        Label(TITLE, TITLE_STYLE, Modifier.padding(end = 6.dp).testTag("title"), lines = 1)
+    // In a window this low, 4 dp more or less is a row more or less: only what a finger needs is left free.
+    val low = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() } < LOW_WINDOW
+    PageHeader(gap = HEADER_GAP, under = if (low) HEADER_UNDER / 2 else HEADER_UNDER) {
+        Label(TITLE, PAGE_TITLE, Modifier.padding(end = 4.dp).testTag("title"), lines = 1)
         Box(Modifier.weight(1f), Alignment.CenterEnd) {
             Row(
                 Modifier
-                    .clip(RoundedCornerShape(50))
-                    .background(colors.card)
-                    .padding(horizontal = 12.dp, vertical = 7.dp)
+                    .headerChip(colors.card)
                     .then(if (named) Modifier else Modifier.semantics { contentDescription = ui.pcName }),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(7.dp),
@@ -456,23 +463,22 @@ private fun HeaderRow(
             }
         }
         if (air != null) {
-            val shape = RoundedCornerShape(14.dp)
             HeaderButton(
-                R.drawable.ic_air, 22.dp, "Air mouse",
+                R.drawable.ic_air, 20.dp, "Air mouse",
                 fill = if (air.on) colors.selected else colors.card,
                 ink = if (air.on) colors.onSelected else colors.text,
-                Modifier.toggleable(value = air.on, role = Role.Switch, onValueChange = air.switch),
-                high = 40.dp,
-                edge = if (air.on) Modifier.border(1.5.dp, colors.accent, shape) else Modifier,
+                { Modifier.toggleable(air.on, it, null, role = Role.Switch, onValueChange = air.switch) },
+                edge = if (air.on) colors.accent else Color.Transparent,
             )
         }
         ui.screen?.let { on ->
             HeaderButton(
-                R.drawable.ic_monitor, 20.dp, "Show the PC's screen",
+                R.drawable.ic_monitor, 18.dp, "Show the PC's screen",
                 fill = if (on) colors.accent else colors.card,
                 ink = if (on) colors.onAccent else colors.text,
-                Modifier.toggleable(value = on, enabled = !tuning, role = Role.Switch) { toggleScreen() },
-                high = 40.dp,
+                { touches ->
+                    Modifier.toggleable(on, touches, null, enabled = !tuning, role = Role.Switch) { toggleScreen() }
+                },
                 // While tuning there is no picture for it to show or hide.
                 faded = tuning,
             )
@@ -480,12 +486,10 @@ private fun HeaderRow(
         // Beside the air mouse, which is lit already, its settings do not light up as well.
         val lit = tuning && air?.on != true
         HeaderButton(
-            R.drawable.ic_tune, 20.dp, if (air?.on == true) "Air mouse settings" else "Touchpad settings",
+            R.drawable.ic_tune, 18.dp, if (air?.on == true) "Air mouse settings" else "Touchpad settings",
             fill = if (lit) colors.accent else colors.card,
             ink = if (lit) colors.onAccent else colors.text,
-            Modifier.toggleable(tuning, role = Role.Button) { toggleTuning() },
-            // Alone in a small window it must not cost a row.
-            high = 0.dp,
+            { touches -> Modifier.toggleable(tuning, touches, null, role = Role.Button) { toggleTuning() } },
         )
     }
 }
@@ -497,26 +501,24 @@ private fun HeaderButton(
     description: String,
     fill: Color,
     ink: Color,
-    modifier: Modifier,
-    /** What the row gives it of its height; the rest is taken from the margins above and below. */
-    high: Dp,
-    edge: Modifier = Modifier,
+    /** What a finger on it does; where one is shows on what is drawn. */
+    pressed: (MutableInteractionSource) -> Modifier,
+    edge: Color = Color.Transparent,
     faded: Boolean = false,
 ) {
+    val touches = remember { MutableInteractionSource() }
     Box(
         Modifier
-            .layout { measurable, constraints ->
-                val all = measurable.measure(constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity))
-                val given = high.roundToPx()
-                layout(all.width, given) { all.place(0, (given - all.height) / 2) }
-            }
+            .touchAround(sides = true)
             .alpha(if (faded) FADED else 1f)
-            .size(HEADER_BUTTON)
-            .clip(RoundedCornerShape(14.dp))
+            .then(pressed(touches))
+            .semantics { contentDescription = description }
+            .padding(4.dp)
+            .size(HEADER_HIGH)
+            .clip(HEADER_SHAPE)
             .background(fill)
-            .then(edge)
-            .then(modifier)
-            .semantics { contentDescription = description },
+            .border(1.5.dp, edge, HEADER_SHAPE)
+            .indication(touches, LocalIndication.current),
         Alignment.Center,
     ) { Glyph(icon, size, ink) }
 }

@@ -30,7 +30,6 @@ import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
@@ -85,10 +84,14 @@ import app.tether.phone.ui.Dot
 import app.tether.phone.ui.Glyph
 import app.tether.phone.ui.Label
 import app.tether.phone.ui.LocalBottomCover
+import app.tether.phone.ui.PAGE_TITLE
+import app.tether.phone.ui.PageHeader
 import app.tether.phone.ui.Sheet
 import app.tether.phone.ui.TextUpTo
+import app.tether.phone.ui.headerChip
 import app.tether.phone.ui.theme.LocalColors
 import app.tether.phone.ui.theme.inter
+import app.tether.phone.ui.touchAround
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 
@@ -262,24 +265,18 @@ private fun AskForIcons(grid: LazyGridState, cells: List<Cell>, want: (List<Stri
 private fun Header(pcName: String, online: Boolean, back: () -> Unit, modifier: Modifier) {
     val colors = LocalColors.current
     TextUpTo {
-        Row(
-            modifier.fillMaxWidth().heightIn(min = 58.dp).padding(top = 3.dp, bottom = 7.dp),
-            Arrangement.spacedBy(6.dp),
-            Alignment.CenterVertically,
-        ) {
+        PageHeader(modifier, sides = 0.dp, gap = 6.dp, under = 6.dp) {
             Box(
-                Modifier.size(48.dp).clip(RoundedCornerShape(14.dp)).clickable(role = Role.Button, onClick = back),
+                Modifier.touchAround().size(48.dp).clip(RoundedCornerShape(14.dp)).clickable(role = Role.Button, onClick = back),
                 Alignment.Center,
             ) { Glyph(R.drawable.ic_back, 24.dp, description = "Back") }
-            Label("Open an app", inter(22f, 750), Modifier.semantics { heading() }, lines = 1)
+            Label("Open an app", PAGE_TITLE, Modifier.semantics { heading() }, lines = 1)
             // The title is whole, and the PC's name gives way. On a narrow phone only its dot stays.
             BoxWithConstraints(Modifier.weight(1f), Alignment.CenterEnd) {
                 val named = maxWidth >= 76.dp
                 Row(
                     Modifier
-                        .clip(CircleShape)
-                        .background(colors.card)
-                        .padding(horizontal = 12.dp, vertical = 7.dp)
+                        .headerChip(colors.card)
                         .then(if (named) Modifier else Modifier.semantics { contentDescription = pcName }),
                     Arrangement.spacedBy(7.dp),
                     Alignment.CenterVertically,

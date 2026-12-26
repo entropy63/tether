@@ -112,7 +112,7 @@ internal fun Pad(
     val circle = remember { arrayOfNulls<Round>(1) }
     val touchpad = remember(mouse, density) {
         val pad = Touchpad(
-            out = { if (mouse?.passes(it) != false) currentAct(listOf(it)) },
+            out = { currentAct(listOf(it)) },
             later = { millis, run ->
                 val job = scope.launch {
                     delay(millis)

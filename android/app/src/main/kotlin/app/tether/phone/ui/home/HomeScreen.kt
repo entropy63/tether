@@ -64,6 +64,8 @@ import app.tether.phone.ui.BottomFade
 import app.tether.phone.ui.ButtonKind
 import app.tether.phone.ui.Choice
 import app.tether.phone.ui.ConfirmSheet
+import app.tether.phone.ui.HEADER_TOP
+import app.tether.phone.ui.PAGE_TITLE
 import app.tether.phone.ui.Sheet
 import app.tether.phone.ui.Dot
 import app.tether.phone.ui.Glyph
@@ -186,7 +188,7 @@ fun HomeScreen(
             if (ui.appsShown) OpenAnApp(ui.enabled, Modifier.alpha(dim), actions.apps)
         }
 
-        val headerGone = with(LocalDensity.current) { 56.dp.roundToPx() }
+        val headerGone = with(LocalDensity.current) { 50.dp.roundToPx() }
         val compact by remember { derivedStateOf { scroll.value > headerGone } }
         if (compact) SmallHeader(ui)
 
@@ -262,8 +264,8 @@ private fun statusColor(dot: StatusDot): Color = when (dot) {
 @Composable
 private fun Header(ui: HomeUi) {
     val colors = LocalColors.current
-    Column(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 2.dp)) {
-        Label(ui.pcName, inter(22f, 750), lines = 1)
+    Column(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = HEADER_TOP, bottom = 2.dp)) {
+        Label(ui.pcName, PAGE_TITLE, lines = 1)
         Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
             Dot(statusColor(ui.dot))
             Label(ui.status, inter(13f, 450), Modifier.padding(start = 6.dp).testTag("status"), colors.muted)
@@ -279,7 +281,7 @@ private fun SmallHeader(ui: HomeUi) {
             .fillMaxWidth()
             .background(colors.window)
             .drawBehind { drawLine(colors.line, Offset(0f, size.height), Offset(size.width, size.height), 1.dp.toPx()) }
-            .padding(horizontal = 18.dp, vertical = 12.dp),
+            .padding(horizontal = 18.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Label(ui.pcName, inter(17f, 700), Modifier.weight(1f), lines = 1)

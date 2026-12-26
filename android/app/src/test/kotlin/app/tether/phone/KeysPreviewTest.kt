@@ -112,7 +112,8 @@ class KeysPreviewTest {
         assertEquals(370f, full().right.value, 0.5f)
         assertEquals(18f, tag("title").left.value, 0.5f)
         val switch = compose.onNodeWithContentDescription("Touchpad settings").getUnclippedBoundsInRoot()
-        assertEquals(366f, switch.right.value, 0.5f)
+        // It takes a finger 4 dp around what is drawn, which ends at 366.
+        assertEquals(370f, switch.right.value, 0.5f)
     }
 
     @Test

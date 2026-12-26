@@ -161,6 +161,59 @@ class AirPointerTest {
         assertTrue(path.last().second < -4_000)
     }
 
+    /** Down to the floor or up to the ceiling and back again: it ends where it began, and up is up after it. */
+    @Test
+    fun tilted_far_and_back_up_is_still_up() {
+        for ((far, rolls) in listOf(-80.0 to listOf(0.0, 90.0, 180.0, -90.0), 80.0 to listOf(0.0, 180.0))) for (roll in rolls) {
+            val path = Recording(5.6) {
+                Held(up = far * hand(it, 2.0) - far * hand(it - 2.2, 2.0) + 20 * hand(it - 4.4, 1.0), roll = roll)
+            }.path()
+            val (there, back) = path[105].second to path[215].second
+            val name = "to $far, rolled $roll: $there, $back, ${path.last()}"
+            assertTrue(name, if (far < 0) there > 4_000 else there < -4_000)
+            assertTrue(name, abs(back) <= 20)
+            assertTrue(name, path.last().second < back - 900)
+        }
+    }
+
+    @Test
+    fun wherever_it_starts_up_is_up() {
+        val starts = listOf(-88.0, -80.0, -70.0, -60.0, -55.0, -50.0, 0.0, 50.0).flatMap { up ->
+            listOf(0.0, 90.0, 180.0, -90.0).filter { up < 50 || it != 180.0 }.map { up to it }
+        } + listOf(55.0, 70.0, 80.0, 100.0, 125.0).map { it to 0.0 }
+        for ((start, roll) in starts) for (way in listOf(1, -1)) {
+            if (start < -85 && way < 0) continue
+            val end = Recording(1.2) { Held(up = start + way * 20 * hand(it, 1.0), roll = roll) }.end()
+            assertTrue("from $start, rolled $roll, by ${20 * way}: $end", -end.second * way > 600)
+        }
+    }
+
+    /** What a steady turn brings, of all that a turn as slow as that is to bring. */
+    private fun arrives(degrees: Double, held: (Double) -> Held): Double {
+        val end = Recording(4.0, 100, held).end()
+        val all = degrees * DEGREE * 4 * AirPointer.PIXELS * AirPointer.gain((degrees * DEGREE).toFloat())
+        return maxOf(abs(end.first), abs(end.second)) / all
+    }
+
+    @Test
+    fun slow_aiming_gets_there() {
+        for ((degrees, least) in listOf(3.0 to 0.5, 5.0 to 0.8)) {
+            val turned = arrives(degrees) { Held(left = -degrees * it) }
+            val tilted = arrives(degrees) { Held(up = degrees * it) }
+            assertTrue("$degrees degrees a second: $turned, $tilted", turned >= least && tilted >= least)
+        }
+    }
+
+    /** What a sensor says that is a little off. */
+    @Test
+    fun a_steady_error_of_the_sensor_moves_nothing() {
+        for (axis in 0..2) for (way in listOf(-1, 1)) {
+            val pointer = AirPointer { 4f }
+            val rates = FloatArray(3) { if (it == axis) 0.015f * way else 0f }
+            for (i in 0..3_000) assertNull(pointer.move(rates, floatArrayOf(1f, 3f, 9.2f), i * 10_000_000L))
+        }
+    }
+
     @Test
     fun lying_on_its_back_it_turns_too() {
         val turned = Recording(1.5) { Held(left = 30 * hand(it, 1.0)) }.end()
@@ -179,7 +232,7 @@ class AirPointerTest {
 
     @Test
     fun a_very_slow_turn_still_moves_it_by_single_pixels() {
-        val path = Recording(4.0) { Held(left = -4 * it) }.path()
+        val path = Recording(4.0) { Held(left = -3 * it) }.path()
         val steps = path.drop(25).zipWithNext { before, now -> now.first - before.first }
         assertTrue("$steps", steps.all { it in 0..3 } && path.last().first > 100)
     }

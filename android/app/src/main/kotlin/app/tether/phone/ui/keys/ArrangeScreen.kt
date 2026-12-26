@@ -77,10 +77,13 @@ import androidx.compose.ui.unit.offset
 import app.tether.phone.R
 import app.tether.phone.ui.Glyph
 import app.tether.phone.ui.Label
+import app.tether.phone.ui.PAGE_TITLE
+import app.tether.phone.ui.PageHeader
 import app.tether.phone.ui.TextUpTo
 import app.tether.phone.ui.dashedBorder
 import app.tether.phone.ui.theme.LocalColors
 import app.tether.phone.ui.theme.inter
+import app.tether.phone.ui.touchAround
 import kotlin.math.roundToInt
 
 /** "Bigger" and "Smaller", in dp. */
@@ -145,13 +148,11 @@ fun ArrangeScreen(
 private fun Header(cancel: () -> Unit, done: () -> Unit) {
     val colors = LocalColors.current
     TextUpTo {
-        Row(
-            Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 4.dp, bottom = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Label("Arrange", inter(22f, 750), Modifier.weight(1f), lines = 1)
+        PageHeader(sides = 18.dp, under = 6.dp) {
+            Label("Arrange", PAGE_TITLE, Modifier.weight(1f), lines = 1)
             Box(
                 Modifier
+                    .touchAround()
                     .clip(RoundedCornerShape(12.dp))
                     .clickable(role = Role.Button, onClick = cancel)
                     .heightIn(min = SIDE)
@@ -161,6 +162,7 @@ private fun Header(cancel: () -> Unit, done: () -> Unit) {
             val touches = remember { MutableInteractionSource() }
             Box(
                 Modifier
+                    .touchAround()
                     .clickable(touches, indication = null, role = Role.Button, onClick = done)
                     .heightIn(min = SIDE)
                     .padding(start = 4.dp),

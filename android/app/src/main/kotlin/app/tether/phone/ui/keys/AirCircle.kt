@@ -89,10 +89,10 @@ internal data class Round(val x: Float, val y: Float, val wide: Float, val halo:
 /** What is written in the circle. */
 internal data class AirWords(val first: String, val second: String?) {
     companion object {
-        fun of(settings: AirSettings, moving: Boolean, tuning: Boolean): AirWords {
+        fun of(settings: AirSettings, moving: Boolean, tuning: Boolean, loose: Boolean = false): AirWords {
             val hold = settings.move == AirMove.Hold
             return when {
-                moving -> AirWords("Moving", if (hold) "Let go to stop" else "Tap to stop")
+                moving -> AirWords("Moving", if (hold && !loose) "Let go to stop" else "Tap to stop")
                 !hold -> AirWords("Tap to start", null)
                 // The settings beside it say what clicks.
                 else -> AirWords(
@@ -122,7 +122,7 @@ internal fun AirCircle(
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val at = Round.on(maxWidth.value, maxHeight.value, strip)
         SideEffect { round(at) }
-        val words = AirWords.of(air.settings, moving, tuning)
+        val words = AirWords.of(air.settings, moving, tuning, air.mouse.loose)
         val pulse = if (moving) pulse() else null
         val ink = if (moving) colors.onSelected else colors.text
         Box(
@@ -170,20 +170,27 @@ private fun Modifier.airSemantics(
     words: AirWords,
     act: (List<InputEvent>) -> Unit,
 ) = semantics(mergeDescendants = true) {
+    val hold = air.settings.move == AirMove.Hold
+    /** A screen reader started it, and no finger holds it. */
+    val loose = hold && moving && air.mouse.loose
     role = Role.Button
     // All of it, also when the circle is too small to have it written in it.
-    contentDescription = listOfNotNull("Air mouse", words.first.replace('\n', ' '), words.second).joinToString(". ")
+    contentDescription = listOfNotNull(
+        "Air mouse",
+        // That it moves is its state, which is read too.
+        words.first.replace('\n', ' ').takeIf { !moving },
+        if (loose) "Double tap to stop" else words.second,
+    ).joinToString(". ")
     stateDescription = if (moving) "Moving" else "Not moving"
     if (!enabled) {
         disabled()
         return@semantics
     }
     fun turn(): Boolean {
-        if (moving) air.mouse.stop() else air.mouse.start()
+        if (moving) air.mouse.stop() else air.mouse.start(loose = hold)
         return true
     }
-    val hold = air.settings.move == AirMove.Hold
-    if (hold && air.settings.click == AirClick.Screen) {
+    if (hold && !loose && air.settings.click == AirClick.Screen) {
         onClick("Left click") {
             act(listOf(InputEvent.Click(MouseButton.Left)))
             true

@@ -21,16 +21,23 @@ class AirPointer(
     /** The part of the turning that is evened out. */
     private var calmX = 0f
     private var calmY = 0f
-    /** The level line to the phone's right, the last time. */
-    private var across: FloatArray? = null
+    /** What it has been lately, without the trembling: what tells a slow turn from a phone at rest. */
+    private var steadyX = 0f
+    private var steadyY = 0f
+    /**
+     * The level lines to the right of where the phone's top points and of where its back does, the
+     * last time. Each stays on its own side: right stays right, wherever the phone is tilted.
+     */
+    private var byTop: FloatArray? = null
+    private var byBack: FloatArray? = null
 
     /**
      * [rates] in radians a second, as the gyroscope gives them; [gravity] as Android gives it,
      * away from the ground and of any length; [nanos] when that was.
      */
     fun move(rates: FloatArray, gravity: FloatArray, nanos: Long): InputEvent.Move? {
-        val long = length(gravity)
-        if (!long.isFinite() || long < LEAST_GRAVITY || !length(rates).isFinite()) return null
+        val up = up(gravity)
+        if (up == null || !length(rates).isFinite()) return null
         val before = last
         last = nanos
         // The first one, one told twice, or a clock that went back.
@@ -40,7 +47,6 @@ class AirPointer(
         }
         // A reading says nothing about a gap before it.
         val millis = ((nanos - before) / 1e6f).coerceAtMost(LONGEST)
-        val up = FloatArray(3) { gravity[it] / long }
         val turned = -dot(rates, up)
         val tilted = -dot(rates, across(up))
 
@@ -54,38 +60,84 @@ class AirPointer(
         val y = tilted * direct + calmY
 
         val fast = hypot(x, y)
+        // A quick turn is not to hold the rest open long after it.
+        val counts = minOf(1f, FREE_ABOVE / hypot(turned, tilted).coerceAtLeast(FREE_ABOVE))
+        val settle = millis / (STEADY_MS + millis)
+        steadyX += (turned * counts - steadyX) * settle
+        steadyY += (tilted * counts - steadyY) * settle
+        val sure = maxOf(hypot(steadyX, steadyY), fast - TREMBLE)
         // Out of the rest it comes little by little, so that nothing jumps.
-        val far = part(fast, REST_BELOW, FREE_ABOVE) * gain(fast) * PIXELS * speed() * millis / 1_000
+        val far = part(sure, REST_BELOW, FREE_ABOVE) * gain(fast) * PIXELS * speed() * millis / 1_000
         pixels.add(x * far, y * far, millis)
         if (nanos - sentAt < BETWEEN_NANOS) return null
         sentAt = nanos
         return pixels.take()
     }
 
+    /** Starting anew, however the phone is held by now. */
     fun reset() {
+        rest()
+        byTop = null
+        byBack = null
+    }
+
+    /** Nothing of this moves the pointer. Which side is right is still followed. */
+    fun skip(gravity: FloatArray) {
+        rest()
+        up(gravity)?.let(::across)
+    }
+
+    private fun rest() {
         last = null
         sentAt = 0
         calmX = 0f
         calmY = 0f
-        across = null
+        steadyX = 0f
+        steadyY = 0f
         pixels.reset()
     }
+
+    /** Of length 1; `null` when the reading says nothing. */
+    private fun up(gravity: FloatArray): FloatArray? =
+        length(gravity).let { long -> if (!long.isFinite() || long < LEAST_GRAVITY) null else unit(gravity) }
 
     /**
      * The level line to the right of where the phone points. That is its top; held upright, where
      * the top points at the ceiling, it is its back. In between it goes over from one to the other.
      */
     private fun across(up: FloatArray): FloatArray {
-        // top x up, and up x screen.
-        val byTop = unit(floatArrayOf(up[2], 0f, -up[0]))
-        val byBack = unit(floatArrayOf(up[1], -up[0], 0f))
-        val upright = part(abs(up[1]), TOP_BELOW, BACK_ABOVE)
-        val known = across ?: if (upright > 0) byBack else byTop
+        // top x up, and up x screen. The first is as long as the top is level.
+        val top = floatArrayOf(up[2], 0f, -up[0])
+        val back = unit(floatArrayOf(up[1], -up[0], 0f))
+        // Only at the ceiling: at the floor it is the top that points, as with an arm that hangs down.
+        val upright = part(up[1], TOP_BELOW, BACK_ABOVE)
+        var known = byTop
+        if (known == null) {
+            // Its top a little past the ceiling and the screen facing down: over someone who lies.
+            val over = upright > 0 && dot(unit(top), back) < -0.5f
+            known = when {
+                upright > 0.5f || over -> back
+                length(top) > STRAIGHT_DOWN -> unit(top)
+                // It points nowhere yet.
+                else -> return FloatArray(3)
+            }
+            if (upright > 0.5f || over) byBack = back
+        }
         // Tilted on past the ceiling, the top points the other way, but right stays right.
-        val side = if (dot(byTop, known) < 0) -1 else 1
-        val line = unit(FloatArray(3) { byTop[it] * side * (1 - upright) + byBack[it] * upright })
-        return (if (length(line) > 0) line else known).also { across = it }
+        val line = if (length(top) < STRAIGHT) known else beside(unit(top), known)
+        byTop = line
+        if (upright == 0f) {
+            byBack = null
+            return line
+        }
+        val behind = beside(back, byBack ?: line)
+        byBack = behind
+        return unit(FloatArray(3) { line[it] * (1 - upright) + behind[it] * upright })
     }
+
+    /** [line], or the other way along it, so that it is on the side of [known]. */
+    private fun beside(line: FloatArray, known: FloatArray): FloatArray =
+        if (dot(line, known) < 0) FloatArray(3) { -line[it] } else line
 
     companion object {
         // What to change when it does not feel right in the hand. Turning is in radians a second (1 is 57 degrees).
@@ -93,9 +145,12 @@ class AirPointer(
         /** How far a turn goes at the usual pace: about 1920 pixels for 30 degrees. */
         const val PIXELS = 3_600f
         /** Slower than this is a phone at rest. Higher: calmer, but small moves get lost. */
-        const val REST_BELOW = 0.04f
+        const val REST_BELOW = 0.02f
         /** From here on nothing is held back any more. */
-        const val FREE_ABOVE = 0.14f
+        const val FREE_ABOVE = 0.07f
+        /** How much of a turn may be the trembling of the hand, and over how long that is told from a slow turn. */
+        const val TREMBLE = 0.015f
+        const val STEADY_MS = 400f
         /** Turning is evened out below this, and not at all above the other. */
         const val CALM_BELOW = 0.08f
         const val DIRECT_ABOVE = 0.35f
@@ -112,6 +167,10 @@ class AirPointer(
         /** How high the top points, as a sine, for it to be still the top (50 degrees) or only the back (75). */
         private const val TOP_BELOW = 0.766f
         private const val BACK_ABOVE = 0.966f
+
+        /** A top this level or less points up or down, and no longer anywhere else; and the least to start from. */
+        private const val STRAIGHT = 0.1f
+        private const val STRAIGHT_DOWN = 0.02f
 
         /** Milliseconds one reading stands for at most. */
         const val LONGEST = 40f
