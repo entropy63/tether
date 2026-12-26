@@ -10,6 +10,8 @@ import app.tether.phone.ui.screen.FullScreenContent
 import app.tether.phone.ui.screen.PaneUi
 import app.tether.phone.ui.screen.PreviewSettings
 import app.tether.phone.ui.screen.ScreenPane
+import app.tether.phone.ui.screen.ScreenPicker
+import app.tether.phone.ui.screen.ScreenPickerSheet
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.padding
@@ -424,8 +426,13 @@ class ScreenshotTest(private val theme: String) {
         shot("keys")
     }
 
-    private val pane: @Composable () -> Unit = {
-        val info = ScreenInfo(listOf(PcScreen(0, "Screen 1", true), PcScreen(1, "Screen 2", false)), 0, 1280, 720)
+    private val twoScreens = listOf(PcScreen(0, "Main screen", true), PcScreen(1, "Screen 2", false))
+
+    private val pane: @Composable () -> Unit = { Pane(twoScreens) }
+
+    @Composable
+    private fun Pane(screens: List<PcScreen>) {
+        val info = ScreenInfo(screens, 0, 1280, 720)
         val scale = trial.copy(percent = 150, undo = null)
         ScreenPane(
             PaneUi(ScreenUi(ScreenPhase.Showing, info, 0.5f to 0.5f), Quality.WIFI, scale = scale),
@@ -447,6 +454,64 @@ class ScreenshotTest(private val theme: String) {
     fun keys_preview_with_large_text() {
         show { large { WithBar(Tab.Keys) { KeysScreen(previewing, {}, preview = { pane() }) } }() }
         shot("keys-preview-large")
+    }
+
+    @Test
+    fun keys_preview_with_one_screen() {
+        show { WithBar(Tab.Keys) { KeysScreen(previewing, {}, preview = { Pane(twoScreens.take(1)) }) } }
+        shot("keys-preview-one-screen")
+    }
+
+    // The same phone with everything drawn larger, and large text.
+    @Test
+    @Config(qualifiers = "w320dp-h711dp-xhdpi")
+    fun keys_preview_on_a_narrow_phone() {
+        show { large { WithBar(Tab.Keys) { KeysScreen(previewing, {}, preview = { pane() }) } }() }
+        shot("keys-preview-narrow")
+    }
+
+    private fun picker(name: String, screens: List<PcScreen>, text: Float = 1f) {
+        show {
+            val density = LocalDensity.current.density
+            CompositionLocalProvider(LocalDensity provides Density(density, text)) {
+                Column(Modifier.padding(18.dp)) { ScreenPicker(screens, 0) {} }
+            }
+        }
+        shot(name)
+    }
+
+    private val sideBySide = listOf(
+        PcScreen(0, "Main screen", true, 0, 0, 2560, 1440), PcScreen(1, "Screen 2", false, 2560, 0, 2560, 1440),
+    )
+
+    @Test
+    fun screen_picker() = picker("screen-picker", sideBySide)
+
+    @Test
+    fun screen_picker_with_large_text() = picker("screen-picker-large", sideBySide, text = 2f)
+
+    @Test
+    fun screen_picker_with_uneven_screens() {
+        val small = PcScreen(1, "Screen 2", false, 7680, 0, 800, 480)
+        picker("screen-picker-uneven", listOf(PcScreen(0, "Main screen", true, 0, 0, 7680, 2160), small))
+    }
+
+    // As small as they get: six in a row, on a narrow phone with large text.
+    @Test
+    @Config(qualifiers = "w320dp-h711dp-xhdpi")
+    fun screen_picker_with_many_screens() {
+        val six = (0..5).map { PcScreen(it, "Screen ${it + 1}", it == 0, it * 1920, 0, 1920, 1080) }
+        picker("screen-picker-many", six, text = 2f)
+    }
+
+    /** As it is opened: over the page. */
+    @Test
+    fun screen_picker_sheet() {
+        show {
+            WithBar(Tab.Keys) { KeysScreen(previewing, {}, preview = { pane() }) }
+            ScreenPickerSheet(sideBySide.map { if (it.primary) it else it.copy(y = 360, width = 1920, height = 1080) }, 0, {}) {}
+        }
+        shot("screen-picker-sheet")
     }
 
     // About the room that is left above the phone's keyboard.
@@ -471,8 +536,7 @@ class ScreenshotTest(private val theme: String) {
 
     @Test
     fun preview_settings() {
-        val screens = listOf(PcScreen(0, "Screen 1", true), PcScreen(1, "Screen 2", false))
-        show { Column(Modifier.padding(18.dp)) { PreviewSettings(Quality.WIFI, false, screens, 0, {}, {}) } }
+        show { Column(Modifier.padding(18.dp)) { PreviewSettings(Quality.WIFI, false, {}) } }
         shot("preview-settings")
     }
 
@@ -480,7 +544,7 @@ class ScreenshotTest(private val theme: String) {
     fun preview_settings_with_scale() {
         show {
             Column(Modifier.padding(18.dp)) {
-                PreviewSettings(Quality.WIFI, false, emptyList(), null, {}, {}, trial.copy(undo = null))
+                PreviewSettings(Quality.WIFI, false, {}, trial.copy(undo = null))
             }
         }
         shot("preview-settings-scale")

@@ -75,6 +75,8 @@ fun KeysTab(
 
     val canShow = state?.screen != null
     var showScreen by remember { mutableStateOf(screen?.prefs?.on == true) }
+    // Holds for as long as this page is open; then the main screen again.
+    var shownScreen by remember { mutableStateOf<Int?>(null) }
 
     val context = LocalContext.current
     val prefs = remember { TouchpadPrefs(context) }
@@ -118,6 +120,8 @@ fun KeysTab(
                     run = run,
                     feel = feel,
                     lifted = { session?.lifted() },
+                    chosen = shownScreen,
+                    choose = { shownScreen = it },
                 )
             }
         },

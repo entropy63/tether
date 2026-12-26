@@ -36,7 +36,8 @@ class ScreenTools(
  * front, and ends with it. [allowed] is the PC's switch: turning it on there starts
  * the picture here. [inline] is off when there is no room for the small picture;
  * what a finger does in full screen goes to [send], and its touchpad has this [feel]
- * and says when the fingers [lifted].
+ * and says when the fingers [lifted]. The PC shows its [chosen] screen, `null` for its
+ * main one; another is asked for with [choose].
  */
 @Composable
 fun ScreenPreview(
@@ -49,14 +50,16 @@ fun ScreenPreview(
     run: (Command) -> Unit = {},
     feel: TouchFeel = TouchFeel(),
     lifted: () -> Unit = {},
+    chosen: Int? = null,
+    choose: (Int) -> Unit = {},
 ) {
     var metered by remember { mutableStateOf(tools.metered()) }
     var quality by remember { mutableStateOf(tools.prefs.quality(metered)) }
-    var screen by remember { mutableStateOf<Int?>(null) }
     // On mobile data only a tap starts it, also after the app was away.
     var tapped by remember { mutableStateOf(!metered) }
     var tries by remember { mutableIntStateOf(0) }
     var settings by remember { mutableStateOf(false) }
+    var picking by remember { mutableStateOf(false) }
     var full by remember { mutableStateOf(false) }
     var leaving by remember { mutableStateOf(false) }
     var touch by remember { mutableStateOf(tools.prefs.touch) }
@@ -69,7 +72,7 @@ fun ScreenPreview(
         if (allowed && !wasAllowed) tries++
         wasAllowed = allowed
     }
-    LifecycleStartEffect(metered, quality, screen, tapped, tries, active) {
+    LifecycleStartEffect(metered, quality, chosen, tapped, tries, active) {
         // The phone may have changed networks since the last look.
         val now = tools.metered()
         if (now != metered) {
@@ -77,7 +80,7 @@ fun ScreenPreview(
             quality = tools.prefs.quality(now)
             tapped = !now
         } else if (tapped && active) {
-            session = tools.session(decoder, quality.ask(screen))
+            session = tools.session(decoder, quality.ask(chosen))
         }
         onStopOrDispose {
             session?.close()
@@ -123,6 +126,7 @@ fun ScreenPreview(
             modifier = modifier,
             fullScreen = { full = true },
             run = run,
+            pick = { picking = true },
         )
     }
     if (full) {
@@ -140,7 +144,7 @@ fun ScreenPreview(
                 nextScreen = {
                     ui.info?.let { info ->
                         val at = info.screens.indexOfFirst { it.id == info.screen }
-                        screen = info.screens[(at + 1) % info.screens.size].id
+                        choose(info.screens[(at + 1) % info.screens.size].id)
                     }
                 },
                 exit = { leaving = true },
@@ -151,16 +155,25 @@ fun ScreenPreview(
     }
     if (settings) {
         PreviewSettingsSheet(
-            quality, metered, ui.info?.screens.orEmpty(), ui.info?.screen,
+            quality, metered,
             onQuality = {
                 quality = it
                 tools.prefs.save(metered, it)
             },
-            onScreen = { screen = it },
             onDismiss = { settings = false },
             scale = scale,
             run = run,
         )
+    }
+    val screens = ui.info?.screens.orEmpty()
+    // Unplugged meanwhile, or the picture starts again: nothing to choose from.
+    LaunchedEffect(screens.size > 1) { if (screens.size < 2) picking = false }
+    if (picking && screens.size > 1) {
+        ScreenPickerSheet(screens, ui.info?.screen, {
+            // The main one is shown without a choice: the picture need not start again for it.
+            if (it != ui.info?.screen || chosen != null) choose(it)
+            picking = false
+        }) { picking = false }
     }
 }
 
