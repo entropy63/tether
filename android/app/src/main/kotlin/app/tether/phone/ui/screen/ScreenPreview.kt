@@ -132,8 +132,9 @@ fun ScreenPreview(
         tapped = true
         tries++
     }
-    // The main one is shown without a choice: the picture need not start again for it.
-    val show: (Int) -> Unit = { if (it != shown?.id || chosen != null) choose(it) }
+    // The picture need not start again for the one in it, be it without a choice, as the
+    // main one is, or because the one chosen was unplugged.
+    val show: (Int) -> Unit = { if (it != ui.info?.screen && (it != shown?.id || chosen != null)) choose(it) }
     if (inline && !full) {
         ScreenPane(
             pane, onSurface, start,

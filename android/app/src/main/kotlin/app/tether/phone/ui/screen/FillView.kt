@@ -66,13 +66,22 @@ internal class Slide {
         pushed += push
     }
 
-    /** It begins at the [pointer], and after that only [follow]s it if asked to. */
-    fun place(view: IntSize, picture: IntSize, pointer: () -> Pair<Float, Float>?, follow: Boolean): IntOffset {
+    /**
+     * It begins at the [pointer], wherever that is by the time a picture is [seen]. After
+     * that it only [follow]s it if asked to.
+     */
+    fun place(
+        view: IntSize,
+        picture: IntSize,
+        pointer: () -> Pair<Float, Float>?,
+        follow: Boolean,
+        seen: Boolean = true,
+    ): IntOffset {
         val here = if (follow || !begun) pointer() else null
         if (!begun) {
             across.middle = here?.first
             down.middle = here?.second
-            begun = true
+            begun = seen
         }
         val kept = if (follow) here else null
         val push = pushed - done

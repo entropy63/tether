@@ -166,11 +166,16 @@ fun FullScreenContent(
     }
     val info = ui.screen.info
     val shown = info?.screens?.firstOrNull { it.id == info.screen }
-    val shape = if (info == null) 16f / 9f else info.width.toFloat() / info.height
-    // Begins afresh with another screen, another shape of it or another choice.
-    val slide = remember(ui.shown?.id, shape, fill) { Slide() }
-    // By touch the picture stays, once there is one: it would move away under the finger.
-    val follow = !touch || ui.screen.phase == ScreenPhase.Connecting
+    val shape = when {
+        info != null -> info.width.toFloat() / info.height
+        // On its way: it will be about this.
+        ui.shown != null && ui.shown.width > 0 && ui.shown.height > 0 -> ui.shown.width.toFloat() / ui.shown.height
+        else -> 16f / 9f
+    }
+    // Begins afresh with another screen or another choice. Not with another shape: that is
+    // a little different in each quality, as the PC sends even sizes only.
+    val slide = remember(ui.shown?.id, fill) { Slide() }
+    val seen = ui.screen.phase == ScreenPhase.Showing
     var room by remember { mutableStateOf(IntSize.Zero) }
 
     Box(Modifier.fillMaxSize().background(Color.Black).imePadding()) {
@@ -195,7 +200,10 @@ fun FullScreenContent(
             val picture = pictures.single().measure(Constraints.fixed(size.width, size.height))
             // Only this last part runs again when the pointer moves. Not mirrored on phones
             // that are read from right to left.
-            layout(view.width, view.height) { picture.place(slide.place(view, size, pointer, follow)) }
+            layout(view.width, view.height) {
+                // By touch the picture stays: it would move away under the finger.
+                picture.place(slide.place(view, size, pointer, follow = !touch, seen))
+            }
         }
         words(ui.screen.phase)?.let { (message, again) ->
             Box(
@@ -271,16 +279,24 @@ private fun SideButtons(
     val low by remember(density) {
         derivedStateOf { with(density) { room().height in 1 until (EDGE * 2 + SIDE * 3 + GAP * 2).roundToPx() } }
     }
-    var held by remember { mutableStateOf(false) }
+    /** How many fingers are on them. */
+    var held by remember { mutableIntStateOf(0) }
     var touches by remember { mutableIntStateOf(0) }
     val touched = remember {
         Modifier.pointerInput(Unit) {
-            awaitPointerEventScope {
-                while (true) {
-                    val now = awaitPointerEvent(PointerEventPass.Initial).changes.any { it.pressed }
-                    if (now && !held) touches++
-                    held = now
+            var here = 0
+            try {
+                awaitPointerEventScope {
+                    while (true) {
+                        val now = awaitPointerEvent(PointerEventPass.Initial).changes.count { it.pressed }
+                        if (now > here) touches++
+                        held += now - here
+                        here = now
+                    }
                 }
+            } finally {
+                // The button went from under them.
+                held -= here
             }
         }
     }
@@ -291,7 +307,7 @@ private fun SideButtons(
         if (!fades) return@LaunchedEffect
         snapshotFlow { touches to held }.collectLatest { (_, held) ->
             faded = false
-            if (held) return@collectLatest
+            if (held > 0) return@collectLatest
             delay(FADES_AFTER_MS)
             faded = true
         }

@@ -128,6 +128,20 @@ class FillViewTest {
     }
 
     @Test
+    fun until_there_is_a_picture_it_begins_wherever_the_pointer_is_by_then() {
+        val slide = Slide()
+        fun top(seen: Boolean) = slide.place(lying, filled, { pointer }, follow = false, seen).y
+        assertEquals(-40, top(seen = false))
+        pointer = 0.5f to 0.9f
+        assertEquals(-80, top(seen = false))
+        assertEquals(-80, top(seen = true))
+        pointer = 0.5f to 0f
+        assertEquals(-80, top(seen = true))
+        // The picture starts again: it was seen once.
+        assertEquals(-80, top(seen = false))
+    }
+
+    @Test
     fun by_touch_the_pointer_moves_nothing() {
         val slide = Slide()
         assertEquals(-40, slide.top(follow = false))
