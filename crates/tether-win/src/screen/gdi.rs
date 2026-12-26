@@ -107,11 +107,6 @@ impl Gdi {
         if same {
             return Ok(Some(false));
         }
-        // A desktop that is off can come out black. That is no picture to start with.
-        if self.last.is_empty() && now.iter().all(|p| p & 0x00ff_ffff == 0) {
-            seen.black += 1;
-            return Ok(Some(false));
-        }
         seen.new_images += 1;
         self.last.clear();
         self.last.extend(now.iter().map(|p| p | 0xff00_0000));

@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use tauri::{AppHandle, Manager, PhysicalPosition, WebviewUrl, WebviewWindowBuilder};
-use tether_link::screen::{ChildSource, End, Packet, ScreenAsk, ScreenInfo, ScreenNo, ScreenSource};
+use tether_link::screen::{ChildSource, End, Notice, Packet, ScreenAsk, ScreenInfo, ScreenNo, ScreenSource};
 
 /// Starts the program as the screen process.
 pub const FLAG: &str = "--show-screen";
@@ -17,6 +17,8 @@ const BAR_HEIGHT: f64 = 48.0;
 /// The switch, as saved. Off until the person turns it on.
 static ALLOWED: AtomicBool = AtomicBool::new(false);
 static VIEWERS: AtomicUsize = AtomicUsize::new(0);
+/// The last viewing had to look at the screen another way than the first.
+static FELL_BACK: AtomicBool = AtomicBool::new(false);
 
 pub fn allowed() -> bool {
     ALLOWED.load(Ordering::SeqCst)
@@ -34,7 +36,7 @@ pub fn open(app: &AppHandle, ask: &ScreenAsk) -> Result<Box<dyn ScreenSource>, S
     let mut command = Command::new(exe);
     command.arg(FLAG);
     #[cfg(windows)]
-    command.args(tether_win::screen::command_line(ask));
+    command.args(tether_win::screen::command_line(ask, FELL_BACK.swap(false, Ordering::SeqCst)));
     #[cfg(not(windows))]
     let _ = ask;
     let source = ChildSource::start(command)?;
@@ -59,7 +61,13 @@ impl ScreenSource for Watched {
         if !allowed() {
             return Some(Packet::End(End::Stopped));
         }
-        self.source.next(wait)
+        match self.source.next(wait) {
+            Some(Packet::Notice(Notice::Fallback)) => {
+                FELL_BACK.store(true, Ordering::SeqCst);
+                None
+            }
+            packet => packet,
+        }
     }
 
     fn told(&mut self, byte: u8) {

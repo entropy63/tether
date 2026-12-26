@@ -121,6 +121,9 @@ pub enum Notice {
     Hidden,
     /// Pictures follow again.
     Visible,
+    /// Only between Tether and its own screen process: the first way of looking at
+    /// the screen showed nothing and another one is in use.
+    Fallback,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]

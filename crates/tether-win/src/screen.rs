@@ -33,6 +33,10 @@ const SHARPEN_GAP: Duration = Duration::from_millis(200);
 const RETRY: Duration = Duration::from_millis(500);
 /// An encoder that has given nothing for this long is given up.
 const PATIENCE: Duration = Duration::from_secs(2);
+/// The duplication's time for its first picture when it showed nothing at the last
+/// viewing. It hands one out at once when it works, so a lid opened since then is
+/// still noticed.
+const SECOND_CHANCE: Duration = Duration::from_millis(500);
 /// Pictures given after the last change, at most, to get it out of an encoder that
 /// holds some back.
 const FLUSH: u32 = 8;
@@ -167,7 +171,10 @@ fn prepare() -> Result<()> {
     }
 }
 
-/// `height fps [screen]`, as [`command_line`] gives them.
+/// The last argument when the first way of looking showed nothing last time.
+const QUICK: &str = "quick";
+
+/// `height fps [screen] [quick]`, as [`command_line`] gives them.
 fn ask_from(args: &[String]) -> Option<ScreenAsk> {
     let ask = ScreenAsk {
         height: args.first()?.parse().ok()?,
@@ -178,9 +185,10 @@ fn ask_from(args: &[String]) -> Option<ScreenAsk> {
 }
 
 /// The arguments for the process that shows what `ask` asks for.
-pub fn command_line(ask: &ScreenAsk) -> Vec<String> {
+pub fn command_line(ask: &ScreenAsk, quick: bool) -> Vec<String> {
     let mut args = vec![ask.height.to_string(), ask.fps.to_string()];
     args.extend(ask.screen.map(|s| s.to_string()));
+    args.extend(quick.then(|| QUICK.to_string()));
     args
 }
 
@@ -214,13 +222,15 @@ pub fn serve_screen(args: &[String]) -> i32 {
         }
     });
     let listen = move || told.try_recv();
-    i32::from(run(ask, pipeline, listen, send).is_err())
+    let quick = args.iter().any(|a| a == QUICK);
+    i32::from(run(ask, quick, pipeline, listen, send).is_err())
 }
 
 /// The encoder and the way of looking in use at the end; an error: the other side is
 /// gone.
 fn run(
     ask: ScreenAsk,
+    quick: bool,
     pipeline: Pipeline,
     mut listen: impl FnMut() -> std::result::Result<u8, TryRecvError>,
     mut send: impl FnMut(&Packet) -> bool,
@@ -241,6 +251,7 @@ fn run(
     let mut which = Which::Any;
     // The way of looking to start again with, and the one that last showed something.
     let (mut method, mut shown) = (Method::Duplication, None);
+    let mut told_fallback = false;
     let mut flush = 0;
     let mut name = String::new();
     loop {
@@ -326,11 +337,16 @@ fn run(
         let (seen, from) = (p.capture.seen_anything(), p.capture.method);
         if seen {
             (method, shown) = (from, Some(from));
+            if from != Method::Duplication && !told_fallback {
+                told_fallback = true;
+                send(Packet::Notice(Notice::Fallback))?;
+            }
         }
         // Nothing comes of this way of looking. An error from the duplication, or
         // from a way that has worked, is the lock screen: that one is waited out.
+        let patience = if quick && from == Method::Duplication { SECOND_CHANCE } else { PATIENCE };
         let blind = !seen
-            && (p.opened.elapsed() > PATIENCE || (lost && from != Method::Duplication && shown != Some(from)));
+            && (p.opened.elapsed() > patience || (lost && from != Method::Duplication && shown != Some(from)));
         if blind && shown.is_none() {
             // Gone before the next one starts.
             drop(pipeline.take());
@@ -410,7 +426,7 @@ fn try_capture(capture: &mut Capture, secs: u64, say: &mut impl FnMut(String)) -
     let mut lit = false;
     if capture.seen_anything() {
         match capture.picture().and_then(|picture| capture.brightness(&picture)) {
-            Ok(average) => {
+            Ok((average, _)) => {
                 lit = average > 17;
                 say(format!("  average brightness {average} (16 or less is black)"));
             }
@@ -573,7 +589,7 @@ pub fn probe(height: u16, fps: u8, say: &mut impl FnMut(String)) -> i32 {
         }
         Err(TryRecvError::Empty)
     };
-    let used = run(ask, pipeline, listen, |packet| {
+    let used = run(ask, false, pipeline, listen, |packet| {
         match packet {
             Packet::Video { key, data } => {
                 first.get_or_insert_with(|| begun.elapsed());

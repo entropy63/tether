@@ -1,8 +1,9 @@
 //! One screen as pictures on the graphics card, scaled and turned into NV12 by the
 //! card's video processor. There are three ways to see it: Desktop Duplication
 //! first; where that hands out nothing (seen on a laptop with its lid closed),
-//! a plain copy of the desktop (GDI); and last Windows.Graphics.Capture, which
-//! Windows draws a yellow border around.
+//! Windows.Graphics.Capture, which stays on the card and is quiet while nothing
+//! changes, but which Windows draws a yellow border around; and last a plain copy
+//! of the desktop (GDI).
 
 use std::time::{Duration, Instant};
 
@@ -28,12 +29,12 @@ const RING: usize = 4;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Method {
     Duplication,
-    Gdi,
     Graphics,
+    Gdi,
 }
 
 impl Method {
-    pub const ALL: [Method; 3] = [Method::Duplication, Method::Gdi, Method::Graphics];
+    pub const ALL: [Method; 3] = [Method::Duplication, Method::Graphics, Method::Gdi];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -267,6 +268,12 @@ impl Capture {
         };
         match changed {
             Some(changed) => {
+                // A screen that is off can come out black by these two ways, which
+                // is no picture to start with.
+                if changed && self.empty && self.method != Method::Duplication && self.black()? {
+                    self.seen.black += 1;
+                    return Ok(false);
+                }
                 if changed {
                     self.seen.first.get_or_insert_with(|| self.started.elapsed());
                     self.empty = false;
@@ -280,8 +287,14 @@ impl Capture {
         }
     }
 
-    /// The average brightness of a picture from [`Capture::picture`]: 16 is black.
-    pub fn brightness(&mut self, picture: &ID3D11Texture2D) -> Result<u8> {
+    fn black(&mut self) -> Result<bool> {
+        let picture = self.picture()?;
+        Ok(self.brightness(&picture)?.1 <= 17)
+    }
+
+    /// The average and the highest brightness of a picture from
+    /// [`Capture::picture`], of every fourth pixel: 16 is black.
+    pub fn brightness(&mut self, picture: &ID3D11Texture2D) -> Result<(u8, u8)> {
         // SAFETY: the staging copy has the picture's size and format; the first
         // `height` rows of an NV12 picture are its brightness.
         unsafe {
@@ -297,15 +310,18 @@ impl Capture {
             self.context.CopyResource(&staging, picture);
             let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
             self.context.Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?;
-            let (mut sum, mut counted) = (0u64, 0u64);
+            let (mut sum, mut counted, mut highest) = (0u64, 0u64, 0u8);
             for row in (0..desc.Height as usize).step_by(4) {
                 let start = (mapped.pData as *const u8).add(row * mapped.RowPitch as usize);
                 let line = std::slice::from_raw_parts(start, desc.Width as usize);
-                sum += line.iter().step_by(4).map(|&y| u64::from(y)).sum::<u64>();
-                counted += line.len().div_ceil(4) as u64;
+                for &y in line.iter().step_by(4) {
+                    sum += u64::from(y);
+                    highest = highest.max(y);
+                    counted += 1;
+                }
             }
             self.context.Unmap(&staging, 0);
-            Ok((sum / counted.max(1)) as u8)
+            Ok(((sum / counted.max(1)) as u8, highest))
         }
     }
 
