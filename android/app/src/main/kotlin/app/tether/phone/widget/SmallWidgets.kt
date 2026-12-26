@@ -14,10 +14,7 @@ import android.widget.RemoteViews
 import app.tether.phone.MainActivity
 import app.tether.phone.R
 import app.tether.phone.TetherApp
-import app.tether.phone.data.ThemeChoice
 import app.tether.phone.link.Phase
-import app.tether.phone.ui.theme.DarkColors
-import app.tether.phone.ui.theme.LightColors
 import app.tether.phone.ui.theme.TetherColors
 import androidx.compose.ui.graphics.toArgb
 
@@ -78,8 +75,7 @@ private val labels = intArrayOf(R.id.label0, R.id.label1)
 
 fun smallViews(context: Context, model: WidgetModel, kind: SmallKind, id: Int, room: SmallRoom): RemoteViews {
     val views = RemoteViews(context.packageName, if (kind == SmallKind.One) R.layout.widget_one else R.layout.widget_two)
-    val day = if (model.theme == ThemeChoice.Dark) DarkColors else LightColors
-    val night = if (model.theme == ThemeChoice.Light) LightColors else DarkColors
+    val (day, night) = widgetColors(model.theme)
     fun colour(view: Int, method: String, pick: (TetherColors) -> androidx.compose.ui.graphics.Color) =
         views.setColorInt(view, method, pick(day).toArgb(), pick(night).toArgb())
 

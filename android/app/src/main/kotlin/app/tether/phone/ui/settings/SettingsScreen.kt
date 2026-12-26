@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -26,8 +27,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import app.tether.phone.R
 import app.tether.phone.clip.ClipAccess
@@ -157,18 +160,7 @@ fun SettingsScreen(ui: SettingsUi, actions: SettingsActions, modifier: Modifier 
 
             CopyCheckTile(ui.copy, actions.checkCopies, actions.tryOtherWays, noticer = actions.setup.noticer)
 
-            Tile(Modifier.fillMaxWidth()) {
-                TileTitle("Theme")
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    ThemeChoice.entries.forEach { choice ->
-                        Choice(
-                            selected = ui.theme == choice,
-                            onClick = { actions.theme(choice) },
-                            modifier = Modifier.weight(1f),
-                        ) { Label(choice.name, inter(13f, 600)) }
-                    }
-                }
-            }
+            ThemeTile(ui.theme, actions.theme)
 
             Tile(Modifier.fillMaxWidth()) {
                 TileTitle("Paired PC")
@@ -225,6 +217,37 @@ fun SettingsScreen(ui: SettingsUi, actions: SettingsActions, modifier: Modifier 
                 actions.removePc()
             },
         )
+    }
+}
+
+@Composable
+internal fun ThemeTile(chosen: ThemeChoice, choose: (ThemeChoice) -> Unit) {
+    val names = inter(13f, 600)
+    val measurer = rememberTextMeasurer()
+    val widest = with(LocalDensity.current) {
+        ThemeChoice.entries.maxOf { measurer.measure(it.name, names).size.width }.toDp()
+    }
+    val (gap, side) = 6.dp to 4.dp
+    Tile(Modifier.fillMaxWidth()) {
+        TileTitle("Theme")
+        BoxWithConstraints {
+            // Two and two where the longest name would not fit into a fourth.
+            val across = if (widest + side * 2 <= (maxWidth - gap * 3) / 4) 4 else 2
+            Column(verticalArrangement = Arrangement.spacedBy(gap)) {
+                ThemeChoice.entries.chunked(across).forEach { row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
+                        row.forEach { choice ->
+                            Choice(
+                                selected = chosen == choice,
+                                onClick = { choose(choice) },
+                                modifier = Modifier.weight(1f),
+                                padding = PaddingValues(horizontal = side, vertical = 9.dp),
+                            ) { Label(choice.name, names) }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

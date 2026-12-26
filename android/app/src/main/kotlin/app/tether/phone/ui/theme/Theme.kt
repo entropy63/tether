@@ -2,6 +2,7 @@
 
 package app.tether.phone.ui.theme
 
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
@@ -20,6 +21,7 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import app.tether.phone.R
+import app.tether.phone.data.ThemeChoice
 
 /** The colours of design.md, "Midnight". */
 @Immutable
@@ -67,6 +69,17 @@ val DarkColors = TetherColors(
     onDanger = Color(0xFF2A0A12),
 )
 
+/** [DarkColors] for a screen that is off where it is black. */
+val BlackColors = DarkColors.copy(
+    window = Color(0xFF000000),
+    card = Color(0xFF0B0D18),
+    raise = Color(0xFF151626),
+    line = Color(0xFF242542),
+    selected = Color(0xFF1F1D46),
+    warnFill = Color(0xFF2A2208),
+    dangerFill = Color(0xFF2B141E),
+)
+
 val LightColors = TetherColors(
     dark = false,
     window = Color(0xFFF3F5FC),
@@ -91,6 +104,17 @@ val LightColors = TetherColors(
 
 val LocalColors = staticCompositionLocalOf { DarkColors }
 
+/** What this choice looks like. Black comes only by choice, never with the system's night. */
+fun ThemeChoice.colors(night: Boolean): TetherColors = when (this) {
+    ThemeChoice.System -> if (night) DarkColors else LightColors
+    ThemeChoice.Dark -> DarkColors
+    ThemeChoice.Black -> BlackColors
+    ThemeChoice.Light -> LightColors
+}
+
+@Composable
+fun ThemeChoice.colors(): TetherColors = colors(isSystemInDarkTheme())
+
 private val Inter = FontFamily(
     listOf(400, 450, 500, 550, 600, 650, 700, 750, 800).map {
         Font(R.font.inter, FontWeight(it), variationSettings = FontVariation.Settings(FontVariation.weight(it)))
@@ -107,10 +131,9 @@ fun inter(size: Float, weight: Int, lineHeight: Float = 1.22f, spacing: TextUnit
 )
 
 @Composable
-fun TetherTheme(dark: Boolean, content: @Composable () -> Unit) {
-    val colors = if (dark) DarkColors else LightColors
+fun TetherTheme(colors: TetherColors, content: @Composable () -> Unit) {
     // Material is only used for the slider and the sheets; give it the same colours.
-    val scheme = (if (dark) darkColorScheme() else lightColorScheme()).copy(
+    val scheme = (if (colors.dark) darkColorScheme() else lightColorScheme()).copy(
         primary = colors.accent,
         onPrimary = colors.onAccent,
         background = colors.window,
