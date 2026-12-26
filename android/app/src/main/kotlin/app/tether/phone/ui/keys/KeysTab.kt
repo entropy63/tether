@@ -47,6 +47,7 @@ import app.tether.phone.link.Command
 import app.tether.phone.link.LinkUi
 import app.tether.phone.link.Phase
 import app.tether.phone.screen.PcScreen
+import app.tether.phone.ui.KeptDirection
 import app.tether.phone.ui.screen.ScreenPreview
 import app.tether.phone.ui.screen.ScreenTools
 import kotlinx.coroutines.delay
@@ -136,6 +137,8 @@ fun KeysTab(
             air.settings = airSettings
             air.on = airOn
         }
+        // Rolled in the hand, the phone would turn its screen under the finger, and up would be left.
+        if (airOn && !fullScreen && !arranging) KeptDirection()
         AirLife(
             air, airTools.calls,
             possible = airOn && online && !fullScreen && !arranging,

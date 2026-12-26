@@ -24,6 +24,7 @@ import app.tether.phone.screen.ScreenPrefs
 import app.tether.phone.screen.ScreenSession
 import app.tether.phone.screen.ScreenUi
 import app.tether.phone.screen.VideoDecoder
+import app.tether.phone.ui.LyingDown
 import app.tether.phone.ui.keys.TouchFeel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow

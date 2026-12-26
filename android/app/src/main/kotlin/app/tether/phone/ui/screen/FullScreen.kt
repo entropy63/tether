@@ -1,9 +1,5 @@
 package app.tether.phone.ui.screen
 
-import android.app.Activity
-import android.content.Context
-import android.content.ContextWrapper
-import android.content.pm.ActivityInfo
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityManager
@@ -522,23 +518,5 @@ private fun Immersive() {
             }
         }
         onDispose {}
-    }
-}
-
-private fun Context.activity(): Activity? = when (this) {
-    is Activity -> this
-    is ContextWrapper -> baseContext.activity()
-    else -> null
-}
-
-/** The phone is held sideways while this is shown. */
-@Composable
-internal fun LyingDown() {
-    val context = LocalContext.current
-    DisposableEffect(context) {
-        val activity = context.activity()
-        val before = activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-        activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-        onDispose { activity?.requestedOrientation = before }
     }
 }

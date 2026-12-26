@@ -1,12 +1,14 @@
 package app.tether.phone
 
 import android.content.Context
+import android.content.pm.ActivityInfo
 import android.hardware.Sensor
 import android.hardware.SensorManager
 import android.hardware.display.DisplayManager
 import android.os.Looper
 import android.os.SystemClock
 import android.view.Display
+import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.Surface
 import android.view.View
@@ -83,7 +85,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.SensorBuilder
+import org.robolectric.shadows.ShadowInputEvent
 import org.robolectric.shadows.ShadowDisplayManager
 
 /** A phone that can be rung. */
@@ -217,13 +221,11 @@ class AirTabTest {
         assertTrue("\"move\"" in turn())
     }
 
-    private fun press(code: Int, down: Boolean, repeat: Int = 0) {
+    private fun press(code: Int, down: Boolean, repeat: Int = 0, device: InputDevice? = null) {
         val now = SystemClock.uptimeMillis()
-        compose.runOnUiThread {
-            passed = !compose.activity.dispatchKeyEvent(
-                KeyEvent(now, now, if (down) KeyEvent.ACTION_DOWN else KeyEvent.ACTION_UP, code, repeat),
-            )
-        }
+        val event = KeyEvent(now, now, if (down) KeyEvent.ACTION_DOWN else KeyEvent.ACTION_UP, code, repeat)
+        Shadow.extract<ShadowInputEvent>(event).setDevice(device)
+        compose.runOnUiThread { passed = !compose.activity.dispatchKeyEvent(event) }
         compose.waitForIdle()
     }
 
@@ -401,6 +403,8 @@ class AirTabTest {
     @Test
     fun it_stops_when_a_message_does_not_get_there() = stops("message lost") {
         pc.gone = true
+        // Not while it is quiet after the button.
+        SystemClock.sleep(100)
         compose.runOnUiThread { motion.turn(200) }
     }
 
@@ -412,6 +416,8 @@ class AirTabTest {
     @Test
     fun it_stops_when_windows_refuses() = stops("refused") {
         pc.blocked = Blocked.LockScreen
+        // Not while it is quiet after the button.
+        SystemClock.sleep(100)
         compose.runOnUiThread { motion.turn(200) }
     }
 
@@ -423,12 +429,16 @@ class AirTabTest {
         compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
     }
 
-    @Test
-    fun it_stops_when_the_preview_covers_the_phone() {
+    private fun withPreview() {
         ScreenPrefs(app).on = true
         tools = ScreenTools(ScreenPrefs(app), { false }) { decoder, ask ->
             ScreenSession(StillScreen(), decoder, ask, CoroutineScope(Dispatchers.Unconfined), Dispatchers.IO)
         }
+    }
+
+    @Test
+    fun it_stops_when_the_preview_covers_the_phone() {
+        withPreview()
         show(AirSettings(AirMove.Toggle, AirClick.Volume))
         compose.waitUntil(10_000) {
             compose.onAllNodesWithContentDescription("Full screen").fetchSemanticsNodes().isNotEmpty()
@@ -582,6 +592,180 @@ class AirTabTest {
     }
 
     @Test
+    fun a_press_that_was_taken_is_taken_to_its_end_also_when_the_page_is_left() {
+        show(AirSettings(click = AirClick.Volume))
+        val android = reachesAndroid()
+        for (back in listOf(false, true)) for ((code, down, up) in both) {
+            press(code, down = true)
+            assertEquals("[$down]", pc.all())
+            here = false
+            compose.waitForIdle()
+            repeat(3) {
+                press(code, down = true, repeat = it + 1)
+                assertFalse("held on", android())
+            }
+            here = back
+            compose.waitForIdle()
+            press(code, down = true, repeat = 4)
+            assertFalse("held on", android())
+            press(code, down = false)
+            assertFalse("let go", android())
+            assertEquals("once", 2, pc.all().split(up).size)
+            press(code, down = true)
+            assertEquals("the next one is as always", !back, android())
+            press(code, down = false)
+            here = true
+            compose.waitForIdle()
+            pc.all()
+        }
+    }
+
+    /** A headset or a remote: its buttons are for its sound. */
+    @Test
+    fun the_volume_buttons_of_another_device_stay_android_s() {
+        show(AirSettings(click = AirClick.Volume))
+        val android = reachesAndroid()
+        val builder = Class.forName("android.view.InputDevice\$Builder")
+        fun device(external: Boolean): InputDevice {
+            val made = builder.getConstructor().newInstance()
+            builder.getMethod("setExternal", Boolean::class.java).invoke(made, external)
+            return builder.getMethod("build").invoke(made) as InputDevice
+        }
+        val remote = device(external = true)
+        val phone = device(external = false)
+        for ((code, down, _) in both) {
+            for (act in listOf(true, false)) {
+                press(code, down = act, device = remote)
+                assertTrue(android())
+            }
+            assertEquals("", pc.all())
+            press(code, down = true, device = phone)
+            assertFalse(android())
+            assertEquals("[$down]", pc.all())
+            press(code, down = false, device = phone)
+            pc.all()
+        }
+    }
+
+    @Test
+    fun the_jolt_of_a_button_does_not_move_the_pointer_off_its_target() {
+        show(AirSettings(AirMove.Toggle, AirClick.Volume))
+        start(AirMove.Toggle)
+        val left = compose.onNodeWithText("Left click").fetchSemanticsNode().boundsInRoot.center
+        /** What moves right with it, in the 60 ms after it, and later. */
+        fun quietThen(what: String, press: () -> Unit) {
+            turn()
+            press()
+            compose.runOnUiThread { motion.turn(200) }
+            compose.waitForIdle()
+            assertFalse("$what: at once", "\"move\"" in pc.all())
+            assertTrue("$what: after it", "\"move\"" in turn())
+        }
+        for ((code, _, _) in both) {
+            quietThen("volume down") { press(code, down = true) }
+            quietThen("volume up") { press(code, down = false) }
+        }
+        quietThen("button down") { compose.onRoot().performTouchInput { down(left) } }
+        quietThen("button up") { compose.onRoot().performTouchInput { up() } }
+    }
+
+    @Test
+    fun beside_the_circle_a_tap_clicks_also_with_the_volume_buttons() {
+        show(AirSettings(click = AirClick.Volume))
+        circle().performTouchInput { click() }
+        compose.mainClock.advanceTimeBy(500)
+        compose.waitForIdle()
+        assertFalse("click" in pc.all())
+        compose.onNodeWithTag("touchpad").performTouchInput { click(Offset(40f, 40f)) }
+        compose.mainClock.advanceTimeBy(500)
+        compose.waitForIdle()
+        assertTrue("""{"do":"click","button":"left"}""" in pc.all())
+    }
+
+    // The screen keeps its direction.
+
+    private val direction get() = compose.activity.requestedOrientation
+
+    @Test
+    fun the_screen_keeps_its_direction_while_it_is_on_and_not_longer() {
+        on = false
+        show()
+        val before = direction
+        fun kept(why: String, now: Boolean) {
+            compose.waitForIdle()
+            assertEquals(why, if (now) ActivityInfo.SCREEN_ORIENTATION_LOCKED else before, direction)
+        }
+        kept("off", false)
+        on = true
+        kept("on", true)
+        link = LinkUi(Phase.Off, "My-PC", null)
+        kept("also without the PC", true)
+        on = false
+        kept("switched off", false)
+        on = true
+        here = false
+        kept("page left", false)
+        here = true
+        kept("back again", true)
+        arranging = true
+        kept("the page gives way to another", false)
+        arranging = false
+        kept("and comes back", true)
+        compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+        assertEquals("app left", before, direction)
+        compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        kept("app in front again", true)
+        show(motion = FakeMotion(there = false))
+        kept("no gyroscope", false)
+    }
+
+    /** The preview over the whole phone wants it lying down. Whoever comes or goes first, it has it so. */
+    @Test
+    fun the_full_preview_has_its_own_direction_and_the_two_do_not_fight() {
+        withPreview()
+        on = false
+        show()
+        val before = direction
+        fun is_(why: String, wanted: Int) {
+            compose.waitForIdle()
+            assertEquals(why, wanted, direction)
+        }
+        fun open() {
+            compose.waitUntil(10_000) {
+                compose.onAllNodesWithContentDescription("Full screen").fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithContentDescription("Full screen").performClick()
+            is_("open", ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE)
+        }
+        fun close() {
+            compose.onNodeWithContentDescription("Options").performClick()
+            compose.onNodeWithText("Exit full screen").performClick()
+        }
+        // Kept before it, and still after it.
+        on = true
+        is_("on", ActivityInfo.SCREEN_ORIENTATION_LOCKED)
+        open()
+        close()
+        is_("on before and after", ActivityInfo.SCREEN_ORIENTATION_LOCKED)
+        // Switched off under it.
+        open()
+        on = false
+        is_("off under it", ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE)
+        close()
+        is_("off after it", before)
+        // Switched on under it.
+        open()
+        on = true
+        is_("on under it", ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE)
+        close()
+        is_("on after it", ActivityInfo.SCREEN_ORIENTATION_LOCKED)
+        // The page goes with the preview still over it.
+        open()
+        here = false
+        is_("all gone", before)
+    }
+
+    @Test
     fun a_press_that_began_as_a_click_never_ends_as_a_change_of_the_sound() {
         show(AirSettings(click = AirClick.Volume))
         val android = reachesAndroid()
@@ -666,6 +850,30 @@ class AirTabTest {
         circle().performSemanticsAction(SemanticsActions.OnClick)
         compose.waitForIdle()
         assertTrue("""{"do":"click","button":"left"}""" in pc.all())
+        // Nothing is held: it says how to stop it, and does that.
+        does("Start")
+        val said = circle().fetchSemanticsNode().config.let {
+            it[SemanticsProperties.ContentDescription] + it[SemanticsProperties.StateDescription]
+        }.joinToString(". ")
+        assertEquals("Air mouse. Double tap to stop. Moving", said)
+        compose.onNodeWithText("Let go to stop", useUnmergedTree = true).assertDoesNotExist()
+        circle().performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitForIdle()
+        assertFalse(moving())
+        assertFalse("click" in pc.all())
+        // A finger does the same.
+        does("Start")
+        circle().performTouchInput { click() }
+        compose.waitForIdle()
+        assertFalse(moving())
+        assertFalse("click" in pc.all())
+        // And one that holds it is told to let go.
+        press()
+        assertEquals(
+            "Air mouse. Let go to stop",
+            circle().fetchSemanticsNode().config[SemanticsProperties.ContentDescription].single(),
+        )
+        lift()
         show(AirSettings(AirMove.Toggle))
         circle().performSemanticsAction(SemanticsActions.OnClick)
         compose.waitForIdle()

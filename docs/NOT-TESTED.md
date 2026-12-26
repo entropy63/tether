@@ -250,6 +250,8 @@ sensor. Only a real phone and PC show:
 - The real gyroscope: how much it drifts and how often it reports, a phone without Android's
   gravity sensor, and which way is up while lying down with the phone held overhead.
 - The pointer at the moment of a tap: whether 60 ms are enough for the shake of the finger.
+- That the phone's screen stays as it is while the phone is rolled in the hand with auto-rotate on,
+  and turns again after the air mouse is switched off.
 - The volume buttons on a Samsung: that no volume bar shows, and that both held at once do
   not do something of Android's own.
 - A call that comes in, by the phone and by another app, and that the volume buttons then
