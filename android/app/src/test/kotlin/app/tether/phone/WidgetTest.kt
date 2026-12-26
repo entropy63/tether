@@ -169,7 +169,7 @@ class WidgetTest {
         val slots = intArrayOf(R.id.button0, R.id.button1, R.id.button2, R.id.button3, R.id.button4)
         WidgetButton.entries.chunked(WidgetButtons.MAX).forEach { buttons ->
             listOf(Phase.Online, Phase.Off).forEach { phase ->
-                val view = drawn(WidgetModel(true, "Ali-PC", phase, SampleState, buttons, ThemeChoice.System))
+                val view = drawn(WidgetModel(true, "My-PC", phase, SampleState, buttons, ThemeChoice.System))
                 buttons.indices.forEach { i ->
                     val slot = view.findViewById<View>(slots[i])
                     assertEquals(View.VISIBLE, slot.visibility)

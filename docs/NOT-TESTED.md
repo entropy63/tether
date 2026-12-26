@@ -164,7 +164,7 @@ whether its state really follows the sound is itself untested.
 
 ## Memory on a real PC (open)
 
-- Tether 0.6.0 on Ali's main PC held 251 MB in 8 processes (tether 27 MB, 7 web view
+- Tether 0.6.0 on the main PC held 251 MB in 8 processes (tether 27 MB, 7 web view
   helpers), at 0% processor. Whether a window was open is not known.
 - From the code: the popup's window lives as long as Tether, so its helpers always
   do. The settings window is destroyed when closed, and nothing else makes a window.

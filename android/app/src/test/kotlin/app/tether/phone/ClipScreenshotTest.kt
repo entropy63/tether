@@ -289,7 +289,7 @@ class ClipScreenshotTest(private val theme: String) {
             SettingsUi(
                 theme = ThemeChoice.Dark,
                 widgetButtons = WidgetButtons.DEFAULT,
-                pcName = "Ali-PC",
+                pcName = "My-PC",
                 phase = Phase.Online,
                 pairedAt = 1_798_070_400_000,
                 version = "0.1.0",
@@ -316,7 +316,7 @@ class ClipScreenshotTest(private val theme: String) {
     fun home_with_bar() {
         show(Tab.Home) {
             HomeScreen(
-                homeUi(LinkUi(Phase.Online, "Ali-PC", SampleState, SampleState)),
+                homeUi(LinkUi(Phase.Online, "My-PC", SampleState, SampleState)),
                 HomeActions(),
                 phoneName = "Galaxy S23 Ultra",
             )
@@ -326,7 +326,7 @@ class ClipScreenshotTest(private val theme: String) {
 
     private fun home(scrolledTo: Int) = show(Tab.Home) {
         HomeScreen(
-            homeUi(LinkUi(Phase.Online, "Ali-PC", SampleState, SampleState)),
+            homeUi(LinkUi(Phase.Online, "My-PC", SampleState, SampleState)),
             HomeActions(),
             phoneName = "Galaxy S23 Ultra",
             scroll = ScrollState(scrolledTo),

@@ -157,11 +157,11 @@ class AnswersTest {
 
     @Test
     fun open_gives_the_handle_and_the_record_to_store() {
-        val opened = Answers.open("""{"ok":{"handle":7,"record":{"pc":"ab","name":"Ali-PC","port":47820}}}""")
+        val opened = Answers.open("""{"ok":{"handle":7,"record":{"pc":"ab","name":"My-PC","port":47820}}}""")
         val value = (opened as Answer.Ok).value
         assertEquals(7L, value.handle)
-        assertEquals("""{"pc":"ab","name":"Ali-PC","port":47820}""", value.record)
-        assertEquals("Ali-PC", Answers.pcName(value.record))
+        assertEquals("""{"pc":"ab","name":"My-PC","port":47820}""", value.record)
+        assertEquals("My-PC", Answers.pcName(value.record))
     }
 
     @Test
@@ -211,16 +211,16 @@ class WidgetButtonsTest {
     fun only_restart_and_shut_down_ask_first() {
         val asking = setOf(WidgetButton.Restart, WidgetButton.ShutDown)
         WidgetButton.entries.forEach { assertEquals(it in asking, WidgetButtons.needsConfirm(it)) }
-        assertEquals("Shut down Ali-PC?", confirmationFor(Command.ShutDown, "Ali-PC")?.question)
-        assertEquals("Restart Ali-PC?", confirmationFor(Command.Restart, "Ali-PC")?.question)
+        assertEquals("Shut down My-PC?", confirmationFor(Command.ShutDown, "My-PC")?.question)
+        assertEquals("Restart My-PC?", confirmationFor(Command.Restart, "My-PC")?.question)
         listOf(Command.Sleep, Command.Lock, Command.CancelTimer, Command.PlayPause)
-            .forEach { assertNull(confirmationFor(it, "Ali-PC")) }
+            .forEach { assertNull(confirmationFor(it, "My-PC")) }
     }
 }
 
 class HomeModelTest {
     private fun ui(phase: Phase, state: PcState? = null, last: PcState? = null) =
-        homeUi(LinkUi(phase, "Ali-PC", state, last))
+        homeUi(LinkUi(phase, "My-PC", state, last))
 
     @Test
     fun online_shows_the_state_and_no_wake() {
@@ -329,9 +329,9 @@ class PairingTest {
 
     @Test
     fun the_name_in_a_code_is_cleaned_before_it_is_shown() {
-        assertEquals("Ali-PC", pcNameInCode(codeFor("Ali-PC")))
+        assertEquals("My-PC", pcNameInCode(codeFor("My-PC")))
         // Line breaks, a bell, a direction override and a zero width space.
-        assertEquals("Ali PC evil", pcNameInCode(codeFor("  Ali\\n\\tPC\\u0007 \\u202eevil\\u200b  ")))
+        assertEquals("My PC evil", pcNameInCode(codeFor("  My\\n\\tPC\\u0007 \\u202eevil\\u200b  ")))
         assertEquals(40, pcNameInCode(codeFor("x".repeat(500)))?.length)
         // Never half of a character that takes two.
         assertEquals("\uD83D\uDE00".repeat(40), cleanName("\uD83D\uDE00".repeat(60)))

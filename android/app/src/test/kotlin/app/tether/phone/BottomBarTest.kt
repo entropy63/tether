@@ -206,7 +206,7 @@ class BottomBarTest {
     fun the_home_page_scrolls_its_last_button_clear() {
         show(Tab.Home) {
             HomeScreen(
-                homeUi(LinkUi(Phase.Online, "Ali-PC", SampleState, SampleState)),
+                homeUi(LinkUi(Phase.Online, "My-PC", SampleState, SampleState)),
                 HomeActions(), phoneName = "Galaxy S23 Ultra", scroll = ScrollState(100_000),
             )
         }
@@ -220,7 +220,7 @@ class BottomBarTest {
 
     @Test
     fun keys_and_mouse_stay_above_the_bar() {
-        show(Tab.Keys) { KeysScreen(KeysUi("Ali-PC", enabled = true), {}) }
+        show(Tab.Keys) { KeysScreen(KeysUi("My-PC", enabled = true), {}) }
         for (navigation in listOf(0, 24, 48)) {
             compose.insets(compose.activity, navigation)
             val keyboard = compose.onNodeWithText("Show keyboard").getUnclippedBoundsInRoot()
@@ -369,7 +369,7 @@ class BottomBarTest {
     @Test
     fun with_the_keyboard_up_there_is_no_bar_and_the_page_ends_above_it() {
         val app = RuntimeEnvironment.getApplication() as TetherApp
-        app.store.savePaired("""{"pc":"ab","name":"Ali-PC"}""")
+        app.store.savePaired("""{"pc":"ab","name":"My-PC"}""")
         val fake = FakeClipboard(history = many)
         compose.setContent { TetherTheme(dark = true) { AppRoot(app, fake, FakeCheck(available = false)) } }
         compose.onNodeWithText("Clipboard").performClick()

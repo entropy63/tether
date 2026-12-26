@@ -51,7 +51,7 @@ class AppRootTest {
 
     @Before
     fun paired() {
-        app.store.savePaired("""{"pc":"ab","name":"Ali-PC"}""")
+        app.store.savePaired("""{"pc":"ab","name":"My-PC"}""")
         compose.setContent { TetherTheme(dark = true) { AppRoot(app, clipboard, check) } }
         compose.waitForIdle()
     }

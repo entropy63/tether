@@ -72,16 +72,16 @@ class PairingFlowTest {
 
     @Test
     fun saying_no_sends_nothing_and_the_camera_does_not_ask_again() {
-        show(current = "Ali-PC")
+        show(current = "My-PC")
         scan()
-        compose.onNodeWithText("Replace Ali-PC with Office-PC?").assertExists()
+        compose.onNodeWithText("Replace My-PC with Office-PC?").assertExists()
         compose.onNodeWithText("Cancel").performClick()
         scan()
-        compose.onNodeWithText("Replace Ali-PC with Office-PC?").assertDoesNotExist()
+        compose.onNodeWithText("Replace My-PC with Office-PC?").assertDoesNotExist()
         assertEquals(emptyList<String>(), sent)
         compose.onNodeWithText("Try again").performScrollTo().performClick()
         scan()
-        compose.onNodeWithText("Replace Ali-PC with Office-PC?").assertExists()
+        compose.onNodeWithText("Replace My-PC with Office-PC?").assertExists()
     }
 
     @Test

@@ -71,7 +71,7 @@ class SmallWidgetTest {
         note: String? = null,
         room: SmallRoom = SmallRoom.Status,
     ): View {
-        val model = WidgetModel(true, "Ali-PC", phase, SampleState, buttons.toList(), ThemeChoice.System, note)
+        val model = WidgetModel(true, "My-PC", phase, SampleState, buttons.toList(), ThemeChoice.System, note)
         return smallViews(app, model, kind, 7, room).apply(app, FrameLayout(app))
     }
 
@@ -132,7 +132,7 @@ class SmallWidgetTest {
             texts(drawn(SmallKind.Two, Phase.Off, WidgetButton.Wake, WidgetButton.Sleep)),
         )
         assertEquals(
-            listOf("Ali-PC", "Wake", "Sleep"),
+            listOf("My-PC", "Wake", "Sleep"),
             texts(drawn(SmallKind.Two, Phase.Online, WidgetButton.Wake, WidgetButton.Sleep)),
         )
     }
@@ -206,7 +206,7 @@ class SmallWidgetTest {
     fun shut_down_still_asks_first_from_a_small_widget() {
         val id = place(SmallKind.One)
         SmallWidgets.choose(app, id, listOf(WidgetButton.ShutDown))
-        val model = WidgetModel(true, "Ali-PC", Phase.Online, SampleState, listOf(WidgetButton.ShutDown), ThemeChoice.System)
+        val model = WidgetModel(true, "My-PC", Phase.Online, SampleState, listOf(WidgetButton.ShutDown), ThemeChoice.System)
         val view = smallViews(app, model, SmallKind.One, id, SmallRoom.Labels).apply(app, FrameLayout(app))
         view.findViewById<View>(R.id.button0).performClick()
         shadowOf(Looper.getMainLooper()).idle()

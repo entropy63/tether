@@ -42,7 +42,7 @@
   function savedSample() {
     return [
       ["Home address", "Flat 12, Al Olaya Street, Riyadh"],
-      ["Email signature", "Best regards, Ali"],
+      ["Email signature", "Best regards, Sam"],
       ["IBAN", "SA03 8000 0000 6080 1016 7519"],
       ["Wi-Fi name", "Home-5G"],
     ].map(([title, text]) => item({ title, text, saved: true, copied_ms: now - DAY }));
@@ -195,7 +195,7 @@
       saved.unshift(item({ title: title || null, text, saved: true, copied_ms: Date.now() }));
       return null;
     },
-    clip_save_image: () => "C:\\Users\\Ali\\Pictures\\Tether\\clipboard-2026-12-24-1312.png",
+    clip_save_image: () => "C:\\Users\\Sam\\Pictures\\Tether\\clipboard-2026-12-24-1312.png",
     clip_start_fresh() {
       info.problem = null;
       return null;

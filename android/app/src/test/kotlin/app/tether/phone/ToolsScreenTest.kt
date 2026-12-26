@@ -61,7 +61,7 @@ class KeysScreenTest {
     @get:Rule val compose = createComposeRule()
 
     private val sent = mutableListOf<InputEvent>()
-    private var ui by mutableStateOf(KeysUi("Ali-PC", enabled = true))
+    private var ui by mutableStateOf(KeysUi("My-PC", enabled = true))
 
     private fun show() {
         compose.setContent { TetherTheme(dark = true) { KeysScreen(ui, { sent += it }) } }
@@ -192,7 +192,7 @@ class KeysScreenTest {
 
     @Test
     fun an_older_tether_on_the_pc_is_said_and_no_buttons_are_shown() {
-        ui = KeysUi("Ali-PC", enabled = false, needsUpdate = true)
+        ui = KeysUi("My-PC", enabled = false, needsUpdate = true)
         show()
         compose.onNodeWithText("Update Tether on the PC to use this phone as its mouse and keyboard.").assertExists()
         compose.onNodeWithText("Left click").assertDoesNotExist()
@@ -201,7 +201,7 @@ class KeysScreenTest {
 
     @Test
     fun nothing_is_sent_while_the_pc_is_away() {
-        ui = KeysUi("Ali-PC", enabled = false)
+        ui = KeysUi("My-PC", enabled = false)
         show()
         compose.onNodeWithText("Left click").performClick()
         compose.onNodeWithText("Esc").performClick()
@@ -264,7 +264,7 @@ class StatsScreenTest {
     private var link by mutableStateOf(online())
     private var shown by mutableStateOf(true)
 
-    private fun online(stats: Boolean = true) = LinkUi(Phase.Online, "Ali-PC", PcState(stats = stats))
+    private fun online(stats: Boolean = true) = LinkUi(Phase.Online, "My-PC", PcState(stats = stats))
 
     private fun show() {
         compose.setContent {
@@ -308,7 +308,7 @@ class StatsScreenTest {
     @Test
     fun numbers_that_stay_after_the_pc_is_gone_are_marked_old() {
         show()
-        change { link = LinkUi(Phase.Off, "Ali-PC") }
+        change { link = LinkUi(Phase.Off, "My-PC") }
         val gone = reads
         pass(10_000)
         assertEquals(gone, reads)
@@ -322,7 +322,7 @@ class StatsScreenTest {
 
     @Test
     fun a_pc_that_comes_later_is_read_then() {
-        link = LinkUi(Phase.Connecting, "Ali-PC")
+        link = LinkUi(Phase.Connecting, "My-PC")
         show()
         assertEquals(0, reads)
         change { link = online() }

@@ -84,7 +84,7 @@ class SmallWindowTest {
         Settings.Global.putFloat(
             RuntimeEnvironment.getApplication().contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 0f,
         )
-        show(fontScale) { RingScreen("Ali-PC", {}) }
+        show(fontScale) { RingScreen("My-PC", {}) }
         pressable("Stop ringing", 56)
     }
 
@@ -97,7 +97,7 @@ class SmallWindowTest {
     fun stop_ringing_is_there_in_split_screen_at_large_font() = ringing(2f)
 
     private fun keys() {
-        show { KeysScreen(KeysUi("Ali-PC", enabled = true, modifiers = true), {}) }
+        show { KeysScreen(KeysUi("My-PC", enabled = true, modifiers = true), {}) }
         pressable("Show keyboard")
         compose.onNodeWithText("Esc").assertIsDisplayed()
     }
@@ -105,7 +105,7 @@ class SmallWindowTest {
     @Test
     @Config(qualifiers = "w384dp-h400dp-xhdpi")
     fun the_toggles_stay_in_a_small_window() {
-        show { KeysScreen(KeysUi("Ali-PC", enabled = true, modifiers = true), {}) }
+        show { KeysScreen(KeysUi("My-PC", enabled = true, modifiers = true), {}) }
         listOf("Ctrl", "Win", "Alt", "Shift").forEach { pressable(it) }
         pressable("Show keyboard")
     }
@@ -122,7 +122,7 @@ class SmallWindowTest {
     fun the_keyboard_button_is_there_in_split_screen() = keys()
 
     private fun widgetQuestion() = show(2f) {
-        ConfirmCard(confirmationFor(Command.ShutDown, "Ali-PC")!!, {}, {})
+        ConfirmCard(confirmationFor(Command.ShutDown, "My-PC")!!, {}, {})
     }
 
     @Test
@@ -224,7 +224,7 @@ class RoughEdgesTest {
         }
         val store = PcStore(place, FlipBox())
         store.saveStatus(Phase.Online)
-        store.saveRecord("""{"pc":"ab","name":"Ali-PC"}""")
+        store.saveRecord("""{"pc":"ab","name":"My-PC"}""")
         assertNull(store.status())
         assertNull(store.record())
         // The pairing itself must not be lost without a word.

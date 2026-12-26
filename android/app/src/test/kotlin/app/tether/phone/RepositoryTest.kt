@@ -49,7 +49,7 @@ class FlipBox : SecretBox {
     override fun open(sealed: ByteArray) = seal(sealed)
 }
 
-private const val RECORD = """{"pc":"ab","name":"Ali-PC"}"""
+private const val RECORD = """{"pc":"ab","name":"My-PC"}"""
 
 private class FakeLink : Link {
     var down: String? = null
@@ -173,7 +173,7 @@ class RepositoryTest {
         assertEquals(1234L, store.pairedAt())
         assertEquals(listOf<Byte>(1, 2, 3), store.identity()?.toList())
         assertEquals(Phase.Online, repository.ui.value.phase)
-        assertEquals("Ali-PC", repository.ui.value.pcName)
+        assertEquals("My-PC", repository.ui.value.pcName)
     }
 
     @Test
@@ -480,7 +480,7 @@ class RepositoryTest {
         link.down = "unreachable"
         val result = repository.once { Command.Sleep }
         assertEquals(OnceResult.Unreachable, result)
-        assertEquals("Can't reach Ali-PC", widgetMessage(WidgetButton.Sleep, result, "Ali-PC"))
+        assertEquals("Can't reach My-PC", widgetMessage(WidgetButton.Sleep, result, "My-PC"))
         assertEquals(Phase.Off, store.status())
     }
 

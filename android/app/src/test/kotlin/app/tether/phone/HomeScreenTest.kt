@@ -45,7 +45,7 @@ class HomeScreenTest {
     private val notAChoice = SemanticsMatcher.keyNotDefined(SemanticsProperties.Selected)
 
     private fun show(phase: Phase) {
-        val ui = homeUi(LinkUi(phase, "Ali-PC", SampleState.takeIf { phase == Phase.Online }, SampleState))
+        val ui = homeUi(LinkUi(phase, "My-PC", SampleState.takeIf { phase == Phase.Online }, SampleState))
         compose.setContent {
             TetherTheme(dark = true) { HomeScreen(ui, HomeActions(wake = { woken++ }, run = { sent += it })) }
         }
@@ -55,7 +55,7 @@ class HomeScreenTest {
     fun shut_down_asks_first_and_cancel_sends_nothing() {
         show(Phase.Online)
         compose.onAllNodesWithText("Shut down")[0].performClick()
-        compose.onNodeWithText("Shut down Ali-PC?").assertExists()
+        compose.onNodeWithText("Shut down My-PC?").assertExists()
         compose.onNodeWithText("Cancel").performClick()
         compose.waitForIdle()
         assertEquals(emptyList<Command>(), sent)
@@ -71,7 +71,7 @@ class HomeScreenTest {
     fun restart_asks_and_sleep_and_lock_do_not() {
         show(Phase.Online)
         compose.onNodeWithText("Restart").performClick()
-        compose.onNodeWithText("Restart Ali-PC?").assertExists()
+        compose.onNodeWithText("Restart My-PC?").assertExists()
         compose.onNodeWithText("Cancel").performClick()
         compose.waitForIdle()
         compose.onAllNodesWithText("Sleep")[0].performClick()

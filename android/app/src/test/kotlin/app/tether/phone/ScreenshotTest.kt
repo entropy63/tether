@@ -271,20 +271,20 @@ class ScreenshotTest(private val theme: String) {
 
     @Test
     fun pairing_confirm() {
-        asked(null, "Ali-PC")
+        asked(null, "My-PC")
         shot("pairing-confirm")
     }
 
     @Test
     fun pairing_replace() {
-        asked("Ali-PC", "Office-PC")
+        asked("My-PC", "Office-PC")
         shot("pairing-replace")
     }
 
     @Test
     fun pairing_waiting() {
         show {
-            PairScreen(PairState.Waiting("Ali-PC"), Permission.Allowed, Permission.Allowed, {}, {}, {}, {})
+            PairScreen(PairState.Waiting("My-PC"), Permission.Allowed, Permission.Allowed, {}, {}, {}, {})
         }
         shot("pairing-waiting")
     }
@@ -302,7 +302,7 @@ class ScreenshotTest(private val theme: String) {
                 SettingsUi(
                     theme = ThemeChoice.Dark,
                     widgetButtons = WidgetButtons.DEFAULT,
-                    pcName = "Ali-PC",
+                    pcName = "My-PC",
                     phase = Phase.Online,
                     pairedAt = 1_798_070_400_000, // 24 Dec 2026
                     version = "0.1.0",
@@ -465,7 +465,7 @@ class ScreenshotTest(private val theme: String) {
         )
         show {
             Home(Phase.Online, SampleState.copy(mixer = true))
-            Sheet({}) { MixerContent("Ali-PC", MixerUi(apps, 1), {}) }
+            Sheet({}) { MixerContent("My-PC", MixerUi(apps, 1), {}) }
         }
         shots("mixer-menu")
     }
@@ -570,7 +570,7 @@ class ScreenshotTest(private val theme: String) {
 
     @Test
     fun keys() {
-        show { WithBar(Tab.Keys) { KeysScreen(KeysUi("Ali-PC", enabled = true, modifiers = true), {}) } }
+        show { WithBar(Tab.Keys) { KeysScreen(KeysUi("My-PC", enabled = true, modifiers = true), {}) } }
         shots("keys")
     }
 
@@ -935,13 +935,13 @@ class ScreenshotTest(private val theme: String) {
     fun keys_toggles() {
         val mods = mapOf(PcModifier.Ctrl to Latch.Once, PcModifier.Alt to Latch.Locked)
         show {
-            WithBar(Tab.Keys) { KeysScreen(KeysUi("Ali-PC", enabled = true, modifiers = true, mods = mods), {}) }
+            WithBar(Tab.Keys) { KeysScreen(KeysUi("My-PC", enabled = true, modifiers = true, mods = mods), {}) }
         }
         shots("keys-toggles")
     }
 
     private val toggled = KeysUi(
-        "Ali-PC", enabled = true, modifiers = true,
+        "My-PC", enabled = true, modifiers = true,
         mods = mapOf(PcModifier.Ctrl to Latch.Once, PcModifier.Alt to Latch.Locked),
     )
 
@@ -968,7 +968,7 @@ class ScreenshotTest(private val theme: String) {
     fun keys_blocked() {
         show {
             WithBar(Tab.Keys) {
-                KeysScreen(KeysUi("Ali-PC", enabled = true, blocked = Blocked.AdminWindow), {})
+                KeysScreen(KeysUi("My-PC", enabled = true, blocked = Blocked.AdminWindow), {})
             }
         }
         shot("keys-blocked")
@@ -976,7 +976,7 @@ class ScreenshotTest(private val theme: String) {
 
     @Test
     fun keys_old_pc() {
-        show { WithBar(Tab.Keys) { KeysScreen(KeysUi("Ali-PC", enabled = false, needsUpdate = true), {}) } }
+        show { WithBar(Tab.Keys) { KeysScreen(KeysUi("My-PC", enabled = false, needsUpdate = true), {}) } }
         shot("keys-update")
     }
 
@@ -1097,7 +1097,7 @@ class ScreenshotTest(private val theme: String) {
 
     @Test
     fun find() {
-        show { RingScreen("Ali-PC", {}) }
+        show { RingScreen("My-PC", {}) }
         shots("find")
     }
 
@@ -1106,7 +1106,7 @@ class ScreenshotTest(private val theme: String) {
         show {
             Box(Modifier.fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.Center) {
                 ConfirmCard(
-                    app.tether.phone.ui.home.confirmationFor(app.tether.phone.link.Command.Restart, "Ali-PC")!!,
+                    app.tether.phone.ui.home.confirmationFor(app.tether.phone.link.Command.Restart, "My-PC")!!,
                     {}, {},
                 )
             }
@@ -1120,7 +1120,7 @@ class ScreenshotTest(private val theme: String) {
         compose.runOnUiThread {
             val density = activity.resources.displayMetrics.density
             val frame = FrameLayout(activity)
-            val model = WidgetModel(true, "Ali-PC", phase, state, buttons, ThemeChoice.System)
+            val model = WidgetModel(true, "My-PC", phase, state, buttons, ThemeChoice.System)
             val view = widgetViews(activity, model).apply(activity, frame)
             activity.setContentView(
                 frame.apply {
@@ -1225,7 +1225,7 @@ class ScreenshotTest(private val theme: String) {
                 Triple(Phase.Online, "Can't reach PC", listOf(WidgetButton.Lights, WidgetButton.Mute)),
             )
             scenes.forEach { (phase, note, buttons) ->
-                val model = WidgetModel(true, "Ali-PC", phase, SampleState.copy(tvMode = true), buttons, ThemeChoice.System, note)
+                val model = WidgetModel(true, "My-PC", phase, SampleState.copy(tvMode = true), buttons, ThemeChoice.System, note)
                 val row = android.widget.LinearLayout(activity)
                 listOf(SmallKind.One to 76, SmallKind.Two to 164).forEach { (kind, width) ->
                     val frame = FrameLayout(activity)

@@ -282,7 +282,7 @@ test("Save on a picture says where it went", "popup.html", {}, async (page) => {
   await row(page, 2).locator(".save").click();
   await settle(page);
   assert.deepEqual(await last(page, "clip_save_image"), { id: (await ids(page))[2] });
-  assert.match(await page.textContent("#toast"), /^Saved to C:\\Users\\Ali\\Pictures/);
+  assert.match(await page.textContent("#toast"), /^Saved to C:\\Users\\Sam\\Pictures/);
   assert.equal(await count(page, "clip_paste"), 0);
   assert.equal(await row(page, 3).locator(".save").count(), 0);
 });

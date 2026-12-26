@@ -273,7 +273,7 @@ class ScreenPreviewTest {
         val port = FakeScreenPort(ScreenPhase.Unavailable)
         val tools = tools(port)
         tools.prefs.on = false
-        val link = LinkUi(Phase.Online, "Ali-PC", SampleState.copy(input = true, screen = true))
+        val link = LinkUi(Phase.Online, "My-PC", SampleState.copy(input = true, screen = true))
         compose.setContent {
             TetherTheme(dark = true) {
                 KeysTab(link, { InputSession(NoInput, CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined) { 0L } }, {}, screen = tools)
