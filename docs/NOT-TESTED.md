@@ -213,3 +213,14 @@ Only the real phone and PC show:
   a locked phone; and over days, since One UI may treat a notice that comes back in its own way.
 - A click while the smooth pointer still glides: the rest of the way goes as one step, which
   Windows' "Enhance pointer precision" may make longer than it was.
+
+## Microphone, Black and the power button (PC 0.11.0, phone 0.8.0)
+
+- Muting and setting a real microphone, two different default microphones (one for calls),
+  a PC without one, and a program that sets its own level.
+- Black on a real AMOLED screen, and the start picture on a phone. On the PC a card on black
+  is very faint (1.08:1), and names wrap in a narrow window.
+- The PC app itself with a theme: a flash in the first frame, Windows changing between light
+  and dark while the window is open, a bar that opens during a change, and a screen reader.
+- Windows' own high contrast. The on/off switches do not show their state there; that is older.
+- Shut down turning into Wake while a real PC goes off.

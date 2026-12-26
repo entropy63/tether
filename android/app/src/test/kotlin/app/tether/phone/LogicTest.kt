@@ -94,9 +94,7 @@ class CommandTest {
         val variants = Regex("""(?m)^ {4}([A-Z]\w*)""").findAll(body).map { it.groupValues[1] }.toList()
         val snake = variants.map { it.replace(Regex("(?<=[a-z])(?=[A-Z])"), "_").lowercase() }
         val mine = all.map { it.second.substringAfter("\"do\":\"").substringBefore('"') }
-        // The PC's side of the microphone comes from another branch. Once it is here this can go.
-        val coming = listOf("set_mic_volume", "set_mic_muted").filter { it !in snake }
-        assertEquals(snake + coming, mine)
+        assertEquals(snake, mine)
     }
 }
 

@@ -135,7 +135,6 @@ class NativeCoreTest {
         }
     }
 
-    /** Skipped while the core or the pretend PC knows nothing of a microphone. */
     @Test
     fun the_microphone_through_the_real_core() {
         val program = System.getProperty("tether.fakePc")
@@ -159,7 +158,7 @@ class NativeCoreTest {
                 assertEquals(Answer.Ok(Unit), repository.pair(qr.readText(), "Test phone"))
                 repository.setVisible(true)
                 val mic = withTimeout(10_000) { repository.ui.first { it.phase == Phase.Online } }.state?.mic
-                assumeNotNull(mic)
+                assertNotNull(mic)
                 suspend fun run(command: Command) = (repository.run(command) as Answer.Ok).value.mic
                 val other = !mic!!.muted
                 assertEquals(Mic(mic.volume, other), run(Command.SetMicMuted(other)))

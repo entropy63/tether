@@ -146,7 +146,7 @@ sends the two commands below, only when it is there.**
   are; `volume` is the default one's.
 - Answered with the state. `percent` over 100 is refused as `invalid`, without a
   microphone both are `unavailable`, and `failed` means that at least one microphone
-  refused: the others were changed.
+  refused: the others were changed. Ask for the state again after `failed`.
 - Tether never listens and never logs the microphone's name.
 
 In Rust: `types::Mic`, `State::mic`, `Command::{SetMicVolume, SetMicMuted}`.
