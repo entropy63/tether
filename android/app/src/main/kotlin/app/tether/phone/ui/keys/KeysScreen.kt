@@ -33,8 +33,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerInputScope
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -189,8 +193,11 @@ fun KeysScreen(
                         // Keeps what a finger holds the same one, wherever it goes.
                         key(each) {
                             if (each == PadRow.Pad) {
-                                // Above the rows: a long message goes on over them.
-                                Box(Modifier.zIndex(1f).fillMaxWidth().height(fitted.pad.dp)) { row(each) }
+                                // Above the rows: a long message goes on over them. The weight has it measured
+                                // last, so that pixels lost to rounding are its own and not the last row's.
+                                Box(
+                                    Modifier.zIndex(1f).weight(1f, fill = false).fillMaxWidth().height(fitted.pad.dp),
+                                ) { row(each) }
                             } else {
                                 row(each)
                             }
@@ -227,7 +234,12 @@ private fun WithPreview(
 ) {
     if (preview == null) return content(modifier)
     BoxWithConstraints(modifier) {
-        val most = (maxHeight - under - PadLayout.ROOMY.dp - 10.dp).coerceAtLeast(SMALLEST_PREVIEW)
+        val most = with(LocalDensity.current) {
+            // In whole pixels: a part of one too few, and [PadLayout.fit] would have a row go.
+            var least = (under + PadLayout.ROOMY.dp).roundToPx()
+            while (least.toDp() - under < PadLayout.ROOMY.dp) least++
+            (constraints.maxHeight - least - 10.dp.roundToPx()).toDp().coerceAtLeast(SMALLEST_PREVIEW)
+        }
         Column {
             Box(Modifier.heightIn(max = most)) { preview(inline) }
             if (inline) Spacer(Modifier.height(10.dp))
@@ -273,17 +285,27 @@ private fun HeaderRow(ui: KeysUi, toggleScreen: () -> Unit) {
     }
 }
 
-/** The fingers on the pad, in dp, handed to [Touchpad]. */
-internal suspend fun PointerInputScope.fingers(touchpad: Touchpad, lifted: () -> Unit) {
+/** Where something that fingers hold is now: when it moves under them, they have not moved. */
+internal class Place {
+    private var held: LayoutCoordinates? = null
+    val inRoot: Offset get() = held?.takeIf { it.isAttached }?.positionInRoot() ?: Offset.Zero
+
+    /** Directly before the `pointerInput` it is for. Moving recomposes nothing. */
+    val modifier = Modifier.onPlaced { held = it }
+}
+
+/** The fingers on the pad, in dp, handed to [Touchpad]; measured from the root when its [place] may change. */
+internal suspend fun PointerInputScope.fingers(touchpad: Touchpad, place: Place? = null, lifted: () -> Unit) {
     try {
         awaitPointerEventScope {
             while (true) {
                 val event = awaitPointerEvent()
+                val from = place?.inRoot ?: Offset.Zero
                 for (change in event.changes) {
                     val id = change.id.value
                     val at = change.uptimeMillis
-                    val x = change.position.x / density
-                    val y = change.position.y / density
+                    val x = (from.x + change.position.x) / density
+                    val y = (from.y + change.position.y) / density
                     when {
                         // Consumed before it came here: the system took the gesture away.
                         change.isConsumed -> touchpad.cancel()

@@ -1,7 +1,10 @@
 package app.tether.phone
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -13,11 +16,13 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.DpRect
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import app.tether.phone.input.InputEvent
 import app.tether.phone.input.MouseButton
@@ -26,6 +31,7 @@ import app.tether.phone.link.Blocked
 import app.tether.phone.ui.keys.KeysScreen
 import app.tether.phone.ui.keys.KeysUi
 import app.tether.phone.ui.keys.PadLayout
+import app.tether.phone.ui.keys.PadRow
 import app.tether.phone.ui.keys.PadRow.Clicks
 import app.tether.phone.ui.keys.PadRow.Keyboard
 import app.tether.phone.ui.keys.PadRow.Keys
@@ -33,6 +39,7 @@ import app.tether.phone.ui.keys.PadRow.Modifiers
 import app.tether.phone.ui.keys.PadRow.Pad
 import app.tether.phone.ui.keys.Strip
 import app.tether.phone.ui.theme.TetherTheme
+import kotlin.math.abs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -118,7 +125,7 @@ class KeysLayoutTest {
                     KeysUi("My-PC", enabled = true, modifiers = true, screen = true), {},
                     settings = PadSettings(PadLayout(hidden = setOf(Clicks, Modifiers, Keys))),
                     preview = {
-                        androidx.compose.foundation.layout.BoxWithConstraints { seen += maxHeight.value }
+                        BoxWithConstraints { seen += maxHeight.value }
                     },
                 )
             }
@@ -169,6 +176,10 @@ class KeysLayoutTest {
             change()
             compose.waitForIdle()
             assertEquals(emptyList<InputEvent>(), sent)
+            // What the area itself went is not the finger's way.
+            compose.onNodeWithTag("touchpad").performTouchInput { moveBy(Offset(1f, 1f)) }
+            compose.waitForIdle()
+            assertSmall(sent)
         }
         compose.onNodeWithTag("touchpad").performTouchInput { up() }
         compose.waitForIdle()
@@ -200,5 +211,123 @@ class KeysLayoutTest {
         val pad = tag("touchpad")
         assertEquals(823f - 28, (pad.right - pad.left).value, 1f)
         assertTrue((pad.bottom - pad.top).value > 250)
+    }
+
+    /** What a pixel of the finger's can have made, whichever way it went. */
+    private fun assertSmall(sent: List<InputEvent>) = assertTrue(
+        "$sent",
+        sent.all {
+            when (it) {
+                is InputEvent.Move -> abs(it.dx) <= 4 && abs(it.dy) <= 4
+                is InputEvent.Scroll -> abs(it.dy) <= 4
+                else -> false
+            }
+        },
+    )
+
+    /** With the click buttons above the area, which go when the window gets short. */
+    private fun scrolling(on: String, fingers: List<Offset>) {
+        val sent = mutableListOf<InputEvent>()
+        var height by mutableStateOf(900.dp)
+        compose.setContent {
+            TetherTheme(dark = true) {
+                Box(Modifier.height(height)) {
+                    KeysScreen(
+                        KeysUi("My-PC", enabled = true, modifiers = true), { sent += it },
+                        settings = PadSettings(PadLayout(listOf(Clicks, Pad, Modifiers, Keys, Keyboard))),
+                    )
+                }
+            }
+        }
+        fun moveAll(dy: Float) {
+            compose.onNodeWithTag(on).performTouchInput {
+                fingers.indices.forEach { updatePointerBy(it, Offset(0f, dy)) }
+                move()
+            }
+            compose.waitForIdle()
+        }
+        compose.onNodeWithTag(on).performTouchInput { fingers.forEachIndexed { i, at -> down(i, at) } }
+        repeat(5) { moveAll(10f) }
+        assertTrue("$sent", sent.isNotEmpty() && sent.all { it is InputEvent.Scroll })
+        val top = tag("touchpad").top
+        for (next in listOf(340.dp, 900.dp)) {
+            sent.clear()
+            height = next
+            compose.waitForIdle()
+            if (next < 900.dp) assertTrue("the area went up", tag("touchpad").top < top)
+            moveAll(1f)
+            assertSmall(sent)
+        }
+        sent.clear()
+        moveAll(10f)
+        assertTrue("$sent", sent.isNotEmpty() && sent.all { it is InputEvent.Scroll })
+    }
+
+    @Test
+    fun the_strip_scrolls_as_far_as_the_finger_when_the_area_moves() = scrolling("scroll", listOf(Offset(30f, 150f)))
+
+    @Test
+    fun two_fingers_scroll_as_far_as_they_go_when_the_area_moves() =
+        scrolling("touchpad", listOf(Offset(100f, 150f), Offset(300f, 150f)))
+
+    @Test
+    fun a_held_click_button_is_let_go_when_its_row_goes() {
+        val sent = mutableListOf<InputEvent>()
+        var layout by mutableStateOf(PadLayout())
+        compose.setContent {
+            TetherTheme(dark = true) {
+                KeysScreen(KeysUi("My-PC", enabled = true), { sent += it }, settings = PadSettings(layout))
+            }
+        }
+        compose.onNodeWithText("Left click").performTouchInput { down(center) }
+        compose.waitForIdle()
+        assertEquals(listOf<InputEvent>(InputEvent.Button(MouseButton.Left, true)), sent)
+        layout = PadLayout(hidden = setOf(Clicks))
+        compose.waitForIdle()
+        assertEquals(InputEvent.Button(MouseButton.Left, false), sent.last())
+        assertEquals(2, sent.size)
+    }
+
+    // Room for the densest of them; the window that is tested is set inside.
+    @Test
+    @Config(qualifiers = "w2300dp-h2700dp-mdpi")
+    fun a_picture_that_takes_all_it_may_costs_no_row() {
+        val labels = mapOf(Clicks to "Left click", Modifiers to "Ctrl", Keys to "Esc", Keyboard to "Show keyboard")
+        var density by mutableStateOf(Density(1f))
+        var window by mutableStateOf(DpSize.Zero)
+        var hidden by mutableStateOf(emptySet<PadRow>())
+        compose.setContent {
+            CompositionLocalProvider(LocalDensity provides density) {
+                TetherTheme(dark = true) {
+                    Box(Modifier.requiredSize(window)) {
+                        KeysScreen(
+                            KeysUi("My-PC", enabled = true, modifiers = true, screen = true), {},
+                            settings = PadSettings(PadLayout(hidden = hidden)),
+                            preview = { Box(Modifier.fillMaxSize()) },
+                        )
+                    }
+                }
+            }
+        }
+        val wrong = mutableListOf<String>()
+        for (scale in listOf(2.625f, 2.75f, 2.8125f, 3.375f, 3.75f)) {
+            for (size in listOf(DpSize(384.dp, 640.dp), DpSize(384.dp, 700.dp), DpSize(600.dp, 691.dp))) {
+                for (set in 0 until 16) {
+                    density = Density(scale)
+                    window = size
+                    hidden = labels.keys.filterIndexedTo(mutableSetOf()) { i, _ -> set and (1 shl i) != 0 }
+                    compose.waitForIdle()
+                    val pad = compose.onNodeWithTag("touchpad").fetchSemanticsNode().size
+                    // Beside it are no rows.
+                    var fine = pad.width == with(density) { size.width.roundToPx() - 2 * 14.dp.roundToPx() }
+                    for ((row, label) in labels - hidden) {
+                        val node = compose.onAllNodesWithText(label).fetchSemanticsNodes().firstOrNull()
+                        fine = fine && node?.size?.height == with(density) { row.height.dp.roundToPx() }
+                    }
+                    if (!fine) wrong += "$scale $size without $hidden"
+                }
+            }
+        }
+        assertEquals("", wrong.joinToString("\n"))
     }
 }

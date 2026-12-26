@@ -100,6 +100,7 @@ internal fun Pad(
             middle = { currentFeel.middle },
         )
     }
+    val place = remember { Place() }
     val shape = RoundedCornerShape(22.dp)
     Box(Modifier.fillMaxSize()) {
         Box(
@@ -117,7 +118,7 @@ internal fun Pad(
                     .semantics { contentDescription = "Touchpad" }
                     .then(
                         if (enabled) {
-                            Modifier.pointerInput(touchpad) { fingers(touchpad) { currentLifted() } }
+                            place.modifier.pointerInput(touchpad) { fingers(touchpad, place) { currentLifted() } }
                         } else {
                             Modifier
                         },
@@ -188,6 +189,7 @@ internal fun ScrollStrip(
     val currentAct by rememberUpdatedState(act)
     val currentLifted by rememberUpdatedState(lifted)
     val wheel = remember { Wheel() }
+    val place = remember { Place() }
     Box(
         modifier
             .width(48.dp)
@@ -198,18 +200,19 @@ internal fun ScrollStrip(
                 if (!enabled) {
                     Modifier
                 } else {
-                    Modifier.pointerInput(Unit) {
+                    place.modifier.pointerInput(Unit) {
                         awaitEachGesture {
                             val down = awaitFirstDown()
                             down.consume()
                             wheel.reset()
-                            var last = down.position.y
+                            var last = place.inRoot.y + down.position.y
                             var travelled = 0f
                             while (true) {
                                 val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
                                 change.consume()
-                                val dy = (change.position.y - last) / density
-                                last = change.position.y
+                                val y = place.inRoot.y + change.position.y
+                                val dy = (y - last) / density
+                                last = y
                                 travelled += abs(dy)
                                 if (travelled > Touchpad.SLOP) wheel.drag(dy)?.let { currentAct(listOf(it)) }
                                 if (!change.pressed) break
