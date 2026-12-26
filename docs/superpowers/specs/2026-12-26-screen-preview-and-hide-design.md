@@ -39,11 +39,17 @@ other screens that are wider than high are as high as their shape makes them. Th
 row of buttons and everything below keep their 14 dp from the edges.
 
 - **Room:** the touch area gives way first, down to 56 dp (before: 96), and no row goes. Only
-  then does the picture get narrower. While typing it is 96 dp as before. On a low touch area
+  then does the picture get narrower. On a low touch area
   the word "Scroll" and then the mouse icon are left out rather than cut off.
-- **Narrower than the phone** (typing, or no room): the picture stands in the middle of a plain
+- **Narrower than the phone** (no room): the picture stands in the middle of a plain
   band that runs from edge to edge. An upright screen does too; its band is as high as a 16:9
-  picture. While typing the full screen button lies on the band, 14 dp from the edge.
+  picture. In a low window the full screen button lies on the band, 14 dp from the edge.
+- **While the phone's keyboard is open** the page's top bar and the buttons of the picture are
+  gone; only the two of a display scale on trial stay. "Hide keyboard" is a small key at the end
+  of the last row of keys (else of the click buttons, else a bar 40 dp high) and takes no tap for
+  its first 300 ms. Room goes to the rows of keys and 56 dp of touch area, the picture up to the
+  phone's width, the touch area up to 160 dp, the click buttons, then the touch area. The page
+  changes once, when the keyboard begins to come or is gone, and stands still while it slides.
 - **Words** in place of a picture have the whole band. It has the shape of the screen that is
   shown or asked for, and 16:9 as long as that is not known, so nothing jumps when the picture
   comes. Only the first picture of a screen with another shape can move what is below it.

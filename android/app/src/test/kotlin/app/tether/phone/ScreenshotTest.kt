@@ -695,19 +695,27 @@ class ScreenshotTest(private val theme: String) {
         waiting: Boolean = false,
         keyboard: Int = 0,
         text: Float = 1f,
+        scale: ScreenScale = trial.copy(percent = 150, undo = null),
+        page: KeysUi = previewing,
+        layout: PadLayout = PadLayout(),
     ) {
         val screens = listOf(
             PcScreen(0, "Main screen", true, 0, 0, size.first, size.second), PcScreen(1, "Screen 2", false, 2560, 0, 2560, 1440),
         )
         val info = ScreenInfo(screens, 0, size.first, size.second).takeIf { phase == ScreenPhase.Showing && !waiting }
         val ui = PaneUi(
-            ScreenUi(phase, info, 0.25f to 0.5f), Quality.WIFI, waiting, trial.copy(percent = 150, undo = null),
+            ScreenUi(phase, info, 0.25f to 0.5f), Quality.WIFI, waiting, scale,
             screens, screens[0],
         )
         black = false
         val content = @Composable {
             sized(text) {
-                Phone { KeysScreen(previewing, {}, preview = { ScreenPane(ui, { _, _ -> }, {}, {}) }) }
+                Phone {
+                    KeysScreen(
+                        page, {}, settings = PadSettings(layout),
+                        preview = { inline -> if (inline) ScreenPane(ui, { _, _ -> }, {}, {}) },
+                    )
+                }
             }
         }
         if (first) show(content) else scene = content
@@ -740,12 +748,46 @@ class ScreenshotTest(private val theme: String) {
     @Config(qualifiers = "w360dp-h780dp-xhdpi")
     fun the_page_with_the_picture_on_a_narrow_phone() = pages(360)
 
-    // About the room that is left above the phone's keyboard.
+    /** Every state of the page while the phone's keyboard is open. */
+    private fun typing(name: String, keyboard: Int) {
+        page("typing-$name-picture", keyboard = keyboard)
+        page("typing-$name-trial", keyboard = keyboard, scale = trial)
+        page("typing-$name-words", phase = ScreenPhase.SwitchedOff, keyboard = keyboard)
+        page("typing-$name-without", keyboard = keyboard, page = toggled)
+        page("typing-$name-text-130", keyboard = keyboard, text = 1.3f)
+        page("typing-$name-text-200", keyboard = keyboard, text = 2f, page = toggled)
+        page("typing-$name-no-keys", keyboard = keyboard, text = 1.3f, page = toggled, layout = PadLayout(hidden = setOf(PadRow.Keys)))
+        val clicks = PadLayout(hidden = setOf(PadRow.Keys, PadRow.Modifiers))
+        page("typing-$name-only-clicks", keyboard = keyboard, text = 2f, layout = clicks)
+        val none = PadLayout(hidden = setOf(PadRow.Keys, PadRow.Modifiers, PadRow.Clicks))
+        page("typing-$name-no-rows", keyboard = keyboard, layout = none)
+    }
+
+    @Test
+    @Config(qualifiers = "w384dp-h824dp-xhdpi")
+    fun typing_on_an_s23_ultra() = typing("384", 330)
+
+    @Test
+    @Config(qualifiers = "w360dp-h780dp-xhdpi")
+    fun typing_on_a_narrow_phone() = typing("360", 290)
+
+    @Test
+    @Config(qualifiers = "w360dp-h640dp-xhdpi")
+    fun typing_on_a_low_phone() = page("typing-low", keyboard = 290)
+
+    @Test
+    @Config(qualifiers = "w824dp-h384dp-land-xhdpi")
+    fun typing_lying_down() {
+        page("typing-lying", keyboard = 200)
+        page("typing-lying-text-130", keyboard = 200, text = 1.3f, page = toggled)
+    }
+
+    // Beside another app, say.
     @Test
     @Config(qualifiers = "w412dp-h560dp-xhdpi")
-    fun keys_preview_while_typing() {
+    fun keys_preview_in_a_low_window() {
         show { KeysScreen(previewing, {}, preview = { pane() }) }
-        shot("keys-preview-typing")
+        shot("keys-preview-low")
     }
 
     @Test
@@ -897,12 +939,12 @@ class ScreenshotTest(private val theme: String) {
         shot("keys-toggles-large")
     }
 
-    // About the room that is left above the phone's keyboard.
+    // Beside another app, say.
     @Test
     @Config(qualifiers = "w412dp-h560dp-xhdpi")
-    fun keys_while_typing() {
+    fun keys_in_a_low_window() {
         show { KeysScreen(toggled, {}) }
-        shot("keys-typing")
+        shot("keys-low")
     }
 
     @Test
