@@ -40,6 +40,17 @@ by its Start menu entry on a hidden desktop. What that did not show:
 - Entries in other languages called "Hilfe" or "Désinstaller": those with a document or an
   uninstaller behind them are left out, the others stay.
 
+## Screen preview in 1440p
+
+The PC's half was tried on one Windows 11 PC with a 3840 x 2160 screen, sending to nobody.
+The phone's half is tested with a pretend PC and without its video decoder. Only a real phone shows:
+
+- That it decodes 2560 x 1440 at 30 and 60 frames a second, without a growing delay. Any phone
+  has the choice; one whose decoder cannot do it stays at "Connecting…".
+- Whether it looks sharper than 1080p, in the small picture, in Fit and in Fill.
+- Whether home Wi-Fi and Tailscale carry 13.6 Mbit/s, and what it costs the phone's battery.
+- Screens wider than 16:9: at 1440 lines they are wider than 2560.
+
 ## Clipboard sync
 
 The rules run on two histories in one process and over the real encrypted link on one

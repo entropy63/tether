@@ -1,7 +1,7 @@
 # Screen preview: choosing a screen, Fit and Fill; and a notification that stays
 
-For phone 0.8.0, together with the touchpad spec of the same day. Nothing here changes the
-PC or the messages between phone and PC. Status: approved on 26 December 2026.
+For phone 0.8.0, together with the touchpad spec of the same day. Only 1440p, added a
+day later (section 2), changes the PC and the messages. Status: approved on 26 December 2026.
 
 ## 1. What is wanted
 
@@ -49,6 +49,23 @@ row of buttons and everything below keep their 14 dp from the edges.
   comes. Only the first picture of a screen with another shape can move what is below it.
 
 Full screen, and the phone lying down, are as they were.
+
+### 1440p (27 December 2026)
+
+**Resolution** in Preview settings has 540p, 720p, 1080p and 1440p. What a phone starts with
+stays: 720p at 30 on Wi-Fi, 540p at 10 on mobile data. A screen with fewer lines is sent in its
+own size, as with the others.
+
+| Frames a second | 10 | 15 | 30 | 60 |
+| --- | --- | --- | --- | --- |
+| 1440p, at most, Mbit/s | 3.8 | 5.1 | 8.5 | 13.6 |
+| 1440p, at most, GB an hour | 1.8 | 2.3 | 3.9 | 6.2 |
+
+A PC from before this refuses the height 1440. So `State` gets `"p1440": true` from every PC that
+can show its screen, also while the switch there is off; missing reads as false. With a PC
+that does not say it, 1440p is not listed, and a phone that has it chosen asks for 1080p and
+shows that. The choice itself is kept, also when only the frames a second are changed
+meanwhile, and holds again with a PC that can.
 
 ### Screen to show
 
