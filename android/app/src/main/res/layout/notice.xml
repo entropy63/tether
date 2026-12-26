@@ -46,6 +46,7 @@
     <ImageButton
         android:id="@+id/notice_sound"
         style="@style/NoticeIcon"
+        android:contentDescription="@string/quick_audio_off"
         android:src="@drawable/ic_mute" />
 
     <ImageButton
