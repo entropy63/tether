@@ -49,7 +49,7 @@ fn mouse_and_keyboard_arrive_in_order() {
     let mut rig = rig();
     let keys = [Key::Escape, Key::Tab, Key::Enter, Key::Delete, Key::Backspace];
     let mut events = vec![
-        InputEvent::Move { dx: 3, dy: -4 },
+        InputEvent::Move { dx: 3, dy: -4, over: None },
         InputEvent::Scroll { dy: -240 },
         LEFT_CLICK,
         InputEvent::Click { button: MouseButton::Right },
@@ -84,7 +84,7 @@ fn the_phone_holds_and_lets_go() {
     assert!(rig.pc.take_input().is_empty());
     rig.session.input(vec![LEFT_DOWN, LEFT_DOWN]).unwrap();
     assert!(rig.controller.watching());
-    rig.session.input(vec![InputEvent::Move { dx: 5, dy: 0 }]).unwrap();
+    rig.session.input(vec![InputEvent::Move { dx: 5, dy: 0, over: None }]).unwrap();
     rig.session.input(vec![LEFT_UP]).unwrap();
     assert_eq!(rig.pc.take_input(), ["Left down", "move 5 0", "Left up"]);
     wait_until(|| !rig.controller.watching());
@@ -167,7 +167,7 @@ fn a_newer_connection_lets_go_of_what_the_older_one_held() {
     let phone = rig.phone.fingerprint();
     rig.controller.input(phone, 1, &[LEFT_DOWN]).unwrap();
     // Wi-Fi blipped: the phone is on a new connection and holds nothing.
-    rig.controller.input(phone, 2, &[InputEvent::Move { dx: 1, dy: 0 }]).unwrap();
+    rig.controller.input(phone, 2, &[InputEvent::Move { dx: 1, dy: 0, over: None }]).unwrap();
     assert_eq!(rig.pc.input(), ["Left down", "Left up", "move 1 0"]);
     // The old connection ending later changes nothing on the new one.
     rig.controller.input(phone, 2, &[LEFT_DOWN]).unwrap();
@@ -234,7 +234,7 @@ fn left_means_the_primary_button_when_they_are_swapped() {
 fn an_admin_window_in_front_is_told() {
     let mut rig = rig();
     rig.pc.pc().front = Some(Blocked::AdminWindow);
-    for events in [vec![text("x")], vec![InputEvent::Move { dx: 1, dy: 1 }], vec![LEFT_CLICK], Vec::new()] {
+    for events in [vec![text("x")], vec![InputEvent::Move { dx: 1, dy: 1, over: None }], vec![LEFT_CLICK], Vec::new()] {
         assert_eq!(rig.session.input(events).unwrap(), Some(Blocked::AdminWindow));
     }
     // Sent all the same: Windows decides, and nothing is worked around.
@@ -245,7 +245,7 @@ fn an_admin_window_in_front_is_told() {
 fn an_admin_window_under_the_pointer_matters_for_clicks_only() {
     let mut rig = rig();
     rig.pc.pc().under_pointer = Some(Blocked::AdminWindow);
-    for events in [vec![InputEvent::Move { dx: 1, dy: 1 }], vec![text("x")], Vec::new()] {
+    for events in [vec![InputEvent::Move { dx: 1, dy: 1, over: None }], vec![text("x")], Vec::new()] {
         assert_eq!(rig.session.input(events).unwrap(), None);
     }
     for events in [vec![LEFT_CLICK], vec![LEFT_DOWN], vec![InputEvent::Scroll { dy: 120 }]] {
@@ -261,7 +261,7 @@ fn nothing_is_typed_behind_the_lock_screen() {
     rig.pc.take_input();
     rig.pc.pc().front = Some(Blocked::LockScreen);
     let events = vec![
-        InputEvent::Move { dx: 1, dy: 1 },
+        InputEvent::Move { dx: 1, dy: 1, over: None },
         InputEvent::Scroll { dy: 1 },
         InputEvent::Click { button: MouseButton::Right },
         InputEvent::Button { button: MouseButton::Right, down: true },

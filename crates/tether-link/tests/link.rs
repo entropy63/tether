@@ -461,7 +461,7 @@ fn input_reaches_the_pc_and_ends_with_the_connection() {
     other.info().unwrap();
     let mut session = Session::open(&phone, &record).unwrap();
     let events = vec![
-        InputEvent::Move { dx: 4, dy: -2 },
+        InputEvent::Move { dx: 4, dy: -2, over: None },
         InputEvent::Button { button: MouseButton::Left, down: true },
         InputEvent::Text { text: "Sample ١٢ مرحبا 👋".into() },
     ];
@@ -500,15 +500,16 @@ fn bad_replayed_and_unpaired_input_is_refused() {
     let (phone, record) = paired(&rig);
     let mut session = Session::open(&phone, &record).unwrap();
     for bad in [
-        vec![InputEvent::Move { dx: 100_000, dy: 0 }],
-        vec![InputEvent::Move { dx: i32::MIN, dy: 0 }],
+        vec![InputEvent::Move { dx: 100_000, dy: 0, over: None }],
+        vec![InputEvent::Move { dx: i32::MIN, dy: 0, over: None }],
+        vec![InputEvent::Move { dx: 1, dy: 0, over: Some(1_001) }],
         vec![InputEvent::Scroll { dy: -100_000 }],
         vec![InputEvent::Text { text: "a\nb".into() }],
         vec![InputEvent::Text { text: "\u{1b}[2J".into() }],
         vec![InputEvent::Text { text: String::new() }],
         vec![InputEvent::Text { text: "x".repeat(600) }],
         vec![InputEvent::Text { text: "x".repeat(300) }, InputEvent::Text { text: "y".repeat(300) }],
-        vec![InputEvent::Move { dx: 1, dy: 1 }; MAX_INPUT_EVENTS + 1],
+        vec![InputEvent::Move { dx: 1, dy: 1, over: None }; MAX_INPUT_EVENTS + 1],
     ] {
         assert_eq!(session.input(bad).unwrap_err(), LinkError::Command(CommandError::Invalid));
     }
@@ -610,7 +611,18 @@ fn the_mixer_is_listed_and_changed() {
 fn old_and_new_understand_each_other() {
     // An older PC says nothing about the new things, which reads as "cannot".
     let old: State = serde_json::from_str(r#"{"volume":50,"input":true}"#).unwrap();
-    assert!(!old.phone_sound && !old.mixer);
+    assert!(!old.phone_sound && !old.mixer && !old.smooth && !old.middle);
+    let new = serde_json::to_value(State { smooth: true, middle: true, ..State::default() }).unwrap();
+    assert!(new["smooth"] == json!(true) && new["middle"] == json!(true));
+    // A move says how long it took only when it is asked to; the names are the phone's too.
+    for (said, event) in [
+        (json!({"do": "move", "dx": 1, "dy": 2}), InputEvent::Move { dx: 1, dy: 2, over: None }),
+        (json!({"do": "move", "dx": 1, "dy": 2, "over": 180}), InputEvent::Move { dx: 1, dy: 2, over: Some(180) }),
+        (json!({"do": "click", "button": "middle"}), InputEvent::Click { button: MouseButton::Middle }),
+    ] {
+        assert_eq!(serde_json::to_value(&event).unwrap(), said);
+        assert!(serde_json::from_value::<InputEvent>(said).unwrap() == event);
+    }
     // A newer PC may know actions this phone does not: they are passed over.
     let newer: Response =
         serde_json::from_str(r#"{"type":"media","actions":[{"do":"seek","secs":5},{"do":"next"}]}"#).unwrap();

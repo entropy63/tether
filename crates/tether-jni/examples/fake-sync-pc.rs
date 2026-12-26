@@ -53,7 +53,7 @@ fn now() -> u64 {
 
 impl Handler for Pc {
     fn state(&self) -> State {
-        State { input: true, stats: true, modifiers: true, ..State::default() }
+        State { input: true, stats: true, modifiers: true, smooth: true, middle: true, ..State::default() }
     }
     fn input(
         &self,

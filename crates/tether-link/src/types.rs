@@ -76,6 +76,7 @@ pub enum Command {
 pub enum MouseButton {
     Left,
     Right,
+    Middle,
 }
 
 /// A key that is held while others are pressed ([`InputEvent::Hold`]).
@@ -167,6 +168,10 @@ pub enum InputEvent {
     Move {
         dx: i32,
         dy: i32,
+        /// How many milliseconds the finger took: the PC spreads the move over them.
+        /// Left out, it is made at once. Only for a PC whose [`State::smooth`] is true.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        over: Option<u16>,
     },
     /// Turn the wheel: 120 is one notch, positive is away from the person (up).
     Scroll {
@@ -226,13 +231,19 @@ pub const MAX_INPUT_EVENTS: usize = 128;
 pub const MAX_INPUT_TEXT: usize = 512;
 /// Farthest one pointer move goes, on each axis.
 pub const MAX_MOVE: i32 = 5_000;
+/// Longest time one pointer move may say it took, in milliseconds.
+pub const MAX_OVER: u16 = 1_000;
 /// Most wheel travel in one event (20 notches).
 pub const MAX_SCROLL: i32 = 2_400;
 
 impl InputEvent {
     pub fn is_valid(&self) -> bool {
         match self {
-            InputEvent::Move { dx, dy } => dx.unsigned_abs() <= MAX_MOVE as u32 && dy.unsigned_abs() <= MAX_MOVE as u32,
+            InputEvent::Move { dx, dy, over } => {
+                dx.unsigned_abs() <= MAX_MOVE as u32
+                    && dy.unsigned_abs() <= MAX_MOVE as u32
+                    && over.is_none_or(|o| o <= MAX_OVER)
+            }
             InputEvent::Scroll { dy } => dy.unsigned_abs() <= MAX_SCROLL as u32,
             InputEvent::Touch { id, x, y, .. } => {
                 *id < MAX_FINGERS && x.unsigned_abs() <= MAX_DESKTOP && y.unsigned_abs() <= MAX_DESKTOP
@@ -563,6 +574,11 @@ pub struct State {
     pub mixer: bool,
     /// The PC can hold Ctrl, Alt, Shift and Win ([`InputEvent::Hold`]).
     pub modifiers: bool,
+    /// The PC can spread a pointer move over the time it took (`over` of
+    /// [`InputEvent::Move`]).
+    pub smooth: bool,
+    /// The PC has a middle mouse button ([`MouseButton::Middle`]).
+    pub middle: bool,
     /// What TV mode does ([`Command::SetTvSettings`]); `None` from an older PC.
     pub tv_settings: Option<TvSettings>,
     /// Shown while TV mode is on.
