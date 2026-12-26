@@ -1,0 +1,3 @@
+/* The theme Black, for every page: Dark with these colors in place of its own. */
+@media (prefers-color-scheme:dark){:root[data-black]{
+  --win:#000000;--card:#0B0D18;--raise:#151626;--line:#242542;--sel:#1F1D46;--warnbg:#2A2208;--badbg:#2B141E}}

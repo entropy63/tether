@@ -66,7 +66,7 @@
     sync: true, phone_clipboard: true,
   };
   const settings = {
-    version: 1, start_with_windows: true,
+    version: 1, start_with_windows: true, theme: config.theme || "system",
     audio: { phone: { id: "p1", name: "Galaxy S23 Ultra" }, auto_connect: true, paused: false },
     clipboard,
   };
@@ -96,6 +96,7 @@
     calls: [],
     fail: {}, // command -> message to throw
     delay: config.delay || 0,
+    slow: {}, // command -> how long its next replies take, one by one
     sending: null, // the file being sent from the phone controls
     emit(name, payload) {
       (listeners[name] || []).forEach((f) => f({ event: name, payload }));
@@ -210,6 +211,13 @@
       else settings.audio[name] = value;
       return state();
     },
+    // Dark and Light reach the page through the window itself, which a test plays with
+    // emulateMedia; Black through this call into every open page.
+    set_theme({ theme }) {
+      settings.theme = theme;
+      window.setBlack(theme === "black");
+      return state();
+    },
     set_clipboard_option({ name, value }) {
       clipboard[name] = value;
       return state();
@@ -239,6 +247,8 @@
       async invoke(cmd, args) {
         mock.calls.push({ cmd, args: args === undefined ? undefined : copy(args), at: performance.now() });
         if (mock.delay && cmd === "clip_list") await new Promise((r) => setTimeout(r, mock.delay));
+        const wait = mock.slow[cmd]?.shift();
+        if (wait) await new Promise((r) => setTimeout(r, wait));
         if (mock.fail[cmd]) throw mock.fail[cmd];
         if (!commands[cmd]) throw "Unknown command " + cmd;
         return commands[cmd](args || {});

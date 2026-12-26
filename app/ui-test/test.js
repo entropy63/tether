@@ -1,6 +1,8 @@
 // Behaviour of the popup and the settings pages: node app/ui-test/test.js
 "use strict";
 const assert = require("assert/strict");
+const fs = require("fs");
+const path = require("path");
 const { open, launch } = require("./harness");
 
 const tests = [];
@@ -1013,6 +1015,225 @@ test("Audio and General still work", "index.html", {}, async (page) => {
   assert.deepEqual(await last(page, "set_option"), { name: "paused", value: true });
   await page.click('[data-page="general"]');
   assert.equal(await page.textContent("#version"), "0.2.0");
+});
+
+/* ---------- theme ---------- */
+
+const DARK = { win: "#0E1428", card: "#151C38", raise: "#1D2547", line: "#2A3360", sel: "#262D66", warnbg: "#3A2F12",
+  badbg: "#3A1F2C" };
+const BLACK = { win: "#000000", card: "#0B0D18", raise: "#151626", line: "#242542", sel: "#1F1D46", warnbg: "#2A2208",
+  badbg: "#2B141E" };
+const OTHER = ["tx", "mu", "acc", "onacc", "seltx", "ic", "ok", "warn", "bad", "sh"];
+
+const general = (page) => page.click('[data-page="general"]');
+const theme = (page) => page.$$eval('[name="theme"]', (all) => all.filter((x) => x.checked).map((x) => x.value));
+const token = (page, name) => page.evaluate((n) => getComputedStyle(document.documentElement)
+  .getPropertyValue("--" + n).trim(), name);
+const tokens = async (page, names) => Object.fromEntries(await Promise.all(
+  names.map(async (n) => [n, await token(page, n)])));
+// What is behind the page, as #RRGGBB.
+const behind = (page) => page.evaluate(() => "#" + getComputedStyle(document.body).backgroundColor.match(/\d+/g)
+  .slice(0, 3).map((n) => Number(n).toString(16).padStart(2, "0")).join("").toUpperCase());
+
+test("Theme is the first row of General, with System chosen", "index.html", {}, async (page) => {
+  await general(page);
+  const group = page.locator("#page-general .fr").first().getByRole("radiogroup", { name: "Theme", exact: true });
+  assert.deepEqual(await group.locator("label").allTextContents(), ["System", "Dark", "Black", "Light"]);
+  assert.deepEqual(await theme(page), ["system"]);
+  assert.equal(await page.textContent("#theme-help"), "System follows Windows.");
+  assert.equal(await group.getAttribute("aria-describedby"), "theme-help");
+  assert.equal(await behind(page), DARK.win, "as today");
+  await page.emulateMedia({ colorScheme: "light" });
+  assert.equal(await behind(page), "#F3F5FC", "follows Windows");
+});
+
+test("the saved theme is the chosen one", "index.html", { scheme: "black" }, async (page) => {
+  await general(page);
+  assert.deepEqual(await theme(page), ["black"]);
+});
+
+test("a click on a theme saves it and shows it at once", "index.html", {}, async (page) => {
+  await general(page);
+  for (const [name, win] of [["Black", BLACK.win], ["Dark", DARK.win], ["Black", BLACK.win], ["System", DARK.win]]) {
+    await page.locator("#page-general label", { hasText: name }).click();
+    assert.deepEqual(await last(page, "set_theme"), { theme: name.toLowerCase() });
+    assert.deepEqual(await theme(page), [name.toLowerCase()]);
+    assert.equal(await behind(page), win, name);
+  }
+  assert.equal(await count(page, "set_theme"), 4);
+  await page.locator("#page-general label", { hasText: "Light" }).click();
+  await page.emulateMedia({ colorScheme: "light" });
+  assert.equal(await behind(page), "#F3F5FC");
+});
+
+test("themes are chosen with the arrow keys, and Tab passes them in one step", "index.html", {}, async (page) => {
+  await general(page);
+  await page.locator('[data-page="general"]').focus();
+  await page.keyboard.press("Tab");
+  const radio = (name) => page.getByRole("radio", { name, exact: true });
+  const isFocused = (name) => radio(name).evaluate((x) => x === document.activeElement);
+  assert.ok(await isFocused("System"));
+  await press(page, "ArrowRight", "ArrowRight");
+  assert.ok(await isFocused("Black"));
+  assert.ok(await radio("Black").isChecked());
+  assert.equal(await behind(page), BLACK.win);
+  assert.deepEqual((await calls(page, "set_theme")).map((c) => c.theme), ["dark", "black"]);
+  assert.notEqual(await page.locator("label", { hasText: "Black" }).evaluate((x) => getComputedStyle(x).outlineStyle),
+    "none", "the focus is seen");
+  await press(page, "ArrowLeft");
+  assert.deepEqual(await theme(page), ["dark"]);
+  await page.keyboard.press("Tab");
+  assert.equal(await page.evaluate(() => document.activeElement.id), "start");
+});
+
+test("a theme that could not be saved is not shown as chosen", "index.html", {}, async (page) => {
+  await general(page);
+  await page.evaluate(() => { window.__mock.fail.set_theme = "Could not save the setting. Is the disk full?"; });
+  await page.locator("#page-general label", { hasText: "Black" }).click();
+  await settle(page);
+  assert.deepEqual(await theme(page), ["system"]);
+  assert.equal(await behind(page), DARK.win);
+  assert.equal(await page.textContent("#error"), "Could not save the setting. Is the disk full?");
+});
+
+// Clicks these themes one right after the other, as a held arrow key does.
+const quickly = (page, ...names) => page.evaluate((all) => {
+  for (const name of all) document.querySelector('[name="theme"][value="' + name + '"]').click();
+}, names);
+
+test("of quick choices the last one is saved last", "index.html", {}, async (page) => {
+  await general(page);
+  await page.evaluate(() => { window.__mock.slow.set_theme = [120, 60, 10]; });
+  await quickly(page, "dark", "light", "black");
+  assert.deepEqual(await theme(page), ["black"]);
+  await page.waitForTimeout(60);
+  assert.equal(await count(page, "set_theme"), 1, "one at a time");
+  await page.waitForTimeout(240);
+  assert.deepEqual((await calls(page, "set_theme")).map((c) => c.theme), ["dark", "black"]);
+  assert.equal(await page.evaluate(() => window.__mock.state().settings.theme), "black");
+  assert.deepEqual(await theme(page), ["black"]);
+  assert.equal(await behind(page), BLACK.win);
+});
+
+test("when the second of two quick choices is not saved, the first is shown", "index.html", {}, async (page) => {
+  await general(page);
+  await page.evaluate(() => { window.__mock.slow.set_theme = [60, 120]; });
+  await quickly(page, "black", "light");
+  await page.waitForFunction(() => window.__mock.named("set_theme").length === 2);
+  await page.evaluate(() => { window.__mock.fail.set_theme = "Could not save the setting. Is the disk full?"; });
+  await page.waitForTimeout(240);
+  assert.equal(await page.evaluate(() => window.__mock.state().settings.theme), "black");
+  assert.deepEqual(await theme(page), ["black"]);
+  assert.equal(await behind(page), BLACK.win);
+  assert.ok(await visible(page, "#error"));
+  await page.evaluate(() => { window.__mock.fail = {}; });
+  await quickly(page, "dark");
+  await settle(page);
+  assert.deepEqual(await theme(page), ["dark"], "and choosing still works");
+});
+
+test("in high contrast the chosen theme is seen, and the focus on it", "index.html", {}, async (page) => {
+  await page.emulateMedia({ forcedColors: "active" });
+  await general(page);
+  const outline = (name) => page.locator("#page-general label", { hasText: name }).evaluate((x) => {
+    const s = getComputedStyle(x);
+    return s.outlineStyle === "none" ? "none" : [s.outlineStyle, s.outlineWidth, s.outlineOffset].join(" ");
+  });
+  const chosen = await outline("System");
+  assert.notEqual(chosen, "none");
+  assert.equal(await outline("Dark"), "none");
+  await page.locator('[data-page="general"]').focus();
+  await page.keyboard.press("Tab");
+  const both = await outline("System");
+  assert.ok(both !== "none" && both !== chosen, "focus on the chosen one: " + both);
+  // Focused but not chosen, as while an earlier choice comes back after a failed save.
+  await page.evaluate(() => { document.querySelector('[name="theme"][value="dark"]').checked = true; });
+  const focus = await outline("System");
+  assert.ok(focus !== "none" && focus !== chosen && focus !== both, "focus alone: " + focus);
+  assert.equal(await outline("Dark"), chosen);
+});
+
+for (const file of ["index.html", "popup.html"]) {
+  test("Black in " + file + " is Dark with seven other colors", file, { scheme: "black" }, async (page) => {
+    assert.equal(await behind(page), "#000000");
+    assert.deepEqual(await tokens(page, Object.keys(BLACK)), BLACK);
+    const rest = await tokens(page, OTHER);
+    await page.evaluate(() => window.setBlack(false));
+    assert.equal(await behind(page), DARK.win, "changes without a new page");
+    assert.deepEqual(await tokens(page, Object.keys(DARK)), DARK);
+    assert.deepEqual(await tokens(page, OTHER), rest);
+  });
+}
+
+test("Black in the sharing bar is Dark with its own three colors", "screenbar.html", { scheme: "black" }, async (page) => {
+  const own = ["card", "line", "badbg"];
+  const pick = (from) => Object.fromEntries(own.map((n) => [n, from[n]]));
+  assert.equal(await behind(page), BLACK.card);
+  assert.deepEqual(await tokens(page, own), pick(BLACK));
+  const rest = await tokens(page, ["tx", "bad"]);
+  await page.evaluate(() => window.setBlack(false));
+  assert.equal(await behind(page), DARK.card);
+  assert.deepEqual(await tokens(page, own), pick(DARK));
+  assert.deepEqual(await tokens(page, ["tx", "bad"]), rest);
+});
+
+for (const file of ["index.html", "popup.html", "screenbar.html"]) {
+  test("Black is there before " + file + " has a body to paint", file, { scheme: "black" }, async (page) => {
+    await page.addInitScript(() => {
+      new MutationObserver((_, me) => {
+        if (!document.body) return;
+        me.disconnect();
+        window.__atBody = document.documentElement.hasAttribute("data-black");
+      }).observe(document, { childList: true, subtree: true });
+    });
+    await page.reload();
+    assert.equal(await page.evaluate(() => window.__atBody), true);
+  });
+}
+
+const rust = fs.readFileSync(path.join(__dirname, "..", "src", "theme.rs"), "utf8");
+
+test("the pages know the two names theme.rs calls them by", "index.html", {}, async (page) => {
+  const start = rust.match(/"(window\.\w+ = true;)"/)[1];
+  const change = rust.match(/"(window\.\w+\()\{black\}\)"/)[1];
+  const black = () => page.evaluate(() => document.documentElement.hasAttribute("data-black"));
+  await page.evaluate(change + "true)");
+  assert.equal(await black(), true);
+  await page.evaluate(change + "false)");
+  assert.equal(await black(), false);
+  await page.addInitScript(start);
+  await page.reload();
+  assert.equal(await black(), true);
+});
+
+test("the windows are painted in the colors of their pages", "index.html", {}, async (page) => {
+  const painted = (name) => rust.match(new RegExp("const " + name + ": .*= \\[(.*)\\];"))[1]
+    .match(/0x[0-9A-F]{6}/g).map((x) => x.replace("0x", "#"));
+  const shown = [];
+  for (const [scheme, black] of [["light", false], ["dark", false], ["dark", true]]) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.evaluate((b) => window.setBlack(b), black);
+    shown.push(await tokens(page, ["win", "card"]));
+  }
+  assert.deepEqual(painted("PAGE"), shown.map((x) => x.win));
+  assert.deepEqual(painted("BAR"), shown.map((x) => x.card));
+});
+
+test("text in Black is readable on everything it stands on", "index.html", { scheme: "black" }, async (page) => {
+  const all = await tokens(page, [...Object.keys(BLACK), ...OTHER]);
+  const light = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+    .map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
+    .reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i], 0);
+  const ratio = (a, b) => {
+    const [low, high] = [light(all[a]), light(all[b])].sort((x, y) => x - y);
+    return (high + 0.05) / (low + 0.05);
+  };
+  const pairs = [["warn", "warnbg"], ["bad", "badbg"], ["onacc", "acc"]];
+  for (const on of ["win", "card", "raise", "sel"]) {
+    for (const text of ["tx", "mu", "acc", "seltx", "ic", "bad"]) pairs.push([text, on]);
+  }
+  const poor = pairs.map(([a, b]) => [a + " on " + b, ratio(a, b)]).filter(([, r]) => r < 4.5);
+  assert.deepEqual(poor, []);
 });
 
 /* ---------- phone sound ---------- */

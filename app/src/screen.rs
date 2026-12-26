@@ -8,9 +8,11 @@ use std::time::Duration;
 use tauri::{AppHandle, Manager, PhysicalPosition, WebviewUrl, WebviewWindowBuilder};
 use tether_link::screen::{ChildSource, End, Notice, Packet, ScreenAsk, ScreenInfo, ScreenNo, ScreenSource};
 
+use crate::theme;
+
 /// Starts the program as the screen process.
 pub const FLAG: &str = "--show-screen";
-const BAR: &str = "screenbar";
+pub const BAR: &str = "screenbar";
 const BAR_WIDTH: f64 = 340.0;
 const BAR_HEIGHT: f64 = 48.0;
 
@@ -96,6 +98,8 @@ fn show_bar(app: &AppHandle) {
             return;
         }
         let built = WebviewWindowBuilder::new(&app, BAR, WebviewUrl::App("screenbar.html".into()))
+            .initialization_script(theme::page_start(&app))
+            .on_page_load(theme::page_loaded)
             .title("Tether screen sharing")
             .inner_size(BAR_WIDTH, BAR_HEIGHT)
             .decorations(false)
@@ -116,6 +120,7 @@ fn show_bar(app: &AppHandle) {
                     let x = monitor.position().x + (monitor.size().width as i32 - width) / 2;
                     let _ = bar.set_position(PhysicalPosition::new(x, monitor.position().y + 8));
                 }
+                theme::paint(&bar);
                 let _ = bar.show();
                 // The viewing may have ended while the window was being made.
                 if VIEWERS.load(Ordering::SeqCst) == 0 {

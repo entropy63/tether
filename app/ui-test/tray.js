@@ -150,7 +150,7 @@ test("from the phone controls to the history, ready to type", HERE, async (page)
     }
     await page.context().close();
   }
-  for (const scheme of ["dark", "light"]) {
+  for (const scheme of ["dark", "black", "light"]) {
     fs.mkdirSync(path.join(OUT, scheme), { recursive: true });
     for (const [name, config] of [
       ["tray", { ...HERE, battery: 82 }],
