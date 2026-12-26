@@ -1,0 +1,140 @@
+# Screen preview: choosing a screen, Fit and Fill; and a notification that stays
+
+For phone 0.8.0, together with the touchpad spec of the same day. Nothing here changes the
+PC or the messages between phone and PC. Status: approved on 26 December 2026.
+
+## 1. What is wanted
+
+1. Choose which of the PC's screens is shown, without hunting for it.
+2. The full screen button is not on the small picture.
+3. Full screen can fill the phone's own shape: a choice of **Fit** and **Fill**.
+4. "Clear all" does not get rid of Tether's notification. The person can, by hand.
+
+**Not included:** Stretch, changing the PC's resolution to the phone's shape, more than one
+screen at once, notification access.
+
+## 2. The small preview
+
+The row under the picture holds, from left to right:
+
+| Button | Shown | Tap |
+| --- | --- | --- |
+| The screen's name, with the monitor icon | Only when the PC has more than one screen | Opens **Screen to show** |
+| "720p · 30" | Always | Preview settings, as today |
+| "Scale 150%" | As today | As today |
+| Full screen icon, 48 dp wide | While there is a picture | Full screen |
+
+Nothing lies on the picture any more except the PC's pointer. While a new display scale is
+on trial, "Keep" and "Back" take the place of the first three.
+
+Short of room (under 180 dp, when typing) the row is left out as today, and the full screen
+button stands to the right of the picture, level with its lower edge. The picture is made
+narrower if the button would not fit beside it.
+
+### Screen to show
+
+A sheet with one box for each screen, to scale and placed as Windows has them (`x`, `y`,
+`width`, `height`), each with its name and size. The one shown is marked. A tap shows that
+screen and closes the sheet. Each box can be touched on at least 48 dp, so very uneven
+screens are drawn less than to scale. If a PC sends no sizes, the boxes are equal and in a row.
+
+"Screen shown" leaves Preview settings, so that there is one place for it.
+
+The choice holds while the Keys page is open, in the small picture and in full screen, and
+starts at the main screen again after that, as today. The PC's pointer stays where it is:
+if it is on the other screen, it has to be slid over.
+
+## 3. Full screen
+
+The menu gets two rows of choices under "Touch works as":
+
+- **Picture: Fit, Fill.** Fit is today's: the whole screen, with bars. It is what a phone
+  starts with. The choice is kept on the phone (`fill` in `ScreenPrefs`).
+- **Screen:** one choice for each screen, three to a row, in place of today's row that
+  steps to the next one. Only with more than one screen.
+
+### Fill
+
+The picture keeps its shape and is made as large as it takes to leave no bar. On a phone of
+19.3:9 with a PC screen of 16:9, all of the width and about 83% of the height are seen.
+A screen that is narrower or upright shows less of its height; one that is wider than the
+phone loses some of its width instead.
+
+What is seen moves so that everything can be reached:
+
+- **Touchpad:** when the PC's pointer comes nearer than 15% to an edge of the view, the
+  picture slides just enough to keep it that far in, until the picture's own edge is
+  reached. While the pointer is on another screen the view stays where it is.
+- **Touch:** a handle under the keyboard button. Dragging it slides the picture under it.
+  Shown only with Fill and Touch. The view does not follow the pointer here, or the picture
+  would move under the finger.
+
+A touch still lands on the spot of the PC that is under the finger. The view starts at the
+pointer, or in the middle. With the phone's keyboard up the same rules hold in the room left.
+
+The picture is only drawn larger: nothing more is sent, so Fill costs no data and no work
+on the PC. It looks slightly less sharp than Fit.
+
+### The side buttons
+
+Where they lie on the picture, they fade to 40% after 3 seconds without a touch on them. A
+tap on a faded button works at once. They do not fade while the menu is open, while a screen
+reader is on, or when they stand on a bar.
+
+## 4. The notification
+
+### What Android allows
+
+- Samsung's Clear button also removes notices marked as ongoing (One UI 7).
+- An app is told that its notice was cleared, not whether by Clear all or by a swipe.
+- An app is not allowed to cancel the notice of its own running foreground service. This was
+  read from a summary of Android's source, not from the lines themselves. An ordinary notice
+  with another number should be free to be cancelled. **Both must be proven on the phone
+  before anything else of this section is built.**
+
+### What happens
+
+| State | Shown | Next |
+| --- | --- | --- |
+| Normal | The service's own notice, as today | Cleared in any way: **Returned** |
+| Returned | An ordinary, ongoing notice with the same text and buttons, and **Hide** | Cleared in any way: posted again. Hide: **Hidden** |
+| Hidden | Nothing | Sync turned off and on, or the phone restarted: Normal |
+
+- Only one of the two is ever there. In Returned and Hidden, status changes no longer post
+  the service's own notice, which today brings it back.
+- Android shows three buttons. In Returned these are Hide, "Sync off" and, as today only when
+  connected, the audio button.
+- Hide does not ask for the phone to be unlocked. It changes nothing on the PC and sync goes on.
+- The state lives in memory. If Android ends the app and starts it again, it is Normal.
+- It is posted again at once and silently, once for each time it was cleared.
+- "Clipboard sync is off", "Tap to resume" and the notices about files stay as they are.
+
+**If the trial on the phone fails**, this section stops there and is decided anew.
+
+## 5. Parts
+
+| Part | Job |
+| --- | --- |
+| `ui/screen/ScreenPane.kt` | The row, the full screen button beside or under the picture |
+| `ui/screen/ScreenPicker.kt` (new) | The sheet, and placing the boxes as plain arithmetic |
+| `ui/screen/FillView.kt` (new) | Size, sliding and limits of the picture as plain arithmetic |
+| `ui/screen/FullScreen.kt` | Menu rows, Fill, the handle, fading |
+| `ui/screen/ScreenPreview.kt`, `screen/ScreenPrefs.kt` | Carry and keep the choices |
+| `clip/Notices.kt`, `clip/ClipboardEngine.kt`, `quick/SwitchReceiver.kt` | The three states of the notice |
+| `docs/NOT-TESTED.md` | What only the real phone shows |
+
+## 6. Tests
+
+- **Picker:** side by side, stacked, left of the main screen (negative `x`), very uneven, no
+  sizes, one screen only.
+- **Fill:** 16:9, 16:10, ultra wide and upright screens; the limits at every edge; pointer
+  near an edge, gone, and back; touches land on the right pixel in the middle and corners;
+  Fit gives exactly today's sizes.
+- **Notice:** each line of the table in section 4; a status change in each state; sync off
+  and on; the service started again; only one notice at a time.
+- **Pictures:** the row with one and two screens, typing, scale on trial, the sheet, the menu,
+  Fill with and without the handle, large text, dark and light. Compared with the drawings.
+- The whole phone test suite and lint still pass.
+
+**Only the real phone can show:** the trial in section 4, Clear all and a swipe on One UI,
+how sliding feels, sharpness, and whether the handle gets in the way of Android's own gestures.
