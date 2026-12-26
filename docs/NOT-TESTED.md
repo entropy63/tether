@@ -25,6 +25,19 @@ uses Win+V and uninstalls. What it cannot show:
 - A PC whose language has no "optical character recognition" installed: pictures are left
   unread, and search does not find them by their words.
 
+## Opening apps from the phone
+
+Listing and icons were read from one real Windows 11 PC, and one desktop program was started
+by its Start menu entry on a hidden desktop. What that did not show:
+
+- That the new window comes to the front of the others.
+- Starting an app from the Store, a game from a shop, or a program that needs
+  administrator rights (Windows' question should show on the PC).
+- A really locked PC, and entries whose files are on a network drive that is away: both are
+  tested with a pretend PC only.
+- Entries in other languages called "Hilfe" or "Désinstaller": those with a document or an
+  uninstaller behind them are left out, the others stay.
+
 ## Clipboard sync
 
 The rules run on two histories in one process and over the real encrypted link on one
