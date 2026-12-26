@@ -2,41 +2,59 @@ package app.tether.phone.input
 
 import kotlin.math.abs
 import kotlin.math.hypot
+import kotlin.math.roundToInt
 
-/** Turns how far a finger went, in dp, into how far the pointer goes, in the PC's pixels. */
-class PointerSpeed(private val sensitivity: () -> Float = { 1f }) {
+/** Whole pixels out of parts of them. What is less than one waits, and the time it took waits with it. */
+internal class Pixels {
     private var restX = 0f
     private var restY = 0f
-    private var restMillis = 0L
+    private var restMillis = 0f
 
-    fun move(dx: Float, dy: Float, millis: Long): InputEvent.Move? {
-        val gain = gain(hypot(dx, dy) / millis.coerceAtLeast(1)) * sensitivity()
-        // What is less than a pixel is kept for the next time, so slow moves get there.
-        restX += dx * gain
-        restY += dy * gain
-        // The time those took is kept with it.
-        restMillis = (restMillis + millis.coerceIn(0, LONGEST)).coerceAtMost(MOST)
+    fun add(x: Float, y: Float, millis: Float) {
+        restX += x
+        restY += y
+        restMillis = (restMillis + millis).coerceAtMost(MOST)
+    }
+
+    fun take(): InputEvent.Move? {
         val x = restX.toInt()
         val y = restY.toInt()
         restX -= x
         restY -= y
         if (x == 0 && y == 0) return null
-        return InputEvent.Move(x, y, restMillis.toInt()).also { restMillis = 0 }
+        return InputEvent.Move(x, y, restMillis.roundToInt()).also { restMillis = 0f }
     }
 
     fun reset() {
         restX = 0f
         restY = 0f
-        restMillis = 0
+        restMillis = 0f
     }
+
+    companion object {
+        /** What trembled in place and then goes far must not trail. */
+        const val MOST = 100f
+    }
+}
+
+/** Turns how far a finger went, in dp, into how far the pointer goes, in the PC's pixels. */
+class PointerSpeed(private val sensitivity: () -> Float = { 1f }) {
+    private val pixels = Pixels()
+
+    fun move(dx: Float, dy: Float, millis: Long): InputEvent.Move? {
+        val gain = gain(hypot(dx, dy) / millis.coerceAtLeast(1)) * sensitivity()
+        // What is less than a pixel is kept for the next time, so slow moves get there.
+        pixels.add(dx * gain, dy * gain, millis.coerceIn(0, LONGEST).toFloat())
+        return pixels.take()
+    }
+
+    fun reset() = pixels.reset()
 
     companion object {
         const val SLOW = 1.2f
         const val FAST = 4f
         /** What a finger did before it moved again is not part of the move. */
         const val LONGEST = 40L
-        /** A finger that trembled in place and then flicks must not have the flick trail. */
-        const val MOST = 100L
         private const val SLOW_BELOW = 0.15f
         private const val FAST_ABOVE = 1.5f
 
@@ -78,6 +96,15 @@ interface Zoom {
     fun done()
 }
 
+/** Who is told of the fingers on the pad. Positions are in dp, times in milliseconds. */
+interface Fingers {
+    fun down(id: Long, x: Float, y: Float, at: Long)
+    fun move(id: Long, x: Float, y: Float, at: Long)
+    fun up(id: Long, at: Long)
+    /** The screen took the fingers away. */
+    fun cancel()
+}
+
 /**
  * What the fingers on the pad mean. Positions are in dp, times in milliseconds.
  *
@@ -96,7 +123,7 @@ class Touchpad(
     private val zoom: () -> Zoom? = { null },
     /** Whether there is a middle button to click. */
     private val middle: () -> Boolean = { false },
-) {
+) : Fingers {
     private class Finger(val landedX: Float, val landedY: Float, var x: Float, var y: Float, var at: Long) {
         /** Where it was when the second finger came: two are measured from there. */
         var startX = landedX
@@ -123,7 +150,7 @@ class Touchpad(
     private val speed = PointerSpeed(sensitivity)
     private val wheel = Wheel()
 
-    fun down(id: Long, x: Float, y: Float, at: Long) {
+    override fun down(id: Long, x: Float, y: Float, at: Long) {
         fingers[id] = Finger(x, y, x, y, at)
         when {
             fingers.size == 1 -> {
@@ -157,7 +184,7 @@ class Touchpad(
         }
     }
 
-    fun move(id: Long, x: Float, y: Float, at: Long) {
+    override fun move(id: Long, x: Float, y: Float, at: Long) {
         val finger = fingers[id] ?: return
         val dx = x - finger.x
         val dy = y - finger.y
@@ -190,7 +217,7 @@ class Touchpad(
         }
     }
 
-    fun up(id: Long, at: Long) {
+    override fun up(id: Long, at: Long) {
         if (fingers.remove(id) == null) return
         when (mode) {
             Mode.One -> {
@@ -231,7 +258,7 @@ class Touchpad(
     }
 
     /** The screen took the fingers away: let go, and click nothing more. */
-    fun cancel() {
+    override fun cancel() {
         zoomDone()
         if (mode == Mode.Drag) out(InputEvent.Button(MouseButton.Left, false))
         waiting?.invoke()
