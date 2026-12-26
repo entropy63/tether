@@ -1,6 +1,10 @@
 package app.tether.phone
 
 import app.tether.phone.ui.screen.PaneUi
+import app.tether.phone.ui.screen.PreviewSettings
+import app.tether.phone.ui.screen.ScreenPane
+import app.tether.phone.link.ScreenScale
+import app.tether.phone.link.Command
 import app.tether.phone.ui.screen.FullScreenContent
 import app.tether.phone.ui.screen.FullActions
 import app.tether.phone.screen.ScreenUi
@@ -201,6 +205,34 @@ class ScreenPreviewTest {
         compose.onNodeWithTag("preview").assertExists()
         assertTrue(tools.prefs.on)
         assertEquals(1, port.asked.size)
+    }
+
+    @Test
+    fun a_scale_on_trial_is_kept_or_taken_back_from_under_the_picture() {
+        val run = mutableListOf<Command>()
+        val scale = ScreenScale(0, 0, 125, 150, listOf(100, 125, 150), undo = 150)
+        compose.setContent {
+            TetherTheme(dark = true) {
+                ScreenPane(PaneUi(ScreenUi(), Quality.WIFI, scale = scale), { _, _ -> }, {}, {}, run = { run += it })
+            }
+        }
+        compose.onNodeWithText("Keep 125%").performClick()
+        compose.onNodeWithText("Back to 150%").performClick()
+        assertEquals(listOf(Command.KeepScale, Command.SetScale(0, 0, 150)), run)
+    }
+
+    @Test
+    fun only_another_scale_than_the_one_in_use_is_asked_for() {
+        val run = mutableListOf<Command>()
+        val scale = ScreenScale(-1920, 0, 150, 150, listOf(100, 125, 150, 175, 200))
+        compose.setContent {
+            TetherTheme(dark = true) {
+                PreviewSettings(Quality.WIFI, false, emptyList(), null, {}, {}, scale) { run += it }
+            }
+        }
+        compose.onNodeWithText("150%").performClick()
+        compose.onNodeWithText("200%").performClick()
+        assertEquals(listOf<Command>(Command.SetScale(-1920, 0, 200)), run)
     }
 
     private val main = PcScreen(0, "Screen 1", true, x = -1920, y = 0, width = 1920, height = 1080)

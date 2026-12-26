@@ -1,5 +1,6 @@
 package app.tether.phone
 
+import app.tether.phone.link.ScreenScale
 import app.tether.phone.link.TvSettings
 import app.tether.phone.link.Answer
 import app.tether.phone.link.Answers
@@ -64,6 +65,8 @@ class CommandTest {
         Command.SetOutput("""{0.0.0}."a\b""") to """{"do":"set_output","id":"{0.0.0}.\"a\\b"}""",
         Command.SetProjection(Projection.SecondOnly) to """{"do":"set_projection","mode":"second_only"}""",
         Command.SetLights(false) to """{"do":"set_lights","on":false}""",
+        Command.SetScale(-1920, 0, 125) to """{"do":"set_scale","x":-1920,"y":0,"percent":125}""",
+        Command.KeepScale to """{"do":"keep_scale"}""",
         Command.SetTvMode(true) to """{"do":"set_tv_mode","on":true}""",
         Command.SetTvSettings(TvSettings()) to
             """{"do":"set_tv_settings","screen":"second_only","lights":"off","sound":null}""",
@@ -93,6 +96,16 @@ class CommandTest {
 }
 
 class AnswersTest {
+    @Test
+    fun a_display_scale_on_trial() {
+        val text = """{"ok":{"scales":[{"x":-1920,"y":0,"percent":125,"recommended":150,
+            "choices":[100,125,150],"undo":{"percent":150,"secs":12}},{"x":0,"y":0}]}}"""
+        val state = (Answers.state(text) as Answer.Ok).value
+        val scale = ScreenScale(-1920, 0, 125, 150, listOf(100, 125, 150), undo = 150)
+        // One that says too little is left out.
+        assertEquals(listOf(scale), state.scales)
+    }
+
     @Test
     fun a_full_state() {
         val text = """{"ok":{"volume":42,"muted":false,"outputs":[{"id":"speakers","name":"Speakers","current":true}],

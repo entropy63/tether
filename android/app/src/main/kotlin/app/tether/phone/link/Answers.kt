@@ -94,6 +94,8 @@ data class PcState(
     val audioWatch: Boolean = false,
     /** Whether the screen may be watched; `null` when this PC cannot show it. */
     val screen: Boolean? = null,
+    /** Each screen's Windows display scale; empty when it may not be changed. */
+    val scales: List<ScreenScale> = emptyList(),
 ) {
     /** The same JSON the core sends, for remembering the last state. */
     fun toJson(): String = buildJsonObject {
@@ -134,8 +136,33 @@ data class PcState(
         put("tv_note", if (tvSoundMissing) "sound_missing" else null)
         put("audio_watch", audioWatch)
         put("screen", screen)
+        putJsonArray("scales") {
+            scales.forEach {
+                addJsonObject {
+                    put("x", it.x)
+                    put("y", it.y)
+                    put("percent", it.percent)
+                    put("recommended", it.recommended)
+                    putJsonArray("choices") { it.choices.forEach { choice -> add(choice) } }
+                    it.undo?.let { back -> putJsonObject("undo") { put("percent", back) } }
+                }
+            }
+        }
     }.toString()
 }
+
+/**
+ * The Windows display scale of one screen, by its corner on the PC's desktop. [undo]
+ * is what it goes back to by itself unless the new one is kept.
+ */
+data class ScreenScale(
+    val x: Int,
+    val y: Int,
+    val percent: Int,
+    val recommended: Int,
+    val choices: List<Int>,
+    val undo: Int? = null,
+)
 
 /** What TV mode does to the screen. */
 enum class TvScreen(val wire: String, val label: String) {
@@ -340,6 +367,18 @@ object Answers {
         tvSoundMissing = o.text("tv_note") == "sound_missing",
         audioWatch = o.flag("audio_watch") == true,
         screen = o.flag("screen"),
+        scales = (o["scales"] as? JsonArray).orEmpty().mapNotNull { each ->
+            val scale = each as? JsonObject ?: return@mapNotNull null
+            ScreenScale(
+                x = scale.number("x")?.toInt() ?: return@mapNotNull null,
+                y = scale.number("y")?.toInt() ?: return@mapNotNull null,
+                percent = scale.number("percent")?.toInt() ?: return@mapNotNull null,
+                recommended = scale.number("recommended")?.toInt() ?: return@mapNotNull null,
+                choices = (scale["choices"] as? JsonArray).orEmpty()
+                    .mapNotNull { (it as? JsonPrimitive)?.content?.toIntOrNull() },
+                undo = (scale["undo"] as? JsonObject)?.number("percent")?.toInt(),
+            )
+        },
     )
 
     private fun JsonObject.percent(key: String) = number(key)?.coerceIn(0, 100)?.toInt()

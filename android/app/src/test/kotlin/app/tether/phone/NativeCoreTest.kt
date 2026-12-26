@@ -82,6 +82,9 @@ class NativeCoreTest {
                 assertEquals("headphones", run(Command.SetOutput("headphones")).outputs.first { it.current }.id)
                 assertEquals(Projection.Duplicate, run(Command.SetProjection(Projection.Duplicate)).projection)
                 assertEquals(false, run(Command.SetLights(false)).lights)
+                val scaled = run(Command.SetScale(0, 0, 125)).scales.single()
+                assertEquals(true, 125 in scaled.choices)
+                run(Command.KeepScale)
                 assertEquals(true, run(Command.SetTvMode(true)).tvMode)
                 assertEquals(true, run(Command.SetPhoneAudioPaused(true)).phoneAudioPaused)
                 val timer = run(Command.StartTimer(30, TimerAction.ShutDown)).timer
@@ -120,6 +123,7 @@ class NativeCoreTest {
             val log = File(pcFolder, "commands.log").readText()
             listOf(
                 "set_volume", "set_muted", "set_output", "set_projection", "set_lights", "set_tv_mode",
+                "set_scale", "keep_scale",
                 "set_phone_audio_paused", "start_timer", "cancel_timer", "play_pause", "next_track",
                 "lock", "sleep", "restart", "shut_down", "set_app_volume", "set_app_muted",
             ).forEach { check("\"do\":\"$it\"" in log) { "$it missing from the PC's log" } }

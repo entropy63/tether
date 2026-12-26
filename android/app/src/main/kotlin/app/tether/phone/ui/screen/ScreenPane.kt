@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -42,6 +43,8 @@ import app.tether.phone.screen.ScreenPhase
 import app.tether.phone.screen.ScreenUi
 import app.tether.phone.ui.Choice
 import app.tether.phone.ui.Glyph
+import app.tether.phone.link.Command
+import app.tether.phone.link.ScreenScale
 import app.tether.phone.ui.Label
 import app.tether.phone.ui.Sheet
 import app.tether.phone.ui.TextUpTo
@@ -69,6 +72,8 @@ data class PaneUi(
     val quality: Quality,
     /** Mobile data: nothing starts before this is tapped. */
     val waiting: Boolean = false,
+    /** The display scale of the screen shown, when the PC lets it be changed. */
+    val scale: ScreenScale? = null,
 )
 
 /** A place to draw on has come ([here]) or gone. */
@@ -88,6 +93,7 @@ fun ScreenPane(
     settings: () -> Unit,
     modifier: Modifier = Modifier,
     fullScreen: () -> Unit = {},
+    run: (Command) -> Unit = {},
 ) {
     val colors = LocalColors.current
     val info = ui.screen.info
@@ -152,7 +158,21 @@ fun ScreenPane(
         }
         if (roomy) {
             Row(Modifier.fillMaxWidth().padding(top = 8.dp), Arrangement.spacedBy(6.dp)) {
-                Chip(ui.quality.label, "Preview settings", Modifier.weight(1f), settings)
+                val scale = ui.scale
+                if (scale?.undo != null) {
+                    // A new scale is on trial, wherever it was chosen.
+                    Chip("Keep ${scale.percent}%", "Keep the new display scale", Modifier.weight(1f)) {
+                        run(Command.KeepScale)
+                    }
+                    Chip("Back to ${scale.undo}%", "Go back to the old display scale", Modifier.weight(1f)) {
+                        run(Command.SetScale(scale.x, scale.y, scale.undo))
+                    }
+                } else {
+                    Chip(ui.quality.label, "Preview settings", Modifier.weight(1f), settings)
+                    if (scale != null) {
+                        Chip("Scale ${scale.percent}%", "PC display scale", Modifier.weight(1f), settings)
+                    }
+                }
             }
         }
     }
@@ -230,8 +250,10 @@ fun PreviewSettingsSheet(
     onQuality: (Quality) -> Unit,
     onScreen: (Int) -> Unit,
     onDismiss: () -> Unit,
+    scale: ScreenScale? = null,
+    run: (Command) -> Unit = {},
 ) {
-    Sheet(onDismiss) { PreviewSettings(quality, metered, screens, shown, onQuality, onScreen) }
+    Sheet(onDismiss) { PreviewSettings(quality, metered, screens, shown, onQuality, onScreen, scale, run) }
 }
 
 @Composable
@@ -242,6 +264,8 @@ fun PreviewSettings(
     shown: Int?,
     onQuality: (Quality) -> Unit,
     onScreen: (Int) -> Unit,
+    scale: ScreenScale? = null,
+    run: (Command) -> Unit = {},
 ) {
     val colors = LocalColors.current
     @Composable
@@ -278,6 +302,40 @@ fun PreviewSettings(
             Box(Modifier.padding(bottom = 6.dp)) {
                 choices(row, row.firstOrNull { it.id == shown }, PcScreen::name) { onScreen(it.id) }
             }
+        }
+    }
+    if (scale != null) {
+        heading("Display scale on the PC")
+        val back = scale.undo
+        if (back != null) {
+            Label(
+                "Keep ${scale.percent}%? It goes back to $back% by itself in a few seconds.",
+                inter(13f, 550, 1.4f), Modifier.padding(bottom = 8.dp),
+            )
+            val answers = listOf(
+                "Keep" to Command.KeepScale,
+                "Go back" to Command.SetScale(scale.x, scale.y, back),
+            )
+            choices(answers, null, { it.first }) { run(it.second) }
+        } else {
+            scale.choices.chunked(4).forEach { row ->
+                Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), Arrangement.spacedBy(6.dp)) {
+                    row.forEach { percent ->
+                        Choice(percent == scale.percent, {
+                            if (percent != scale.percent) run(Command.SetScale(scale.x, scale.y, percent))
+                        }, Modifier.weight(1f)) {
+                            TextUpTo { Label("$percent%", inter(13f, 700), lines = 1) }
+                        }
+                    }
+                    // A short last row keeps the width of the others.
+                    repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
+            Label(
+                "Windows suggests ${scale.recommended}%. It changes how large things look on the PC; " +
+                    "some open apps look blurry until restarted.",
+                inter(12f, 450, 1.4f), color = colors.muted,
+            )
         }
     }
 }

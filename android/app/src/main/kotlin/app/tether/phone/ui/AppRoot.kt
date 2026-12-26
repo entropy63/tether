@@ -280,6 +280,7 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
 
                         Screen.Keys -> KeysTab(
                             link, app::inputSession, lostLink = repository::refresh, screen = app.screenTools,
+                            run = repository::send,
                         )
 
                         Screen.Stats -> StatsTab(link, repository::stats)

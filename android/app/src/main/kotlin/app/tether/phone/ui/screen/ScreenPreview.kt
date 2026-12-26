@@ -14,6 +14,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LifecycleStartEffect
 import app.tether.phone.input.InputEvent
+import app.tether.phone.link.Command
+import app.tether.phone.link.ScreenScale
 import app.tether.phone.screen.ScreenPrefs
 import app.tether.phone.screen.ScreenSession
 import app.tether.phone.screen.ScreenUi
@@ -41,6 +43,8 @@ fun ScreenPreview(
     modifier: Modifier = Modifier,
     inline: Boolean = true,
     send: (List<InputEvent>) -> Unit = {},
+    scales: List<ScreenScale> = emptyList(),
+    run: (Command) -> Unit = {},
 ) {
     var metered by remember { mutableStateOf(tools.metered()) }
     var quality by remember { mutableStateOf(tools.prefs.quality(metered)) }
@@ -88,7 +92,12 @@ fun ScreenPreview(
 
     val none = remember { MutableStateFlow(ScreenUi()) }
     val ui by (session?.ui ?: none).collectAsState()
-    val pane = PaneUi(ui, quality, waiting = !tapped)
+    // The one of the screen in the picture; before there is a picture, only a PC with
+    // one screen says which that is.
+    val shown = ui.info?.let { info -> info.screens.firstOrNull { it.id == info.screen } }
+    val scale = if (shown == null) scales.singleOrNull()
+    else scales.firstOrNull { it.x == shown.x && it.y == shown.y }
+    val pane = PaneUi(ui, quality, waiting = !tapped, scale = scale)
     val onSurface = remember(decoder) {
         OnSurface { surface, here ->
             if (here) {
@@ -109,6 +118,7 @@ fun ScreenPreview(
             settings = { settings = true },
             modifier = modifier,
             fullScreen = { full = true },
+            run = run,
         )
     }
     if (full) {
@@ -142,6 +152,8 @@ fun ScreenPreview(
             },
             onScreen = { screen = it },
             onDismiss = { settings = false },
+            scale = scale,
+            run = run,
         )
     }
 }

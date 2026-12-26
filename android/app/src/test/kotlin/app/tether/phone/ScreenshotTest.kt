@@ -15,6 +15,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.padding
 import app.tether.phone.ui.settings.AwayTile
 import app.tether.phone.ui.settings.QuickSettingsTile
+import app.tether.phone.link.ScreenScale
 import app.tether.phone.link.TvSound
 import app.tether.phone.link.TvSettings
 import app.tether.phone.link.GpuStats
@@ -421,10 +422,16 @@ class ScreenshotTest(private val theme: String) {
 
     private val pane: @Composable () -> Unit = {
         val info = ScreenInfo(listOf(PcScreen(0, "Screen 1", true), PcScreen(1, "Screen 2", false)), 0, 1280, 720)
-        ScreenPane(PaneUi(ScreenUi(ScreenPhase.Showing, info, 0.5f to 0.5f), Quality.WIFI), { _, _ -> }, {}, {})
+        val scale = trial.copy(percent = 150, undo = null)
+        ScreenPane(
+            PaneUi(ScreenUi(ScreenPhase.Showing, info, 0.5f to 0.5f), Quality.WIFI, scale = scale),
+            { _, _ -> }, {}, {},
+        )
     }
 
-    private val previewing = KeysUi("Ali-PC", enabled = true, modifiers = true, screen = true)
+    private val previewing = KeysUi("My-PC", enabled = true, modifiers = true, screen = true)
+
+    private val trial = ScreenScale(0, 0, 125, 150, listOf(100, 125, 150, 175, 200, 225), undo = 150)
 
     @Test
     fun keys_preview() {
@@ -463,6 +470,30 @@ class ScreenshotTest(private val theme: String) {
         val screens = listOf(PcScreen(0, "Screen 1", true), PcScreen(1, "Screen 2", false))
         show { Column(Modifier.padding(18.dp)) { PreviewSettings(Quality.WIFI, false, screens, 0, {}, {}) } }
         shot("preview-settings")
+    }
+
+    @Test
+    fun preview_settings_with_scale() {
+        show {
+            Column(Modifier.padding(18.dp)) {
+                PreviewSettings(Quality.WIFI, false, emptyList(), null, {}, {}, trial.copy(undo = null))
+            }
+        }
+        shot("preview-settings-scale")
+    }
+
+    @Test
+    fun a_scale_on_trial() {
+        show {
+            WithBar(Tab.Keys) {
+                KeysScreen(previewing, {}, preview = {
+                    val info = ScreenInfo(listOf(PcScreen(0, "Screen 1", true)), 0, 1280, 720)
+                    val ui = ScreenUi(ScreenPhase.Showing, info)
+                    ScreenPane(PaneUi(ui, Quality.WIFI, scale = trial), { _, _ -> }, {}, {})
+                })
+            }
+        }
+        shot("keys-preview-scale-trial")
     }
 
     private fun full(name: String, touch: Boolean, menu: Boolean) {

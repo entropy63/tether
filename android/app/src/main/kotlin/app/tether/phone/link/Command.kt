@@ -76,6 +76,16 @@ sealed class Command(private val name: String) {
         }
     }
 
+    /** A new display scale; it goes back by itself unless [KeepScale] follows. */
+    data class SetScale(val x: Int, val y: Int, val percent: Int) : Command("set_scale") {
+        override fun JsonObjectBuilder.arguments() {
+            put("x", x)
+            put("y", y)
+            put("percent", percent)
+        }
+    }
+    data object KeepScale : Command("keep_scale")
+
     protected open fun JsonObjectBuilder.arguments() {}
 
     fun json(): String = buildJsonObject {

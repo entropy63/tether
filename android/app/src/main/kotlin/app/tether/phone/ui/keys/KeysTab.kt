@@ -16,6 +16,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LifecycleStartEffect
 import app.tether.phone.input.InputSession
 import app.tether.phone.input.InputUi
+import app.tether.phone.link.Command
 import app.tether.phone.link.LinkUi
 import app.tether.phone.link.Phase
 import app.tether.phone.ui.screen.ScreenPreview
@@ -35,6 +36,7 @@ fun KeysTab(
     lostLink: () -> Unit,
     modifier: Modifier = Modifier,
     screen: ScreenTools? = null,
+    run: (Command) -> Unit = {},
 ) {
     val state = link.state.takeIf { link.phase == Phase.Online }
     val online = state?.input == true
@@ -98,7 +100,14 @@ fun KeysTab(
         modifier = modifier,
         preview = screen?.let { tools ->
             { inline ->
-                ScreenPreview(tools, allowed = state?.screen == true, inline = inline, send = { session?.send(it) })
+                ScreenPreview(
+                    tools,
+                    allowed = state?.screen == true,
+                    inline = inline,
+                    send = { session?.send(it) },
+                    scales = state?.scales.orEmpty(),
+                    run = run,
+                )
             }
         },
     )
