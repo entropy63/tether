@@ -2,7 +2,7 @@
 
 One app for the PC and the phone. This repository holds both.
 
-## What works now (PC 0.12.0, phone 0.8.1)
+## What works now (PC 0.12.0, phone 0.9.0)
 
 - Icon near the clock with a small menu, one copy at a time, optional start with Windows.
 - Phone audio: the PC plays the phone's sound over Bluetooth, connects by itself at
@@ -14,7 +14,7 @@ One app for the PC and the phone. This repository holds both.
   PC, in a second Tether process that ends when it is done; nothing is sent anywhere.
 - Opens with Win+Alt+V. Taking Win+V over from Windows is opt-in.
 - Phone control: pairing by code, power, sound, microphone, screens, lights, touchpad and
-  keyboard from the phone. The PC can list its Start menu's apps for the phone and open one
+  keyboard from the phone. The phone lists the apps of the PC's Start menu and opens them there
   (`docs/phone-apps.md`).
 - Clipboard sync with the paired phone, over the encrypted link on the home network. The
   protocol is in `docs/sync-protocol.md`.
@@ -31,7 +31,7 @@ One app for the PC and the phone. This repository holds both.
 | `app` | The Tauri app: tray, popup, settings window, installer. |
 | `app/ui-test` | Checks of the pages in a browser, with the app part faked. |
 | `android` | The phone app. |
-| `ci` | The check that installs and drives the app on a Windows machine. |
+| `ci` | The check that installs and drives the app on a Windows machine, and the one that asks a phone whether it accepts a release APK. |
 
 ## Build
 
