@@ -68,11 +68,12 @@ class ToolsNativeTest {
             val port = LinkInputPort(link, store, wifi) { true }
             val session = (port.open() as Answer.Ok).value
             val events = listOf(
-                InputEvent.Move(3, -1),
+                InputEvent.Move(3, -1, 16),
                 InputEvent.Scroll(-120),
                 InputEvent.Button(MouseButton.Left, true),
                 InputEvent.Button(MouseButton.Left, false),
                 InputEvent.Click(MouseButton.Right),
+                InputEvent.Click(MouseButton.Middle),
                 InputEvent.Key(PcKey.Backspace),
                 // Characters outside the first 65536 cross into Rust whole.
                 InputEvent.Text("مرحبا 👨‍👩‍👧 \"q\" \\"),
@@ -82,7 +83,7 @@ class ToolsNativeTest {
             val log = File(pcFolder, "input.log")
             val lines = log.readLines().map(::JSONObject)
             assertEquals(
-                listOf("move", "scroll", "button", "button", "click", "key", "text"),
+                listOf("move", "scroll", "button", "button", "click", "click", "key", "text"),
                 lines.map { it.getString("do") },
             )
             assertEquals("مرحبا 👨‍👩‍👧 \"q\" \\", lines.last().getString("text"))
@@ -106,6 +107,7 @@ class ToolsNativeTest {
             val state = (Answers.state(link.state(session)) as Answer.Ok).value
             assertEquals(true to true, state.input to state.stats)
             assertEquals(true, state.modifiers)
+            assertEquals(true to true, state.smooth to state.middle)
             port.close(session)
             until("the PC heard the end") { log.readLines().last() == "ended" }
 
