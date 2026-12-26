@@ -204,3 +204,5 @@ Only the real phone and PC show:
 - How Fill slides, how sharp it is, the fading buttons, and a text field under the keyboard.
 - The notification: that one Clear all, with sync idle, brings the second one at once; Hide on
   a locked phone; and over days, since One UI may treat a notice that comes back in its own way.
+- A click while the smooth pointer still glides: the rest of the way goes as one step, which
+  Windows' "Enhance pointer precision" may make longer than it was.
