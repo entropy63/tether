@@ -127,6 +127,9 @@ class InputSession(
     /** A tap on the Ctrl, Win, Alt or Shift toggle. */
     fun tap(modifier: PcModifier) = change { modifiers.tap(modifier) }
 
+    /** Turn every toggle off; what the fingers are doing goes on. */
+    fun togglesOff() = change { modifiers.off() }
+
     /** The fingers left the pad or the scroll strip. */
     fun lifted() = change { modifiers.lifted(held.isNotEmpty()) }
 

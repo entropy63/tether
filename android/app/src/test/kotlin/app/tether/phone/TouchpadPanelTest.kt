@@ -18,6 +18,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
@@ -74,7 +75,10 @@ import app.tether.phone.ui.screen.FullScreenContent
 import app.tether.phone.ui.screen.PaneUi
 import app.tether.phone.ui.screen.ScreenTools
 import app.tether.phone.ui.theme.TetherTheme
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -254,6 +258,18 @@ class TouchpadPanelTest {
         show()
         val panel = compose.onNodeWithTag("touchpad panel").getUnclippedBoundsInRoot()
         assertTrue(panel.left > compose.onNodeWithTag("touchpad").getUnclippedBoundsInRoot().right)
+        compose.onNodeWithText("Changes work at once. Try them on the touch area.").assertExists()
+    }
+
+    @Test
+    fun the_screen_button_waits_until_it_closes() {
+        ui = ui.copy(screen = true)
+        show()
+        val button = compose.onNodeWithContentDescription("Show the PC's screen")
+        button.assertIsOn().assertIsNotEnabled()
+        tuning = false
+        compose.waitForIdle()
+        button.assertIsOn().assertIsEnabled()
     }
 
     @Test
@@ -267,6 +283,29 @@ class TouchpadPanelTest {
         val pad = compose.onNodeWithTag("touchpad").getUnclippedBoundsInRoot()
         assertTrue((pad.bottom - pad.top).value >= 150)
     }
+
+    private fun theTitleStays(text: Float) {
+        tuning = false
+        show(text, preview = {})
+        fun width() = compose.onNodeWithText("Keys & mouse").getUnclippedBoundsInRoot().let { it.right - it.left }
+        val away = width()
+        for (screen in listOf(false, true)) {
+            ui = ui.copy(screen = screen)
+            compose.waitForIdle()
+            assertEquals(away.value, width().value, 0f)
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h780dp-xhdpi")
+    fun the_title_keeps_its_size_when_the_pc_comes() = theTitleStays(1f)
+
+    @Test
+    @Config(qualifiers = "w320dp-h711dp-xhdpi")
+    fun the_title_keeps_its_size_on_a_narrow_phone() = theTitleStays(1f)
+
+    @Test
+    fun the_title_keeps_its_size_with_very_large_text() = theTitleStays(2f)
 
     // What a finger holds while the panel opens or closes.
 
@@ -529,6 +568,57 @@ class TouchpadPanelTest {
     }
 
     @Test
+    fun opening_it_lets_go_of_the_toggles_and_a_drag_goes_on() {
+        val port = Heard()
+        tab({ online(new) }, port)
+        compose.onNodeWithText("Ctrl").performClick()
+        compose.onNodeWithText("Ctrl").performClick()
+        compose.onNodeWithText("Shift").performClick()
+        compose.onNodeWithText("locked", useUnmergedTree = true).assertExists()
+        val button = compose.onNodeWithContentDescription("Touchpad settings").fetchSemanticsNode().boundsInRoot.center
+        val at = compose.onNodeWithTag("touchpad").fetchSemanticsNode().boundsInRoot.topLeft + Offset(60f, 60f)
+        compose.onRoot().performTouchInput {
+            down(at)
+            up()
+            down(at)
+            repeat(5) { moveBy(Offset(20f, 0f)) }
+        }
+        compose.waitForIdle()
+        val before = port.all()
+        assertTrue(before, """{"do":"button","button":"left","down":true}""" in before && """"modifier":"ctrl","down":true""" in before)
+        compose.onRoot().performTouchInput {
+            down(1, button)
+            up(1)
+        }
+        compose.waitForIdle()
+        val opening = port.all()
+        assertTrue(opening, """"modifier":"ctrl","down":false""" in opening)
+        assertFalse(opening, "\"button\"" in opening)
+        compose.onRoot().performTouchInput {
+            moveBy(0, Offset(20f, 0f))
+            up(0)
+        }
+        compose.waitForIdle()
+        val after = port.all()
+        assertTrue(after, "\"move\"" in after && """"button":"left","down":false""" in after)
+        // Trying it out is a plain click.
+        compose.onRoot().performTouchInput {
+            advanceEventTime(1_000)
+            down(at)
+            up()
+        }
+        // Until it cannot become a double tap any more.
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.waitForIdle()
+        val click = port.all()
+        assertTrue(click, "\"click\"" in click)
+        assertFalse(click, "\"hold\"" in click)
+        tapTune()
+        compose.onNodeWithText("locked", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithText("once", useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test
     @Config(qualifiers = "w800dp-h450dp-land-xhdpi")
     fun a_change_reaches_a_finger_that_is_down_in_full_screen() {
         var feel by mutableStateOf(TouchFeel())
@@ -613,34 +703,60 @@ class TouchpadPanelTest {
         compose.onNodeWithText("Update Tether on the PC to use this.").assertExists()
     }
 
-    /** A PC that never gets to a picture, and what was asked of it. */
-    private class NoPicture : ScreenPort {
-        val asked = CopyOnWriteArrayList<String>()
-        override fun open(ask: String): ScreenOpened = ScreenOpened.No(ScreenPhase.Lost).also { asked += ask }
-        override fun next(handle: Long) = ByteArray(0)
+    /** A PC that shows its screen until it is cut off, and what was asked of it. */
+    private class Showing : ScreenPort {
+        val opened = AtomicInteger()
+        val cut = CopyOnWriteArrayList<Long>()
+        /** The viewings that wait for a picture now. */
+        val waiting = CopyOnWriteArrayList<Long>()
+        private val ends = ConcurrentHashMap<Long, CountDownLatch>()
+
+        override fun open(ask: String): ScreenOpened {
+            val handle = opened.incrementAndGet().toLong()
+            ends[handle] = CountDownLatch(1)
+            return ScreenOpened.Ok(handle, ScreenInfo(listOf(PcScreen(0, "Screen 1", true)), 0, 1280, 720))
+        }
+
+        override fun next(handle: Long): ByteArray {
+            waiting += handle
+            ends.getValue(handle).await()
+            waiting -= handle
+            return ByteArray(0)
+        }
+
         override fun wantKey(handle: Long) = Unit
-        override fun cut(handle: Long) = Unit
+
+        override fun cut(handle: Long) {
+            cut += handle
+            ends.getValue(handle).countDown()
+        }
     }
 
     @Test
     fun the_picture_comes_back_when_it_closes_also_on_mobile_data() {
-        val port = NoPicture()
+        val port = Showing()
         val prefs = ScreenPrefs(RuntimeEnvironment.getApplication())
         prefs.on = true
         val scope = CoroutineScope(Dispatchers.Unconfined)
         val tools = ScreenTools(prefs, { true }) { decoder, ask ->
-            ScreenSession(port, decoder, ask, scope, Dispatchers.Unconfined)
+            ScreenSession(port, decoder, ask, scope, Dispatchers.IO)
         }
+        fun waiting(vararg handles: Long) = compose.waitUntil(5_000) { port.waiting == handles.toList() }
         tab({ online(new) }, tools = tools)
         compose.onNodeWithText("uses mobile data", substring = true).performClick()
-        compose.waitForIdle()
-        assertEquals(1, port.asked.size)
+        waiting(1)
+        assertEquals(emptyList<Long>(), port.cut)
         tapTune()
         compose.onNodeWithTag("preview").assertDoesNotExist()
-        assertEquals("nothing runs for a picture that is not seen", 1, port.asked.size)
+        // Nothing runs for a picture that is not seen.
+        waiting()
+        assertEquals(listOf(1L), port.cut)
+        assertEquals(1, port.opened.get())
         tapTune()
         compose.onNodeWithTag("preview").assertExists()
-        assertEquals("without another tap", 2, port.asked.size)
+        // Without another tap.
+        waiting(2)
+        assertEquals(listOf(1L), port.cut)
         compose.onNodeWithText("uses mobile data", substring = true).assertDoesNotExist()
     }
 }

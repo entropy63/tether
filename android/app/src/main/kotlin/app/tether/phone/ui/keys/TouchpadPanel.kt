@@ -75,7 +75,14 @@ fun sensitivityAt(part: Float): Int = LEAST + (part.coerceIn(0f, 1f) * (MOST - L
 
 /** Not a sheet: the touch area beside it keeps working, so a change is felt at once. */
 @Composable
-internal fun TouchpadPanel(ui: KeysUi, settings: PadSettings, tune: TuneActions, modifier: Modifier) {
+internal fun TouchpadPanel(
+    ui: KeysUi,
+    settings: PadSettings,
+    tune: TuneActions,
+    /** It stands beside the touch area, not under it. */
+    beside: Boolean,
+    modifier: Modifier,
+) {
     val colors = LocalColors.current
     val shape = RoundedCornerShape(22.dp)
     Column(
@@ -91,7 +98,7 @@ internal fun TouchpadPanel(ui: KeysUi, settings: PadSettings, tune: TuneActions,
         ) {
             Label(
                 when {
-                    ui.enabled -> "Changes work at once. Try them on the touch area above."
+                    ui.enabled -> "Changes work at once. Try them on the touch area${if (beside) "" else " above"}."
                     ui.needsUpdate -> NEEDS_UPDATE
                     else -> "Connect to your PC to try changes here."
                 },

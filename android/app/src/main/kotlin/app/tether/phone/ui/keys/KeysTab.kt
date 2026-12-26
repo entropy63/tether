@@ -140,7 +140,11 @@ fun KeysTab(
         settings = pad,
         tuning = tuning,
         tune = TuneActions(
-            toggle = { tuning = !tuning },
+            toggle = {
+                // Out of sight, a toggle would turn a trial tap into Ctrl+click.
+                if (!tuning) session?.togglesOff()
+                tuning = !tuning
+            },
             change = {
                 pad = it
                 prefs.save(it)

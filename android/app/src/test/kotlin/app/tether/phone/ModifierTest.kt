@@ -242,6 +242,35 @@ class ModifierTest {
     }
 
     @Test
+    fun the_toggles_can_be_turned_off_without_ending_a_drag() = test { session ->
+        twice(session, Ctrl)
+        session.tap(Shift)
+        session.send(listOf(Button(Left, true)))
+        assertEquals(json(Hold(Ctrl, true), Hold(Shift, true), Button(Left, true)), sent())
+        session.togglesOff()
+        assertEquals(json(Hold(Shift, false), Hold(Ctrl, false)), sent())
+        assertEquals(emptyMap<Any, Any>(), session.ui.value.mods)
+        session.send(listOf(Move(3, 0), Button(Left, false)))
+        assertEquals(json(Move(3, 0), Button(Left, false)), sent())
+        // Nothing on: nothing to say.
+        session.togglesOff()
+        assertEquals("", sent())
+    }
+
+    @Test
+    fun turning_the_toggles_off_leaves_a_pinch_its_ctrl() = test { session ->
+        session.zoom.by(1)
+        twice(session, Ctrl)
+        sent()
+        session.togglesOff()
+        assertEquals("", sent())
+        assertEquals(Latch.Off, session.latch(Ctrl))
+        session.zoom.by(1)
+        session.zoom.done()
+        assertEquals(json(Scroll(120), Hold(Ctrl, false)), sent())
+    }
+
+    @Test
     fun a_dropped_connection_turns_the_toggles_off() = test { session ->
         twice(session, Ctrl)
         session.tap(Win)

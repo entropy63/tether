@@ -84,6 +84,13 @@ class Modifiers(private val clock: () -> Long) {
         return before + InputEvent.Hold(PcModifier.Win, true) + InputEvent.Hold(PcModifier.Win, false)
     }
 
+    /** Turn every toggle off. A pinch keeps the Ctrl it holds. */
+    fun off(): List<InputEvent> {
+        val on = shown().keys
+        on.forEach { latch[it] = Latch.Off }
+        return down.filter { it in on && !(pinching && it == PcModifier.Ctrl) }.asReversed().flatMap(::up)
+    }
+
     /** Let go of everything and turn every toggle off. */
     fun release(): List<InputEvent> {
         val events = pressed.toList().asReversed().map { InputEvent.Hold(it, false) }

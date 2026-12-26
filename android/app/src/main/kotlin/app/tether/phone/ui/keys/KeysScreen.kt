@@ -166,7 +166,7 @@ fun KeysScreen(
     // Nothing here scrolls, so the pad and the buttons stay clear of the bar.
     val cover = LocalBottomCover.current
     Column(modifier.fillMaxSize().padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 8.dp + cover)) {
-        Header(ui, actions.screen, tuning, tune.toggle)
+        Header(ui, preview != null, actions.screen, tuning, tune.toggle)
         if (ui.needsUpdate && !tuning) {
             Tile(Modifier.fillMaxWidth()) {
                 Label(NEEDS_UPDATE, inter(14f, 550, 1.4f))
@@ -229,12 +229,12 @@ fun KeysScreen(
                             }
                             if (tuning && !beside) {
                                 Spacer(Modifier.height(10.dp))
-                                TouchpadPanel(ui, settings, tune, Modifier.fillMaxWidth().heightIn(max = most))
+                                TouchpadPanel(ui, settings, tune, beside, Modifier.fillMaxWidth().heightIn(max = most))
                             }
                         }
                         val side = if (beside) layout.side() else emptyList()
                         if (tuning) {
-                            if (beside) TouchpadPanel(ui, settings, tune, Modifier.width(320.dp).fillMaxHeight())
+                            if (beside) TouchpadPanel(ui, settings, tune, beside, Modifier.width(320.dp).fillMaxHeight())
                         } else if (side.isNotEmpty()) {
                             Column(
                                 Modifier.width(280.dp).fillMaxHeight().verticalScroll(rememberScrollState()),
@@ -284,7 +284,14 @@ private fun WithPreview(
 }
 
 @Composable
-private fun Header(ui: KeysUi, toggleScreen: () -> Unit, tuning: Boolean, toggleTuning: () -> Unit) {
+private fun Header(
+    ui: KeysUi,
+    /** Its button may come and go with the PC. */
+    preview: Boolean,
+    toggleScreen: () -> Unit,
+    tuning: Boolean,
+    toggleTuning: () -> Unit,
+) {
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current.density
     val title = remember(measurer, density) {
@@ -293,11 +300,12 @@ private fun Header(ui: KeysUi, toggleScreen: () -> Unit, tuning: Boolean, toggle
     BoxWithConstraints {
         // The title is always whole, and the PC's name gives way. On a narrow phone the text is
         // also a little smaller, so that something is left of the name; else only its dot stays.
-        val buttons = if (ui.screen == null) 1 else 2
-        val room = maxWidth - 8.dp - 12.dp - 52.dp * buttons - 38.dp
-        val most = (room / (title + SHORT_NAME)).coerceIn(0.8f, 1.3f)
+        // The screen button counts also while the PC is away: the title must not change its size with it.
+        fun room(buttons: Int) = maxWidth - 8.dp - 12.dp - 52.dp * buttons - 38.dp
+        val shown = if (ui.screen == null) 1 else 2
+        val most = (room(if (preview) 2 else shown) / (title + SHORT_NAME)).coerceIn(0.8f, 1.3f)
         TextUpTo(most) {
-            val named = room - title * minOf(LocalDensity.current.fontScale, most) >= 24.dp
+            val named = room(shown) - title * minOf(LocalDensity.current.fontScale, most) >= 24.dp
             HeaderRow(ui, named, toggleScreen, tuning, toggleTuning)
         }
     }
@@ -341,10 +349,12 @@ private fun HeaderRow(
         ui.screen?.let { on ->
             Box(
                 Modifier
+                    // While tuning there is no picture for it to show or hide.
+                    .alpha(if (tuning) FADED else 1f)
                     .size(40.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .background(if (on) colors.accent else colors.card)
-                    .toggleable(value = on, role = Role.Switch) { toggleScreen() }
+                    .toggleable(value = on, enabled = !tuning, role = Role.Switch) { toggleScreen() }
                     .semantics { contentDescription = "Show the PC's screen" },
                 Alignment.Center,
             ) { Glyph(R.drawable.ic_monitor, 20.dp, if (on) colors.onAccent else colors.text) }
