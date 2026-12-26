@@ -250,14 +250,16 @@ struct Work<T> {
 
 impl StartMenu {
     /// The list, or `Some(None)` when it is still `seen`. `None`: Windows does not tell.
-    /// Only part of it when there was no time for more and there never was; another one is
-    /// read when the phone asks again.
+    /// Only part of it when there was no time for more and there never was, and only for a
+    /// phone that has none; another one is read when the phone asks again.
     pub fn list(&self, shell: &Shell, times: &AppTimes, seen: u64) -> Option<Option<AppList>> {
         self.asked(times.keep);
         self.read(shell, times, false, Instant::now() + times.whole);
         let kept = lock(&self.kept);
-        let list = &kept.reading.as_ref()?.list;
-        Some((list.rev != seen).then(|| list.clone()))
+        let Reading { list, whole, .. } = kept.reading.as_ref()?;
+        // What the phone has is likely more than a part.
+        let better = *whole || seen == 0;
+        Some((better && list.rev != seen).then(|| list.clone()))
     }
 
     /// The icons of these ids, in this order, as far as the time goes.

@@ -471,6 +471,19 @@ fn part_of_the_list_is_followed_by_the_whole_at_once() {
 }
 
 #[test]
+fn part_of_the_list_never_replaces_what_a_phone_has() {
+    // Tether has just started: it has no whole list of its own.
+    let mut rig = slow_rig();
+    assert_eq!(rig.session.apps(5).unwrap(), None);
+    // A phone that has nothing is better off with the part.
+    let part = list(&mut rig);
+    assert!((1..10).contains(&part.apps.len()), "{}", part.apps.len());
+    assert_eq!(rig.session.apps(5).unwrap(), None);
+    rig.pc.pc().slow = Duration::ZERO;
+    assert_eq!(rig.session.apps(5).unwrap().expect("the whole list").apps.len(), 10);
+}
+
+#[test]
 fn a_whole_list_is_better_than_part_of_a_new_one() {
     let mut rig = rig_timed(ten(), |t| {
         t.list = ms(300);

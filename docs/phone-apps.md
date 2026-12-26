@@ -25,6 +25,7 @@ a request it does not know.
   the last whole one is answered. Without one it is the part that was read, and the next
   request has the PC read it again. Nothing marks a part, but its `rev` is another one,
   so ask each time the page opens.
+- A part is only for a phone that has no list: when `seen` is not 0 the answer is `null`.
 - `id`: 16 small hex digits, the same after a restart of the PC, so it can be stored.
 - `stamp`: another number when the icon may be another one. Keep icons by `id` and `stamp`.
 - In order of name, without regard to capitals. At most 400 apps and 64 characters a
