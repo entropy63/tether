@@ -48,6 +48,8 @@ const READING: [&[&str]; 18] = [
     &["homepage"],
     &["home", "page"],
 ];
+/// Of those, the words that a program can have as its own name too: "Remote Help".
+const PROGRAMS_TOO: [&str; 2] = ["help", "manual"];
 /// What may follow that: "Editor Help (64-bit)", "Editor Manual en".
 const AFTER: [&str; 6] = ["bit", "en", "english", "pdf", "html", "online"];
 
@@ -83,10 +85,10 @@ fn words(name: &str) -> Vec<String> {
 
 /// Whether the name ends as something to read does, versions left aside. Only at the
 /// end: a "Help Desk" and a "License Manager" are programs.
-fn reads_like_reading(words: &[String]) -> bool {
+fn reads_like_reading(words: &[String], is_program: bool) -> bool {
     let is_after = |w: &String| AFTER.contains(&w.as_str()) || w.trim_start_matches('v').starts_with(char::is_numeric);
     let ends = |words: &[String]| {
-        READING.iter().any(|ending| {
+        READING.iter().filter(|e| !is_program || !PROGRAMS_TOO.contains(&e[0])).any(|ending| {
             words.len() >= ending.len() && words[words.len() - ending.len()..].iter().zip(*ending).all(|(a, b)| a == b)
         })
     };
@@ -112,7 +114,9 @@ pub fn left_out(app: &StartApp) -> Option<LeftOut> {
     if is_web(&app.key) || is_web(target) {
         return Some(LeftOut::Website);
     }
-    if is_document(target) || is_document(&app.key) {
+    // Windows' name for an entry can be a file, but also "Vendor.Reader.Pdf".
+    let by_key = app.target.is_none() && app.key.contains(['\\', '/']) && is_document(&app.key);
+    if by_key || is_document(target) {
         return Some(LeftOut::Document);
     }
     let (file, ending) = file_of(target);
@@ -126,7 +130,7 @@ pub fn left_out(app: &StartApp) -> Option<LeftOut> {
         }
     }
     let removes = file == "msiexec" && words(arguments).first().is_some_and(|w| w.starts_with('x') || w == "uninstall");
-    // "unins000.exe", "Uninstall.exe", but not a program that is about uninstalling others.
+    // "unins000.exe", "uninst.exe", "Uninstall.exe".
     if removes || (ending == "exe" && file.starts_with("unins")) {
         return Some(LeftOut::Uninstaller);
     }
@@ -134,11 +138,13 @@ pub fn left_out(app: &StartApp) -> Option<LeftOut> {
     if target.contains("://") && !target.to_lowercase().starts_with("file:") {
         return None;
     }
+    // What a program is called counts for less: "Total Uninstall" uninstalls others.
+    let is_program = ending == "exe";
     let words = words(&app.name);
-    if words.iter().any(|w| w == "uninstall") {
+    if words.iter().position(|w| w == "uninstall").is_some_and(|at| at == 0 || !is_program) {
         return Some(LeftOut::Uninstaller);
     }
-    reads_like_reading(&words).then_some(LeftOut::Reading)
+    reads_like_reading(&words, is_program).then_some(LeftOut::Reading)
 }
 
 /// FNV-1a. Its numbers are kept by phones (pins, icons), so it must never change, which
@@ -156,7 +162,7 @@ fn hash<'a>(parts: impl IntoIterator<Item = &'a [u8]>) -> u64 {
 
 /// What the phone knows an app by. Windows' own name for it can hold a path, which
 /// stays on this PC.
-fn id_of(key: &str) -> String {
+pub fn id_of(key: &str) -> String {
     format!("{:016x}", hash([key.as_bytes()]))
 }
 
@@ -225,6 +231,12 @@ mod tests {
             ("Readme Editor", r"C:\Apps\R\r.exe", "", None),
             ("Notes", r"C:\Windows\notepad.exe", "", None),
             ("Web App", r"C:\Apps\Chrome\chrome.exe", "--app-id=abcdef", None),
+            // These words can be a program's own.
+            ("Remote Help", r"C:\Apps\Remote\remote.exe", "", None),
+            ("Help", r"C:\Apps\Remote\remote.exe", "", None),
+            ("Shop Manual 2", r"C:\Apps\Shop\shop.exe", "", None),
+            ("Total Uninstall", r"C:\Apps\Total\total.exe", "", None),
+            ("Editor - Uninstall", r"C:\Apps\Editor\setup.exe", "", None),
             // A game from a shop.
             ("The Manual", "steam://rungameid/1", "", None),
             ("Uninstall", "com.shop.launcher://apps/2", "", None),
@@ -244,25 +256,44 @@ mod tests {
             ("Thanks", r"C:\Windows\System32\notepad.exe", r"C:\Apps\Editor\thanks.txt", Some(Document)),
             // Uninstallers.
             ("Uninstall Editor", r"C:\Apps\Editor\setup.exe", "/remove", Some(Uninstaller)),
-            ("Editor - Uninstall", r"C:\Apps\Editor\setup.exe", "", Some(Uninstaller)),
+            ("Uninstall", r"C:\Apps\Editor\setup.exe", "", Some(Uninstaller)),
+            ("Editor - Uninstall", "", "", Some(Uninstaller)),
+            ("Remove Editor", r"C:\Apps\Editor\uninst.exe", "", Some(Uninstaller)),
             ("Remove Editor", r"C:\Apps\Editor\unins000.exe", "", Some(Uninstaller)),
             ("Remove Editor", r"C:\Apps\Editor\Uninstall.exe", "", Some(Uninstaller)),
             ("Remove Editor", r"C:\Windows\System32\msiexec.exe", "/x {0-0}", Some(Uninstaller)),
             // By name.
-            ("Editor Help", r"C:\Apps\Editor\viewer.exe", "", Some(Reading)),
-            ("HELP", r"C:\Apps\Editor\viewer.exe", "", Some(Reading)),
-            ("Editor Help 3.2 (64-bit)", r"C:\Apps\Editor\viewer.exe", "", Some(Reading)),
+            ("Editor Help", "", "", Some(Reading)),
+            ("HELP", "", "", Some(Reading)),
+            ("Editor Help 3.2 (64-bit)", "", "", Some(Reading)),
+            ("Editor User Manual v2", "", "", Some(Reading)),
             ("Editor Read Me", r"C:\Apps\Editor\viewer.exe", "", Some(Reading)),
             ("Editor README", r"C:\Apps\Editor\viewer.exe", "", Some(Reading)),
             ("Editor Licence", r"C:\Apps\Editor\viewer.exe", "", Some(Reading)),
             ("Editor License Agreement", r"C:\Apps\Editor\viewer.exe", "", Some(Reading)),
-            ("Editor User Manual v2", r"C:\Apps\Editor\viewer.exe", "", Some(Reading)),
             ("Editor Release Notes", r"C:\Apps\Editor\viewer.exe", "", Some(Reading)),
             ("Editor Website", r"C:\Apps\Editor\viewer.exe", "", Some(Reading)),
             ("Editor Web Site", "", "", Some(Reading)),
         ] {
             let app = StartApp { arguments: Some(arguments.into()), ..app(name, target) };
             assert_eq!(left_out(&app), expected, "{name} | {target} | {arguments}");
+        }
+        // Windows' name for it is a file only when it is a path and nothing else is known.
+        let exe = r"C:\Apps\Editor\editor.exe";
+        for (key, target, expected) in [
+            ("Vendor.Reader.Pdf", exe, None),
+            ("Vendor.Reader.Pdf", "", None),
+            ("Vendor.Log", exe, None),
+            ("Vendor.Log", "", None),
+            ("Vendor.Doc", exe, None),
+            ("Vendor.Doc", "", None),
+            (r"C:\Apps\Editor\news.txt", exe, None),
+            (r"C:\Apps\Editor\news.txt", "", Some(Document)),
+            (r"{00000000-0000-0000-0000-000000000000}\Editor\news.pdf", "", Some(Document)),
+            ("file:///C:/Apps/Editor/news.html", "", Some(Document)),
+        ] {
+            let app = StartApp { key: key.into(), ..app("Editor", target) };
+            assert_eq!(left_out(&app), expected, "{key} | {target}");
         }
         // What comes from the Store is an app, whatever it is called.
         for name in ["Get Help", "Uninstall", "Website"] {
