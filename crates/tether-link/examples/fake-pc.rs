@@ -215,6 +215,8 @@ fn main() {
         phone_sound: true,
         mixer: true,
         modifiers: true,
+        smooth: true,
+        middle: true,
         tv_settings: Some(TvSettings::default()),
         tv_note: None,
         audio_watch: false,

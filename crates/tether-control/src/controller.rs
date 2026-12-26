@@ -327,6 +327,12 @@ impl<M: Machine> Controller<M> {
         Ok(())
     }
 
+    /// Whether a pointer move is being spread now (for tests).
+    #[doc(hidden)]
+    pub fn gliding(&self) -> bool {
+        self.inner.input.gliding()
+    }
+
     /// Whether a thread is watching a held button (for tests).
     #[doc(hidden)]
     pub fn watching(&self) -> bool {
@@ -480,6 +486,8 @@ impl<M: Machine> Handler for Controller<M> {
             phone_sound: true,
             mixer: machine.has_mixer(),
             modifiers: input,
+            smooth: input,
+            middle: input,
             tv_settings: Some(saved.tv_settings.clone()),
             tv_note: saved.tv_note.filter(|_| saved.tv_mode),
             audio_watch: true,
@@ -503,6 +511,16 @@ impl<M: Machine> Handler for Controller<M> {
             return Err(CommandError::Unavailable);
         }
         let applied = inner.input.apply(&inner.machine, phone, connection, events);
+        // Before the watching, which may return early: nobody else would start it.
+        if applied.glide {
+            let gliding = inner.clone();
+            let started = std::thread::Builder::new()
+                .name("control-glide".into())
+                .spawn(move || gliding.input.glide(&gliding.machine));
+            if started.is_err() {
+                inner.input.unglided(&inner.machine);
+            }
+        }
         if applied.watch {
             let watched = inner.clone();
             let started = std::thread::Builder::new()
