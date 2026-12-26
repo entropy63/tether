@@ -172,12 +172,12 @@ class TouchpadPanelTest {
     }
 
     @Test
-    fun the_slider_goes_in_tens_from_50_to_200() {
-        assertEquals(listOf(50, 50, 100, 130, 200, 200), listOf(-1f, 0f, 1 / 3f, 0.52f, 1f, 9f).map(::sensitivityAt))
+    fun the_slider_goes_in_tens_from_50_to_400() {
+        assertEquals(listOf(50, 50, 100, 230, 400, 400), listOf(-1f, 0f, 1 / 7f, 0.52f, 1f, 9f).map(::sensitivityAt))
         show()
         compose.onNodeWithTag("sensitivity").performTouchInput { down(center); moveTo(centerRight); up() }
         compose.waitForIdle()
-        assertEquals(200, settings.sensitivity)
+        assertEquals(400, settings.sensitivity)
         compose.onNodeWithTag("sensitivity").performSemanticsAction(SemanticsActions.SetProgress) { it(80f) }
         compose.waitForIdle()
         assertEquals(80, settings.sensitivity)
@@ -189,7 +189,30 @@ class TouchpadPanelTest {
         show()
         compose.onNodeWithTag("sensitivity").performTouchInput { down(centerRight - Offset(1f, 0f)); up() }
         compose.waitForIdle()
-        assertEquals(200, settings.sensitivity)
+        assertEquals(400, settings.sensitivity)
+    }
+
+    /** With 3 dp to spare to either side, for a finger that rolls as it lifts. */
+    @Test
+    @Config(qualifiers = "w360dp-h780dp-xhdpi")
+    fun a_finger_reaches_every_step_on_a_narrow_phone() {
+        show()
+        for (percent in 50..400 step 10) for (off in listOf(0.dp, (-3).dp, 3.dp)) {
+            val slider = compose.onNodeWithTag("sensitivity")
+            slider.performTouchInput {
+                down(center)
+                moveTo(if (percent < 230) centerRight else centerLeft)
+            }
+            // The screen tells of one move a frame.
+            compose.waitForIdle()
+            slider.performTouchInput {
+                val knob = 14.dp.toPx()
+                moveTo(Offset(knob + (width - 2 * knob) * (percent - 50) / 350f + off.toPx(), centerY))
+                up()
+            }
+            compose.waitForIdle()
+            assertEquals("$percent, $off beside it", percent, settings.sensitivity)
+        }
     }
 
     @Test
@@ -569,6 +592,11 @@ class TouchpadPanelTest {
         val twice = far()
         assertTrue("$usual, then $twice", usual > 0 && twice in usual * 2 - 2..usual * 2 + 2)
         assertEquals(200, stored.read().sensitivity)
+        compose.onNodeWithTag("sensitivity").performSemanticsAction(SemanticsActions.SetProgress) { it(400f) }
+        compose.waitForIdle()
+        val most = far()
+        assertTrue("$usual, then $most", most in usual * 4 - 4..usual * 4 + 4)
+        assertEquals(400, stored.read().sensitivity)
     }
 
     @Test

@@ -64,7 +64,7 @@ button closes it.
 
 | Control | Behaviour |
 | --- | --- |
-| **Sensitivity** | Slider, 50% to 200% in steps of 10, starts at 100% (today's speed), with a mark at 100%. Ends: "Slower, more exact" and "Faster" |
+| **Sensitivity** | Slider, 50% to 400% (200% before 0.8.1) in steps of 10, starts at 100% (today's speed), with a mark at 100%. Ends: "Slower, more exact" and "Faster" |
 | **Smooth pointer** | Switch, off at first. "Evens out jumps on a slow connection. The pointer follows a moment later." |
 | **Arrange buttons** | Opens Arrange. "Move, resize or hide the touch area and buttons." |
 
@@ -186,7 +186,7 @@ it starts off.
 | `hidden` | Row names, comma separated | empty |
 | `pad_height` | dp, or missing | missing (330) |
 | `strip` | `left`, `right`, `off` | `right` |
-| `sensitivity` | 50 to 200 | 100 |
+| `sensitivity` | 50 to 400 | 100 |
 | `smooth` | true or false | false |
 
 Reading never fails: unknown names are ignored, missing rows are added at their default
@@ -215,7 +215,8 @@ place, doubles count once, numbers are brought into range, `pad` in `hidden` is 
 Written before the code they cover.
 
 - **Layout:** each line of the table in section 2; damaged and unknown stored values.
-- **Sensitivity:** 100% gives exactly today's moves; 50% and 200%; slow moves are not lost.
+- **Sensitivity:** 100% gives exactly today's moves; 50%, 200% and 400%; slow moves are not lost;
+  one move farther than a message allows (5000 pixels) goes in parts, in the same direction.
 - **Pinch:** in, out, whole notches, scroll starts as early as today, zoom with
   a resting thumb, no change midway, right click
   still works, Ctrl let go on lift, cancel and close, Ctrl toggle already on, other

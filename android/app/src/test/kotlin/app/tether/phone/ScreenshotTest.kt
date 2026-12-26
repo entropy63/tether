@@ -941,14 +941,14 @@ class ScreenshotTest(private val theme: String) {
         shot("keys-rearranged-land")
     }
 
-    private fun tuning(name: String, ui: KeysUi = previewing, text: Float = 1f) {
+    private fun tuning(name: String, ui: KeysUi = previewing, text: Float = 1f, percent: Int = 120) {
         show {
             val density = LocalDensity.current.density
             CompositionLocalProvider(LocalDensity provides Density(density, text)) {
                 WithBar(Tab.Keys) {
                     KeysScreen(
                         ui, {}, tuning = true, preview = { inline -> if (inline) pane() },
-                        settings = PadSettings(sensitivity = 120, smooth = true),
+                        settings = PadSettings(sensitivity = percent, smooth = true),
                     )
                 }
             }
@@ -958,6 +958,10 @@ class ScreenshotTest(private val theme: String) {
 
     @Test
     fun keys_tuning() = tuning("keys-tuning")
+
+    @Test
+    @Config(qualifiers = "w384dp-h824dp-xhdpi")
+    fun keys_tuning_as_fast_as_it_goes() = tuning("keys-tuning-most", percent = 400)
 
     @Test
     fun keys_tuning_with_large_text() = tuning("keys-tuning-large", text = 2f)

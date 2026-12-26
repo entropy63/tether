@@ -10,7 +10,12 @@ data class PadSettings(
     /** In percent. */
     val sensitivity: Int = 100,
     val smooth: Boolean = false,
-)
+) {
+    companion object {
+        /** From where to where the sensitivity goes. */
+        val SENSITIVITY = 50..400
+    }
+}
 
 /** Kept on this phone, for every PC alike. Reading never fails. */
 class TouchpadPrefs(context: Context) {
@@ -23,7 +28,7 @@ class TouchpadPrefs(context: Context) {
             get { if (contains("pad_height")) getInt("pad_height", 0) else null },
             get { getString("strip", null) },
         ),
-        (get { getInt("sensitivity", 100) } ?: 100).coerceIn(50, 200),
+        (get { getInt("sensitivity", 100) } ?: 100).coerceIn(PadSettings.SENSITIVITY),
         get { getBoolean("smooth", false) } ?: false,
     )
 

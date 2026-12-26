@@ -40,10 +40,11 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.abs
+
+private fun queue(vararg events: InputEvent) = InputQueue().apply { events.forEach(::add) }
 
 class QueueTest {
-    private fun queue(vararg events: InputEvent) = InputQueue().apply { events.forEach(::add) }
-
     @Test
     fun moves_and_scrolls_that_pile_up_become_one() {
         val queue = queue(Move(1, 2), Move(3, -1), Move(-1, 4), Scroll(40), Scroll(30))
@@ -71,11 +72,11 @@ class QueueTest {
 
     @Test
     fun a_move_never_goes_past_the_limit() {
-        val queue = queue(Move(Limits.MOVE, 0), Move(10, 0), Scroll(Limits.SCROLL), Scroll(1), Move(99_999, -99_999))
+        val queue = queue(Move(Limits.MOVE, 0), Move(10, 0), Scroll(Limits.SCROLL), Scroll(1), Move(Limits.MOVE, -1), Move(1, 0))
         assertEquals(
             listOf(
                 Move(Limits.MOVE, 0), Move(10, 0), Scroll(Limits.SCROLL), Scroll(1),
-                Move(Limits.MOVE, -Limits.MOVE),
+                Move(Limits.MOVE, -1), Move(1, 0),
             ),
             queue.take(),
         )
@@ -450,6 +451,52 @@ class TouchpadTest {
         assertTrue(far(1f) in 34..37)
         assertTrue(far(0.5f) in 17..18)
         assertTrue(far(2f) in 70..73)
+    }
+
+    /** 16 is what the fastest finger gets from 100%, times 4. */
+    @Test
+    fun at_400_percent_everything_goes_four_times_as_far() {
+        fun far(of: Float, step: Float, times: Int, millis: Long) =
+            PointerSpeed { of }.let { s -> (1..times).sumOf { s.move(step, -step, millis)?.dx ?: 0 } }
+        for ((step, times, millis) in listOf(Triple(0.05f, 1_000, 16L), Triple(0.3f, 1_000, 8L), Triple(3f, 200, 8L), Triple(40f, 20, 8L))) {
+            val (usual, most) = far(1f, step, times, millis) to far(4f, step, times, millis)
+            assertTrue("$step dp: $usual, then $most", usual > 0 && most in usual * 4..usual * 4 + 4)
+        }
+        assertEquals(400 * 16, PointerSpeed { 4f }.move(400f, 0f, 8)!!.dx)
+    }
+
+    @Test
+    fun a_drag_goes_four_times_as_far_too_and_the_wheel_does_not() {
+        fun all(of: Float, act: Touchpad.() -> Unit) = mutableListOf<InputEvent>().also { out ->
+            Touchpad({ out += it }, { _, _ -> {} }, sensitivity = { of }).act()
+        }
+        fun Touchpad.drag() {
+            down(1, 0f, 0f, 0); up(1, 40)
+            down(1, 0f, 0f, 90); move(1, 50f, 0f, 100); move(1, 100f, 0f, 110); up(1, 120)
+        }
+        val (usual, most) = listOf(1f, 4f).map { of -> all(of) { drag() } }
+        assertTrue(most.contains(Button(MouseButton.Left, true)))
+        assertEquals(usual.filterIsInstance<Move>().sumOf { it.dx } * 4, most.filterIsInstance<Move>().sumOf { it.dx })
+        fun Touchpad.wheel() {
+            down(1, 0f, 0f, 0); down(2, 90f, 0f, 5)
+            move(1, 0f, 60f, 20); move(2, 90f, 60f, 20); up(1, 30); up(2, 30)
+        }
+        assertEquals(all(1f) { wheel() }, all(4f) { wheel() })
+    }
+
+    /** The whole of a big phone in one frame, corner to corner. */
+    @Test
+    fun the_biggest_move_goes_in_parts_and_nothing_of_it_is_cut_off() {
+        val move = PointerSpeed { 4f }.move(1_000f, -450f, 16)!!
+        assertEquals(Move(16_000, -7_200, 16), move)
+        val parts = queue(move).take().map { it as Move }
+        assertTrue(parts.all { abs(it.dx) <= Limits.MOVE && abs(it.dy) <= Limits.MOVE })
+        assertEquals(16_000 to -7_200, parts.sumOf { it.dx } to parts.sumOf { it.dy })
+        // Straight, not first along one side: each part goes the same way.
+        assertEquals(List(4) { Move(4_000, -1_800, 16) }, parts)
+        // The PC spreads them over the time the last one names, all together.
+        val behind = queue(Move(4_000, 0, 8), Move(4_000, 1, 8), Move(-9_000, 0, 8)).take().map { it as Move }
+        assertEquals(-1_000 to 1, behind.sumOf { it.dx } to behind.sumOf { it.dy })
     }
 
     @Test

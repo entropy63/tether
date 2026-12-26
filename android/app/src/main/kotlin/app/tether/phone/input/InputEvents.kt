@@ -164,14 +164,20 @@ class InputQueue {
         val last = events.lastOrNull()
         when (event) {
             is InputEvent.Move -> {
-                val dx = event.dx.coerceIn(-Limits.MOVE, Limits.MOVE)
-                val dy = event.dy.coerceIn(-Limits.MOVE, Limits.MOVE)
+                val dx = event.dx.coerceIn(-FAR, FAR)
+                val dy = event.dy.coerceIn(-FAR, FAR)
                 val over = event.over.coerceIn(0, Limits.OVER)
                 if (last is InputEvent.Move && fits(last.dx + dx, Limits.MOVE) && fits(last.dy + dy, Limits.MOVE)) {
                     events.removeLast()
                     put(InputEvent.Move(last.dx + dx, last.dy + dy, (last.over + over).coerceAtMost(Limits.OVER)))
                 } else {
-                    put(InputEvent.Move(dx, dy, over))
+                    // One flick can be more than a message lets one move be. Each part says how long
+                    // all of it took: the PC spreads what it has over the time it heard last.
+                    val parts = (maxOf(abs(dx), abs(dy)) + Limits.MOVE - 1) / Limits.MOVE
+                    for (i in 1..parts) {
+                        fun part(of: Int) = of * i / parts - of * (i - 1) / parts
+                        put(InputEvent.Move(part(dx), part(dy), over))
+                    }
                 }
             }
             is InputEvent.Scroll -> {
@@ -213,6 +219,11 @@ class InputQueue {
     }
 
     private fun fits(value: Int, most: Int) = abs(value) <= most
+
+    private companion object {
+        /** Farther than any finger goes at once; it keeps the parts of a move few. */
+        const val FAR = 20 * Limits.MOVE
+    }
 
     /** The next message: as much from the front as one may hold. Long texts are cut. */
     fun take(): List<InputEvent> {

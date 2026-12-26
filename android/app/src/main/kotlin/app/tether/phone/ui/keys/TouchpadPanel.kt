@@ -67,8 +67,8 @@ class TuneActions(
     val arrange: () -> Unit = {},
 )
 
-private const val LEAST = 50
-private const val MOST = 200
+private val LEAST = PadSettings.SENSITIVITY.first
+private val MOST = PadSettings.SENSITIVITY.last
 
 /** The sensitivity in percent at a [part] of the slider, in steps of ten. */
 fun sensitivityAt(part: Float): Int = LEAST + (part.coerceIn(0f, 1f) * (MOST - LEAST) / 10).roundToInt() * 10

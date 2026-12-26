@@ -159,7 +159,11 @@ class PadLayoutTest {
             .putBoolean("strip", true).putStringSet("hidden", setOf("keys")).commit()
         assertEquals(PadSettings(), TouchpadPrefs(context).read())
         context.getSharedPreferences("touchpad", Context.MODE_PRIVATE).edit().clear().putInt("sensitivity", 999).commit()
-        assertEquals(200, TouchpadPrefs(context).read().sensitivity)
+        assertEquals(400, TouchpadPrefs(context).read().sensitivity)
+        for (kept in listOf(50, 100, 130, 200, 210, 400)) {
+            TouchpadPrefs(context).save(PadSettings(sensitivity = kept))
+            assertEquals(kept, TouchpadPrefs(context).read().sensitivity)
+        }
         context.getSharedPreferences("touchpad", Context.MODE_PRIVATE).edit().putInt("sensitivity", 20).commit()
         assertEquals(50, TouchpadPrefs(context).read().sensitivity)
     }

@@ -215,6 +215,9 @@ Only the real phone and PC show:
   are easy to hit beside the arrow that unfolds it, and that they go in time on a locked phone.
 - Hide on the service's own notice (0.8.1): whether Android lets it go, or it asks to be swiped
   away; and that the swipe then hides it.
+- Sensitivity up to 400% (0.8.1): how it feels over two screens side by side, whether slow moves
+  are still exact enough, and how easily the thumb sets one step (about 8 dp each). If Windows'
+  "Enhance pointer precision" is on, it makes fast moves go farther still.
 - The small picture from edge to edge (0.8.1) with real video, and whether a touch area of about
   100 dp under it is enough.
 - A click while the smooth pointer still glides: the rest of the way goes as one step, which
