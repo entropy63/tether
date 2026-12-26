@@ -15,11 +15,12 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The head of a PNG of this size, which is all the phone looks at before it stores one. */
+/** The head and the end of a PNG of this size, which is all the phone looks at before it stores one. */
 fun pngHead(width: Int, height: Int, bytes: Int = 40): ByteArray {
     val head = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13) + "IHDR".toByteArray()
     fun int(n: Int) = byteArrayOf((n ushr 24).toByte(), (n ushr 16).toByte(), (n ushr 8).toByte(), n.toByte())
-    return (head + int(width) + int(height)).copyOf(bytes)
+    val end = int(0) + "IEND".toByteArray() + byteArrayOf(0xAE.toByte(), 0x42, 0x60, 0x82.toByte())
+    return (head + int(width) + int(height)).copyOf(bytes - end.size) + end
 }
 
 /** The PC's Start menu apps, as the core hands them over. */
@@ -99,7 +100,7 @@ class AppsLinkTest {
     fun a_picture_that_is_not_a_small_png_counts_as_none() {
         val bad = listOf(
             pngHead(97, 96), pngHead(96, 97), pngHead(0, 96), pngHead(-1, 96), pngHead(96, 96, bytes = 20),
-            pngHead(96, 96, bytes = 40 * 1024 + 1), "GIF89a and something more to be long enough".toByteArray(), ByteArray(0),
+            pngHead(96, 96, bytes = 40 * 1024 + 1), pngHead(96, 96).copyOf(39), pngHead(96, 96) + 0, "GIF89a and something more to be long enough".toByteArray(), ByteArray(0),
         )
         bad.forEach { png ->
             val got = (icons(icon(a, png)) as Answer.Ok).value

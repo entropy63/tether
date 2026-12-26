@@ -103,10 +103,12 @@ data class PcApps(val rev: Long, val apps: List<PcApp>) {
     }
 }
 
-/** An app's icon as the PC sends it, before any of it is decoded: a PNG, and a small one. */
+/** An app's icon as the PC sends it, before any of it is decoded: a small PNG, with its end. */
 fun isIcon(png: ByteArray): Boolean {
-    if (png.size !in PNG_HEAD.size + 8..ICON_BYTES) return false
+    if (png.size !in PNG_HEAD.size + 8 + PNG_END.size..ICON_BYTES) return false
     if (PNG_HEAD.indices.any { png[it] != PNG_HEAD[it] }) return false
+    val end = png.size - PNG_END.size
+    if (PNG_END.indices.any { png[end + it] != PNG_END[it] }) return false
     val sizes = ByteBuffer.wrap(png, PNG_HEAD.size, 8)
     return sizes.getInt() in 1..ICON_SIDE && sizes.getInt() in 1..ICON_SIDE
 }
@@ -117,6 +119,10 @@ private const val ICON_BYTES = 40 * 1024
 /** What every PNG begins with, up to its width. */
 private val PNG_HEAD =
     byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13) + "IHDR".encodeToByteArray()
+
+/** And its last chunk, which is always the same. */
+private val PNG_END =
+    ByteArray(4) + "IEND".encodeToByteArray() + byteArrayOf(0xAE.toByte(), 0x42, 0x60, 0x82.toByte())
 
 /** What the PC is like now. `null` means the PC cannot do or tell that. */
 data class PcState(
