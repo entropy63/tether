@@ -5,8 +5,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
@@ -148,10 +151,69 @@ class MicTest {
     fun the_menu_says_why_nothing_changed() {
         link = pc(muted)
         sheet("The PC could not do that.")
-        compose.onNodeWithText("The PC could not do that.").assertIsDisplayed()
+        compose.onNodeWithText("The PC could not do that.").assertIsDisplayed().assert(spoken)
     }
 
-    private fun shown() = compose.onNodeWithContentDescription("Microphone volume").fetchSemanticsNode()
+    /** Read out when it appears, without a finger on it. */
+    private val spoken = SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)
+
+    @Test
+    fun home_reads_out_why_nothing_changed() {
+        compose.setContent {
+            TetherTheme(dark = true) { HomeScreen(homeUi(link), HomeActions(), notice = "The PC could not do that.") }
+        }
+        compose.onNodeWithText("The PC could not do that.").assertIsDisplayed().assert(spoken)
+    }
+
+    @Test
+    fun a_refused_volume_goes_back_to_what_it_is() {
+        fun pc(volume: Int, at: Long) = SampleState.copy(volume = volume).let { LinkUi(Phase.Online, "My-PC", it, it, stateAt = at) }
+        link = pc(50, at = 1)
+        home()
+        val slider = compose.onNodeWithContentDescription("Volume")
+        slider.performTouchInput {
+            down(Offset(width * 0.5f, height / 2f))
+            moveBy(Offset(width * 0.1f, 0f))
+            moveBy(Offset(width * 0.1f, 0f))
+        }
+        compose.waitForIdle()
+        val held = shown("Volume")
+        assertTrue("$held", held > 60)
+        // Not from under a finger.
+        link = pc(50, at = 2)
+        compose.waitForIdle()
+        assertEquals(held, shown("Volume"))
+        slider.performTouchInput { up() }
+        compose.waitForIdle()
+        assertEquals(listOf<Command>(Command.SetVolume(held)), sent)
+        assertEquals(held, shown("Volume"))
+        link = pc(50, at = 3)
+        compose.waitForIdle()
+        assertEquals(50, shown("Volume"))
+    }
+
+    @Test
+    fun a_refused_app_volume_goes_back_though_the_list_does_not_come_again() {
+        var failures by mutableStateOf(0)
+        var at by mutableStateOf(1L)
+        val ui = MixerUi(listOf(MixerApp("a1", "Spotify", 50)), rev = 7)
+        compose.setContent {
+            TetherTheme(dark = true) {
+                Column { MixerContent("My-PC", ui, { quietly += it }, micUi(pc(on, at = at)), failures = failures) }
+            }
+        }
+        compose.onNodeWithContentDescription("Spotify volume").performSemanticsAction(SemanticsActions.SetProgress) { it(70f) }
+        assertEquals(listOf<Command>(Command.SetAppVolume("a1", 70)), quietly)
+        // Home's state says nothing of the apps: an accepted level must not jump back until the list has it.
+        at = 2
+        compose.waitForIdle()
+        assertEquals(70, shown("Spotify volume"))
+        failures++
+        compose.waitForIdle()
+        assertEquals(50, shown("Spotify volume"))
+    }
+
+    private fun shown(slider: String = "Microphone volume") = compose.onNodeWithContentDescription(slider).fetchSemanticsNode()
         .config[SemanticsProperties.ProgressBarRangeInfo].current.roundToInt()
 
     @Test

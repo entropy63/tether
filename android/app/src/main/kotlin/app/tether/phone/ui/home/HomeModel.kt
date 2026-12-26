@@ -62,8 +62,8 @@ data class HomeUi(
     val tvMode: Switch?,
     val phoneSound: Switch?,
     val timer: TimerState?,
-    /** When [timer] was read. */
-    val timerAt: Long,
+    /** When all of this was read from the PC. */
+    val stateAt: Long,
     val offerPairAgain: Boolean,
     val offerLocalNetwork: Boolean,
     /** The PC lists each app's volume, and can be asked now. */
@@ -148,7 +148,7 @@ fun homeUi(link: LinkUi): HomeUi {
         tvMode = shape.tvMode?.let { Switch(live?.tvMode) },
         phoneSound = shape.phoneAudioPaused?.let { Switch(live?.phoneAudioPaused) },
         timer = live?.timer,
-        timerAt = link.stateAt,
+        stateAt = link.stateAt,
         offerPairAgain = link.phase == Phase.Forgotten,
         offerLocalNetwork = link.phase == Phase.NoPermission,
         offerAway = link.phase == Phase.NoAway,

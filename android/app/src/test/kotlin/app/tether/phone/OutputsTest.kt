@@ -18,6 +18,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import app.tether.phone.link.AudioOutput
@@ -97,7 +98,7 @@ class OutputRowsTest {
 
     @Test
     fun a_picture_for_each() {
-        listOf("TV", "LG TV (NVIDIA)", "Living room tv", "Samsung-TV").forEach {
+        listOf("TV", "TV (HDMI)", "Living room tv", "Samsung-TV").forEach {
             assertEquals(it, R.drawable.ic_tv, outputIcon(it))
         }
         listOf("Headphones", "TV Headphones", "Earbuds").forEach { assertEquals(it, R.drawable.ic_headphones, outputIcon(it)) }
@@ -226,5 +227,71 @@ class OutputTileTest {
         link = pc(outputs("abc", 'a'))
         compose.waitForIdle()
         compose.onNodeWithText("Sound output").assertDoesNotExist()
+    }
+
+    /** A finger on [name] in the list called [tag], which it does not leave while [change] happens. */
+    private fun pressWhile(tag: String, name: String, change: () -> Unit) {
+        val list = compose.onNodeWithTag(tag)
+        val row = compose.onNode(hasText(name) and hasAnyAncestor(hasTestTag(tag))).fetchSemanticsNode().boundsInRoot
+        val at = row.center - list.fetchSemanticsNode().boundsInRoot.topLeft
+        list.performTouchInput { down(at) }
+        change()
+        compose.waitForIdle()
+        list.performTouchInput { up() }
+        compose.waitForIdle()
+    }
+
+    /** The pressed one may still be sent, if it is there. */
+    private fun wrong(pressed: String) = sent - Command.SetOutput(pressed)
+
+    @Test
+    fun a_press_in_the_sheet_does_not_end_on_the_one_that_moves_up() {
+        show(pc(outputs("abcde", 'a')))
+        compose.onNodeWithTag("all outputs").performClick()
+        pressWhile("every output", "Output b") { link = pc(outputs("acde", 'a')) }
+        assertEquals(emptyList<Command>(), wrong("b"))
+        // The next press is as ever.
+        pressWhile("every output", "Output c") { }
+        assertEquals(listOf<Command>(Command.SetOutput("c")), sent)
+    }
+
+    @Test
+    fun a_press_in_the_sheet_does_not_end_on_the_one_that_moves_down() {
+        show(pc(outputs("acde", 'a')))
+        compose.onNodeWithTag("all outputs").performClick()
+        pressWhile("every output", "Output d") { link = pc(outputs("abcde", 'a')) }
+        assertEquals(emptyList<Command>(), wrong("d"))
+    }
+
+    @Test
+    fun a_press_in_the_tile_does_not_end_on_the_one_that_takes_its_place() {
+        show(pc(outputs("abc", 'a'), before = "b"))
+        pressWhile("outputs", "Output b") { link = pc(outputs("ac", 'a'), before = "b") }
+        assertEquals(emptyList<Command>(), wrong("b"))
+        pressWhile("outputs", "Output c") { }
+        assertEquals(listOf<Command>(Command.SetOutput("c")), sent)
+    }
+
+    @Test
+    fun a_press_in_the_tile_does_not_end_on_the_one_picked_at_the_pc() {
+        show(pc(outputs("abcd", 'd'), before = "b"))
+        pressWhile("outputs", "Output b") { link = pc(outputs("abcd", 'a'), before = "d") }
+        assertEquals(emptyList<Command>(), wrong("b"))
+    }
+
+    private fun titleSize(): Float {
+        val laid = mutableListOf<TextLayoutResult>()
+        inTile("Output").fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action!!(laid)
+        return laid.single().layoutInput.density.fontScale
+    }
+
+    @Test
+    fun the_title_is_held_back_only_beside_the_link() {
+        text = 2f
+        show(pc(outputs("ab", 'a')))
+        assertEquals(2f, titleSize())
+        link = pc(outputs("abc", 'a'))
+        compose.waitForIdle()
+        assertEquals(1.15f, titleSize())
     }
 }

@@ -385,6 +385,19 @@ class RepositoryTest {
     }
 
     @Test
+    fun commands_that_do_not_get_through_are_counted() = test { repository, _ ->
+        paired(repository)
+        val before = repository.ui.value.failures
+        repository.run(Command.SetAppVolume("a1", 40))
+        assertEquals(before, repository.ui.value.failures)
+        for ((i, code) in listOf("failed", "unavailable", "unreachable").withIndex()) {
+            link.refuses = code
+            repository.run(Command.SetAppVolume("a1", 40))
+            assertEquals(code, before + i + 1, repository.ui.value.failures)
+        }
+    }
+
+    @Test
     fun another_refused_command_is_not_asked_about() = test { repository, _ ->
         paired(repository)
         link.refuses = "failed"

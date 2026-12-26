@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -39,7 +40,10 @@ fun OutputContent(pcName: String, outputs: List<AudioOutput>, choose: (AudioOutp
         Modifier.selectableGroup().testTag("every output"),
         verticalArrangement = Arrangement.spacedBy(7.dp),
     ) {
-        outputs.forEach { OutputChoice(it, enabled = true, whole = true) { choose(it) } }
+        outputs.forEach { output ->
+            // A finger that is down stays with its output when the list changes.
+            key(output.id) { OutputChoice(output, enabled = true, whole = true) { choose(output) } }
+        }
     }
 }
 

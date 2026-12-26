@@ -319,7 +319,7 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
         } else {
             MixerMenu(
                 link.pcName, app::mixerFeed, repository::sendQuietly,
-                micUi(link), repository::send, notice,
+                micUi(link), repository::send, notice, link.failures,
             ) { mixerOpen = false }
         }
     }

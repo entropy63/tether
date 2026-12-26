@@ -19,10 +19,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleStartEffect
 import app.tether.phone.R
 import app.tether.phone.link.Command
+import app.tether.phone.link.LinkUi
 import app.tether.phone.link.MixerApp
 import app.tether.phone.link.MixerFeed
 import app.tether.phone.link.MixerUi
@@ -48,6 +52,7 @@ fun MixerMenu(
     /** As [run], but the person hears of it when the PC says no. */
     runAloud: (Command) -> Unit,
     notice: String?,
+    failures: Int,
     onDismiss: () -> Unit,
 ) {
     var feed by remember { mutableStateOf<MixerFeed?>(null) }
@@ -60,7 +65,7 @@ fun MixerMenu(
     }
     val none = remember { MutableStateFlow(MixerUi()) }
     val ui by (feed?.ui ?: none).collectAsState()
-    Sheet(onDismiss) { MixerContent(pcName, ui, run, mic, runAloud, notice) }
+    Sheet(onDismiss) { MixerContent(pcName, ui, run, mic, runAloud, notice, failures) }
 }
 
 /** The inside of [MixerMenu]. */
@@ -73,12 +78,20 @@ fun ColumnScope.MixerContent(
     runAloud: (Command) -> Unit = run,
     /** What came of the last command, if it is worth a word. */
     notice: String? = null,
+    /** [LinkUi.failures]: a list that has not changed does not come again to say so. */
+    failures: Int = 0,
 ) {
     val colors = LocalColors.current
     Label("App volume", inter(20f, 700))
     Label(pcName, inter(13f, 450), Modifier.padding(top = 4.dp, bottom = 8.dp), colors.muted)
     if (mic != null) MicRow(mic, run, runAloud)
-    if (notice != null) Label(notice, inter(13f, 600), Modifier.padding(top = 4.dp), colors.warn)
+    if (notice != null) {
+        Label(
+            notice, inter(13f, 600),
+            Modifier.padding(top = 4.dp).semantics { liveRegion = LiveRegionMode.Polite },
+            colors.warn,
+        )
+    }
     if (mic != null) Box(Modifier.padding(top = 8.dp, bottom = 6.dp).fillMaxWidth().height(1.dp).background(colors.line))
     val apps = ui.apps
     val note = when {
@@ -89,7 +102,7 @@ fun ColumnScope.MixerContent(
     }
     if (note != null) Label(note, inter(14f, 500), Modifier.padding(vertical = 8.dp).testTag("mixer-note"), colors.muted)
     apps?.forEach { app ->
-        key(app.id) { AppRow(app, ui.rev, !ui.lost, run) }
+        key(app.id) { AppRow(app, ui.rev to failures, !ui.lost, run) }
     }
 }
 
@@ -108,7 +121,7 @@ private fun MicRow(ui: MicUi, run: (Command) -> Unit, runAloud: (Command) -> Uni
 }
 
 @Composable
-private fun AppRow(app: MixerApp, rev: Long, enabled: Boolean, run: (Command) -> Unit) {
+private fun AppRow(app: MixerApp, heard: Any, enabled: Boolean, run: (Command) -> Unit) {
     val now = when {
         app.muted -> "Muted"
         app.playing -> "Playing"
@@ -116,7 +129,7 @@ private fun AppRow(app: MixerApp, rev: Long, enabled: Boolean, run: (Command) ->
     }
     SoundRow(
         app.name, now, app.volume, app.muted, R.drawable.ic_mute,
-        enabled, heard = rev, tag = "mute-${app.id}",
+        enabled, heard, tag = "mute-${app.id}",
         mute = { run(Command.SetAppMuted(app.id, it)) },
         set = { run(Command.SetAppVolume(app.id, it)) },
     )
@@ -131,7 +144,7 @@ private fun SoundRow(
     muted: Boolean,
     icon: Int,
     enabled: Boolean,
-    heard: Long,
+    heard: Any,
     tag: String,
     mute: (Boolean) -> Unit,
     set: (Int) -> Unit,
