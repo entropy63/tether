@@ -1,12 +1,15 @@
 package app.tether.phone.ui.keys
 
-/** The rows of "Keys & mouse", in the order of the design. [height] in dp; the touch area has its own. */
+/**
+ * The rows of "Keys & mouse", in the order of the design. [label] is for screen readers;
+ * [height] in dp, the touch area has its own.
+ */
 enum class PadRow(val id: String, val label: String, val height: Float) {
     Pad("pad", "Touch area", 0f),
     Clicks("clicks", "Left and right click", 56f),
     Modifiers("modifiers", "Ctrl, Win, Alt and Shift", 50f),
     Keys("keys", "Start, Esc, Tab, Enter and Delete", 46f),
-    Keyboard("keyboard", "Show keyboard", 56f),
+    Keyboard("keyboard", "Keyboard button", 56f),
 }
 
 /** Where the scroll strip is on the touch area. */
@@ -17,6 +20,25 @@ class Fitted(val rows: List<PadRow>, val pad: Float)
 
 fun gap(above: PadRow, below: PadRow): Float =
     if (setOf(above, below) == setOf(PadRow.Modifiers, PadRow.Keys)) 8f else 10f
+
+/** What [rows] take one under the other, with a [gap] after each. */
+fun stacked(rows: List<PadRow>, gap: Float, height: (PadRow) -> Float): Float =
+    rows.fold(0f) { sum, each -> sum + height(each) + gap }
+
+/**
+ * The place where [row] lands when it is let go [by] below (or above) where it was. It
+ * changes places with a neighbour once its upper edge has passed that one's middle, so a
+ * high row need not be dragged further than a low one.
+ */
+fun landing(order: List<PadRow>, row: PadRow, by: Float, gap: Float, height: (PadRow) -> Float): Int {
+    val top = stacked(order.takeWhile { it != row }, gap, height) + by
+    var at = 0f
+    return (order - row).count { other ->
+        val middle = at + height(other) / 2
+        at += height(other) + gap
+        middle < top
+    }
+}
 
 /** How the person has arranged the rows. Everything is in dp. */
 data class PadLayout(

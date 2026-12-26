@@ -94,6 +94,8 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
     }
     var screen by rememberSaveable { mutableStateOf(Screen.Home) }
     var mixerOpen by rememberSaveable { mutableStateOf(false) }
+    /** The rows of "Keys & mouse" are being arranged. */
+    var arranging by rememberSaveable { mutableStateOf(false) }
 
     // Here and not on the pairing screen: the first pairing takes that screen away.
     val pairState by app.pairing.state.collectAsStateWithLifecycle()
@@ -125,8 +127,12 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
 
     val unpaired = link.phase == Phase.NotPaired
     val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    val onKeys = !unpaired && screen == Screen.Keys
+    // Leaving the tab ends it; turning the phone or coming back to the app does not.
+    LaunchedEffect(onKeys) { if (!onKeys) arranging = false }
+    val bare = typing || arranging && onKeys
     // The pages under the bar run to the bottom edge; everything else stays clear of it.
-    val underBar = !unpaired && screen != Screen.PairAgain && !typing
+    val underBar = !unpaired && screen != Screen.PairAgain && !bare
     val sides = if (underBar) WindowInsetsSides.Horizontal + WindowInsetsSides.Top
     else WindowInsetsSides.Horizontal + WindowInsetsSides.Vertical
     Box(
@@ -207,8 +213,8 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
                             Tab.Settings -> Screen.Settings
                         }
                     },
-                    // The keyboard needs the room.
-                    bar = !typing,
+                    // The keyboard needs the room, and so does arranging.
+                    bar = !bare,
                 ) {
                     when (screen) {
                         Screen.Settings -> SettingsScreen(
@@ -281,6 +287,8 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
                         Screen.Keys -> KeysTab(
                             link, app::inputSession, lostLink = repository::refresh, screen = app.screenTools,
                             run = repository::send,
+                            arranging = arranging,
+                            arrange = { arranging = it },
                         )
 
                         Screen.Stats -> StatsTab(link, repository::stats)

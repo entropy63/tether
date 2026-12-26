@@ -4,12 +4,14 @@ import android.content.Context
 import app.tether.phone.input.PadSettings
 import app.tether.phone.input.TouchpadPrefs
 import app.tether.phone.ui.keys.PadLayout
+import app.tether.phone.ui.keys.PadRow
 import app.tether.phone.ui.keys.PadRow.Clicks
 import app.tether.phone.ui.keys.PadRow.Keyboard
 import app.tether.phone.ui.keys.PadRow.Keys
 import app.tether.phone.ui.keys.PadRow.Modifiers
 import app.tether.phone.ui.keys.PadRow.Pad
 import app.tether.phone.ui.keys.Strip
+import app.tether.phone.ui.keys.landing
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -47,6 +49,36 @@ class PadLayoutTest {
     }
 
     @Test
+    fun a_row_goes_exactly_where_it_did_before() {
+        assertEquals(all - Clicks, usual.fit(236f).rows)
+        assertEquals(56f, usual.fit(236f).pad, 0f)
+        assertEquals(listOf(Pad, Modifiers, Keyboard), usual.fit(235f).rows)
+        assertEquals(listOf(Pad, Modifiers, Keyboard), usual.fit(182f).rows)
+        assertEquals(56f, usual.fit(182f).pad, 0f)
+        assertEquals(listOf(Pad, Keyboard), usual.fit(181f).rows)
+    }
+
+    @Test
+    fun with_no_room_at_all_the_area_is_nothing_and_not_less() {
+        for (room in listOf(0f, -40f)) {
+            assertEquals(listOf(Pad, Keyboard), usual.fit(room).rows)
+            assertEquals(0f, usual.fit(room).pad, 0f)
+        }
+    }
+
+    @Test
+    fun the_area_can_be_alone() {
+        val alone = usual.copy(hidden = setOf(Clicks, Modifiers, Keys, Keyboard))
+        assertEquals(0f, alone.under(alone.visible), 0f)
+        assertEquals(emptyList<Any>(), alone.side())
+        assertEquals(700, alone.most(700f))
+        for ((room, pad) in listOf(700f to 330f, 100f to 100f, 40f to 40f)) {
+            assertEquals(listOf(Pad), alone.fit(room).rows)
+            assertEquals(pad, alone.fit(room).pad, 0f)
+        }
+    }
+
+    @Test
     fun hidden_rows_leave_their_room_and_a_saved_order_holds_everywhere() {
         val mine = PadLayout(listOf(Keyboard, Pad, Modifiers, Clicks, Keys), setOf(Keys))
         assertEquals(listOf(Keyboard, Pad, Modifiers, Clicks), mine.fit(900f).rows)
@@ -69,6 +101,19 @@ class PadLayoutTest {
     }
 
     @Test
+    fun a_dragged_row_lands_past_the_middle_of_its_neighbour_however_high_it_is_itself() {
+        val high = { row: PadRow -> if (row == Pad) 330f else 56f }
+        fun to(row: PadRow, by: Float) = landing(PadRow.entries, row, by, 10f, high)
+        assertEquals(0, to(Pad, 0f))
+        assertEquals(0, to(Pad, 27f))
+        assertEquals(1, to(Pad, 29f))
+        assertEquals(4, to(Pad, 900f))
+        assertEquals(1, to(Clicks, -170f))
+        assertEquals(0, to(Clicks, -176f))
+        assertEquals(4, to(Keyboard, 50f))
+    }
+
+    @Test
     fun what_is_unknown_double_or_missing_is_put_right() {
         val odd = PadLayout.of("keys,gamepad,keys,pad", "pad,clicks,moon", 9_000, "top")
         // The missing ones come after the row they usually follow.
@@ -80,6 +125,11 @@ class PadLayoutTest {
         assertEquals(usual, PadLayout.of(null, null, null, null))
         assertEquals(odd, PadLayout.decode(odd.encode()))
         assertEquals(usual, PadLayout.decode(usual.encode()))
+    }
+
+    @Test
+    fun an_order_without_the_area_gets_it_at_the_top() {
+        assertEquals(listOf(Pad, Keys, Keyboard, Clicks, Modifiers), PadLayout.of("keys,clicks", null, null, null).order)
     }
 
     @Test
@@ -102,5 +152,7 @@ class PadLayoutTest {
         assertEquals(PadSettings(), TouchpadPrefs(context).read())
         context.getSharedPreferences("touchpad", Context.MODE_PRIVATE).edit().clear().putInt("sensitivity", 999).commit()
         assertEquals(200, TouchpadPrefs(context).read().sensitivity)
+        context.getSharedPreferences("touchpad", Context.MODE_PRIVATE).edit().putInt("sensitivity", 20).commit()
+        assertEquals(50, TouchpadPrefs(context).read().sensitivity)
     }
 }

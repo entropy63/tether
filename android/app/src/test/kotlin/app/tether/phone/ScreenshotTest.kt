@@ -54,8 +54,14 @@ import app.tether.phone.link.PcStats
 import app.tether.phone.link.Usage
 import app.tether.phone.ui.WithBottomBar
 import app.tether.phone.ui.Tab
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.performTouchInput
+import app.tether.phone.ui.keys.ArrangeScreen
 import app.tether.phone.ui.keys.KeysScreen
 import app.tether.phone.ui.keys.KeysUi
+import app.tether.phone.ui.keys.PadLayout
+import app.tether.phone.ui.keys.PadRow
+import app.tether.phone.ui.keys.Strip
 import app.tether.phone.ui.stats.StatsScreen
 import app.tether.phone.ui.stats.StatsUi
 import app.tether.phone.link.LinkUi
@@ -109,6 +115,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.runtime.CompositionLocalProvider
 import app.tether.phone.input.Latch
+import app.tether.phone.input.PadSettings
 import app.tether.phone.input.PcModifier
 import org.junit.runner.RunWith
 import org.robolectric.ParameterizedRobolectricTestRunner
@@ -721,6 +728,103 @@ class ScreenshotTest(private val theme: String) {
         show { WithBar(Tab.Keys) { KeysScreen(KeysUi("Ali-PC", enabled = false, needsUpdate = true), {}) } }
         shot("keys-update")
     }
+
+    private val mine = PadSettings(
+        PadLayout(
+            listOf(PadRow.Keys, PadRow.Pad, PadRow.Keyboard, PadRow.Clicks, PadRow.Modifiers),
+            hidden = setOf(PadRow.Modifiers), padHeight = 400, strip = Strip.Left,
+        ),
+    )
+
+    @Test
+    fun keys_rearranged() {
+        show { WithBar(Tab.Keys) { KeysScreen(KeysUi("My-PC", enabled = true, modifiers = true), {}, settings = mine) } }
+        shot("keys-rearranged")
+    }
+
+    @Test
+    @Config(qualifiers = "w824dp-h384dp-land-xhdpi")
+    fun keys_rearranged_lying_down() {
+        show { KeysScreen(KeysUi("My-PC", enabled = true, modifiers = true), {}, settings = mine) }
+        shot("keys-rearranged-land")
+    }
+
+    private fun tuning(name: String, ui: KeysUi = previewing, text: Float = 1f) {
+        show {
+            val density = LocalDensity.current.density
+            CompositionLocalProvider(LocalDensity provides Density(density, text)) {
+                WithBar(Tab.Keys) {
+                    KeysScreen(
+                        ui, {}, tuning = true, preview = { inline -> if (inline) pane() },
+                        settings = PadSettings(sensitivity = 120, smooth = true),
+                    )
+                }
+            }
+        }
+        shot(name)
+    }
+
+    @Test
+    fun keys_tuning() = tuning("keys-tuning")
+
+    @Test
+    fun keys_tuning_with_large_text() = tuning("keys-tuning-large", text = 2f)
+
+    @Test
+    @Config(qualifiers = "w824dp-h384dp-land-xhdpi")
+    fun keys_tuning_lying_down() = tuning("keys-tuning-land")
+
+    @Test
+    fun keys_tuning_with_an_old_pc() = tuning("keys-tuning-old-pc", previewing.copy(oldForSmooth = true))
+
+    @Test
+    @Config(qualifiers = "w360dp-h640dp-xhdpi")
+    fun keys_tuning_on_a_small_phone() = tuning("keys-tuning-small")
+
+    @Test
+    @Config(qualifiers = "w320dp-h711dp-xhdpi")
+    fun keys_tuning_on_a_narrow_phone() = tuning("keys-tuning-narrow", previewing.copy(enabled = false), text = 2f)
+
+    private fun arrange(name: String, layout: PadLayout = PadLayout(), text: Float = 1f, before: () -> Unit = {}) {
+        show { sized(text) { ArrangeScreen(layout, 613f, {}, {}) } }
+        before()
+        shot(name)
+    }
+
+    @Test
+    fun arrange() = arrange("arrange")
+
+    @Test
+    fun arrange_changed() = arrange("arrange-changed", mine.layout)
+
+    @Test
+    fun arrange_with_large_text() = arrange("arrange-large", text = 2f)
+
+    @Test
+    @Config(qualifiers = "w824dp-h384dp-land-xhdpi")
+    fun arrange_lying_down() = arrange("arrange-land")
+
+    @Test
+    @Config(qualifiers = "w320dp-h711dp-xhdpi")
+    fun arrange_on_a_narrow_phone() = arrange("arrange-narrow", text = 2f)
+
+    @Test
+    @Config(qualifiers = "w360dp-h640dp-xhdpi")
+    fun arrange_on_a_small_phone() = arrange("arrange-small")
+
+    private fun lifted(name: String, row: PadRow, by: Int) =
+        arrange(name, PadLayout(hidden = setOf(PadRow.Keys), padHeight = 300)) {
+            compose.onNodeWithTag("grip ${row.id}").performTouchInput {
+                down(center)
+                moveBy(Offset(0f, by.dp.toPx()))
+            }
+        }
+
+    @Test
+    fun arrange_dragging() = lifted("arrange-dragging", PadRow.Modifiers, -63)
+
+    @Test
+    fun arrange_dragging_the_area() = lifted("arrange-dragging-area", PadRow.Pad, 90)
 
     @Test
     fun stats() {
