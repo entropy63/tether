@@ -291,3 +291,19 @@ sensor. Only a real phone and PC show:
   silence it.
 - What TalkBack says at the circle, and that its Start and Stop are found.
 - What an hour of it takes from the battery.
+- That Toggle ends two minutes after the phone is put down: on the table a real sensor has to be
+  quiet enough for no step at all.
+- The screen's direction after Android ended the app behind another one, with the full preview or
+  the air mouse open before.
+
+## Keys while typing (phone 0.9.0)
+
+The slide of the keyboard is played in the tests as Android's own calls. Only a real phone shows:
+
+- Samsung's keyboard and Gboard, each with its own height, row of suggestions and speed: that the
+  page changes once, at the start of the slide, and that nothing on it is under the keyboard.
+- A floating keyboard and a split one: that the page stays and the bar says "Hide keyboard".
+- The thin strip that some keyboards show beside a hardware keyboard, below 100 dp: the page stays.
+- The slide with live video above the touch area: no stutter and no black picture. Also Android's
+  Back gesture stopped half way.
+- TalkBack: where it goes when the top bar and the button change places, and what it reads there.

@@ -16,6 +16,8 @@ One app for the PC and the phone. This repository holds both.
 - Phone control: pairing by code, power, sound, microphone, screens, lights, touchpad and
   keyboard from the phone. The phone lists the apps of the PC's Start menu and opens them there
   (`docs/phone-apps.md`).
+- The phone is an air mouse too: turned in the hand, it moves the PC's pointer. Its preview of
+  the PC's screen goes up to 1440p.
 - Clipboard sync with the paired phone, over the encrypted link on the home network. The
   protocol is in `docs/sync-protocol.md`.
 - Settings window. The theme follows Windows, or is Dark, Black or Light.
