@@ -75,6 +75,8 @@ fun KeysTab(
     val canShow = state?.screen != null
     var showScreen by remember { mutableStateOf(screen?.prefs?.on == true) }
 
+    val feel = TouchFeel(zoom = session?.zoom?.takeIf { state?.modifiers == true }, middle = state?.middle == true)
+
     KeysScreen(
         KeysUi(
             pcName = link.pcName,
@@ -107,9 +109,11 @@ fun KeysTab(
                     send = { session?.send(it) },
                     scales = state?.scales.orEmpty(),
                     run = run,
+                    feel = feel,
                 )
             }
         },
+        feel = feel,
     )
 }
 

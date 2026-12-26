@@ -65,6 +65,7 @@ import app.tether.phone.ui.Choice
 import app.tether.phone.ui.Glyph
 import app.tether.phone.ui.Label
 import app.tether.phone.ui.TextUpTo
+import app.tether.phone.ui.keys.TouchFeel
 import app.tether.phone.ui.keys.TypingField
 import app.tether.phone.ui.keys.fingers
 import app.tether.phone.ui.theme.LocalColors
@@ -81,6 +82,7 @@ class FullActions(
     val settings: () -> Unit = {},
     val nextScreen: () -> Unit = {},
     val exit: () -> Unit = {},
+    val feel: TouchFeel = TouchFeel(),
 )
 
 /** The PC's screen over the whole phone, without the system's bars. */
@@ -123,6 +125,9 @@ fun FullScreenContent(
                 }
                 ({ job.cancel() })
             },
+            sensitivity = { current.feel.sensitivity },
+            zoom = { current.feel.zoom },
+            middle = { current.feel.middle },
         )
     }
     val info = ui.screen.info

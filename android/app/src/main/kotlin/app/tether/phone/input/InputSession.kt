@@ -81,6 +81,16 @@ class InputSession(
     @Volatile private var closed = false
     private val signal = Channel<Unit>(Channel.CONFLATED)
 
+    /** Tell the PC how long moves took. Only for a PC that knows it. */
+    @Volatile var smooth = false
+
+    /** Two fingers that spread or close. */
+    val zoom: Zoom = object : Zoom {
+        override fun allowed() = synchronized(lock) { !closed && modifiers.canZoom }
+        override fun by(notches: Int) = change { modifiers.zoom(notches) }
+        override fun done() = change { modifiers.zoomDone() }
+    }
+
     private val _ui = MutableStateFlow(InputUi())
     val ui: StateFlow<InputUi> = _ui.asStateFlow()
 
@@ -96,7 +106,8 @@ class InputSession(
     fun send(events: List<InputEvent>) {
         synchronized(lock) {
             if (closed) return
-            events.forEach { event ->
+            events.forEach { each ->
+                val event = if (each is InputEvent.Move && !smooth) each.copy(over = 0) else each
                 if (event is InputEvent.Button) {
                     // No second "down", and no "up" for a button that is not held.
                     val changes = if (event.down) held.add(event.button) else held.remove(event.button)

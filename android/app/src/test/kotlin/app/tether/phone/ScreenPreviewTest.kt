@@ -25,8 +25,11 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.pinch
 import app.tether.phone.input.InputPort
 import app.tether.phone.input.InputSession
+import app.tether.phone.input.MouseButton
+import app.tether.phone.input.Zoom
 import app.tether.phone.link.Answer
 import app.tether.phone.link.Blocked
 import app.tether.phone.link.LinkUi
@@ -41,6 +44,7 @@ import app.tether.phone.screen.ScreenPort
 import app.tether.phone.screen.ScreenPrefs
 import app.tether.phone.screen.ScreenSession
 import app.tether.phone.ui.keys.KeysTab
+import app.tether.phone.ui.keys.TouchFeel
 import app.tether.phone.ui.screen.ScreenPreview
 import app.tether.phone.ui.screen.ScreenTools
 import app.tether.phone.ui.theme.TetherTheme
@@ -286,6 +290,56 @@ class ScreenPreviewTest {
         compose.waitForIdle()
         assertTrue(sent.isNotEmpty())
         assertTrue(sent.all { it is InputEvent.Move && it.dx > 0 })
+    }
+
+    @Test
+    @Config(qualifiers = "w800dp-h450dp-land-xhdpi")
+    fun as_a_touchpad_it_zooms_middle_clicks_and_is_as_quick_as_asked() {
+        val sent = mutableListOf<InputEvent>()
+        var total = 0
+        val zoom = object : Zoom {
+            override fun allowed() = true
+            override fun by(notches: Int) { total += notches }
+            override fun done() = Unit
+        }
+        var feel by mutableStateOf(TouchFeel(zoom = zoom, middle = true))
+        val info = ScreenInfo(listOf(main), 0, 1280, 720)
+        compose.setContent {
+            TetherTheme(dark = true) {
+                FullScreenContent(
+                    PaneUi(ScreenUi(ScreenPhase.Showing, info), Quality.WIFI), false, { _, _ -> },
+                    FullActions(send = { sent += it }, feel = feel),
+                )
+            }
+        }
+        val pad = compose.onNodeWithTag("full")
+        pad.performTouchInput {
+            pinch(center - Offset(40f, 0f), center - Offset(200f, 0f), center + Offset(40f, 0f), center + Offset(200f, 0f))
+        }
+        compose.waitForIdle()
+        assertTrue("$total", total >= 3)
+        assertTrue(sent.isEmpty())
+        pad.performTouchInput {
+            for (id in 0..2) down(id, Offset(100f + id * 100f, 100f))
+            for (id in 0..2) up(id)
+        }
+        compose.waitForIdle()
+        assertEquals(listOf<InputEvent>(InputEvent.Click(MouseButton.Middle)), sent)
+
+        fun far(): Int {
+            sent.clear()
+            pad.performTouchInput {
+                down(Offset(200f, 200f))
+                repeat(5) { moveBy(Offset(20f, 0f)) }
+                up()
+            }
+            compose.waitForIdle()
+            return sent.sumOf { (it as InputEvent.Move).dx }
+        }
+        val usual = far()
+        feel = TouchFeel(sensitivity = 2f)
+        compose.waitForIdle()
+        assertTrue(far() in usual * 2 - 2..usual * 2 + 2)
     }
 
     @Test

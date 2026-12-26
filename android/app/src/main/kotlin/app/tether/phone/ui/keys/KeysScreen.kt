@@ -72,6 +72,7 @@ import app.tether.phone.input.MouseButton
 import app.tether.phone.input.PcKey
 import app.tether.phone.input.Touchpad
 import app.tether.phone.input.Wheel
+import app.tether.phone.input.Zoom
 import app.tether.phone.link.Blocked
 import app.tether.phone.ui.Button
 import app.tether.phone.ui.ButtonKind
@@ -113,6 +114,16 @@ class KeysActions(
     val screen: () -> Unit = {},
 )
 
+/** How the touch area answers a finger. */
+class TouchFeel(
+    /** 1 is the usual way. */
+    val sensitivity: Float = 1f,
+    /** `null` when this PC cannot zoom. */
+    val zoom: Zoom? = null,
+    /** Whether this PC has a middle button. */
+    val middle: Boolean = false,
+)
+
 fun blockedMessage(blocked: Blocked): String = when (blocked) {
     Blocked.AdminWindow -> "Windows doesn't allow this on administrator windows"
     Blocked.LockScreen -> "Windows doesn't allow this on the lock screen"
@@ -132,6 +143,7 @@ fun KeysScreen(
      * (the phone is lying down) it shows nothing there, but its full screen stays.
      */
     preview: (@Composable (inline: Boolean) -> Unit)? = null,
+    feel: TouchFeel = TouchFeel(),
 ) {
     val colors = LocalColors.current
     val context = LocalContext.current
@@ -228,7 +240,7 @@ fun KeysScreen(
                     Label(if (typing) "Hide keyboard" else "Show keyboard", inter(15f, 800), lines = 1)
                 }
             }
-            val pad = @Composable { Pad(ui.enabled, ::act) { lifted() } }
+            val pad = @Composable { Pad(ui.enabled, feel, ::act) { lifted() } }
             // The design's height; less when the keyboard is up or the screen is small.
             val fixed = UNDER_THE_PAD
             val room = maxHeight
@@ -389,12 +401,13 @@ internal suspend fun PointerInputScope.fingers(touchpad: Touchpad, lifted: () ->
 }
 
 @Composable
-private fun Pad(enabled: Boolean, act: (List<InputEvent>) -> Unit, lifted: () -> Unit) {
+private fun Pad(enabled: Boolean, feel: TouchFeel, act: (List<InputEvent>) -> Unit, lifted: () -> Unit) {
     val colors = LocalColors.current
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
     val currentAct by rememberUpdatedState(act)
     val currentLifted by rememberUpdatedState(lifted)
+    val currentFeel by rememberUpdatedState(feel)
     val touchpad = remember {
         Touchpad(
             out = { currentAct(listOf(it)) },
@@ -406,6 +419,9 @@ private fun Pad(enabled: Boolean, act: (List<InputEvent>) -> Unit, lifted: () ->
                 ({ job.cancel() })
             },
             dragStarted = { haptic.performHapticFeedback(HapticFeedbackType.LongPress) },
+            sensitivity = { currentFeel.sensitivity },
+            zoom = { currentFeel.zoom },
+            middle = { currentFeel.middle },
         )
     }
     val shape = RoundedCornerShape(22.dp)

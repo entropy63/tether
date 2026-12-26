@@ -10,6 +10,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.pinch
 import app.tether.phone.input.InputEvent
 import app.tether.phone.input.InputEvent.Button
 import app.tether.phone.input.InputEvent.Click
@@ -18,6 +19,7 @@ import app.tether.phone.input.InputEvent.Move
 import app.tether.phone.input.InputEvent.Scroll
 import app.tether.phone.input.MouseButton
 import app.tether.phone.input.PcKey
+import app.tether.phone.input.Zoom
 import app.tether.phone.link.Answer
 import app.tether.phone.link.Answers
 import app.tether.phone.link.Blocked
@@ -29,6 +31,7 @@ import app.tether.phone.link.Phase
 import app.tether.phone.link.Usage
 import app.tether.phone.ui.keys.KeysScreen
 import app.tether.phone.ui.keys.KeysUi
+import app.tether.phone.ui.keys.TouchFeel
 import app.tether.phone.ui.stats.Gauge
 import app.tether.phone.ui.stats.StatsTab
 import app.tether.phone.ui.stats.DiskRow
@@ -209,6 +212,44 @@ class KeysScreenTest {
         compose.mainClock.advanceTimeBy(500)
         compose.waitForIdle()
         assertTrue(sent.isEmpty())
+    }
+
+    @Test
+    fun a_pinch_on_the_pad_zooms() {
+        var total = 0
+        val zoom = object : Zoom {
+            override fun allowed() = true
+            override fun by(notches: Int) { total += notches }
+            override fun done() = Unit
+        }
+        compose.setContent {
+            TetherTheme(dark = true) { KeysScreen(ui, { sent += it }, feel = TouchFeel(zoom = zoom)) }
+        }
+        compose.onNodeWithTag("touchpad").performTouchInput {
+            pinch(center - Offset(40f, 0f), center - Offset(200f, 0f), center + Offset(40f, 0f), center + Offset(200f, 0f))
+        }
+        compose.waitForIdle()
+        assertTrue("$total", total >= 3)
+        assertTrue(sent.none { it is Scroll })
+    }
+
+    @Test
+    fun three_fingers_tap_a_middle_click_only_on_a_pc_that_has_one() {
+        var feel by mutableStateOf(TouchFeel())
+        compose.setContent { TetherTheme(dark = true) { KeysScreen(ui, { sent += it }, feel = feel) } }
+        fun tap() {
+            compose.onNodeWithTag("touchpad").performTouchInput {
+                for (id in 0..2) down(id, Offset(100f + id * 100f, 100f))
+                for (id in 0..2) up(id)
+            }
+            compose.waitForIdle()
+        }
+        tap()
+        assertTrue(sent.isEmpty())
+        feel = TouchFeel(middle = true)
+        compose.waitForIdle()
+        tap()
+        assertEquals(listOf<InputEvent>(Click(MouseButton.Middle)), sent)
     }
 }
 

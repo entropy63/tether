@@ -86,6 +86,10 @@ data class PcState(
     val mixer: Boolean = false,
     /** The PC can hold Ctrl, Win, Alt and Shift, and press letters as keys. */
     val modifiers: Boolean = false,
+    /** The PC can spread a pointer move over the time it took. */
+    val smooth: Boolean = false,
+    /** The PC has a middle mouse button. */
+    val middle: Boolean = false,
     /** What TV mode does; `null` from a PC that cannot be told. */
     val tvSettings: TvSettings? = null,
     /** TV mode is on and its sound output did not appear. */
@@ -126,6 +130,8 @@ data class PcState(
         put("ring", ring)
         put("mixer", mixer)
         put("modifiers", modifiers)
+        put("smooth", smooth)
+        put("middle", middle)
         tvSettings?.let { tv ->
             putJsonObject("tv_settings") {
                 put("screen", tv.screen.wire)
@@ -356,6 +362,8 @@ object Answers {
         ring = o.number("ring"),
         mixer = o.flag("mixer") == true,
         modifiers = o.flag("modifiers") == true,
+        smooth = o.flag("smooth") == true,
+        middle = o.flag("middle") == true,
         tvSettings = (o["tv_settings"] as? JsonObject)?.let { tv ->
             TvSettings(
                 // Something newer than this app knows is shown as left alone.

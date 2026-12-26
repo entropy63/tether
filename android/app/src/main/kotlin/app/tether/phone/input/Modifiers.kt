@@ -24,6 +24,8 @@ class Modifiers(private val clock: () -> Long) {
     /** Every one pressed since the last release: a queued release may have been dropped. */
     private val pressed = LinkedHashSet<PcModifier>()
     private val tappedAt = mutableMapOf<PcModifier, Long>()
+    /** Ctrl is down for a pinch, not for a toggle. */
+    private var pinching = false
 
     val holding get() = down.isNotEmpty()
     private val active get() = latch.values.any { it != Latch.Off }
@@ -55,6 +57,26 @@ class Modifiers(private val clock: () -> Long) {
     /** The fingers are off the pad: a scroll is over. */
     fun lifted(dragging: Boolean): List<InputEvent> = spend(dragging)
 
+    /** With another toggle on, Ctrl and the wheel would be some other shortcut. */
+    val canZoom get() = latch.none { (key, state) -> key != PcModifier.Ctrl && state != Latch.Off }
+
+    /** Turn the wheel by [notches] with Ctrl held, which stays down until [zoomDone]. */
+    fun zoom(notches: Int): List<InputEvent> {
+        val turn = InputEvent.Scroll(notches * Wheel.NOTCH)
+        // A Ctrl that is on does it by itself.
+        if (latch.getValue(PcModifier.Ctrl) != Latch.Off) return press(again = false) + turn
+        pinching = true
+        if (!down.add(PcModifier.Ctrl)) return listOf(turn)
+        pressed.add(PcModifier.Ctrl)
+        return listOf(InputEvent.Hold(PcModifier.Ctrl, true), turn)
+    }
+
+    fun zoomDone(): List<InputEvent> {
+        if (!pinching) return emptyList()
+        pinching = false
+        return if (latch.getValue(PcModifier.Ctrl) == Latch.Off) up(PcModifier.Ctrl) else emptyList()
+    }
+
     /** The Windows key by itself, which opens the Start menu. */
     fun start(): List<InputEvent> {
         val before = down.toList().asReversed().flatMap(::up)
@@ -73,6 +95,7 @@ class Modifiers(private val clock: () -> Long) {
     fun forget() {
         down.clear()
         pressed.clear()
+        pinching = false
         latch.keys.forEach { latch[it] = Latch.Off }
     }
 
