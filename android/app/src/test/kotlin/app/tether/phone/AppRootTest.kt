@@ -1,16 +1,27 @@
 package app.tether.phone
 
+import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextInput
 import app.tether.phone.clip.SyncStatus
+import app.tether.phone.apps.AppShelf
+import app.tether.phone.link.LinkUi
+import app.tether.phone.link.PcApps
+import app.tether.phone.link.PcRepository
+import app.tether.phone.link.PcState
+import app.tether.phone.link.Phase
 import app.tether.phone.ui.AppRoot
 import app.tether.phone.ui.clip.CheckResult
 import app.tether.phone.ui.theme.TetherTheme
@@ -23,7 +34,10 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.io.File
+import kotlinx.coroutines.flow.MutableStateFlow
 
 /** The app as it is put together: the bottom bar, the tabs and the sync switch. */
 @RunWith(RobolectricTestRunner::class)
@@ -40,6 +54,59 @@ class AppRootTest {
         app.store.savePaired("""{"pc":"ab","name":"Ali-PC"}""")
         compose.setContent { TetherTheme(dark = true) { AppRoot(app, clipboard, check) } }
         compose.waitForIdle()
+    }
+
+    /** What the PC says, without one. */
+    @Suppress("UNCHECKED_CAST")
+    private fun says(state: PcState) {
+        val ui = PcRepository::class.java.getDeclaredField("_ui").apply { isAccessible = true }
+            .get(app.repository) as MutableStateFlow<LinkUi>
+        ui.value = LinkUi(Phase.Online, "My-PC", state, state)
+        compose.waitForIdle()
+    }
+
+    private fun kept() = File(app.noBackupFilesDir, "apps").walk().count { it.isFile }
+
+    /** Files are read and written beside the main thread. */
+    private fun until(what: String, met: () -> Boolean) = compose.waitUntil(what, 10_000) {
+        shadowOf(Looper.getMainLooper()).idle()
+        met()
+    }
+
+    @Test
+    fun the_apps_are_a_page_of_home_and_go_with_the_pc() {
+        val shelf = AppShelf(File(app.noBackupFilesDir, "apps"), File(app.cacheDir, "apps"), app.store::record)
+        shelf.saveList(shelf.pc()!!, PcApps(1, SampleApps))
+        shelf.savePins(shelf.pc()!!, listOf(sample("Music").id))
+        says(SampleState.copy(apps = true))
+        fun row() = compose.onNodeWithTag("open an app")
+        // To the end: only there is it clear of the bar.
+        compose.onNode(hasScrollAction()).performSemanticsAction(SemanticsActions.ScrollBy) { val _ = it(0f, 5_000f) }
+        compose.waitForIdle()
+        row().performClick()
+        compose.waitForIdle()
+        // The list the phone kept, at once.
+        until("the list") { compose.onAllNodesWithText("Pinned").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Home").assertIsSelected()
+        back()
+        // Where the person was, and not back at the top.
+        row().assertIsDisplayed()
+        row().performClick()
+        // Back empties the search first, and only then leaves.
+        compose.onNodeWithTag("search").performTextInput("music")
+        compose.waitForIdle()
+        back()
+        compose.onNodeWithTag("search").assertExists()
+        until("the list again") { compose.onAllNodesWithText("All apps").fetchSemanticsNodes().isNotEmpty() }
+        // The right was taken away on the PC.
+        says(SampleState)
+        compose.onNodeWithTag("search").assertDoesNotExist()
+        compose.onNodeWithText("Power").assertExists()
+        row().assertDoesNotExist()
+
+        assertEquals(2, kept())
+        compose.runOnUiThread { app.removePc() }
+        until("forgotten") { kept() == 0 }
     }
 
     private fun click(text: String) {

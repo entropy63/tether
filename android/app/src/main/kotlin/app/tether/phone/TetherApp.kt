@@ -4,6 +4,9 @@ import android.app.ActivityManager
 import android.app.Application
 import android.app.UiModeManager
 import android.os.SystemClock
+import app.tether.phone.apps.AppShelf
+import app.tether.phone.apps.AppsFeed
+import app.tether.phone.apps.LinkAppsPort
 import app.tether.phone.clip.Clipboard
 import app.tether.phone.clip.ClipboardEngine
 import app.tether.phone.data.KeystoreBox
@@ -36,6 +39,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
@@ -75,6 +79,19 @@ class TetherApp : Application() {
         LinkMixerPort(link, store, AndroidNetwork(this)) { hasLocalNetwork(this) },
     )
 
+    /** What is kept of the PC's apps: their names and icons, and which are pinned. */
+    private val appShelf by lazy { AppShelf(File(noBackupFilesDir, "apps"), File(cacheDir, "apps"), store::record) }
+
+    /** For one visit to "Open an app": the list and icons come on a connection of its own. */
+    fun appsFeed() = AppsFeed(
+        LinkAppsPort(link, store, AndroidNetwork(this)) { hasLocalNetwork(this) },
+        appShelf,
+        repository::run,
+        scope,
+        Dispatchers.IO,
+        SystemClock::elapsedRealtime,
+    )
+
     /** The preview of the PC's screen in "Keys & mouse": the video has a connection of its own. */
     val screenTools by lazy {
         val network = AndroidNetwork(this)
@@ -100,6 +117,7 @@ class TetherApp : Application() {
                     if (it is Answer.Ok) {
                         ringer.forget()
                         clipboard.pairingChanged()
+                        scope.launch(Dispatchers.IO) { appShelf.tidy() }
                     }
                 }
             },
@@ -133,6 +151,7 @@ class TetherApp : Application() {
             ringer.forget()
             repository.forget()
             clipboard.pairingChanged()
+            withContext(Dispatchers.IO) { appShelf.tidy() }
         }
     }
 
