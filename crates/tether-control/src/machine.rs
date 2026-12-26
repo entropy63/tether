@@ -1,4 +1,4 @@
-use tether_link::types::{AudioOutput, Blocked, Key, Modifier, MouseButton, Stats, TouchPhase};
+use tether_link::types::{AudioOutput, Blocked, Key, Mic, Modifier, MouseButton, Stats, TouchPhase};
 use tether_link::{CommandError, Projection};
 
 use crate::net::Adapter;
@@ -60,6 +60,10 @@ pub trait Machine: Send + Sync + 'static {
     fn outputs(&self) -> Vec<AudioOutput>;
     /// `id` is one that [`Machine::outputs`] has just listed.
     fn set_output(&self, id: &str) -> Result<(), CommandError>;
+    /// Level (0 to 100) and mute of the microphone in use; `None` without one.
+    fn mic(&self) -> Option<Mic>;
+    fn set_mic_volume(&self, percent: u8) -> Result<(), CommandError>;
+    fn set_mic_muted(&self, muted: bool) -> Result<(), CommandError>;
 
     /// `None` with only one screen connected, or when Windows cannot tell.
     fn projection(&self) -> Option<Projection>;

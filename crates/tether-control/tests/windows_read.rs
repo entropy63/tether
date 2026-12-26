@@ -60,3 +60,12 @@ fn one_reading_of_the_pc() {
     assert!(pc.stats().cpu_percent.is_some());
     assert!(started.elapsed() < std::time::Duration::from_secs(5));
 }
+
+/// Run by hand; says only whether there is a microphone, never which.
+#[test]
+#[ignore = "reads the microphone's level and mute"]
+fn reading_the_microphone() {
+    let mic = SystemMachine.mic();
+    assert!(mic.is_none_or(|m| m.volume <= 100));
+    println!("a microphone: {}", mic.is_some());
+}

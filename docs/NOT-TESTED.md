@@ -120,6 +120,13 @@ whether its state really follows the sound is itself untested.
 - Never used with a real phone: how quickly a change shows, and whether the names
   match what Windows' own mixer shows.
 
+## The PC's microphone
+
+- The rules are tested with a pretend PC and plain values. No test mutes or sets a real
+  microphone; `cargo test -p tether-control --test windows_read -- --ignored` only reads it.
+- Muting and setting on a real PC, also with another microphone chosen for calls, and
+  with one that has a mute button of its own.
+
 ## Held keys from the phone (0.8.0)
 
 - The rules are tested with a pretend PC. `ci/keys-check.ps1` (with the input-probe

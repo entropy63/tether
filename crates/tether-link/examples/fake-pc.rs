@@ -17,7 +17,7 @@ use std::time::Duration;
 use tether_link::server::{Handler, Server, ServerOptions};
 use tether_link::types::AudioOutput;
 use tether_link::types::{
-    DiskStats, GpuStats, MediaAction, Mixer, MixerApp, PhoneMedia, Stats, TvSettings, TvSound, Usage,
+    DiskStats, GpuStats, MediaAction, Mic, Mixer, MixerApp, PhoneMedia, Stats, TvSettings, TvSound, Usage,
 };
 use tether_link::Fingerprint;
 use tether_link::{Command, CommandError, Identity, PhoneStore, Projection, State, WakeTarget};
@@ -126,6 +126,8 @@ impl Handler for Fake {
             Command::SetPhoneAudioPaused { paused } => s.phone_audio_paused = Some(*paused),
             Command::SetAppVolume { id, percent } => self.change_app(id, |a| a.volume = *percent)?,
             Command::SetAppMuted { id, muted } => self.change_app(id, |a| a.muted = *muted)?,
+            Command::SetMicVolume { percent } => s.mic.as_mut().ok_or(CommandError::Unavailable)?.volume = *percent,
+            Command::SetMicMuted { muted } => s.mic.as_mut().ok_or(CommandError::Unavailable)?.muted = *muted,
             _ => {}
         }
         Ok(())
@@ -229,6 +231,7 @@ fn main() {
             choices: vec![100, 125, 150, 175],
             undo: None,
         }],
+        mic: Some(Mic { volume: 70, muted: false }),
     };
     let handler = Arc::new(Fake {
         state: Mutex::new(state),

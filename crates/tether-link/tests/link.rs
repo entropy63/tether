@@ -11,7 +11,7 @@ use tether_link::client::{self, is_away_address, LinkError, Ways};
 use tether_link::screen::{self, End, Packet, Screen, ScreenAsk, ScreenInfo, ScreenNo, ScreenSource};
 use tether_link::server::{Handler, Server, ServerOptions};
 use tether_link::types::{
-    Blocked, InputEvent, Key, MediaAction, Mixer, MixerApp, MouseButton, PhoneMedia, Request, Response, Stats,
+    Blocked, InputEvent, Key, MediaAction, Mic, Mixer, MixerApp, MouseButton, PhoneMedia, Request, Response, Stats,
     MAX_INPUT_EVENTS,
 };
 use tether_link::{Command, CommandError, Fingerprint, Identity, PairCode, PhoneStore, Session, State, WakeTarget};
@@ -330,6 +330,7 @@ fn out_of_range_and_unavailable_commands_are_refused() {
     let mut session = Session::open(&phone, &record).unwrap();
     let invalid = LinkError::Command(CommandError::Invalid);
     assert_eq!(session.run(Command::SetVolume { percent: 101 }).unwrap_err(), invalid);
+    assert_eq!(session.run(Command::SetMicVolume { percent: 101 }).unwrap_err(), invalid);
     let zero = Command::StartTimer { minutes: 0, then: tether_link::TimerAction::Sleep };
     assert_eq!(session.run(zero).unwrap_err(), invalid);
     assert_eq!(
@@ -627,6 +628,29 @@ fn old_and_new_understand_each_other() {
     let newer: Response =
         serde_json::from_str(r#"{"type":"media","actions":[{"do":"seek","secs":5},{"do":"next"}]}"#).unwrap();
     assert_eq!(newer, Response::Media { actions: vec![MediaAction::Unknown, MediaAction::Next] });
+}
+
+#[test]
+fn the_microphone_goes_over_under_these_names() {
+    for (said, command) in [
+        (json!({"do": "set_mic_volume", "percent": 40}), Command::SetMicVolume { percent: 40 }),
+        (json!({"do": "set_mic_muted", "muted": true}), Command::SetMicMuted { muted: true }),
+    ] {
+        assert_eq!(serde_json::to_value(&command).unwrap(), said);
+        assert_eq!(serde_json::from_value::<Command>(said).unwrap(), command);
+    }
+    for (said, mic) in
+        [(json!({"volume": 70, "muted": false}), Some(Mic { volume: 70, muted: false })), (json!(null), None)]
+    {
+        let state = State { mic, ..State::default() };
+        let sent = serde_json::to_value(&state).unwrap();
+        assert_eq!(sent["mic"], said);
+        assert_eq!(serde_json::from_value::<State>(sent).unwrap(), state);
+    }
+    // An older PC does not speak of it.
+    assert_eq!(serde_json::from_str::<State>(r#"{"volume":50}"#).unwrap().mic, None);
+    assert!(Command::SetMicVolume { percent: 100 }.is_valid());
+    assert!(!Command::SetMicVolume { percent: 101 }.is_valid());
 }
 
 #[test]

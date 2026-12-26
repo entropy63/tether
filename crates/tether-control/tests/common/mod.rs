@@ -13,7 +13,7 @@ use tether_control::net::Adapter;
 use tether_control::{Contact, Controller, Hooks, Machine, Options, Scale, SoundSession};
 use tether_link::client::{self, LinkError, PcRecord};
 use tether_link::server::{Server, ServerOptions};
-use tether_link::types::{AudioOutput, Blocked, Key, Modifier, MouseButton, Stats};
+use tether_link::types::{AudioOutput, Blocked, Key, Mic, Modifier, MouseButton, Stats};
 use tether_link::{Command, CommandError, Fingerprint, Identity, PhoneStore, Projection, Session};
 
 pub struct Pc {
@@ -39,6 +39,7 @@ pub struct Pc {
     /// While set, reading the volume does not return.
     pub volume_stuck: bool,
     pub volume: Option<(u8, bool)>,
+    pub mic: Option<Mic>,
     pub projection: Option<Projection>,
     pub output: &'static str,
     /// The TV's sound output is there.
@@ -68,6 +69,7 @@ impl Default for Pc {
             reading: (0, 0),
             volume_stuck: false,
             volume: Some((40, false)),
+            mic: Some(Mic { volume: 70, muted: false }),
             projection: Some(Projection::Extend),
             output: "speakers",
             tv: false,
@@ -191,6 +193,21 @@ impl Machine for FakeMachine {
             _ => "speakers",
         };
         self.note(format!("output {id}"))
+    }
+    fn mic(&self) -> Option<Mic> {
+        self.pc().mic
+    }
+    fn set_mic_volume(&self, percent: u8) -> Result<(), CommandError> {
+        if let Some(m) = &mut self.pc().mic {
+            m.volume = percent;
+        }
+        self.note(format!("mic {percent}"))
+    }
+    fn set_mic_muted(&self, muted: bool) -> Result<(), CommandError> {
+        if let Some(m) = &mut self.pc().mic {
+            m.muted = muted;
+        }
+        self.note(format!("mic muted {muted}"))
     }
     fn projection(&self) -> Option<Projection> {
         self.pc().projection
