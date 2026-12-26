@@ -36,7 +36,7 @@ pub const BEAT: Duration = Duration::from_secs(2);
 /// Nothing from the other side for this long: it is gone.
 pub const SILENCE: Duration = Duration::from_secs(12);
 
-pub const HEIGHTS: [u16; 3] = [540, 720, 1080];
+pub const HEIGHTS: [u16; 4] = [540, 720, 1080, 1440];
 pub const RATES: [u8; 4] = [10, 15, 30, 60];
 
 /// What the phone asks to see.
@@ -59,7 +59,8 @@ impl ScreenAsk {
         let at_30 = match self.height {
             540 => 1_200_000,
             720 => 2_500_000,
-            _ => 5_000_000,
+            1080 => 5_000_000,
+            _ => 8_500_000,
         };
         let percent = match self.fps {
             10 => 45,
@@ -427,11 +428,23 @@ mod tests {
         assert!(gb(720, 30) < 1.2);
         assert!(gb(1080, 30) < 2.3);
         assert!(gb(1080, 60) <= 3.6);
+        assert!((3.8..3.9).contains(&gb(1440, 30)));
+        assert!((6.1..6.2).contains(&gb(1440, 60)));
+    }
+
+    /// Also when a second of video comes as one picture.
+    #[test]
+    fn every_choice_fits_its_packets() {
+        for (height, fps) in HEIGHTS.into_iter().flat_map(|h| RATES.map(|f| (h, f))) {
+            let most = ScreenAsk { screen: None, height, fps }.bitrate() as usize / 8;
+            assert!(most < MAX_PACKET / 2, "{height}p at {fps}");
+        }
     }
 
     #[test]
     fn only_listed_choices_are_valid() {
         assert!(ScreenAsk { screen: None, height: 720, fps: 30 }.is_valid());
+        assert!(ScreenAsk { screen: None, height: 1440, fps: 60 }.is_valid());
         assert!(!ScreenAsk { screen: None, height: 721, fps: 30 }.is_valid());
         assert!(!ScreenAsk { screen: None, height: 720, fps: 0 }.is_valid());
     }

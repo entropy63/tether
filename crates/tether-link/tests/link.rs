@@ -625,9 +625,9 @@ fn the_mixer_is_listed_and_changed() {
 fn old_and_new_understand_each_other() {
     // An older PC says nothing about the new things, which reads as "cannot".
     let old: State = serde_json::from_str(r#"{"volume":50,"input":true}"#).unwrap();
-    assert!(!old.phone_sound && !old.mixer && !old.smooth && !old.middle);
-    let new = serde_json::to_value(State { smooth: true, middle: true, ..State::default() }).unwrap();
-    assert!(new["smooth"] == json!(true) && new["middle"] == json!(true));
+    assert!(!old.phone_sound && !old.mixer && !old.smooth && !old.middle && !old.p1440);
+    let new = serde_json::to_value(State { smooth: true, middle: true, p1440: true, ..State::default() }).unwrap();
+    assert!([&new["smooth"], &new["middle"], &new["p1440"]].iter().all(|v| **v == json!(true)));
     // A move says how long it took only when it is asked to; the names are the phone's too.
     for (said, event) in [
         (json!({"do": "move", "dx": 1, "dy": 2}), InputEvent::Move { dx: 1, dy: 2, over: None }),
@@ -833,6 +833,8 @@ fn the_screen_is_sent_as_fast_as_the_phone_shows_it() {
 
     let off = Session::open(&phone, &record).unwrap().watch(ScreenAsk { height: 1080, ..ask }).unwrap();
     assert!(matches!(off, Err(ScreenNo::Off)));
+    let tall = Session::open(&phone, &record).unwrap().watch(ScreenAsk { height: 1440, ..ask }).unwrap();
+    assert!(tall.is_ok());
 
     let mut video = Session::open(&phone, &record).unwrap().watch(ask).unwrap().ok().unwrap();
     assert_eq!(video.info.width, 1280);

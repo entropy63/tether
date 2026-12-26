@@ -510,6 +510,7 @@ impl<M: Machine> Handler for Controller<M> {
             self.tv_screen_changed(&mut saved, now);
         }
         let input = machine.has_input() && self.inner.hooks.input_allowed();
+        let screen = self.inner.hooks.screen_allowed();
         State {
             volume: volume.map(|v| v.0),
             muted: volume.map(|v| v.1),
@@ -530,10 +531,11 @@ impl<M: Machine> Handler for Controller<M> {
             modifiers: input,
             smooth: input,
             middle: input,
+            p1440: screen.is_some(),
             tv_settings: Some(saved.tv_settings.clone()),
             tv_note: saved.tv_note.filter(|_| saved.tv_mode),
             audio_watch: true,
-            screen: self.inner.hooks.screen_allowed(),
+            screen,
             scales: if input { self.scales() } else { Vec::new() },
             mic: machine.mic(),
             apps: self.inner.may_open(),

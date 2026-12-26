@@ -746,6 +746,8 @@ pub struct State {
     pub smooth: bool,
     /// The PC has a middle mouse button ([`MouseButton::Middle`]).
     pub middle: bool,
+    /// [`Request::Screen`] may ask for 1440 lines: an older PC refuses that height.
+    pub p1440: bool,
     /// What TV mode does ([`Command::SetTvSettings`]); `None` from an older PC.
     pub tv_settings: Option<TvSettings>,
     /// Shown while TV mode is on.

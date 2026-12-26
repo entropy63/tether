@@ -44,6 +44,17 @@ fn what_the_pc_can_do_is_in_the_state() {
     assert!(rig.pc.input().is_empty());
 }
 
+/// A PC that can show its screen can in 1440p, also while the switch is off.
+#[test]
+fn a_pc_that_can_show_its_screen_says_that_it_can_in_1440p() {
+    let mut rig = rig();
+    for (screen, can) in [(None, false), (Some(false), true), (Some(true), true)] {
+        *rig.app.screen.lock().unwrap() = screen;
+        let state = rig.session.state().unwrap();
+        assert_eq!((state.screen, state.p1440), (screen, can));
+    }
+}
+
 #[test]
 fn mouse_and_keyboard_arrive_in_order() {
     let mut rig = rig();
