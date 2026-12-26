@@ -2,11 +2,6 @@ package app.tether.phone.ui.keys
 
 import android.content.res.Configuration
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -24,58 +19,40 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.input.pointer.PointerInputScope
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.disabled
-import androidx.compose.ui.semantics.onClick
-import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.zIndex
 import app.tether.phone.R
 import app.tether.phone.input.InputEvent
 import app.tether.phone.input.Latch
+import app.tether.phone.input.PadSettings
 import app.tether.phone.input.PcModifier
-import app.tether.phone.input.MouseButton
-import app.tether.phone.input.PcKey
 import app.tether.phone.input.Touchpad
-import app.tether.phone.input.Wheel
 import app.tether.phone.input.Zoom
 import app.tether.phone.link.Blocked
-import app.tether.phone.ui.Button
-import app.tether.phone.ui.ButtonKind
 import app.tether.phone.ui.Dot
 import app.tether.phone.ui.Glyph
 import app.tether.phone.ui.Label
@@ -84,9 +61,6 @@ import app.tether.phone.ui.TextUpTo
 import app.tether.phone.ui.Tile
 import app.tether.phone.ui.theme.LocalColors
 import app.tether.phone.ui.theme.inter
-import kotlin.math.abs
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
 data class KeysUi(
     val pcName: String,
@@ -144,8 +118,8 @@ fun KeysScreen(
      */
     preview: (@Composable (inline: Boolean) -> Unit)? = null,
     feel: TouchFeel = TouchFeel(),
+    settings: PadSettings = PadSettings(),
 ) {
-    val colors = LocalColors.current
     val context = LocalContext.current
     val field = remember { TypingField(context) }
     val currentSend by rememberUpdatedState(send)
@@ -183,106 +157,53 @@ fun KeysScreen(
             return@Column
         }
         val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
-        val message = ui.blocked?.let(::blockedMessage) ?: ui.notice
+        val message = (ui.blocked?.let(::blockedMessage) ?: ui.notice)?.let { it to (ui.blocked != null) }
+        val layout = settings.layout
         // Upright only: lying down, the pad would be left no room.
         val upright = LocalConfiguration.current.orientation != Configuration.ORIENTATION_LANDSCAPE
-        WithPreview(preview.takeIf { ui.screen == true }, upright, Modifier.weight(1f)) { inner ->
+        val under = layout.under(layout.visible)
+        WithPreview(preview.takeIf { ui.screen == true }, under.dp, upright, Modifier.weight(1f)) { inner ->
         BoxWithConstraints(inner.alpha(if (ui.enabled) 1f else FADED)) {
-            val clicks = @Composable {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    HoldButton("Left click", MouseButton.Left, ui.enabled, ::act, Modifier.weight(1f))
-                    HoldButton("Right click", MouseButton.Right, ui.enabled, ::act, Modifier.weight(1f))
+            val row = @Composable { which: PadRow ->
+                when (which) {
+                    PadRow.Pad -> Pad(ui.enabled, feel, layout.strip, message, ::act) { lifted() }
+                    PadRow.Clicks -> ClicksRow(ui.enabled, ::act)
+                    PadRow.Modifiers -> ModifiersRow(ui, actions.tap)
+                    PadRow.Keys -> KeysRow(ui, ::act) {
+                        field.clear()
+                        actions.start()
+                    }
+                    PadRow.Keyboard -> KeyboardRow(ui.enabled, typing) { if (typing) field.hide() else field.show() }
                 }
             }
-            val toggles = @Composable {
-                if (ui.modifiers) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        PcModifier.entries.forEach { each ->
-                            Toggle(each, ui.mods[each] ?: Latch.Off, ui.enabled, Modifier.weight(1f)) {
-                                actions.tap(each)
+            // Lying down, a hidden row does not put the area back on top of the others.
+            val rows = if (upright) under else layout.under(PadRow.entries)
+            val short = maxHeight.value - rows < PadLayout.ROOMY
+            // Then the touch area is beside the rows.
+            val side = if (short && maxWidth >= 480.dp) layout.side() else null
+            val fitted = if (side == null) layout.fit(maxHeight.value) else Fitted(listOf(PadRow.Pad), maxHeight.value)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(Modifier.weight(1f)) {
+                    fitted.rows.forEachIndexed { i, each ->
+                        if (i > 0) Spacer(Modifier.height(gap(fitted.rows[i - 1], each).dp))
+                        // Keeps what a finger holds the same one, wherever it goes.
+                        key(each) {
+                            if (each == PadRow.Pad) {
+                                // Above the rows: a long message goes on over them.
+                                Box(Modifier.zIndex(1f).fillMaxWidth().height(fitted.pad.dp)) { row(each) }
+                            } else {
+                                row(each)
                             }
                         }
                     }
-                } else {
-                    Box(Modifier.fillMaxWidth().height(TOGGLE_HEIGHT), Alignment.Center) {
-                        TextUpTo {
-                            Label(
-                                "Update Tether on the PC for Ctrl, Win, Alt and Shift.",
-                                inter(12f, 550, 1.3f), color = colors.muted, align = TextAlign.Center, lines = 2,
-                            )
-                        }
-                    }
                 }
-            }
-            val keys = @Composable {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (ui.modifiers) {
-                        KeyButton("Start", ui.enabled, Modifier.weight(1f).semantics { contentDescription = "Start menu" }) {
-                            field.clear()
-                            actions.start()
-                        }
-                    }
-                    listOf("Esc" to PcKey.Escape, "Tab" to PcKey.Tab, "Enter" to PcKey.Enter, "Delete" to PcKey.Delete)
-                        .forEach { (label, key) ->
-                            KeyButton(label, ui.enabled, Modifier.weight(1f)) { act(listOf(InputEvent.Key(key))) }
-                        }
-                }
-            }
-            val keyboard = @Composable {
-                Button(
-                    { if (typing) field.hide() else field.show() },
-                    Modifier.fillMaxWidth().height(56.dp),
-                    kind = ButtonKind.Primary,
-                    enabled = ui.enabled,
-                    radius = 16.dp,
-                ) {
-                    Glyph(R.drawable.ic_keyboard, 22.dp)
-                    Label(if (typing) "Hide keyboard" else "Show keyboard", inter(15f, 800), lines = 1)
-                }
-            }
-            val pad = @Composable { Pad(ui.enabled, feel, ::act) { lifted() } }
-            // The design's height; less when the keyboard is up or the screen is small.
-            val fixed = UNDER_THE_PAD
-            val room = maxHeight
-            when {
-                room >= fixed + 96.dp -> Column {
-                    Box(Modifier.fillMaxWidth().height(minOf(330.dp, room - fixed))) { pad() }
-                    Spacer(Modifier.height(10.dp))
-                    clicks()
-                    Spacer(Modifier.height(10.dp))
-                    toggles()
-                    Spacer(Modifier.height(8.dp))
-                    keys()
-                    Spacer(Modifier.height(10.dp))
-                    keyboard()
-                }
-                // Landscape: the pad beside the buttons, the keyboard's button first.
-                maxWidth >= 480.dp -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Box(Modifier.weight(1f).fillMaxHeight()) { pad() }
+                if (!side.isNullOrEmpty()) {
                     Column(
                         Modifier.width(280.dp).fillMaxHeight().verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        keyboard()
-                        toggles()
-                        keys()
-                        clicks()
-                    }
-                }
-                // Short and narrow (split screen): a tap on the pad clicks, so the click buttons go.
-                else -> {
-                    // The toggles stay the longest: a shortcut is typed with the keyboard up.
-                    val toggleRow = room >= 56.dp + 10.dp + TOGGLE_HEIGHT + 10.dp + 56.dp
-                    val keyRow = room >= 56.dp + 10.dp + TOGGLE_HEIGHT + 8.dp + 46.dp + 10.dp + 56.dp
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Box(Modifier.fillMaxWidth().weight(1f)) { pad() }
-                        if (toggleRow) toggles()
-                        if (keyRow) keys()
-                        keyboard()
-                    }
+                    ) { side.forEach { row(it) } }
                 }
             }
-            if (message != null) Banner(message, ui.blocked != null)
         }
         }
         // There, but not seen: the keyboard writes into it.
@@ -291,23 +212,22 @@ fun KeysScreen(
     LaunchedEffect(ui.enabled) { if (!ui.enabled) field.hide() }
 }
 
-/** Everything under the pad at the design's sizes. */
-private val UNDER_THE_PAD get() = 10.dp + 56.dp + 10.dp + TOGGLE_HEIGHT + 8.dp + 46.dp + 10.dp + 56.dp
-
 /** The picture gets no less than this, even with the phone's keyboard up. */
 private val SMALLEST_PREVIEW = 110.dp
 
-/** [content] with [preview] above it. The pad and the rows under it come first: the picture gets what is left. */
+/** [content] with [preview] above it. The pad and the other rows come first: the picture gets what is left. */
 @Composable
 private fun WithPreview(
     preview: (@Composable (Boolean) -> Unit)?,
+    /** What the rows take, without the pad. */
+    under: Dp,
     inline: Boolean,
     modifier: Modifier,
     content: @Composable (Modifier) -> Unit,
 ) {
     if (preview == null) return content(modifier)
     BoxWithConstraints(modifier) {
-        val most = (maxHeight - UNDER_THE_PAD - 96.dp - 10.dp).coerceAtLeast(SMALLEST_PREVIEW)
+        val most = (maxHeight - under - PadLayout.ROOMY.dp - 10.dp).coerceAtLeast(SMALLEST_PREVIEW)
         Column {
             Box(Modifier.heightIn(max = most)) { preview(inline) }
             if (inline) Spacer(Modifier.height(10.dp))
@@ -353,21 +273,6 @@ private fun HeaderRow(ui: KeysUi, toggleScreen: () -> Unit) {
     }
 }
 
-@Composable
-private fun Banner(message: String, warning: Boolean) {
-    val colors = LocalColors.current
-    Box(
-        Modifier
-            .fillMaxWidth()
-            // Clear of the scroll strip.
-            .padding(start = 10.dp, top = 10.dp, end = 48.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(if (warning) colors.warnFill else colors.text)
-            .padding(horizontal = 14.dp, vertical = 12.dp)
-            .testTag("banner"),
-    ) { Label(message, inter(13f, 600, 1.35f), color = if (warning) colors.warn else colors.window) }
-}
-
 /** The fingers on the pad, in dp, handed to [Touchpad]. */
 internal suspend fun PointerInputScope.fingers(touchpad: Touchpad, lifted: () -> Unit) {
     try {
@@ -397,263 +302,5 @@ internal suspend fun PointerInputScope.fingers(touchpad: Touchpad, lifted: () ->
     } finally {
         touchpad.cancel()
         lifted()
-    }
-}
-
-@Composable
-private fun Pad(enabled: Boolean, feel: TouchFeel, act: (List<InputEvent>) -> Unit, lifted: () -> Unit) {
-    val colors = LocalColors.current
-    val scope = rememberCoroutineScope()
-    val haptic = LocalHapticFeedback.current
-    val currentAct by rememberUpdatedState(act)
-    val currentLifted by rememberUpdatedState(lifted)
-    val currentFeel by rememberUpdatedState(feel)
-    val touchpad = remember {
-        Touchpad(
-            out = { currentAct(listOf(it)) },
-            later = { millis, run ->
-                val job = scope.launch {
-                    delay(millis)
-                    run()
-                }
-                ({ job.cancel() })
-            },
-            dragStarted = { haptic.performHapticFeedback(HapticFeedbackType.LongPress) },
-            sensitivity = { currentFeel.sensitivity },
-            zoom = { currentFeel.zoom },
-            middle = { currentFeel.middle },
-        )
-    }
-    val shape = RoundedCornerShape(22.dp)
-    Box(
-        Modifier
-            .fillMaxSize()
-            .clip(shape)
-            .background(colors.card)
-            .drawBehind {
-                val step = 22.dp.toPx()
-                var y = step / 2
-                while (y < size.height) {
-                    var x = step / 2
-                    while (x < size.width) {
-                        drawCircle(colors.line, 1.2.dp.toPx(), Offset(x, y))
-                        x += step
-                    }
-                    y += step
-                }
-            }
-            .border(1.dp, colors.line, shape),
-    ) {
-        Column(
-            Modifier
-                .fillMaxSize()
-                .testTag("touchpad")
-                .semantics { contentDescription = "Touchpad" }
-                .then(
-                    if (enabled) Modifier.pointerInput(touchpad) { fingers(touchpad) { currentLifted() } } else Modifier,
-                ),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-        ) {
-            Glyph(R.drawable.ic_mouse, 30.dp, colors.muted)
-            Label(
-                "Drag to move.\nTap to click.", inter(13.5f, 450, 1.5f), Modifier.padding(top = 8.dp),
-                colors.muted, TextAlign.Center,
-            )
-        }
-        ScrollStrip(enabled, act, lifted, Modifier.align(Alignment.CenterEnd))
-    }
-}
-
-/** Drag to scroll; a tap on an arrow is one notch. Drawn narrow, touched wider. */
-@Composable
-private fun ScrollStrip(
-    enabled: Boolean,
-    act: (List<InputEvent>) -> Unit,
-    lifted: () -> Unit,
-    modifier: Modifier,
-) {
-    val colors = LocalColors.current
-    val currentAct by rememberUpdatedState(act)
-    val currentLifted by rememberUpdatedState(lifted)
-    val wheel = remember { Wheel() }
-    Box(
-        modifier
-            .width(48.dp)
-            .fillMaxHeight()
-            .testTag("scroll")
-            .semantics { contentDescription = "Scroll" }
-            .then(
-                if (!enabled) {
-                    Modifier
-                } else {
-                    Modifier.pointerInput(Unit) {
-                        awaitEachGesture {
-                            val down = awaitFirstDown()
-                            down.consume()
-                            wheel.reset()
-                            var last = down.position.y
-                            var travelled = 0f
-                            while (true) {
-                                val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
-                                change.consume()
-                                val dy = (change.position.y - last) / density
-                                last = change.position.y
-                                travelled += abs(dy)
-                                if (travelled > Touchpad.SLOP) wheel.drag(dy)?.let { currentAct(listOf(it)) }
-                                if (!change.pressed) break
-                            }
-                            if (travelled <= Touchpad.SLOP) {
-                                val end = 56.dp.toPx()
-                                if (down.position.y < end) currentAct(listOf(InputEvent.Scroll(Wheel.NOTCH)))
-                                if (down.position.y > size.height - end) {
-                                    currentAct(listOf(InputEvent.Scroll(-Wheel.NOTCH)))
-                                }
-                            }
-                            currentLifted()
-                        }
-                    }
-                },
-            )
-            .padding(start = 8.dp, end = 10.dp, top = 16.dp, bottom = 16.dp),
-    ) {
-        Column(
-            Modifier
-                .fillMaxSize()
-                .clip(RoundedCornerShape(15.dp))
-                .background(colors.raise)
-                .padding(vertical = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Glyph(R.drawable.ic_up, 16.dp, colors.muted)
-            Label("Scroll", inter(11f, 600), Modifier.turned(), colors.muted, lines = 1)
-            Glyph(R.drawable.ic_down, 16.dp, colors.muted)
-        }
-    }
-}
-
-/** A quarter turn that also takes the turned room. */
-private fun Modifier.turned() = layout { measurable, constraints ->
-    val text = measurable.measure(constraints.copy(minWidth = 0, maxWidth = Constraints.Infinity))
-    layout(text.height, text.width) {
-        val shift = (text.width - text.height) / 2
-        text.placeWithLayer(-shift, shift) { rotationZ = 90f }
-    }
-}
-
-/** Down is down for as long as the finger stays on it, so that it can drag. */
-@Composable
-private fun HoldButton(
-    label: String,
-    button: MouseButton,
-    enabled: Boolean,
-    act: (List<InputEvent>) -> Unit,
-    modifier: Modifier,
-) {
-    val colors = LocalColors.current
-    val currentAct by rememberUpdatedState(act)
-    var pressed by remember { mutableStateOf(false) }
-    Box(
-        modifier
-            .height(56.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(if (pressed) colors.selected else colors.raise)
-            .semantics(mergeDescendants = true) {
-                role = Role.Button
-                if (!enabled) disabled()
-                // For a screen reader, which cannot hold.
-                onClick {
-                    if (enabled) currentAct(listOf(InputEvent.Click(button)))
-                    enabled
-                }
-            }
-            .then(
-                if (!enabled) {
-                    Modifier
-                } else {
-                    Modifier.pointerInput(button) {
-                        awaitEachGesture {
-                            awaitFirstDown()
-                            pressed = true
-                            currentAct(listOf(InputEvent.Button(button, true)))
-                            try {
-                                // Until the finger lifts, also when it slides off a little.
-                                do {
-                                    val event = awaitPointerEvent()
-                                    event.changes.forEach { it.consume() }
-                                } while (event.changes.any { it.pressed })
-                            } finally {
-                                pressed = false
-                                currentAct(listOf(InputEvent.Button(button, false)))
-                            }
-                        }
-                    }
-                },
-            ),
-        contentAlignment = Alignment.Center,
-    ) {
-        CompositionLocalProvider(LocalContentColor provides if (pressed) colors.onSelected else colors.text) {
-            Label(label, inter(14f, 700))
-        }
-    }
-}
-
-@Composable
-private fun KeyButton(label: String, enabled: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    val colors = LocalColors.current
-    Box(
-        modifier
-            .height(46.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(colors.card)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) { TextUpTo { Label(label, inter(13.5f, 700), lines = 1) } }
-}
-
-private val TOGGLE_HEIGHT = 50.dp
-
-/**
- * Ctrl, Win, Alt or Shift. On for one time: an outline and "once". Locked: filled, a
- * lock and "locked". So the two are told apart without their colours.
- */
-@Composable
-private fun Toggle(key: PcModifier, latch: Latch, enabled: Boolean, modifier: Modifier, onTap: () -> Unit) {
-    val colors = LocalColors.current
-    val haptic = LocalHapticFeedback.current
-    val shape = RoundedCornerShape(12.dp)
-    val locked = latch == Latch.Locked
-    val ink = if (locked) colors.onAccent else colors.text
-    LaunchedEffect(locked) { if (locked) haptic.performHapticFeedback(HapticFeedbackType.LongPress) }
-    Box(
-        modifier
-            .height(TOGGLE_HEIGHT)
-            .clip(shape)
-            .background(if (locked) colors.accent else colors.card)
-            .then(if (latch == Latch.Once) Modifier.border(2.dp, colors.accent, shape) else Modifier)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onTap)
-            .testTag("toggle-${key.wire}")
-            .semantics {
-                stateDescription = when (latch) {
-                    Latch.Off -> "Off"
-                    Latch.Once -> "On for the next key"
-                    Latch.Locked -> "Locked on"
-                }
-            },
-        contentAlignment = Alignment.Center,
-    ) {
-        TextUpTo {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Label(key.label, inter(13.5f, 700, 1.15f), color = ink, lines = 1)
-                if (latch == Latch.Once) Label("once", inter(10.5f, 650, 1.15f), color = colors.accent, lines = 1)
-                if (locked) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Glyph(R.drawable.ic_lock, 10.dp, ink)
-                        Label("locked", inter(10.5f, 650, 1.15f), color = ink, lines = 1)
-                    }
-                }
-            }
-        }
     }
 }

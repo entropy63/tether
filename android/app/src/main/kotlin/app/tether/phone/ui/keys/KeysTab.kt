@@ -16,6 +16,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LifecycleStartEffect
 import app.tether.phone.input.InputSession
 import app.tether.phone.input.InputUi
+import app.tether.phone.input.TouchpadPrefs
 import app.tether.phone.link.Command
 import app.tether.phone.link.LinkUi
 import app.tether.phone.link.Phase
@@ -75,6 +76,10 @@ fun KeysTab(
     val canShow = state?.screen != null
     var showScreen by remember { mutableStateOf(screen?.prefs?.on == true) }
 
+    val context = LocalContext.current
+    val prefs = remember { TouchpadPrefs(context) }
+    var pad by remember { mutableStateOf(prefs.read()) }
+
     val feel = remember(session, state?.modifiers, state?.middle) {
         TouchFeel(zoom = session?.zoom?.takeIf { state?.modifiers == true }, middle = state?.middle == true)
     }
@@ -117,6 +122,7 @@ fun KeysTab(
             }
         },
         feel = feel,
+        settings = pad,
     )
 }
 

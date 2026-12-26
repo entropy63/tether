@@ -46,6 +46,9 @@ import app.tether.phone.ui.WithBottomBar
 import app.tether.phone.ui.Tab
 import app.tether.phone.ui.keys.KeysScreen
 import app.tether.phone.ui.keys.KeysUi
+import app.tether.phone.ui.keys.PadLayout
+import app.tether.phone.ui.keys.PadRow
+import app.tether.phone.ui.keys.Strip
 import app.tether.phone.ui.stats.StatsScreen
 import app.tether.phone.ui.stats.StatsUi
 import app.tether.phone.link.LinkUi
@@ -99,6 +102,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.runtime.CompositionLocalProvider
 import app.tether.phone.input.Latch
+import app.tether.phone.input.PadSettings
 import app.tether.phone.input.PcModifier
 import org.junit.runner.RunWith
 import org.robolectric.ParameterizedRobolectricTestRunner
@@ -558,6 +562,26 @@ class ScreenshotTest(private val theme: String) {
     fun keys_old_pc() {
         show { WithBar(Tab.Keys) { KeysScreen(KeysUi("Ali-PC", enabled = false, needsUpdate = true), {}) } }
         shot("keys-update")
+    }
+
+    private val mine = PadSettings(
+        PadLayout(
+            listOf(PadRow.Keys, PadRow.Pad, PadRow.Keyboard, PadRow.Clicks, PadRow.Modifiers),
+            hidden = setOf(PadRow.Modifiers), padHeight = 400, strip = Strip.Left,
+        ),
+    )
+
+    @Test
+    fun keys_rearranged() {
+        show { WithBar(Tab.Keys) { KeysScreen(KeysUi("My-PC", enabled = true, modifiers = true), {}, settings = mine) } }
+        shot("keys-rearranged")
+    }
+
+    @Test
+    @Config(qualifiers = "w824dp-h384dp-land-xhdpi")
+    fun keys_rearranged_lying_down() {
+        show { KeysScreen(KeysUi("My-PC", enabled = true, modifiers = true), {}, settings = mine) }
+        shot("keys-rearranged-land")
     }
 
     @Test

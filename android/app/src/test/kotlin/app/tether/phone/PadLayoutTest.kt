@@ -47,6 +47,36 @@ class PadLayoutTest {
     }
 
     @Test
+    fun a_row_goes_exactly_where_it_did_before() {
+        assertEquals(all - Clicks, usual.fit(236f).rows)
+        assertEquals(56f, usual.fit(236f).pad, 0f)
+        assertEquals(listOf(Pad, Modifiers, Keyboard), usual.fit(235f).rows)
+        assertEquals(listOf(Pad, Modifiers, Keyboard), usual.fit(182f).rows)
+        assertEquals(56f, usual.fit(182f).pad, 0f)
+        assertEquals(listOf(Pad, Keyboard), usual.fit(181f).rows)
+    }
+
+    @Test
+    fun with_no_room_at_all_the_area_is_nothing_and_not_less() {
+        for (room in listOf(0f, -40f)) {
+            assertEquals(listOf(Pad, Keyboard), usual.fit(room).rows)
+            assertEquals(0f, usual.fit(room).pad, 0f)
+        }
+    }
+
+    @Test
+    fun the_area_can_be_alone() {
+        val alone = usual.copy(hidden = setOf(Clicks, Modifiers, Keys, Keyboard))
+        assertEquals(0f, alone.under(alone.visible), 0f)
+        assertEquals(emptyList<Any>(), alone.side())
+        assertEquals(700, alone.most(700f))
+        for ((room, pad) in listOf(700f to 330f, 100f to 100f, 40f to 40f)) {
+            assertEquals(listOf(Pad), alone.fit(room).rows)
+            assertEquals(pad, alone.fit(room).pad, 0f)
+        }
+    }
+
+    @Test
     fun hidden_rows_leave_their_room_and_a_saved_order_holds_everywhere() {
         val mine = PadLayout(listOf(Keyboard, Pad, Modifiers, Clicks, Keys), setOf(Keys))
         assertEquals(listOf(Keyboard, Pad, Modifiers, Clicks), mine.fit(900f).rows)
@@ -83,6 +113,11 @@ class PadLayoutTest {
     }
 
     @Test
+    fun an_order_without_the_area_gets_it_at_the_top() {
+        assertEquals(listOf(Pad, Keys, Keyboard, Clicks, Modifiers), PadLayout.of("keys,clicks", null, null, null).order)
+    }
+
+    @Test
     fun choices_are_kept() {
         val context = RuntimeEnvironment.getApplication()
         assertEquals(PadSettings(), TouchpadPrefs(context).read())
@@ -102,5 +137,7 @@ class PadLayoutTest {
         assertEquals(PadSettings(), TouchpadPrefs(context).read())
         context.getSharedPreferences("touchpad", Context.MODE_PRIVATE).edit().clear().putInt("sensitivity", 999).commit()
         assertEquals(200, TouchpadPrefs(context).read().sensitivity)
+        context.getSharedPreferences("touchpad", Context.MODE_PRIVATE).edit().putInt("sensitivity", 20).commit()
+        assertEquals(50, TouchpadPrefs(context).read().sensitivity)
     }
 }
