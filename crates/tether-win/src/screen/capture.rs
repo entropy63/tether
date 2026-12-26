@@ -329,6 +329,17 @@ impl Capture {
         !self.empty
     }
 
+    /// For the probe: from now on the pictures leave out `by` lines at the top of the screen.
+    pub fn scrolled(&self, by: u32) {
+        let mut desc = D3D11_TEXTURE2D_DESC::default();
+        // SAFETY: fills a description; the rectangle lies inside the picture.
+        unsafe {
+            self.last.GetDesc(&mut desc);
+            let part = RECT { left: 0, top: by as i32, right: desc.Width as i32, bottom: desc.Height as i32 };
+            self.video.VideoProcessorSetStreamSourceRect(&self.processor, 0, by > 0, Some(&part));
+        }
+    }
+
     /// The screen as it is, scaled, as NV12.
     pub fn picture(&mut self) -> Result<ID3D11Texture2D> {
         let (picture, view) = &self.out[self.next];
