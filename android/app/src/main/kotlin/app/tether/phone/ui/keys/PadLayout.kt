@@ -50,26 +50,54 @@ data class PadLayout(
 ) {
     val visible get() = order.filter { it !in hidden }
 
+    /**
+     * The rows there are. With the phone's keyboard up ([typing]) the button that hides it is a small key
+     * at the end of the row that [carrier] names, and has a row of its own only if there is no other.
+     */
+    fun shown(typing: Boolean): List<PadRow> = when {
+        !typing -> visible
+        carrier(visible) != null -> visible - PadRow.Keyboard
+        else -> order.filter { it == PadRow.Pad || it == PadRow.Keyboard }
+    }
+
+    /** Those of them that come before the picture of the PC. */
+    fun first(typing: Boolean): List<PadRow> {
+        val rows = shown(typing)
+        return if (typing && carrier(rows) != PadRow.Clicks) rows - PadRow.Clicks else rows
+    }
+
+    /** Which of [rows] ends with the key that hides the phone's keyboard: the last one of keys, else the click buttons. */
+    fun carrier(rows: List<PadRow>): PadRow? =
+        rows.lastOrNull { it == PadRow.Modifiers || it == PadRow.Keys } ?: PadRow.Clicks.takeIf { it in rows }
+
     /** The rows beside the touch area when the phone lies down. */
-    fun side(): List<PadRow> =
-        (if (order == PadRow.entries) LYING else order).filter { it != PadRow.Pad && it !in hidden }
+    fun side(typing: Boolean = false): List<PadRow> =
+        (if (order == PadRow.entries) LYING else order).filter { it != PadRow.Pad && it in shown(typing) }
 
     /** What [rows] take, without the touch area itself. */
-    fun under(rows: List<PadRow>): Float =
-        rows.sumOf { it.height.toDouble() }.toFloat() + rows.zipWithNext { a, b -> gap(a, b) }.sum()
+    fun under(rows: List<PadRow>, typing: Boolean = false): Float =
+        rows.sumOf { (if (typing && it == PadRow.Keyboard) HIDE_BAR else it.height).toDouble() }.toFloat() +
+            rows.zipWithNext { a, b -> gap(a, b) }.sum()
 
-    /** What to show in [room]: the touch area gives way first, down to [least], then rows go. */
-    fun fit(room: Float, least: Float = ROOMY): Fitted {
+    /**
+     * What to show in [room]: the touch area gives way first, down to [least], then rows go.
+     *
+     * With the phone's keyboard up and the picture of the PC on, room goes in this order: the rows of keys
+     * and [SMALLEST] for the area, the picture until it is as wide as the phone, the area until it has
+     * [LEAST_HEIGHT], the click buttons, and the rest to the area. The page gives the picture its part
+     * ([first]); the others follow here, with [LEAST_HEIGHT] as [least].
+     */
+    fun fit(room: Float, least: Float = ROOMY, typing: Boolean = false): Fitted {
         val wanted = (padHeight ?: DEFAULT_HEIGHT).toFloat()
-        var rows = visible
-        if (room - under(rows) >= least) return Fitted(rows, minOf(wanted, room - under(rows)))
+        var rows = shown(typing)
         // A tap on the area clicks too, so the click buttons go first. A shortcut is
         // typed with the keyboard up, so its toggles stay the longest.
-        rows = rows - PadRow.Clicks
-        for (next in listOf(PadRow.Keys, PadRow.Modifiers)) {
-            if (room - under(rows) < SMALLEST) rows = rows - next
+        for ((next, kept) in listOf(PadRow.Clicks to least, PadRow.Keys to SMALLEST, PadRow.Modifiers to SMALLEST)) {
+            // The way to hide the keyboard does not go with them.
+            val last = typing && carrier(rows - next) == null
+            if (room - under(rows, typing) < kept && !last) rows = rows - next
         }
-        return Fitted(rows, minOf(wanted, room - under(rows)).coerceAtLeast(0f))
+        return Fitted(rows, minOf(wanted, room - under(rows, typing)).coerceAtLeast(0f))
     }
 
     /** The highest the touch area can be made in [room]. */
@@ -95,6 +123,8 @@ data class PadLayout(
         const val ROOMY = 96f
         /** The least that can be used. It gives way down to this for the picture of the PC. */
         const val SMALLEST = 56f
+        /** The button that hides the phone's keyboard, when no row is there to end with it. */
+        const val HIDE_BAR = 40f
         private val LYING = listOf(PadRow.Keyboard, PadRow.Modifiers, PadRow.Keys, PadRow.Clicks)
 
         private fun rows(text: String?) =

@@ -13,6 +13,7 @@ import app.tether.phone.ui.keys.PadRow.Pad
 import app.tether.phone.ui.keys.Strip
 import app.tether.phone.ui.keys.landing
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -72,6 +73,74 @@ class PadLayoutTest {
             assertEquals(listOf(Pad, Keyboard), usual.fit(room).rows)
             assertEquals(0f, usual.fit(room).pad, 0f)
         }
+    }
+
+    @Test
+    fun while_typing_the_button_is_a_key_in_the_last_row_of_keys() {
+        assertEquals(listOf(Pad, Clicks, Modifiers, Keys), usual.shown(typing = true))
+        // 10 + 56 + 10 + 50 + 8 + 46
+        assertEquals(180f, usual.under(usual.shown(true), true), 0f)
+        assertEquals(Keys, usual.carrier(usual.shown(true)))
+        assertEquals(Keys, usual.carrier(usual.side(typing = true)))
+        assertEquals(listOf(Modifiers, Keys, Clicks), usual.side(typing = true))
+        assertEquals(Modifiers, usual.copy(hidden = setOf(Keys)).let { it.carrier(it.shown(true)) })
+        assertEquals(Clicks, usual.copy(hidden = setOf(Keys, Modifiers)).let { it.carrier(it.shown(true)) })
+        // The nearest to the phone's keyboard, however they stand.
+        val mine = PadLayout(listOf(Keyboard, Keys, Pad, Modifiers, Clicks))
+        assertEquals(listOf(Keys, Pad, Modifiers, Clicks), mine.shown(true))
+        assertEquals(Modifiers, mine.carrier(mine.shown(true)))
+    }
+
+    @Test
+    fun with_no_row_to_carry_it_the_button_stays_a_lower_bar() {
+        val alone = usual.copy(hidden = setOf(Keys, Modifiers, Clicks))
+        assertEquals(listOf(Pad, Keyboard), alone.shown(true))
+        assertEquals(null, alone.carrier(alone.shown(true)))
+        assertEquals(10f + 40f, alone.under(alone.shown(true), true), 0f)
+        assertEquals(10f + 56f, alone.under(alone.shown(false)), 0f)
+        assertEquals(listOf(Pad, Keyboard), alone.fit(300f, typing = true).rows)
+        assertEquals(250f, alone.fit(300f, typing = true).pad, 0f)
+        assertEquals(listOf(Keyboard), alone.side(typing = true))
+    }
+
+    /**
+     * An S23 Ultra: 384 dp wide and 824 high. Without 30 above, a keyboard of 330 and the page's own
+     * 14 dp it has 450, of which a picture as wide as the phone takes 216 + 10.
+     */
+    @Test
+    fun while_typing_the_picture_is_first_then_the_area_and_the_click_buttons_are_last() {
+        val beside = usual.first(typing = true)
+        assertEquals(listOf(Pad, Modifiers, Keys), beside)
+        assertEquals(114f, usual.under(beside, true), 0f)
+        assertTrue("the picture has its 216", 450f - 10 - 114 - PadLayout.SMALLEST >= 216)
+
+        fun left(room: Float) = usual.fit(room, PadLayout.LEAST_HEIGHT.toFloat(), typing = true)
+        assertEquals(beside, left(450f - 226).rows)
+        assertEquals(110f, left(450f - 226).pad, 0f)
+        // With a lower keyboard the area grows, past its 160 dp too, until the click buttons leave it those.
+        assertEquals(beside, left(339f).rows)
+        assertEquals(225f, left(339f).pad, 0f)
+        assertEquals(listOf(Pad, Clicks, Modifiers, Keys), left(340f).rows)
+        assertEquals(160f, left(340f).pad, 0f)
+        assertEquals(330f, left(600f).pad, 0f)
+        // Without the picture all of it is the area's.
+        val without = usual.fit(450f, typing = true)
+        assertEquals(listOf(Pad, Clicks, Modifiers, Keys), without.rows)
+        assertEquals(270f, without.pad, 0f)
+    }
+
+    @Test
+    fun the_row_with_the_key_that_hides_the_keyboard_never_goes() {
+        for (room in listOf(170f, 169f, 100f, 0f, -40f)) {
+            val fitted = usual.fit(room, typing = true)
+            assertEquals("$room", if (room == 170f) listOf(Pad, Modifiers, Keys) else listOf(Pad, Modifiers), fitted.rows)
+            assertEquals(Modifiers, usual.carrier(listOf(Pad, Modifiers)))
+            assertTrue(fitted.pad >= 0f)
+        }
+        val clicks = usual.copy(hidden = setOf(Keys, Modifiers))
+        assertEquals(listOf(Pad, Clicks), clicks.first(true))
+        assertEquals(listOf(Pad, Clicks), clicks.fit(100f, 160f, typing = true).rows)
+        assertEquals(listOf(Pad, Keys), usual.copy(hidden = setOf(Modifiers)).fit(60f, typing = true).rows)
     }
 
     @Test
