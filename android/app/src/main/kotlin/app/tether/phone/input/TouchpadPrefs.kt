@@ -28,7 +28,8 @@ class TouchpadPrefs(context: Context) {
             get { if (contains("pad_height")) getInt("pad_height", 0) else null },
             get { getString("strip", null) },
         ),
-        (get { getInt("sensitivity", 100) } ?: 100).coerceIn(PadSettings.SENSITIVITY),
+        // Two numbers, not the range: R8 (AGP 9.5.3) makes a class of coerceIn(range) that Android refuses to load.
+        (get { getInt("sensitivity", 100) } ?: 100).coerceIn(PadSettings.SENSITIVITY.first, PadSettings.SENSITIVITY.last),
         get { getBoolean("smooth", false) } ?: false,
     )
 
