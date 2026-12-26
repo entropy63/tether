@@ -26,6 +26,8 @@ internal val PAGE_TITLE = inter(20f, 750)
 internal val HEADER_TOP = 4.dp
 internal val HEADER_HIGH = 40.dp
 internal val HEADER_UNDER = 8.dp
+/** Where the row holds only text, which is far from its edges already. */
+internal val HEADER_UNDER_TEXT = 3.dp
 
 /** What a finger needs. */
 private val TOUCH = 48.dp

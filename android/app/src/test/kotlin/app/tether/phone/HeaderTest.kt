@@ -204,6 +204,22 @@ class HeaderTest {
         assertEquals(58f, compose.onNodeWithTag("touchpad").getUnclippedBoundsInRoot().top.value, 0.6f)
     }
 
+    /** Where the first thing under the row begins, in dp. Before the header became smaller: 55, 55 and 53. */
+    @Test
+    fun no_page_begins_lower_than_with_the_old_header() {
+        show()
+        for ((each, most) in listOf(Page.Clipboard to 55f, Page.Stats to 55f, Page.Settings to 53f, Page.Keys to 66f)) {
+            page = each
+            compose.waitForIdle()
+            val picture = compose.onRoot().captureToImage().toPixelMap()
+            val x = with(compose.density) { 60.dp.roundToPx() }
+            val from = with(compose.density) { 46.dp.roundToPx() }
+            val top = (from until picture.height).first { picture[x, it] != picture[2, 2] }
+            val at = with(compose.density) { top.toDp().value }
+            assertTrue("$each: $at", at in most - 8.5f..most)
+        }
+    }
+
     private val buttons = mapOf(
         Page.Keys to listOf("Air mouse", "Show the PC's screen", "Air mouse settings"),
         Page.Apps to listOf("Back"),
