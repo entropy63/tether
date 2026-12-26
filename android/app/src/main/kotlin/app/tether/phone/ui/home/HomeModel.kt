@@ -73,6 +73,8 @@ data class HomeUi(
     /** Not at home, with no away address to try. */
     val offerAway: Boolean = false,
     val mic: MicUi? = null,
+    /** The PC's apps can be opened from here. */
+    val appsShown: Boolean = false,
 )
 
 /** Shown before the PC has ever answered: assume it can do everything. */
@@ -153,6 +155,7 @@ fun homeUi(link: LinkUi): HomeUi {
         offerLocalNetwork = link.phase == Phase.NoPermission,
         offerAway = link.phase == Phase.NoAway,
         mic = micUi(link),
+        appsShown = shape.apps,
     )
 }
 
