@@ -19,6 +19,7 @@ import app.tether.phone.input.InputUi
 import app.tether.phone.link.Command
 import app.tether.phone.link.LinkUi
 import app.tether.phone.link.Phase
+import app.tether.phone.screen.PcScreen
 import app.tether.phone.ui.screen.ScreenPreview
 import app.tether.phone.ui.screen.ScreenTools
 import kotlinx.coroutines.delay
@@ -74,8 +75,9 @@ fun KeysTab(
 
     val canShow = state?.screen != null
     var showScreen by remember { mutableStateOf(screen?.prefs?.on == true) }
-    // Holds for as long as this page is open; then the main screen again.
-    var shownScreen by remember { mutableStateOf<Int?>(null) }
+    // Both hold for as long as this page is open on the same PC; then the main screen again.
+    var shownScreen by remember(link.pcName) { mutableStateOf<Int?>(null) }
+    val knownScreens = remember(link.pcName) { mutableStateOf(emptyList<PcScreen>()) }
 
     val feel = remember(session, state?.modifiers, state?.middle) {
         TouchFeel(zoom = session?.zoom?.takeIf { state?.modifiers == true }, middle = state?.middle == true)
@@ -117,6 +119,7 @@ fun KeysTab(
                     lifted = { session?.lifted() },
                     chosen = shownScreen,
                     choose = { shownScreen = it },
+                    known = knownScreens,
                 )
             }
         },

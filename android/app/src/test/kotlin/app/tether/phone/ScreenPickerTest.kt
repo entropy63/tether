@@ -1,11 +1,19 @@
 package app.tether.phone
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
 import app.tether.phone.screen.PcScreen
 import app.tether.phone.ui.screen.ScreenBox
 import app.tether.phone.ui.screen.ScreenPicker
@@ -67,6 +75,25 @@ class ScreenPickerTest {
     }
 
     @Test
+    fun upright_apart_and_staggered_ones_stand_as_they_do_on_the_desk() {
+        val (wide, upright) = place(listOf(pc(0, 0, 0, 2560, 1440), pc(1, 2560, -240, 1080, 1920)), 340f, 200f).also(::check)
+        assertEquals(wide.x + wide.width, upright.x, 0.1f)
+        assertEquals(9f / 16, upright.width / upright.height, 0.01f)
+        assertTrue("$wide $upright", upright.y < wide.y && upright.y + upright.height > wide.y + wide.height)
+
+        // The room of a third between them stays empty.
+        val (left, right) = place(listOf(pc(0, 0, 0), pc(1, 3840, 0)), 340f, 200f).also(::check)
+        assertEquals(left.width, right.x - left.x - left.width, 0.1f)
+        assertEquals(left.width, right.width, 0.1f)
+
+        val steps = place((0..2).map { pc(it, it * 1920, it * 540) }, 340f, 200f).also(::check)
+        for ((a, b) in steps.zipWithNext()) {
+            assertEquals(a.x + a.width, b.x, 0.1f)
+            assertEquals(a.y + a.height / 2, b.y, 0.5f)
+        }
+    }
+
+    @Test
     fun one_alone_and_none_at_all() {
         val (only) = place(listOf(pc(0, 0, 0)), 340f, 200f).also(::check)
         assertEquals(16f / 9, only.width / only.height, 0.01f)
@@ -91,5 +118,39 @@ class ScreenPickerTest {
         compose.onNodeWithText("Screen 1", substring = true).assertIsSelected()
         compose.onNodeWithText("Screen 2", substring = true).assertIsNotSelected().performClick()
         assertEquals(listOf(1), picked)
+    }
+
+    private fun shown(screens: List<PcScreen>, direction: LayoutDirection = LayoutDirection.Ltr) = compose.setContent {
+        CompositionLocalProvider(LocalLayoutDirection provides direction) {
+            TetherTheme(dark = true) { Column { ScreenPicker(screens, 0) {} } }
+        }
+    }
+
+    private fun left(text: String) = compose.onNodeWithText(text).getUnclippedBoundsInRoot().left
+
+    @Test
+    fun what_is_on_the_left_of_the_desk_is_on_the_left_in_arabic_too() {
+        shown(listOf(pc(0, 0, 0), pc(1, -1920, 0)), LayoutDirection.Rtl)
+        assertTrue(left("Screen 2") < left("Screen 1"))
+        // The title is where the language has it.
+        assertTrue(left("Screen to show") > 100.dp)
+    }
+
+    @Test
+    fun more_than_fit_begin_at_the_left_in_arabic_too() {
+        shown((0..11).map { pc(it, it * 1920, 0) }, LayoutDirection.Rtl)
+        assertTrue(left("Screen 1") in 0.dp..48.dp)
+        assertTrue(left("Screen 12") > 412.dp)
+    }
+
+    @Test
+    fun it_says_they_are_placed_as_on_the_pc_only_if_they_are() {
+        var screens by mutableStateOf(listOf(pc(0, 0, 0), pc(1, 1920, 0)))
+        compose.setContent { TetherTheme(dark = true) { Column { ScreenPicker(screens, 0) {} } } }
+        compose.onNodeWithText("Placed as they are on your PC. Tap one.").assertExists()
+        screens = listOf(pc(0, 0, 0, 0, 0), pc(1, 0, 0, 0, 0))
+        compose.waitForIdle()
+        compose.onNodeWithText("Placed as they are on your PC. Tap one.").assertDoesNotExist()
+        compose.onNodeWithText("Tap one.").assertExists()
     }
 }
