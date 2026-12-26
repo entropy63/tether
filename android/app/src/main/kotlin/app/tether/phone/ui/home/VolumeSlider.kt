@@ -46,7 +46,7 @@ fun VolumeSlider(
     volume: Int?,
     enabled: Boolean,
     description: String = "Volume",
-    /** A new value means the PC has spoken again, even if [volume] is the same. */
+    /** Another value means: show [volume] again, even if it is the same as before. */
     heard: Any? = null,
     onSet: (Int) -> Unit,
 ) {

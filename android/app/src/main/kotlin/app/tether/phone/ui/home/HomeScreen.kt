@@ -30,6 +30,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -45,7 +46,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -75,6 +79,7 @@ import app.tether.phone.ui.theme.inter
 import java.text.DateFormat
 import java.util.Date
 import kotlinx.coroutines.delay
+import kotlin.math.ceil
 
 class HomeActions(
     val wake: () -> Unit = {},
@@ -85,6 +90,9 @@ class HomeActions(
     val mixer: () -> Unit = {},
 )
 
+/** How far a title and the link beside it grow with the size of the text. */
+private const val BESIDE = 1.15f
+
 /** Opacity of anything that cannot be used now. */
 private const val FADED = 0.42f
 
@@ -93,7 +101,7 @@ fun HomeScreen(
     ui: HomeUi,
     actions: HomeActions,
     modifier: Modifier = Modifier,
-    /** The clock [HomeUi.timerAt] was taken from, in milliseconds. */
+    /** The clock [HomeUi.stateAt] was taken from, in milliseconds. */
     clock: () -> Long = { 0 },
     /** Wall time, only to say when a timer was started. */
     wallTime: () -> Long = System::currentTimeMillis,
@@ -169,7 +177,7 @@ fun HomeScreen(
             }
             val timer = ui.timer
             if (timer != null) {
-                TimerWaiting(timer, ui.timerAt, clock, wallTime) { actions.run(Command.CancelTimer) }
+                TimerWaiting(timer, ui.stateAt, clock, wallTime) { actions.run(Command.CancelTimer) }
             } else {
                 TimerSetup(ui.enabled, Modifier.alpha(dim), actions.run)
             }
@@ -189,7 +197,12 @@ fun HomeScreen(
                     .clip(RoundedCornerShape(14.dp))
                     .background(colors.text)
                     .padding(horizontal = 16.dp, vertical = 14.dp),
-            ) { Label(notice, inter(14f, 600), color = colors.window) }
+            ) {
+                Label(
+                    notice, inter(14f, 600), Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    color = colors.window,
+                )
+            }
         }
     }
 
@@ -348,7 +361,7 @@ private fun Sound(ui: HomeUi, run: (Command) -> Unit, mixer: () -> Unit, modifie
     Tile(modifier) {
         LinkedTitle("Sound", "Apps ›", ui.mixerShown, "App volume", "mixer", ui.enabled, mixer)
         if (ui.volumeShown) {
-            VolumeSlider(ui.volume, ui.enabled) { run(Command.SetVolume(it)) }
+            VolumeSlider(ui.volume, ui.enabled, heard = ui.stateAt) { run(Command.SetVolume(it)) }
         } else {
             Spacer(Modifier.height(10.dp))
         }
@@ -413,8 +426,17 @@ private fun LinkedTitle(
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalColors.current
-    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-        TextUpTo(1.15f) { Label(title, inter(12.5f, 650), Modifier.weight(1f), colors.muted, lines = 1) }
+    val style = inter(12.5f, 650)
+    // Held back beside the link the title is lower. Its row is not: a third output must not
+    // change the height of the tile. The line grows with its letters, as Android does it.
+    val line = style.lineHeight.value / style.fontSize.value
+    val tall = with(LocalDensity.current) {
+        if (fontScale > BESIDE) ceil(style.fontSize.toPx() * line).toDp() else 0.dp
+    }
+    Row(modifier.heightIn(min = tall), verticalAlignment = Alignment.CenterVertically) {
+        TextUpTo(if (more) BESIDE else Float.MAX_VALUE) {
+            Label(title, style, Modifier.weight(1f), colors.muted, lines = 1)
+        }
         if (more) {
             Box(
                 Modifier
@@ -422,7 +444,7 @@ private fun LinkedTitle(
                     .clickable(enabled = enabled, role = Role.Button, onClickLabel = opens, onClick = open)
                     .padding(horizontal = 6.dp)
                     .testTag(tag),
-            ) { TextUpTo(1.15f) { Label(link, inter(12.5f, 700), color = colors.accent, lines = 1) } }
+            ) { TextUpTo(BESIDE) { Label(link, inter(12.5f, 700), color = colors.accent, lines = 1) } }
         }
     }
 }
@@ -469,7 +491,9 @@ private fun Outputs(ui: HomeUi, run: (Command) -> Unit, all: () -> Unit, modifie
         )
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             ui.outputRows.forEach { output ->
-                OutputChoice(output, ui.enabled, whole = false) { run(Command.SetOutput(output.id)) }
+                key(output.id) {
+                    OutputChoice(output, ui.enabled, whole = false) { run(Command.SetOutput(output.id)) }
+                }
             }
         }
     }

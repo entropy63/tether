@@ -75,6 +75,8 @@ data class LinkUi(
     val stateAt: Long = 0,
     /** The sound output in use before the one in use now, by its id. */
     val outputBefore: String? = null,
+    /** How many commands did not get through. One more, and what they were to set is not so. */
+    val failures: Int = 0,
 )
 
 /** The sound output in use when the PC was last seen, and the one before it, by their ids. */
@@ -331,9 +333,11 @@ class PcRepository(
     /** Run a command on the open session and take the new state from the answer. */
     suspend fun run(command: Command): Answer<PcState> = mutex.withLock {
         withContext(NonCancellable) {
-            val open = handle ?: return@withContext Answer.Error(LinkCode.Unreachable)
-            val answer = onIo { Answers.state(link.run(open, command.json())) }
+            val open = handle
+            val answer = if (open == null) null else onIo { Answers.state(link.run(open, command.json())) }
+            if (answer !is Answer.Ok) _ui.update { it.copy(failures = it.failures + 1) }
             when (answer) {
+                null -> return@withContext Answer.Error(LinkCode.Unreachable)
                 is Answer.Ok -> online(answer.value)
                 is Answer.Error -> when (answer.code) {
                     LinkCode.Unreachable, LinkCode.NotPaired, LinkCode.Protocol -> {
