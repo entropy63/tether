@@ -46,6 +46,9 @@ import app.tether.phone.link.PcStats
 import app.tether.phone.link.Usage
 import app.tether.phone.ui.WithBottomBar
 import app.tether.phone.ui.Tab
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.performTouchInput
+import app.tether.phone.ui.keys.ArrangeScreen
 import app.tether.phone.ui.keys.KeysScreen
 import app.tether.phone.ui.keys.KeysUi
 import app.tether.phone.ui.keys.PadLayout
@@ -706,6 +709,47 @@ class ScreenshotTest(private val theme: String) {
     @Test
     @Config(qualifiers = "w320dp-h711dp-xhdpi")
     fun keys_tuning_on_a_narrow_phone() = tuning("keys-tuning-narrow", previewing.copy(enabled = false), text = 2f)
+
+    private fun arrange(name: String, layout: PadLayout = PadLayout(), text: Float = 1f, before: () -> Unit = {}) {
+        show { sized(text) { ArrangeScreen(layout, 613f, {}, {}) } }
+        before()
+        shot(name)
+    }
+
+    @Test
+    fun arrange() = arrange("arrange")
+
+    @Test
+    fun arrange_changed() = arrange("arrange-changed", mine.layout)
+
+    @Test
+    fun arrange_with_large_text() = arrange("arrange-large", text = 2f)
+
+    @Test
+    @Config(qualifiers = "w824dp-h384dp-land-xhdpi")
+    fun arrange_lying_down() = arrange("arrange-land")
+
+    @Test
+    @Config(qualifiers = "w320dp-h711dp-xhdpi")
+    fun arrange_on_a_narrow_phone() = arrange("arrange-narrow", text = 2f)
+
+    @Test
+    @Config(qualifiers = "w360dp-h640dp-xhdpi")
+    fun arrange_on_a_small_phone() = arrange("arrange-small")
+
+    private fun lifted(name: String, row: PadRow, by: Int) =
+        arrange(name, PadLayout(hidden = setOf(PadRow.Keys), padHeight = 300)) {
+            compose.onNodeWithTag("grip ${row.id}").performTouchInput {
+                down(center)
+                moveBy(Offset(0f, by.dp.toPx()))
+            }
+        }
+
+    @Test
+    fun arrange_dragging() = lifted("arrange-dragging", PadRow.Modifiers, -63)
+
+    @Test
+    fun arrange_dragging_the_area() = lifted("arrange-dragging-area", PadRow.Pad, 90)
 
     @Test
     fun stats() {

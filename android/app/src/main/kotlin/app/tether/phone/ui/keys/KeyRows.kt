@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.absolutePadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -27,6 +28,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -132,9 +134,11 @@ internal fun Pad(
                     colors.muted, TextAlign.Center,
                 )
             }
+            // Left is left also on a phone that reads from right to left.
+            val (left, right) = AbsoluteAlignment.CenterLeft to AbsoluteAlignment.CenterRight
             when (strip) {
-                Strip.Left -> ScrollStrip(enabled, act, lifted, Modifier.align(Alignment.CenterStart), onLeft = true)
-                Strip.Right -> ScrollStrip(enabled, act, lifted, Modifier.align(Alignment.CenterEnd), onLeft = false)
+                Strip.Left -> ScrollStrip(enabled, act, lifted, Modifier.align(left), onLeft = true)
+                Strip.Right -> ScrollStrip(enabled, act, lifted, Modifier.align(right), onLeft = false)
                 Strip.Off -> Unit
             }
         }
@@ -165,9 +169,9 @@ private fun Banner(message: String, warning: Boolean, strip: Strip) {
             .fillMaxWidth()
             .wrapContentHeight(Alignment.Top, unbounded = true)
             // Clear of the scroll strip.
-            .padding(
-                start = if (strip == Strip.Left) 48.dp else 10.dp, top = 10.dp,
-                end = if (strip == Strip.Right) 48.dp else 10.dp,
+            .absolutePadding(
+                left = if (strip == Strip.Left) 48.dp else 10.dp, top = 10.dp,
+                right = if (strip == Strip.Right) 48.dp else 10.dp,
             )
             .clip(RoundedCornerShape(12.dp))
             .background(if (warning) colors.warnFill else colors.text)
@@ -229,8 +233,8 @@ internal fun ScrollStrip(
                     }
                 },
             )
-            .padding(
-                start = if (onLeft) 10.dp else 8.dp, end = if (onLeft) 8.dp else 10.dp, top = 16.dp, bottom = 16.dp,
+            .absolutePadding(
+                left = if (onLeft) 10.dp else 8.dp, right = if (onLeft) 8.dp else 10.dp, top = 16.dp, bottom = 16.dp,
             ),
     ) {
         Column(

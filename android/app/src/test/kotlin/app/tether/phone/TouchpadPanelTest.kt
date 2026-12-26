@@ -84,6 +84,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -92,6 +93,20 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+
+/** No letter of it is cut off. With the real font: `GraphicsMode.NATIVE`. */
+internal fun SemanticsNodeInteraction.whole() {
+    val results = mutableListOf<TextLayoutResult>()
+    performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
+    val text = results.single()
+    val words = text.layoutInput.text.text
+    val lines = 0 until text.lineCount
+    assertFalse(words, lines.any(text::isLineEllipsized))
+    // `hasVisualOverflow` is no use here: it also says so of a text narrower than its room.
+    assertTrue(words, lines.all { text.getLineRight(it) - text.getLineLeft(it) <= text.size.width + 1 })
+    assertTrue(words, text.getLineBottom(lines.last) <= text.size.height + 1)
+    assertEquals(words, text.size, fetchSemanticsNode().size)
+}
 
 @RunWith(RobolectricTestRunner::class)
 @Config(qualifiers = "w412dp-h915dp-xhdpi")
@@ -396,19 +411,6 @@ class TouchpadPanelTest {
 
     // Size and reach.
 
-    private fun SemanticsNodeInteraction.whole() {
-        val results = mutableListOf<TextLayoutResult>()
-        performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
-        val text = results.single()
-        val words = text.layoutInput.text.text
-        val lines = 0 until text.lineCount
-        assertFalse(words, lines.any(text::isLineEllipsized))
-        // `hasVisualOverflow` is no use here: it also says so of a text narrower than its room.
-        assertTrue(words, lines.all { text.getLineRight(it) - text.getLineLeft(it) <= text.size.width + 1 })
-        assertTrue(words, text.getLineBottom(lines.last) <= text.size.height + 1)
-        assertEquals(words, text.size, fetchSemanticsNode().size)
-    }
-
     // With the real font: `GraphicsMode.NATIVE`.
     private fun everythingFits(text: Float) {
         show(text)
@@ -517,6 +519,8 @@ class TouchpadPanelTest {
     private val new = SampleState.copy(input = true, modifiers = true, middle = true, smooth = true, screen = true)
     private val stored get() = TouchpadPrefs(RuntimeEnvironment.getApplication())
 
+    private var arranging by mutableStateOf(false)
+
     private fun tab(link: () -> LinkUi, port: InputPort = Heard(), tools: ScreenTools? = null) {
         val scope = CoroutineScope(Dispatchers.Unconfined)
         compose.setContent {
@@ -524,7 +528,7 @@ class TouchpadPanelTest {
                 KeysTab(
                     link(),
                     { InputSession(port, scope, Dispatchers.Unconfined) { SystemClock.uptimeMillis() } },
-                    {}, screen = tools,
+                    {}, screen = tools, arranging = arranging, arrange = { arranging = it },
                 )
             }
         }
@@ -683,6 +687,76 @@ class TouchpadPanelTest {
         link = online(new)
         assertTrue(timed())
         compose.onNodeWithText("Smooth pointer").assertIsOn()
+    }
+
+    @Test
+    fun arranging_lets_go_of_everything_and_then_reaches_the_pc_with_nothing() {
+        val port = Heard()
+        var link by mutableStateOf(online(new))
+        tab({ link }, port)
+        tapTune()
+        val at = compose.onNodeWithTag("touchpad").fetchSemanticsNode().boundsInRoot.topLeft + Offset(60f, 60f)
+        compose.onRoot().performTouchInput {
+            down(at)
+            up()
+            down(at)
+            repeat(5) { moveBy(Offset(20f, 0f)) }
+        }
+        compose.waitForIdle()
+        assertTrue(""""button":"left","down":true""" in port.all())
+        compose.runOnUiThread { arranging = true }
+        compose.waitForIdle()
+        val entering = port.all()
+        assertTrue(entering, """"button":"left","down":false""" in entering)
+        compose.onRoot().performTouchInput { up() }
+        compose.waitForIdle()
+        port.all()
+        for (row in PadRow.entries) {
+            val node = compose.onNodeWithTag("row ${row.id}")
+            node.performScrollTo().performTouchInput {
+                down(center)
+                up()
+            }
+            compose.onNodeWithTag("grip ${row.id}").performTouchInput {
+                down(center)
+                repeat(5) { moveBy(Offset(0f, 10.dp.toPx())) }
+                up()
+            }
+        }
+        compose.waitForIdle()
+        assertEquals("", port.all().replace("[]", ""))
+        // The connection goes: the draft does not.
+        link = LinkUi(Phase.Off, "My-PC", null)
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Hide Show keyboard").performScrollTo().performClick()
+        compose.onNodeWithText("Done").performClick()
+        compose.waitForIdle()
+        assertFalse(arranging)
+        assertEquals(setOf(PadRow.Keyboard), stored.read().layout.hidden)
+        assertNotEquals(PadRow.entries.toList(), stored.read().layout.order)
+    }
+
+    @Test
+    fun arranging_saves_with_done_and_only_then() {
+        stored.save(PadSettings(sensitivity = 70, smooth = true))
+        tab({ online(new) })
+        tapTune()
+        fun arrange(end: String) {
+            compose.onNodeWithText("Arrange buttons").performScrollTo().performClick()
+            compose.onNodeWithTag("touchpad").assertDoesNotExist()
+            compose.onNodeWithContentDescription("Hide ${PadRow.Keys.label}").performClick()
+            compose.onNodeWithText(end).performClick()
+            compose.waitForIdle()
+            // Back where it was opened.
+            compose.onNodeWithTag("touchpad panel").assertExists()
+        }
+        arrange("Cancel")
+        assertEquals(PadSettings(sensitivity = 70, smooth = true), stored.read())
+        arrange("Done")
+        assertEquals(PadSettings(PadLayout(hidden = setOf(PadRow.Keys)), 70, true), stored.read())
+        tapTune()
+        compose.onNodeWithText("Esc").assertDoesNotExist()
+        compose.onNodeWithText("Ctrl").assertExists()
     }
 
     @Test

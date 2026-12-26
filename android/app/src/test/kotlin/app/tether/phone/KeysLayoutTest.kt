@@ -12,6 +12,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -23,6 +24,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import app.tether.phone.input.InputEvent
 import app.tether.phone.input.MouseButton
@@ -83,6 +85,29 @@ class KeysLayoutTest {
     fun the_strip_is_on_the_side_that_was_chosen() {
         show(PadLayout(strip = Strip.Left))
         assertEquals(tag("touchpad").left, tag("scroll").left)
+    }
+
+    @Test
+    fun the_strip_is_on_that_side_also_from_right_to_left() {
+        var strip by mutableStateOf(Strip.Left)
+        compose.setContent {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                TetherTheme(dark = true) {
+                    KeysScreen(
+                        KeysUi("My-PC", enabled = true, blocked = Blocked.AdminWindow), {},
+                        settings = PadSettings(PadLayout(strip = strip)),
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+        assertEquals(tag("touchpad").left, tag("scroll").left)
+        assertTrue("the message is clear of it", tag("banner").left >= tag("scroll").right)
+        assertTrue((tag("touchpad").right - tag("banner").right).value < 40)
+        strip = Strip.Right
+        compose.waitForIdle()
+        assertEquals(tag("touchpad").right, tag("scroll").right)
+        assertTrue("the message is clear of it", tag("banner").right <= tag("scroll").left)
     }
 
     @Test

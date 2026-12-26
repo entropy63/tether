@@ -4,12 +4,14 @@ import android.content.Context
 import app.tether.phone.input.PadSettings
 import app.tether.phone.input.TouchpadPrefs
 import app.tether.phone.ui.keys.PadLayout
+import app.tether.phone.ui.keys.PadRow
 import app.tether.phone.ui.keys.PadRow.Clicks
 import app.tether.phone.ui.keys.PadRow.Keyboard
 import app.tether.phone.ui.keys.PadRow.Keys
 import app.tether.phone.ui.keys.PadRow.Modifiers
 import app.tether.phone.ui.keys.PadRow.Pad
 import app.tether.phone.ui.keys.Strip
+import app.tether.phone.ui.keys.landing
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -96,6 +98,19 @@ class PadLayoutTest {
         assertEquals(listOf(Clicks, Pad, Modifiers, Keys, Keyboard), usual.moved(Pad, 1).order)
         assertEquals(usual, usual.moved(Pad, -1))
         assertEquals(usual, usual.moved(Keyboard, 1))
+    }
+
+    @Test
+    fun a_dragged_row_lands_past_the_middle_of_its_neighbour_however_high_it_is_itself() {
+        val high = { row: PadRow -> if (row == Pad) 330f else 56f }
+        fun to(row: PadRow, by: Float) = landing(PadRow.entries, row, by, 10f, high)
+        assertEquals(0, to(Pad, 0f))
+        assertEquals(0, to(Pad, 27f))
+        assertEquals(1, to(Pad, 29f))
+        assertEquals(4, to(Pad, 900f))
+        assertEquals(1, to(Clicks, -170f))
+        assertEquals(0, to(Clicks, -176f))
+        assertEquals(4, to(Keyboard, 50f))
     }
 
     @Test

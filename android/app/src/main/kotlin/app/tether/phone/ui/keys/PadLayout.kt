@@ -18,6 +18,21 @@ class Fitted(val rows: List<PadRow>, val pad: Float)
 fun gap(above: PadRow, below: PadRow): Float =
     if (setOf(above, below) == setOf(PadRow.Modifiers, PadRow.Keys)) 8f else 10f
 
+/**
+ * The place where [row] lands when it is let go [by] below (or above) where it was. It
+ * changes places with a neighbour once its upper edge has passed that one's middle, so a
+ * high row need not be dragged further than a low one.
+ */
+fun landing(order: List<PadRow>, row: PadRow, by: Float, gap: Float, height: (PadRow) -> Float): Int {
+    val top = order.takeWhile { it != row }.fold(0f) { sum, each -> sum + height(each) + gap } + by
+    var at = 0f
+    return (order - row).count { other ->
+        val middle = at + height(other) / 2
+        at += height(other) + gap
+        middle < top
+    }
+}
+
 /** How the person has arranged the rows. Everything is in dp. */
 data class PadLayout(
     val order: List<PadRow> = PadRow.entries,
