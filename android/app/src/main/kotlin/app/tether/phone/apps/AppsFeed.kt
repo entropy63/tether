@@ -364,13 +364,13 @@ class AppsFeed(
         suspend fun <T> askOnce(before: Int, question: (Long) -> Answer<T>): Answer<T> = turn.withLock {
             withContext(io) {
                 if (lost != before) return@withContext Answer.Error(LinkCode.Unreachable)
-                // The PC may have ended it by now, and that would show only after the question.
-                if (clock() - heard > SILENT_MS) hangUp()
                 put(question, NOES)
             }
         }
 
         private fun <T> put(question: (Long) -> Answer<T>, noes: Set<LinkCode> = emptySet()): Answer<T> {
+            // The PC may have ended it by now, and that would show only after the question. This is no loss.
+            if (clock() - heard > SILENT_MS) hangUp()
             val answer = try {
                 when (val handle = handle()) {
                     is Answer.Error -> handle

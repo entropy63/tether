@@ -6,7 +6,6 @@ import app.tether.phone.link.PcApp
 import app.tether.phone.link.PcApps
 import app.tether.phone.link.isIcon
 import java.io.File
-import java.io.FileOutputStream
 import java.io.IOException
 import java.security.MessageDigest
 import kotlinx.serialization.json.Json
@@ -63,12 +62,9 @@ class AppShelf(
     fun saveIcons(pc: String, icons: Map<PcApp, ByteArray>) = save(pc) {
         val folder = File(cache, pc).apply { mkdirs() }
         for ((app, png) in icons) {
-            // Never half a picture, even if the phone goes off here.
+            // Never half a picture if Tether is ended here. After a phone that went off, [isIcon] sees it.
             val part = File(folder, PART)
-            FileOutputStream(part).use {
-                it.write(png)
-                it.fd.sync()
-            }
+            part.writeBytes(png)
             part.renameTo(File(folder, app.file))
         }
         trim(folder, icons.keys.associate { it.id to it.file })

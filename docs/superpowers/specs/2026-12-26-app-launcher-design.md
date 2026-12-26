@@ -30,6 +30,7 @@ Over the normal link, JSON envelopes as in `tether-link`.
 {"type":"run","command":{"do":"open_app","id":"9f2c51d07a3be846"}}
 ```
 - Answered with the state, as every command. `invalid`: not in the list (removed). `unavailable`: the PC is locked. `failed`: Windows said no.
+- It goes over the apps page's own connection, never Home's, so that volume and sleep do not wait for an app that is slow to open; the PC has 6 s for the whole of it. The phone sends it once or not at all: without a connection it tries once to make one, and an open that was lost with its connection is never sent again.
 
 ## What the PC lists
 Windows' own list, the same as the Start menu's (`shell:AppsFolder`): desktop programs and Store apps. Left out: entries that open a website; documents (`.txt .chm .htm .html .pdf .rtf .url .md` and the like); uninstallers; help, readme, licence, manual, release notes and "website" entries. Judge by what the entry opens first and by its name second, and the name only by whole words, so that "Help Desk" by a real program is not lost without need. Two entries of the same name that open the same thing are one row.

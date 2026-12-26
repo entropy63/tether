@@ -446,6 +446,23 @@ class AppsFeedTest {
     }
 
     @Test
+    fun an_open_behind_icons_after_a_long_silence_is_sent_once_and_without_a_word() = runTest {
+        val feed = feed()
+        feed.start(online = true)
+        runCurrent()
+        advanceTimeBy(100_000)
+        pc.ended += 1
+        // A scroll and a tap in one moment, and the icons are the first to be asked for.
+        feed.want(ids(1..4))
+        pc.meanwhile = { feed.open(app(3)) }
+        runCurrent()
+        assertEquals(listOf(2L to app(3).id), pc.told)
+        assertEquals(Said.Opening("App 3"), feed.ui.value.said?.words)
+        assertEquals(2L, pc.opened)
+        assertEquals(ids(1..4).toSet(), feed.ui.value.icons.keys)
+    }
+
+    @Test
     fun closed_right_after_a_tap_the_open_is_sent_and_then_the_connection_ends() = runTest {
         val feed = feed()
         feed.want(ids(1..30))

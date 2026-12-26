@@ -111,11 +111,14 @@ class AppShelfTest {
     @Test
     fun a_file_that_is_no_icon_is_thrown_away() {
         val pc = paired("ab")
-        shelf.saveIcons(pc, mapOf(music to pngHead(96, 96)))
-        val file = cache.walk().single { it.isFile }
-        file.writeText("half a picture")
-        assertNull(shelf.icon(pc, music))
-        assertTrue(!file.exists())
+        // The second is what a phone that went off in the middle of writing may leave.
+        for (left in listOf("nonsense".toByteArray(), pngHead(96, 96, 400).copyOf(300), pngHead(96, 96).copyOf(0))) {
+            shelf.saveIcons(pc, mapOf(music to pngHead(96, 96, 400)))
+            val file = cache.walk().single { it.isFile }
+            file.writeBytes(left)
+            assertNull(shelf.icon(pc, music))
+            assertTrue(!file.exists())
+        }
     }
 
     @Test
