@@ -463,9 +463,8 @@ fn try_encoder(
         return false;
     };
     say(format!("  {label}: {} (takes textures: {})", encoder.name, encoder.on_card()));
-    let bright = |capture: &mut Capture| {
-        capture.picture().and_then(|picture| capture.brightness(&picture)).unwrap_or_default()
-    };
+    let bright =
+        |capture: &mut Capture| capture.picture().and_then(|picture| capture.brightness(&picture)).unwrap_or_default();
     let first_seen = bright(capture);
     let interval = Duration::from_secs(1) / fps;
     let length = interval.as_nanos() as i64 / 100;
@@ -502,7 +501,10 @@ fn try_encoder(
     }
     let took = begun.elapsed().as_secs_f64();
     capture.scrolled(0);
-    say(format!("  average and highest brightness of the first picture {first_seen:?}, of the last {:?}", bright(capture)));
+    say(format!(
+        "  average and highest brightness of the first picture {first_seen:?}, of the last {:?}",
+        bright(capture)
+    ));
     let t = &encoder.tally;
     say(format!(
         "  given {}, received {}, need-input events {}, have-output events {}, stream changes {}, need-more answers {}, other events {}",
