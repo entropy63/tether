@@ -1,0 +1,374 @@
+package app.tether.phone
+
+import androidx.compose.ui.graphics.ImageBitmap
+import app.tether.phone.apps.AppShelf
+import app.tether.phone.apps.AppsFeed
+import app.tether.phone.apps.AppsPort
+import app.tether.phone.apps.Said
+import app.tether.phone.data.PcStore
+import app.tether.phone.link.Answer
+import app.tether.phone.link.Command
+import app.tether.phone.link.LinkCode
+import app.tether.phone.link.PcApp
+import app.tether.phone.link.PcApps
+import app.tether.phone.link.PcState
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+
+private fun app(n: Int, stamp: Long = 1) = PcApp("%016x".format(n), "App $n", stamp)
+
+private val PcApp.png get() = pngHead(96, 96, 40 + (stamp % 100).toInt())
+
+/** A PC with [apps]; it says "nothing changed" by the number of its list, as the real one. */
+private class FakeAppsPc(var apps: PcApps) : AppsPort {
+    var opened = 0L
+    val cut = mutableListOf<Long>()
+    val seen = mutableListOf<Long>()
+    val batches = mutableListOf<List<String>>()
+    /** Icons in one answer. */
+    var fit = 12
+    val without = mutableSetOf<String>()
+    var down: LinkCode? = null
+    /** Connections the PC has ended by itself. */
+    val ended = mutableSetOf<Long>()
+
+    private fun <T> on(handle: Long, answer: () -> T): Answer<T> =
+        down?.let { Answer.Error(it) }
+            ?: if (handle in cut || handle in ended) Answer.Error(LinkCode.Unreachable) else Answer.Ok(answer())
+
+    override fun open(): Answer<Long> {
+        opened++
+        return down?.let { Answer.Error(it) } ?: Answer.Ok(opened)
+    }
+    override fun list(handle: Long, seen: Long): Answer<PcApps?> {
+        this.seen += seen
+        return on(handle) { apps.takeIf { it.rev != seen } }
+    }
+    override fun icons(handle: Long, ids: List<String>): Answer<Map<String, ByteArray?>> {
+        batches += ids
+        return on(handle) {
+            ids.take(fit).associateWith { id -> apps.apps.firstOrNull { it.id == id && id !in without }?.png }
+        }
+    }
+    override fun cut(handle: Long) {
+        cut += handle
+    }
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+class AppsFeedTest {
+    @get:Rule val folder = TemporaryFolder()
+
+    private val pc = FakeAppsPc(PcApps(7, (1..40).map(::app)))
+    private val sent = mutableListOf<Command>()
+    private var says: Answer<PcState> = Answer.Ok(PcState())
+    private val store by lazy {
+        PcStore(folder.newFolder("pc"), FlipBox()).apply { savePaired("""{"pc":"ab","name":"My-PC"}""") }
+    }
+    private val shelf by lazy { AppShelf(folder.newFolder("kept"), folder.newFolder("cache"), store::record) }
+
+    private fun TestScope.feed() = AppsFeed(
+        pc, shelf, run = { sent += it; says }, scope = backgroundScope, io = StandardTestDispatcher(testScheduler),
+        clock = { testScheduler.currentTime }, decode = { ImageBitmap(1, 1) },
+    )
+
+    private fun ids(range: IntRange) = range.map { app(it).id }
+
+    @Test
+    fun nothing_is_asked_before_the_page_opens_and_nothing_after_it_closes() = runTest {
+        val feed = feed()
+        feed.want(ids(1..8))
+        advanceTimeBy(600_000)
+        assertEquals(0L, pc.opened)
+
+        feed.start(online = true)
+        runCurrent()
+        assertEquals(pc.apps.apps, feed.ui.value.apps)
+        assertEquals(1L, pc.opened)
+        assertEquals(listOf(0L), pc.seen)
+        assertEquals(listOf(ids(1..8)), pc.batches)
+        // Open, with nothing more to ask: it does not ask again.
+        advanceTimeBy(600_000)
+        assertEquals(1 to 1, pc.seen.size to pc.batches.size)
+        assertEquals(emptyList<Long>(), pc.cut)
+
+        feed.stop()
+        runCurrent()
+        assertEquals(listOf(1L), pc.cut.distinct())
+        feed.want(ids(9..20))
+        feed.refresh()
+        advanceTimeBy(600_000)
+        assertEquals(1L, pc.opened)
+        assertEquals(1 to 1, pc.seen.size to pc.batches.size)
+    }
+
+    @Test
+    fun closed_while_the_pc_is_silent_the_connection_is_cut_at_once() {
+        val asked = CountDownLatch(1)
+        val cut = CountDownLatch(1)
+        val silent = object : AppsPort {
+            override fun open() = Answer.Ok(1L)
+            override fun list(handle: Long, seen: Long): Answer<PcApps?> {
+                asked.countDown()
+                cut.await(20, TimeUnit.SECONDS)
+                return Answer.Error(LinkCode.Unreachable)
+            }
+            override fun icons(handle: Long, ids: List<String>) = error("not asked")
+            override fun cut(handle: Long) = cut.countDown()
+        }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val feed = AppsFeed(silent, shelf, { says }, scope, Dispatchers.IO, { 0 }, { null })
+        feed.start(online = true)
+        assertTrue(asked.await(10, TimeUnit.SECONDS))
+        feed.stop()
+        assertTrue(cut.await(10, TimeUnit.SECONDS))
+        scope.cancel()
+    }
+
+    @Test
+    fun the_kept_list_comes_first_and_the_pc_is_asked_for_what_changed() = runTest {
+        shelf.saveList(shelf.pc()!!, pc.apps)
+        shelf.saveIcons(shelf.pc()!!, mapOf(app(1) to app(1).png))
+        val feed = feed()
+        // The PC is not reached: what the phone has, and no connection.
+        feed.want(ids(1..2))
+        feed.start(online = false)
+        runCurrent()
+        assertEquals(pc.apps.apps, feed.ui.value.apps)
+        assertEquals(setOf(app(1).id), feed.ui.value.icons.keys)
+        assertEquals(0L, pc.opened)
+
+        feed.stop()
+        feed.start(online = true)
+        runCurrent()
+        assertEquals(listOf(7L), pc.seen)
+        assertEquals("only the icon it does not have", listOf(ids(2..2)), pc.batches)
+
+        // A new app, and another icon for one of the old: only that icon is asked for.
+        pc.apps = PcApps(8, listOf(app(1, stamp = 2)) + pc.apps.apps.drop(1) + app(99))
+        val old = feed.ui.value.icons
+        feed.refresh()
+        runCurrent()
+        assertEquals(listOf(7L, 7L), pc.seen)
+        assertEquals(pc.apps.apps, feed.ui.value.apps)
+        assertEquals(ids(1..1), pc.batches.last())
+        assertEquals(2L, feed.ui.value.icons[app(1).id]?.stamp)
+        assertTrue(old[app(2).id] === feed.ui.value.icons[app(2).id])
+        assertEquals(pc.apps, shelf.list(shelf.pc()!!))
+    }
+
+    @Test
+    fun icons_come_12_at_a_time_and_the_rest_of_an_answer_is_asked_for_again() = runTest {
+        pc.fit = 5
+        val feed = feed()
+        feed.want(ids(1..14))
+        feed.start(online = true)
+        runCurrent()
+        assertEquals(listOf(ids(1..12), ids(6..14), ids(11..14)), pc.batches)
+        assertEquals(ids(1..14).toSet(), feed.ui.value.icons.keys)
+        // All of them are on the phone now: another opening asks for none.
+        feed.stop()
+        val next = feed()
+        next.want(ids(1..14))
+        next.start(online = true)
+        runCurrent()
+        assertEquals(3, pc.batches.size)
+        assertEquals(14, next.ui.value.icons.size)
+    }
+
+    @Test
+    fun what_scrolled_past_is_not_asked_for() = runTest {
+        val feed = feed()
+        feed.start(online = true)
+        for (row in 1..30 step 4) feed.want(ids(row..row + 3))
+        runCurrent()
+        assertEquals(listOf(ids(29..32)), pc.batches)
+    }
+
+    @Test
+    fun an_app_without_a_picture_is_asked_about_once() = runTest {
+        pc.without += app(2).id
+        val feed = feed()
+        feed.want(ids(1..3))
+        feed.start(online = true)
+        runCurrent()
+        feed.want(ids(2..4))
+        runCurrent()
+        assertEquals(listOf(ids(1..3), ids(4..4)), pc.batches)
+        assertNull(feed.ui.value.icons[app(2).id])
+    }
+
+    @Test
+    fun a_connection_the_pc_ended_is_made_anew_without_a_word() = runTest {
+        val feed = feed()
+        feed.start(online = true)
+        runCurrent()
+        pc.ended += 1
+        feed.want(ids(1..4))
+        runCurrent()
+        assertEquals(2L, pc.opened)
+        assertEquals(4, feed.ui.value.icons.size)
+        assertEquals(false, feed.ui.value.lost)
+    }
+
+    @Test
+    fun a_pc_that_does_not_answer_is_asked_again_ever_more_slowly() = runTest {
+        pc.down = LinkCode.Unreachable
+        val feed = feed()
+        feed.start(online = true)
+        runCurrent()
+        assertTrue(feed.ui.value.lost)
+        assertNull(feed.ui.value.apps)
+        advanceTimeBy(120_000)
+        assertTrue("${pc.opened} tries", pc.opened in 4..8)
+        pc.down = null
+        advanceTimeBy(31_000)
+        assertEquals(pc.apps.apps, feed.ui.value.apps)
+        assertEquals(false, feed.ui.value.lost)
+    }
+
+    @Test
+    fun icons_that_never_come_do_not_keep_the_others_waiting_for_ever() = runTest {
+        val stuck = ids(1..12)
+        val port = object : AppsPort by pc {
+            override fun icons(handle: Long, ids: List<String>) =
+                if (ids.any { it in stuck }) Answer.Error(LinkCode.Unreachable) else pc.icons(handle, ids)
+        }
+        val feed = AppsFeed(
+            port, shelf, { says }, backgroundScope, StandardTestDispatcher(testScheduler),
+            { testScheduler.currentTime }, { ImageBitmap(1, 1) },
+        )
+        feed.want(ids(1..16))
+        feed.start(online = true)
+        advanceTimeBy(60_000)
+        assertEquals(ids(13..16).toSet(), feed.ui.value.icons.keys)
+    }
+
+    @Test
+    fun a_tap_opens_the_app_and_a_second_one_right_after_does_nothing() = runTest {
+        val feed = feed()
+        feed.start(online = true)
+        runCurrent()
+        feed.open(app(1))
+        assertEquals(Said.Opening("App 1"), feed.ui.value.said?.words)
+        advanceTimeBy(900)
+        feed.open(app(1))
+        runCurrent()
+        assertEquals(listOf<Command>(Command.OpenApp(app(1).id)), sent)
+        advanceTimeBy(200)
+        feed.open(app(1))
+        runCurrent()
+        assertEquals(2, sent.size)
+        advanceTimeBy(5_000)
+        assertNull("only for a moment", feed.ui.value.said)
+    }
+
+    @Test
+    fun what_the_pc_says_no_to_is_said() = runTest {
+        val feed = feed()
+        feed.start(online = true)
+        runCurrent()
+        for ((code, words) in listOf(
+            LinkCode.Unavailable to Said.Locked,
+            LinkCode.Invalid to Said.Gone("App 1"),
+            LinkCode.Failed to Said.Refused("App 1"),
+            LinkCode.Unreachable to Said.NoAnswer,
+            LinkCode.Protocol to Said.NoAnswer,
+        )) {
+            says = Answer.Error(code)
+            advanceTimeBy(1_001)
+            feed.open(app(1))
+            runCurrent()
+            assertEquals(words, feed.ui.value.said?.words)
+        }
+        // Once more for the one that was gone, and only for that.
+        assertEquals(listOf(0L, 7L), pc.seen)
+    }
+
+    @Test
+    fun a_tap_still_reaches_the_pc_when_the_page_closes_at_once() = runTest {
+        val feed = feed()
+        feed.start(online = true)
+        runCurrent()
+        feed.open(app(3))
+        feed.stop()
+        runCurrent()
+        assertEquals(listOf<Command>(Command.OpenApp(app(3).id)), sent)
+    }
+
+    @Test
+    fun no_answer_is_still_said_when_the_pc_turns_out_to_be_gone() = runTest {
+        val feed = feed()
+        feed.start(online = true)
+        runCurrent()
+        says = Answer.Error(LinkCode.Unreachable)
+        feed.open(app(3))
+        runCurrent()
+        feed.stop()
+        feed.start(online = false)
+        runCurrent()
+        assertEquals(Said.NoAnswer, feed.ui.value.said?.words)
+        advanceTimeBy(4_001)
+        assertNull(feed.ui.value.said)
+    }
+
+    @Test
+    fun pins_stay_in_their_order_and_with_the_phone() = runTest {
+        val feed = feed()
+        feed.start(online = true)
+        runCurrent()
+        feed.pin(app(5).id, true)
+        feed.pin(app(2).id, true)
+        feed.pin(app(5).id, true)
+        // Closed right after: it is kept all the same.
+        feed.pin(app(9).id, true)
+        feed.stop()
+        runCurrent()
+        val next = feed()
+        next.start(online = false)
+        runCurrent()
+        assertEquals(listOf(5, 2, 9).map { app(it).id }, next.ui.value.pins)
+        next.pin(app(2).id, false)
+        runCurrent()
+        assertEquals(listOf(5, 9).map { app(it).id }, shelf.pins(shelf.pc()!!))
+    }
+
+    @Test
+    fun the_phone_does_not_hold_more_pictures_than_it_needs() = runTest {
+        pc.apps = PcApps(1, (1..400).map(::app))
+        val feed = feed()
+        feed.start(online = true)
+        for (from in 1..388 step 12) {
+            feed.want(ids(from..from + 11))
+            runCurrent()
+        }
+        assertTrue("${feed.ui.value.icons.size}", feed.ui.value.icons.size in 100..160)
+        assertNotNull(feed.ui.value.icons[app(396).id])
+        // Back at the top they come from the phone.
+        val asked = pc.batches.size
+        feed.want(ids(1..12))
+        runCurrent()
+        assertNotNull(feed.ui.value.icons[app(1).id])
+        assertEquals(asked, pc.batches.size)
+    }
+}
