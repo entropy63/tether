@@ -45,6 +45,8 @@ class SyncNotice(private val notices: Notices) {
     fun cleared(status: SyncStatus, audioOn: Boolean?) {
         if (state == State.Off || state == State.Hidden) return
         // A change, or a new start, brought the service's own back before this was told.
+        // One posted only just now may not be in Android's list yet: then two show until the
+        // next clear or the end of sync. The other way round, none at all, would be worse.
         if (state == State.Normal && notices.serviceShown()) return
         state = State.Returned
         notices.returned(status, audioOn)

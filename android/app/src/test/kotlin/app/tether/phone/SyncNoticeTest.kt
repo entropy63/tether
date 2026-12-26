@@ -11,6 +11,7 @@ import app.tether.phone.clip.SyncStatus
 import app.tether.phone.quick.SwitchReceiver
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -95,11 +96,11 @@ class SyncNoticeTest {
         start()
         clear(Notices.SERVICE_ID)
         notice.stopped()
-        assertEquals(listOf<Int>(), shown() - Notices.SERVICE_ID)
+        assertNull(manager.getNotification(Notices.RETURNED_ID))
         notice.cleared(SyncStatus.Off, null)
         notice.hide()
         notice.show(SyncStatus.Off, null)
-        assertEquals(null, manager.getNotification(Notices.RETURNED_ID))
+        assertNull(manager.getNotification(Notices.RETURNED_ID))
     }
 
     @Test
@@ -156,6 +157,28 @@ class SyncNoticeTest {
         notices.update(SyncStatus.Waiting)
         next.started()
         assertEquals(listOf(Notices.SERVICE_ID), shown())
+    }
+
+    @Test
+    fun a_leftover_goes_when_its_audio_button_is_pressed() {
+        // As in a new process: nothing has made the clipboard yet.
+        notices.returned(SyncStatus.Synced, true)
+        SwitchReceiver().onReceive(app, Intent(SwitchReceiver.AUDIO_OFF))
+        assertEquals(emptyList<Int>(), shown())
+        val service = Robolectric.buildService(ClipService::class.java).create().startCommand(0, 1)
+        try {
+            app.getSystemService(NotificationManager::class.java)
+                .notify(Notices.SERVICE_ID, shadowOf(service.get()).lastForegroundNotification)
+            SwitchReceiver().onReceive(app, Intent(SwitchReceiver.AUDIO_OFF))
+            assertEquals(listOf(Notices.SERVICE_ID), shown())
+            // One that stands for the running service is no leftover.
+            app.getSystemService(NotificationManager::class.java).cancel(Notices.SERVICE_ID)
+            SwitchReceiver().onReceive(app, Intent(SwitchReceiver.CLEARED))
+            SwitchReceiver().onReceive(app, Intent(SwitchReceiver.AUDIO_ON))
+            assertEquals(listOf(Notices.RETURNED_ID), shown())
+        } finally {
+            service.destroy()
+        }
     }
 
     @Test

@@ -13,10 +13,12 @@ class SwitchReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val app = context.applicationContext as TetherApp
         val notices = Notices(context)
+        // Made by any press: its start takes away a notice left by a process that Android ended.
+        val clipboard = app.clipboard
         when (intent.action) {
-            CANCEL_FILE -> intent.getStringExtra(EXTRA_ID)?.let(app.clipboard::cancelTransfer)
-            CLEARED -> app.clipboard.noticeCleared()
-            HIDE -> app.clipboard.hideNotice()
+            CANCEL_FILE -> intent.getStringExtra(EXTRA_ID)?.let(clipboard::cancelTransfer)
+            CLEARED -> clipboard.noticeCleared()
+            HIDE -> clipboard.hideNotice()
             SYNC_ON -> app.switches.setSync(true)
             SYNC_OFF -> {
                 app.switches.setSync(false)
