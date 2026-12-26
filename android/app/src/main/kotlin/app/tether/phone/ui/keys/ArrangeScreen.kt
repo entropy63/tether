@@ -94,11 +94,11 @@ private val DraftSaver = listSaver<PadLayout, String>({ it.encode() }, { PadLayo
 /** What the rows show here: every button there is, and none of them does anything. */
 private val Shown = KeysUi("", enabled = false, modifiers = true)
 
-/** The rows of "Keys & mouse" to be moved, resized and hidden. Nothing here reaches the PC. */
+/** The rows of "Keys" to be moved, resized and hidden. Nothing here reaches the PC. */
 @Composable
 fun ArrangeScreen(
     saved: PadLayout,
-    /** What the rows have on "Keys & mouse" with the phone upright, in dp. */
+    /** What the rows have on "Keys" with the phone upright, in dp. */
     room: Float,
     done: (PadLayout) -> Unit,
     cancel: () -> Unit,
@@ -331,7 +331,7 @@ private fun Grip(rows: Arranging, row: PadRow, held: Boolean) {
     ) { Glyph(R.drawable.ic_grip, 22.dp, if (held) colors.accent else colors.muted) }
 }
 
-/** A row as it is on "Keys & mouse", to look at only; the row around it has its name. */
+/** A row as it is on "Keys", to look at only; the row around it has its name. */
 @Composable
 private fun Buttons(row: PadRow) = Box(Modifier.clearAndSetSemantics {}) {
     when (row) {

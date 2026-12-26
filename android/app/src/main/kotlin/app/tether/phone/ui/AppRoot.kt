@@ -98,8 +98,10 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
     var screen by rememberSaveable { mutableStateOf(Screen.Home) }
     var mixerOpen by rememberSaveable { mutableStateOf(false) }
     val homeScroll = rememberScrollState()
-    /** The rows of "Keys & mouse" are being arranged. */
+    /** The rows of "Keys" are being arranged. */
     var arranging by rememberSaveable { mutableStateOf(false) }
+    /** Not saved: it is off each time the app starts. */
+    var airMouse by remember { mutableStateOf(false) }
 
     // Here and not on the pairing screen: the first pairing takes that screen away.
     val pairState by app.pairing.state.collectAsStateWithLifecycle()
@@ -299,6 +301,8 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
                             run = repository::send,
                             arranging = arranging,
                             arrange = { arranging = it },
+                            airOn = airMouse,
+                            switchAir = { airMouse = it },
                         )
 
                         Screen.Stats -> StatsTab(link, repository::stats)

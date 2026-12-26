@@ -2,6 +2,7 @@ package app.tether.phone
 
 import android.content.Intent
 import android.os.Bundle
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.LaunchedEffect
@@ -12,15 +13,17 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.tether.phone.clip.Notices
 import app.tether.phone.find.RingActivity
+import app.tether.phone.input.GivesVolumeKeys
 import app.tether.phone.ui.AppRoot
 import app.tether.phone.ui.theme.TetherTheme
 import app.tether.phone.ui.theme.colors
 import app.tether.phone.ui.theme.dress
 import kotlinx.coroutines.launch
 
-class MainActivity : ComponentActivity() {
+class MainActivity : ComponentActivity(), GivesVolumeKeys {
     private val app get() = application as TetherApp
     private var resumeAsked = false
+    override var volumeKeys: ((KeyEvent) -> Boolean)? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -44,6 +47,10 @@ class MainActivity : ComponentActivity() {
             TetherTheme(colors) { AppRoot(app) }
         }
     }
+
+    // Before anything else has it: Android changes the sound with what nobody took.
+    override fun dispatchKeyEvent(event: KeyEvent) =
+        volumeKeys?.invoke(event) == true || super.dispatchKeyEvent(event)
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)

@@ -1,7 +1,7 @@
 package app.tether.phone.ui.keys
 
 /**
- * The rows of "Keys & mouse", in the order of the design. [label] is for screen readers;
+ * The rows of "Keys", in the order of the design. [label] is for screen readers;
  * [height] in dp, the touch area has its own.
  */
 enum class PadRow(val id: String, val label: String, val height: Float) {

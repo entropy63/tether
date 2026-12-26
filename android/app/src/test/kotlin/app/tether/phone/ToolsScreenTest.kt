@@ -54,7 +54,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
-/** What a finger on "Keys & mouse" asks of the PC. */
+/** What a finger on "Keys" asks of the PC. */
 @RunWith(RobolectricTestRunner::class)
 @Config(qualifiers = "w412dp-h915dp-xhdpi")
 class KeysScreenTest {

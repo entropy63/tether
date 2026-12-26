@@ -1,12 +1,17 @@
 package app.tether.phone.ui.keys
 
 import android.content.Context
+import android.hardware.display.DisplayManager
 import android.net.wifi.WifiManager
+import android.os.SystemClock
+import android.view.Surface
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
@@ -14,18 +19,30 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LifecycleStartEffect
+import app.tether.phone.input.AirClick
+import app.tether.phone.input.AirMouse
+import app.tether.phone.input.AirPrefs
+import app.tether.phone.input.AirTools
+import app.tether.phone.input.AndroidCalls
+import app.tether.phone.input.AndroidMotion
+import app.tether.phone.input.Calls
+import app.tether.phone.input.GivesVolumeKeys
 import app.tether.phone.input.InputSession
 import app.tether.phone.input.InputUi
 import app.tether.phone.input.TouchpadPrefs
+import app.tether.phone.input.VolumeButtons
+import app.tether.phone.link.Blocked
 import app.tether.phone.link.Command
 import app.tether.phone.link.LinkUi
 import app.tether.phone.link.Phase
@@ -51,6 +68,10 @@ fun KeysTab(
     /** The rows are being moved, resized and hidden. */
     arranging: Boolean = false,
     arrange: (Boolean) -> Unit = {},
+    /** The air mouse is on. Not kept here: it stays on while another tab is open. */
+    airOn: Boolean = false,
+    switchAir: (Boolean) -> Unit = {},
+    airTools: AirTools = rememberAirTools(),
 ) {
     val state = link.state.takeIf { link.phase == Phase.Online }
     val online = state?.input == true
@@ -68,6 +89,7 @@ fun KeysTab(
     }
     LowLatencyWifi()
 
+    val air = remember(airTools) { AirMouse(airTools.motion, SystemClock::uptimeMillis) }
     val none = remember { MutableStateFlow(InputUi()) }
     val input by (session?.ui ?: none).collectAsState()
     var lost by remember { mutableIntStateOf(0) }
@@ -75,6 +97,7 @@ fun KeysTab(
     LaunchedEffect(session) {
         session?.lost?.collect {
             lost++
+            air.end()
             notice = "Did not reach the PC."
             lostLink()
         }
@@ -102,6 +125,22 @@ fun KeysTab(
     val feel = remember(session, state?.modifiers, state?.middle, pad.sensitivity) {
         TouchFeel(
             pad.sensitivity / 100f, session?.zoom?.takeIf { state?.modifiers == true }, state?.middle == true,
+        )
+    }
+
+    val airPrefs = remember { AirPrefs(context) }
+    var airSettings by remember { mutableStateOf(airPrefs.read()) }
+    var fullScreen by remember { mutableStateOf(false) }
+    if (airTools.motion.there) {
+        SideEffect {
+            air.settings = airSettings
+            air.on = airOn
+        }
+        AirLife(
+            air, airTools.calls,
+            possible = airOn && online && !fullScreen && !arranging,
+            blocked = input.blocked,
+            volume = airSettings.click == AirClick.Volume && input.connected,
         )
     }
 
@@ -158,6 +197,7 @@ fun KeysTab(
                     chosen = shownScreen,
                     choose = { shownScreen = it },
                     known = knownScreens,
+                    onFull = { fullScreen = it },
                 )
             }
         },
@@ -176,10 +216,72 @@ fun KeysTab(
             },
             arrange = { arrange(true) },
         ),
+        air = if (!airTools.motion.there) null else AirUi(
+            air, airOn, airSettings, switchAir,
+            change = {
+                airSettings = it
+                airPrefs.save(it)
+            },
+        ),
     )
 }
 
-/** What the rows of "Keys & mouse" have when the phone is upright and nothing else is shown, in dp. */
+@Composable
+private fun rememberAirTools(): AirTools {
+    val context = LocalContext.current
+    val view = LocalView.current
+    return remember(context, view) {
+        AirTools(AndroidMotion(context) { view.display?.rotation ?: Surface.ROTATION_0 }, AndroidCalls(context))
+    }
+}
+
+/** Everything that ends the air mouse but the person's own finger, and the volume buttons while it has them. */
+@Composable
+private fun AirLife(
+    air: AirMouse,
+    calls: Calls,
+    /** It is on, and the page is there with a PC that listens. */
+    possible: Boolean,
+    /** Windows refuses. */
+    blocked: Blocked?,
+    /** The volume buttons are to click, and the PC answers. */
+    volume: Boolean,
+) {
+    // Also when the page is left.
+    DisposableEffect(air, possible) { onDispose { air.end() } }
+    LifecycleResumeEffect(air) { onPauseOrDispose { air.end() } }
+    // The notifications pulled down, or a sheet of Tether's own.
+    val focused = LocalWindowInfo.current.isWindowFocused
+    LaunchedEffect(focused, blocked) { if (!focused || blocked != null) air.end() }
+    DisposableEffect(air, calls, possible) {
+        val unwatch = if (possible) calls.watch(air::end) else null
+        onDispose { unwatch?.invoke() }
+    }
+    val context = LocalContext.current
+    DisposableEffect(air, possible) {
+        // Not the configuration: from lying on one side to the other that stays the same.
+        val screens = context.getSystemService(DisplayManager::class.java)
+        val listener = object : DisplayManager.DisplayListener {
+            override fun onDisplayChanged(id: Int) = air.screenTurned()
+            override fun onDisplayAdded(id: Int) = Unit
+            override fun onDisplayRemoved(id: Int) = Unit
+        }
+        if (possible) screens.registerDisplayListener(listener, null)
+        onDispose { screens.unregisterDisplayListener(listener) }
+    }
+
+    // While it rings they are for the ringing, as always.
+    val taken by rememberUpdatedState { possible && volume && !calls.now }
+    val activity = LocalActivity.current as? GivesVolumeKeys
+    DisposableEffect(activity, air) {
+        val buttons = VolumeButtons { air.out(it) }
+        // For as long as the page is open: a press that was taken is taken to its end.
+        activity?.volumeKeys = { buttons.key(it, taken()) }
+        onDispose { activity?.volumeKeys = null }
+    }
+}
+
+/** What the rows of "Keys" have when the phone is upright and nothing else is shown, in dp. */
 @Composable
 internal fun uprightRoom(): Float {
     val density = LocalDensity.current

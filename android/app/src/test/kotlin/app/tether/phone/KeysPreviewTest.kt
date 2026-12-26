@@ -110,7 +110,7 @@ class KeysPreviewTest {
         val settings = compose.onNodeWithContentDescription("Preview settings").getUnclippedBoundsInRoot()
         assertEquals(14f, settings.left.value, 0.5f)
         assertEquals(370f, full().right.value, 0.5f)
-        assertEquals(18f, text("Keys & mouse").left.value, 0.5f)
+        assertEquals(18f, tag("title").left.value, 0.5f)
         val switch = compose.onNodeWithContentDescription("Touchpad settings").getUnclippedBoundsInRoot()
         assertEquals(366f, switch.right.value, 0.5f)
     }

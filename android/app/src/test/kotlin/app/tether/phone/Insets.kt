@@ -35,7 +35,7 @@ fun ComposeContentTestRule.insets(activity: ComponentActivity, navigation: Int, 
     waitForIdle()
 }
 
-/** "Keys & mouse" between Android's bars, as the app has it: with the keyboard up, above that and without the tabs. */
+/** "Keys" between Android's bars, as the app has it: with the keyboard up, above that and without the tabs. */
 @Composable
 fun Phone(content: @Composable () -> Unit) {
     val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0

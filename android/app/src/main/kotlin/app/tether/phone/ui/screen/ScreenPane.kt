@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -27,9 +26,9 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.keepScreenOn
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layoutId
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -321,12 +320,6 @@ private fun Chip(
 
 @Composable
 internal fun Picture(onSurface: OnSurface) {
-    val view = LocalView.current
-    // Watching is not touching: the phone's screen stays on meanwhile.
-    DisposableEffect(view) {
-        view.keepScreenOn = true
-        onDispose { view.keepScreenOn = false }
-    }
     AndroidView(
         { context ->
             SurfaceView(context).apply {
@@ -337,7 +330,8 @@ internal fun Picture(onSurface: OnSurface) {
                 })
             }
         },
-        Modifier.fillMaxSize(),
+        // Watching is not touching: the phone's screen stays on meanwhile.
+        Modifier.fillMaxSize().keepScreenOn(),
     )
 }
 

@@ -23,6 +23,7 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -39,6 +40,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -52,6 +54,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import app.tether.phone.R
+import app.tether.phone.input.AirTouch
 import app.tether.phone.input.InputEvent
 import app.tether.phone.input.Latch
 import app.tether.phone.input.MouseButton
@@ -80,6 +83,10 @@ internal fun Pad(
     /** And whether it is Windows that refuses. */
     message: Pair<String, Boolean>?,
     act: (List<InputEvent>) -> Unit,
+    /** `null` on a phone without a gyroscope. */
+    air: AirUi? = null,
+    /** The settings are beside it. */
+    tuning: Boolean = false,
     lifted: () -> Unit,
 ) {
     val colors = LocalColors.current
@@ -88,9 +95,14 @@ internal fun Pad(
     val currentAct by rememberUpdatedState(act)
     val currentLifted by rememberUpdatedState(lifted)
     val currentFeel by rememberUpdatedState(feel)
-    val touchpad = remember {
-        Touchpad(
-            out = { currentAct(listOf(it)) },
+    val mouse = air?.mouse
+    val place = remember { Place() }
+    val density = LocalDensity.current.density
+    /** Where the circle is drawn, for the fingers. */
+    val circle = remember { arrayOfNulls<Round>(1) }
+    val touchpad = remember(mouse, density) {
+        val pad = Touchpad(
+            out = { if (mouse?.passes(it) != false) currentAct(listOf(it)) },
             later = { millis, run ->
                 val job = scope.launch {
                     delay(millis)
@@ -103,8 +115,13 @@ internal fun Pad(
             zoom = { currentFeel.zoom },
             middle = { currentFeel.middle },
         )
+        if (mouse == null) return@remember pad
+        AirTouch(mouse, pad) { x, y ->
+            val from = place.inRoot
+            mouse.on && circle[0]?.holds(x - from.x / density, y - from.y / density) == true
+        }
     }
-    val place = remember { Place() }
+    val showing = air?.on == true
     val shape = RoundedCornerShape(22.dp)
     Box(Modifier.fillMaxSize()) {
         Box(
@@ -130,11 +147,17 @@ internal fun Pad(
                     )
                     .padding(vertical = 4.dp),
             ) {
-                Box(Modifier.padding(bottom = 8.dp)) { Glyph(R.drawable.ic_mouse, 30.dp, colors.muted) }
-                Label(
-                    "Drag to move.\nTap to click.", inter(13.5f, 450, 1.5f),
-                    color = colors.muted, align = TextAlign.Center,
-                )
+                if (!showing) {
+                    Box(Modifier.padding(bottom = 8.dp)) { Glyph(R.drawable.ic_mouse, 30.dp, colors.muted) }
+                    Label(
+                        "Drag to move.\nTap to click.", inter(13.5f, 450, 1.5f),
+                        color = colors.muted, align = TextAlign.Center,
+                    )
+                }
+            }
+            if (air != null && showing) {
+                val moving by air.mouse.moving.collectAsState()
+                AirCircle(air, moving, enabled, strip, tuning, act) { circle[0] = it }
             }
             // Left is left also on a phone that reads from right to left.
             val (left, right) = AbsoluteAlignment.CenterLeft to AbsoluteAlignment.CenterRight

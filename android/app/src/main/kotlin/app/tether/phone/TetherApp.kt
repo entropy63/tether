@@ -92,7 +92,7 @@ class TetherApp : Application() {
         SystemClock::elapsedRealtime,
     )
 
-    /** The preview of the PC's screen in "Keys & mouse": the video has a connection of its own. */
+    /** The preview of the PC's screen in "Keys": the video has a connection of its own. */
     val screenTools by lazy {
         val network = AndroidNetwork(this)
         val port = LinkScreenPort(link, store, network) { hasLocalNetwork(this) }
@@ -101,7 +101,7 @@ class TetherApp : Application() {
         }
     }
 
-    /** For one visit to "Keys & mouse": input has a session of its own. */
+    /** For one visit to "Keys": input has a session of its own. */
     fun inputSession() = InputSession(
         LinkInputPort(link, store, AndroidNetwork(this)) { hasLocalNetwork(this) },
         scope,
