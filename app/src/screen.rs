@@ -99,6 +99,7 @@ fn show_bar(app: &AppHandle) {
         }
         let built = WebviewWindowBuilder::new(&app, BAR, WebviewUrl::App("screenbar.html".into()))
             .initialization_script(theme::page_start(&app))
+            .on_page_load(theme::page_loaded)
             .title("Tether screen sharing")
             .inner_size(BAR_WIDTH, BAR_HEIGHT)
             .decorations(false)

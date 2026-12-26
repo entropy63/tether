@@ -69,6 +69,11 @@ select:disabled,.bt:disabled{opacity:.42}
 .pick input{position:absolute;inset:0;opacity:0}
 .pick .bt:has(:checked){background:var(--sel);color:var(--seltx);box-shadow:inset 0 0 0 1.5px var(--acc)}
 .pick .bt:has(:focus-visible){outline:2px solid var(--acc);outline-offset:2px}
+/* High contrast takes the colors away: a ring inside the chosen one, two with the focus. */
+@media (forced-colors:active){
+  .pick .bt:has(:checked){outline:3px solid Highlight;outline-offset:-3px}
+  .pick .bt:has(:checked:focus-visible){outline:6px double Highlight;outline-offset:-2px}
+}
 
 .bt.ic{display:grid;place-items:center;width:38px;padding:8px 0;flex:none}
 .bt.ic[aria-pressed="true"]{background:var(--sel);color:var(--seltx)}

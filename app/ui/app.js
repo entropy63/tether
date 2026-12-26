@@ -295,17 +295,26 @@
 
   /* ---------- Theme ---------- */
 
-  let choosing = 0; // choices still being saved: only the last one's answer is shown
+  // One choice is saved at a time. Of those made meanwhile (a held arrow key) only the
+  // newest is saved after it, and only then is the saved one shown.
+  let saving = false;
+  let newest = null;
 
   function renderTheme() {
-    if (choosing) return;
+    if (saving) return;
     for (const radio of document.getElementsByName("theme")) radio.checked = radio.value === state.settings.theme;
   }
 
   async function chooseTheme(theme) {
-    choosing += 1;
-    await call("set_theme", { theme });
-    choosing -= 1;
+    newest = theme;
+    if (saving) return;
+    saving = true;
+    while (newest) {
+      const next = newest;
+      newest = null;
+      await call("set_theme", { theme: next });
+    }
+    saving = false;
     renderTheme();
   }
 

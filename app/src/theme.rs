@@ -4,6 +4,7 @@
 
 use std::sync::Mutex;
 
+use tauri::webview::{PageLoadEvent, PageLoadPayload};
 use tauri::window::Color;
 use tauri::{AppHandle, Manager, WebviewWindow, Window, WindowEvent};
 use tether_core::Theme;
@@ -39,6 +40,18 @@ pub fn page_start(app: &AppHandle) -> &'static str {
     }
 }
 
+fn mark(window: &WebviewWindow, black: bool) {
+    let _ = window.eval(format!("window.setBlack({black})"));
+}
+
+/// The choice may have changed between `page_start` and now, when the page could not be
+/// told yet. On the main thread: a change saved after this look reaches the page after it.
+pub fn page_loaded(window: WebviewWindow, load: PageLoadPayload<'_>) {
+    if load.event() == PageLoadEvent::Finished {
+        mark(&window, chosen(window.app_handle()) == Theme::Black);
+    }
+}
+
 /// Show the saved choice in every window. Not for the main thread, which does the work.
 pub fn apply(app: &AppHandle) {
     // Two quick choices: the later one must also be the last one shown.
@@ -46,19 +59,15 @@ pub fn apply(app: &AppHandle) {
     let _turn = TURN.lock().unwrap_or_else(|p| p.into_inner());
     let theme = chosen(app);
     let windows = app.webview_windows();
-    let mark = |black: bool| {
-        for window in windows.values() {
-            let _ = window.eval(format!("window.setBlack({black})"));
-        }
-    };
+    let mark_all = |black: bool| windows.values().for_each(|window| mark(window, black));
     popup::change_colors(app, || {
         // In between a page would show Dark: so the mark goes on first and comes off last.
         if theme == Theme::Black {
-            mark(true);
+            mark_all(true);
             app.set_theme(native(theme));
         } else {
             app.set_theme(native(theme));
-            mark(false);
+            mark_all(false);
         }
         windows.values().for_each(paint);
     });

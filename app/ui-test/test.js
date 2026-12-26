@@ -1096,6 +1096,63 @@ test("a theme that could not be saved is not shown as chosen", "index.html", {},
   assert.equal(await page.textContent("#error"), "Could not save the setting. Is the disk full?");
 });
 
+// Clicks these themes one right after the other, as a held arrow key does.
+const quickly = (page, ...names) => page.evaluate((all) => {
+  for (const name of all) document.querySelector('[name="theme"][value="' + name + '"]').click();
+}, names);
+
+test("of quick choices the last one is saved last", "index.html", {}, async (page) => {
+  await general(page);
+  await page.evaluate(() => { window.__mock.slow.set_theme = [120, 60, 10]; });
+  await quickly(page, "dark", "light", "black");
+  assert.deepEqual(await theme(page), ["black"]);
+  await page.waitForTimeout(60);
+  assert.equal(await count(page, "set_theme"), 1, "one at a time");
+  await page.waitForTimeout(240);
+  assert.deepEqual((await calls(page, "set_theme")).map((c) => c.theme), ["dark", "black"]);
+  assert.equal(await page.evaluate(() => window.__mock.state().settings.theme), "black");
+  assert.deepEqual(await theme(page), ["black"]);
+  assert.equal(await behind(page), BLACK.win);
+});
+
+test("when the second of two quick choices is not saved, the first is shown", "index.html", {}, async (page) => {
+  await general(page);
+  await page.evaluate(() => { window.__mock.slow.set_theme = [60, 120]; });
+  await quickly(page, "black", "light");
+  await page.waitForFunction(() => window.__mock.named("set_theme").length === 2);
+  await page.evaluate(() => { window.__mock.fail.set_theme = "Could not save the setting. Is the disk full?"; });
+  await page.waitForTimeout(240);
+  assert.equal(await page.evaluate(() => window.__mock.state().settings.theme), "black");
+  assert.deepEqual(await theme(page), ["black"]);
+  assert.equal(await behind(page), BLACK.win);
+  assert.ok(await visible(page, "#error"));
+  await page.evaluate(() => { window.__mock.fail = {}; });
+  await quickly(page, "dark");
+  await settle(page);
+  assert.deepEqual(await theme(page), ["dark"], "and choosing still works");
+});
+
+test("in high contrast the chosen theme is seen, and the focus on it", "index.html", {}, async (page) => {
+  await page.emulateMedia({ forcedColors: "active" });
+  await general(page);
+  const outline = (name) => page.locator("#page-general label", { hasText: name }).evaluate((x) => {
+    const s = getComputedStyle(x);
+    return s.outlineStyle === "none" ? "none" : [s.outlineStyle, s.outlineWidth, s.outlineOffset].join(" ");
+  });
+  const chosen = await outline("System");
+  assert.notEqual(chosen, "none");
+  assert.equal(await outline("Dark"), "none");
+  await page.locator('[data-page="general"]').focus();
+  await page.keyboard.press("Tab");
+  const both = await outline("System");
+  assert.ok(both !== "none" && both !== chosen, "focus on the chosen one: " + both);
+  // Focused but not chosen, as while an earlier choice comes back after a failed save.
+  await page.evaluate(() => { document.querySelector('[name="theme"][value="dark"]').checked = true; });
+  const focus = await outline("System");
+  assert.ok(focus !== "none" && focus !== chosen && focus !== both, "focus alone: " + focus);
+  assert.equal(await outline("Dark"), chosen);
+});
+
 for (const file of ["index.html", "popup.html"]) {
   test("Black in " + file + " is Dark with seven other colors", file, { scheme: "black" }, async (page) => {
     assert.equal(await behind(page), "#000000");
@@ -1134,8 +1191,22 @@ for (const file of ["index.html", "popup.html", "screenbar.html"]) {
   });
 }
 
+const rust = fs.readFileSync(path.join(__dirname, "..", "src", "theme.rs"), "utf8");
+
+test("the pages know the two names theme.rs calls them by", "index.html", {}, async (page) => {
+  const start = rust.match(/"(window\.\w+ = true;)"/)[1];
+  const change = rust.match(/"(window\.\w+\()\{black\}\)"/)[1];
+  const black = () => page.evaluate(() => document.documentElement.hasAttribute("data-black"));
+  await page.evaluate(change + "true)");
+  assert.equal(await black(), true);
+  await page.evaluate(change + "false)");
+  assert.equal(await black(), false);
+  await page.addInitScript(start);
+  await page.reload();
+  assert.equal(await black(), true);
+});
+
 test("the windows are painted in the colors of their pages", "index.html", {}, async (page) => {
-  const rust = fs.readFileSync(path.join(__dirname, "..", "src", "theme.rs"), "utf8");
   const painted = (name) => rust.match(new RegExp("const " + name + ": .*= \\[(.*)\\];"))[1]
     .match(/0x[0-9A-F]{6}/g).map((x) => x.replace("0x", "#"));
   const shown = [];

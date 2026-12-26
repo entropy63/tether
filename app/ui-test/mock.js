@@ -96,6 +96,7 @@
     calls: [],
     fail: {}, // command -> message to throw
     delay: config.delay || 0,
+    slow: {}, // command -> how long its next replies take, one by one
     sending: null, // the file being sent from the phone controls
     emit(name, payload) {
       (listeners[name] || []).forEach((f) => f({ event: name, payload }));
@@ -246,6 +247,8 @@
       async invoke(cmd, args) {
         mock.calls.push({ cmd, args: args === undefined ? undefined : copy(args), at: performance.now() });
         if (mock.delay && cmd === "clip_list") await new Promise((r) => setTimeout(r, mock.delay));
+        const wait = mock.slow[cmd]?.shift();
+        if (wait) await new Promise((r) => setTimeout(r, wait));
         if (mock.fail[cmd]) throw mock.fail[cmd];
         if (!commands[cmd]) throw "Unknown command " + cmd;
         return commands[cmd](args || {});
