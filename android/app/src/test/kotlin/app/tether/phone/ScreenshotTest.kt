@@ -23,6 +23,14 @@ import app.tether.phone.link.TvSettings
 import app.tether.phone.link.GpuStats
 import app.tether.phone.link.DiskStats
 import app.tether.phone.link.AudioOutput
+import android.graphics.Canvas
+import android.graphics.ColorFilter
+import android.graphics.Paint
+import android.graphics.PixelFormat
+import android.graphics.drawable.Drawable
+import android.view.SurfaceView
+import android.view.View
+import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
@@ -583,10 +591,46 @@ class ScreenshotTest(private val theme: String) {
         shot("keys-preview-scale-trial")
     }
 
-    private fun full(name: String, touch: Boolean, menu: Boolean) {
-        val screens = listOf(PcScreen(0, "Main screen", true), PcScreen(1, "TV", false))
-        val ui = ScreenUi(ScreenPhase.Showing, ScreenInfo(screens, 0, 1280, 720), 0.5f to 0.5f)
-        show { FullScreenContent(PaneUi(ui, Quality.WIFI), touch, { _, _ -> }, FullActions(), menu) }
+    private fun surface(view: View): SurfaceView? = view as? SurfaceView
+        ?: (view as? ViewGroup)?.let { group -> (0 until group.childCount).firstNotNullOfOrNull { surface(group.getChildAt(it)) } }
+
+    /** A window that nearly touches the edges of the PC's screen, and its taskbar. */
+    private object Desktop : Drawable() {
+        override fun draw(canvas: Canvas) {
+            val paint = Paint()
+            fun box(color: Long, left: Float, top: Float, right: Float, bottom: Float) {
+                paint.color = color.toInt()
+                val (wide, high) = bounds.width() to bounds.height()
+                canvas.drawRect(left * wide, top * high, right * wide, bottom * high, paint)
+            }
+            box(0xFF2C6E85, 0f, 0f, 1f, 1f)
+            box(0xFFFFFFFF, 0.02f, 0.03f, 0.98f, 0.9f)
+            box(0xFFE4E9F2, 0.02f, 0.03f, 0.98f, 0.08f)
+            box(0xFFE4E9F2, 0f, 0.94f, 1f, 1f)
+            for (i in 0..4) box(0xFF8B7CFF, 0.44f + i * 0.025f, 0.955f, 0.455f + i * 0.025f, 0.985f)
+        }
+
+        override fun setAlpha(alpha: Int) = Unit
+        override fun setColorFilter(filter: ColorFilter?) = Unit
+        @Deprecated("Deprecated in Java")
+        override fun getOpacity() = PixelFormat.OPAQUE
+    }
+
+    private fun full(
+        name: String,
+        touch: Boolean,
+        menu: Boolean,
+        fill: Boolean = false,
+        text: Float = 1f,
+        screens: List<PcScreen> = listOf(PcScreen(0, "Main screen", true), PcScreen(1, "TV", false)),
+        pointer: Pair<Float, Float> = 0.5f to 0.5f,
+        act: () -> Unit = {},
+    ) {
+        val ui = ScreenUi(ScreenPhase.Showing, ScreenInfo(screens, 0, 1280, 720), pointer)
+        show { sized(text) { FullScreenContent(PaneUi(ui, Quality.WIFI), touch, { _, _ -> }, FullActions(), menu, fill) } }
+        // There is no video here: something to see what is cut off by.
+        if (fill) surface(compose.activity.window.decorView)!!.foreground = Desktop
+        act()
         shot(name)
     }
 
@@ -597,6 +641,37 @@ class ScreenshotTest(private val theme: String) {
     @Test
     @Config(qualifiers = "w824dp-h384dp-land-xhdpi")
     fun full_screen_menu() = full("full-screen-menu", touch = true, menu = true)
+
+    @Test
+    @Config(qualifiers = "w824dp-h384dp-land-xhdpi")
+    fun full_screen_menu_with_large_text() = full("full-screen-menu-large", touch = true, menu = true, fill = true, text = 2f)
+
+    @Test
+    @Config(qualifiers = "w824dp-h384dp-land-xhdpi")
+    fun full_screen_menu_with_many_screens() {
+        val five = (0..4).map { PcScreen(it, if (it == 0) "Main screen" else "Screen ${it + 1}", it == 0) }
+        full("full-screen-menu-many", touch = false, menu = true, fill = true, screens = five)
+    }
+
+    @Test
+    @Config(qualifiers = "w824dp-h384dp-land-xhdpi")
+    fun full_screen_fill() = full("full-screen-fill", touch = false, menu = false, fill = true, pointer = 0.7f to 0.96f)
+
+    /** After three seconds the buttons are no more than hinted at. */
+    @Test
+    @Config(qualifiers = "w824dp-h384dp-land-xhdpi")
+    fun full_screen_fill_faded() = full("full-screen-fill-faded", touch = false, menu = false, fill = true) {
+        compose.mainClock.advanceTimeBy(4_000)
+    }
+
+    @Test
+    @Config(qualifiers = "w824dp-h384dp-land-xhdpi")
+    fun full_screen_fill_by_touch() = full("full-screen-fill-touch", touch = true, menu = false, fill = true)
+
+    // About the room that is left above the phone's keyboard.
+    @Test
+    @Config(qualifiers = "w824dp-h150dp-land-xhdpi")
+    fun full_screen_fill_while_typing() = full("full-screen-fill-typing", touch = true, menu = false, fill = true)
 
     @Test
     fun keys_toggles() {

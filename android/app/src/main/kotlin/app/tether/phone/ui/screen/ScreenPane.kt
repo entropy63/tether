@@ -106,6 +106,7 @@ fun ScreenPane(
     run: (Command) -> Unit = {},
     /** Choose another of the PC's screens. */
     pick: () -> Unit = {},
+    pointer: () -> Pair<Float, Float>? = { ui.screen.pointer },
 ) {
     val colors = LocalColors.current
     val info = ui.screen.info
@@ -140,7 +141,7 @@ fun ScreenPane(
             ) {
                 if (!ui.waiting) {
                     Picture(onSurface)
-                    Pointer(ui.screen.pointer)
+                    Pointer(pointer)
                 }
                 if (message != null) {
                     Box(
@@ -322,11 +323,14 @@ internal fun Picture(onSurface: OnSurface) {
     )
 }
 
-/** An arrow where the PC's pointer is: it is sent apart from the video. */
+/**
+ * An arrow where the PC's pointer is: it is sent apart from the video, up to 60 times a
+ * second. So it is asked for only while drawing, and nothing is composed again for it.
+ */
 @Composable
-internal fun Pointer(at: Pair<Float, Float>?) {
-    if (at == null) return
+internal fun Pointer(pointer: () -> Pair<Float, Float>?) {
     Canvas(Modifier.fillMaxSize()) {
+        val at = pointer() ?: return@Canvas
         val (x, y) = size.width * at.first to size.height * at.second
         val unit = 1.dp.toPx()
         val arrow = Path().apply {

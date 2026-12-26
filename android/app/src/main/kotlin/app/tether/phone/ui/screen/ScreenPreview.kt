@@ -5,6 +5,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -67,6 +68,7 @@ fun ScreenPreview(
     var full by remember { mutableStateOf(false) }
     var leaving by remember { mutableStateOf(false) }
     var touch by remember { mutableStateOf(tools.prefs.touch) }
+    var fill by remember { mutableStateOf(tools.prefs.fill) }
     val decoder = remember { VideoDecoder() }
     var session by remember { mutableStateOf<ScreenSession?>(null) }
     val active = inline || full
@@ -102,9 +104,12 @@ fun ScreenPreview(
     }
 
     val none = remember { MutableStateFlow(ScreenUi()) }
-    val ui by (session?.ui ?: none).collectAsState()
+    val latest = (session?.ui ?: none).collectAsState()
+    // The pointer moves many times a second: only what draws it looks at it.
+    val ui by remember(latest) { derivedStateOf { latest.value.copy(pointer = null) } }
+    val pointer = { latest.value.pointer }
     val told = ui.info?.screens
-    LaunchedEffect(told) { if (told != null) known.value = told }
+    LaunchedEffect(told, known) { if (told != null) known.value = told }
     val screens = told ?: known.value
     // The one in the picture; before there is a picture, the one asked for.
     val shown = screens.firstOrNull { it.id == (ui.info?.screen ?: chosen) }
@@ -127,6 +132,8 @@ fun ScreenPreview(
         tapped = true
         tries++
     }
+    // The main one is shown without a choice: the picture need not start again for it.
+    val show: (Int) -> Unit = { if (it != shown?.id || chosen != null) choose(it) }
     if (inline && !full) {
         ScreenPane(
             pane, onSurface, start,
@@ -135,12 +142,13 @@ fun ScreenPreview(
             fullScreen = { full = true },
             run = run,
             pick = { picking = true },
+            pointer = pointer,
         )
     }
     if (full) {
         if (!leaving) LyingDown()
         FullScreen(
-            pane, touch, onSurface,
+            pane, touch, fill, onSurface,
             FullActions(
                 send = send,
                 start = start,
@@ -149,11 +157,16 @@ fun ScreenPreview(
                     tools.prefs.touch = it
                 },
                 settings = { settings = true },
-                nextScreen = { choose(screens[(screens.indexOf(shown) + 1) % screens.size].id) },
+                screen = show,
+                fill = {
+                    fill = it
+                    tools.prefs.fill = it
+                },
                 exit = { leaving = true },
                 feel = feel,
                 lifted = lifted,
             ),
+            pointer,
         )
     }
     if (settings) {
@@ -172,8 +185,7 @@ fun ScreenPreview(
     LaunchedEffect(screens.size > 1) { if (screens.size < 2) picking = false }
     if (picking && screens.size > 1) {
         ScreenPickerSheet(screens, shown?.id, {
-            // The main one is shown without a choice: the picture need not start again for it.
-            if (it != shown?.id || chosen != null) choose(it)
+            show(it)
             picking = false
         }) { picking = false }
     }
