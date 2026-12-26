@@ -274,10 +274,9 @@ private fun AirLife(
     val taken by rememberUpdatedState { possible && volume && !calls.now }
     val activity = LocalActivity.current as? GivesVolumeKeys
     DisposableEffect(activity, air) {
-        val buttons = VolumeButtons { air.out(it) }
-        // For as long as the page is open: a press that was taken is taken to its end.
-        activity?.volumeKeys = { buttons.key(it, taken()) }
-        onDispose { activity?.volumeKeys = null }
+        val page = VolumeButtons.Page({ taken() }) { air.out(it) }
+        activity?.volumeButtons?.page = page
+        onDispose { activity?.volumeButtons?.run { if (this.page === page) this.page = null } }
     }
 }
 

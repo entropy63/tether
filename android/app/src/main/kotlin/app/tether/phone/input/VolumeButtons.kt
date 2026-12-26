@@ -2,36 +2,46 @@ package app.tether.phone.input
 
 import android.view.KeyEvent
 
-/** An activity that lets someone else have the volume buttons before Android gets them. */
+/** An activity whose volume buttons a page may have before Android gets them. */
 interface GivesVolumeKeys {
-    /** Says whether it took the key. */
-    var volumeKeys: ((KeyEvent) -> Boolean)?
+    val volumeButtons: VolumeButtons
 }
 
-/** Volume up as the left mouse button and volume down as the right one, for as long as they are held. */
-class VolumeButtons(private val out: (InputEvent) -> Unit) {
-    /** The ones whose press was taken: all the rest of it is too, or the sound would change after all. */
-    private val pressed = HashSet<Int>()
+/**
+ * Volume up as the left mouse button and volume down as the right one, for as long as they are held.
+ * It outlives the pages: a press that was taken is taken to its end, or the sound would change after all.
+ */
+class VolumeButtons {
+    /** Who has them now: whether a press may begin, and where it goes. */
+    class Page(val allowed: () -> Boolean, val out: (InputEvent) -> Unit)
 
-    /** Whether it was taken. A press begins only when [allowed]. */
-    fun key(event: KeyEvent, allowed: Boolean): Boolean {
+    var page: Page? = null
+
+    /** The ones whose press was taken, and by whom. */
+    private val pressed = HashMap<Int, Page>()
+
+    /** Whether it was taken. */
+    fun key(event: KeyEvent): Boolean {
         val code = event.keyCode
         val button = when (code) {
             KeyEvent.KEYCODE_VOLUME_UP -> MouseButton.Left
             KeyEvent.KEYCODE_VOLUME_DOWN -> MouseButton.Right
             else -> return false
         }
+        // Those of a headset or a remote are not on the phone in the hand.
+        if (event.device?.isExternal == true) return false
         when (event.action) {
             KeyEvent.ACTION_DOWN -> {
                 if (event.repeatCount > 0) return code in pressed
                 pressed.remove(code)
-                if (!allowed) return false
-                pressed.add(code)
-                out(InputEvent.Button(button, true))
+                val now = page?.takeIf { it.allowed() } ?: return false
+                pressed[code] = now
+                now.out(InputEvent.Button(button, true))
             }
             KeyEvent.ACTION_UP -> {
-                if (!pressed.remove(code)) return false
-                out(InputEvent.Button(button, false))
+                val from = pressed.remove(code) ?: return false
+                // A page that was left has let go already.
+                if (from === page) from.out(InputEvent.Button(button, false))
             }
         }
         return true
