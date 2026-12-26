@@ -461,7 +461,7 @@ class ScreenPreviewTest {
 
     @Test
     @Config(qualifiers = "w384dp-h800dp-xhdpi")
-    fun while_typing_the_picture_is_in_the_middle_and_the_button_at_the_edge() {
+    fun in_a_low_window_the_picture_is_in_the_middle_and_the_button_at_the_edge() {
         val picture = stands(high = 120.dp)
         assertEquals(192f, (picture.left + picture.right).value / 2, 0.5f)
         val full = box(compose.onNodeWithContentDescription("Full screen"))
@@ -471,7 +471,7 @@ class ScreenPreviewTest {
 
     @Test
     @Config(qualifiers = "w384dp-h800dp-xhdpi")
-    fun while_typing_the_picture_gives_way_no_more_than_the_button_needs() {
+    fun in_a_low_window_the_picture_gives_way_no_more_than_the_button_needs() {
         // 170 high and 302 wide: in the middle it would leave 41.
         val picture = stands(high = 170.dp)
         assertEquals(384f - 14 - 56, picture.right.value, 0.5f)

@@ -9,13 +9,16 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.absolutePadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -37,11 +40,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -50,8 +55,13 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import app.tether.phone.R
 import app.tether.phone.input.AirTouch
@@ -312,12 +322,24 @@ private fun Modifier.turned() = layout { measurable, constraints ->
 }
 
 @Composable
-internal fun ClicksRow(enabled: Boolean, act: (List<InputEvent>) -> Unit) {
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        HoldButton("Left click", MouseButton.Left, enabled, act, Modifier.weight(1f))
-        HoldButton("Right click", MouseButton.Right, enabled, act, Modifier.weight(1f))
+internal fun ClicksRow(
+    enabled: Boolean,
+    wide: Dp = Dp.Unspecified,
+    hide: (() -> Unit)? = null,
+    act: (List<InputEvent>) -> Unit,
+) {
+    val words = listOf("Left click", "Right click")
+    // Beside the key less is left: rather smaller words than cut ones.
+    val most = if (hide == null) Float.MAX_VALUE else upTo((wide - HIDE_KEY - 20.dp) / 2, words, CLICK_STYLE)
+    EndingWith(hide, 56.dp, 10.dp) {
+        TextUpTo(most) {
+            HoldButton(words[0], MouseButton.Left, enabled, act, Modifier.weight(1f))
+            HoldButton(words[1], MouseButton.Right, enabled, act, Modifier.weight(1f))
+        }
     }
 }
+
+private val CLICK_STYLE = inter(14f, 700)
 
 /** Down is down for as long as the finger stays on it, so that it can drag. */
 @Composable
@@ -371,39 +393,59 @@ private fun HoldButton(
         contentAlignment = Alignment.Center,
     ) {
         CompositionLocalProvider(LocalContentColor provides if (pressed) colors.onSelected else colors.text) {
-            Label(label, inter(14f, 700))
+            Label(label, CLICK_STYLE)
         }
     }
 }
 
 @Composable
-internal fun ModifiersRow(ui: KeysUi, tap: (PcModifier) -> Unit) {
+internal fun ModifiersRow(
+    ui: KeysUi,
+    /** What the row has; without it nothing is measured. */
+    wide: Dp = Dp.Unspecified,
+    hide: (() -> Unit)? = null,
+    tap: (PcModifier) -> Unit,
+) = EndingWith(hide, TOGGLE_HEIGHT, 8.dp) {
     if (ui.modifiers) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            PcModifier.entries.forEach { each ->
-                Toggle(each, ui.mods[each] ?: Latch.Off, ui.enabled, Modifier.weight(1f)) { tap(each) }
-            }
+        val keys = PcModifier.entries
+        val each = shared(wide, keys.size, 8.dp, hide)
+        val most = minOf(
+            upTo(each, keys.map { it.label }, TOGGLE_STYLE), upTo(each - LOCK - 2.dp, listOf("locked"), LATCH_STYLE),
+        )
+        keys.forEach { key ->
+            Toggle(key, ui.mods[key] ?: Latch.Off, ui.enabled, most, Modifier.weight(1f)) { tap(key) }
         }
-        return
-    }
-    Box(Modifier.fillMaxWidth().height(TOGGLE_HEIGHT), Alignment.Center) {
-        TextUpTo {
-            Label(
-                "Update Tether on the PC for Ctrl, Win, Alt and Shift.",
-                inter(12f, 550, 1.3f), color = LocalColors.current.muted, align = TextAlign.Center, lines = 2,
-            )
+    } else {
+        Box(Modifier.weight(1f).height(TOGGLE_HEIGHT), Alignment.Center) {
+            TextUpTo {
+                Label(
+                    "Update Tether on the PC for Ctrl, Win, Alt and Shift.",
+                    inter(12f, 550, 1.3f), color = LocalColors.current.muted, align = TextAlign.Center, lines = 2,
+                )
+            }
         }
     }
 }
 
 private val TOGGLE_HEIGHT = 50.dp
+private val TOGGLE_STYLE = inter(13.5f, 700, 1.15f)
+private val LATCH_STYLE = inter(10.5f, 650, 1.15f)
+private val LOCK = 10.dp
 
 /**
  * Ctrl, Win, Alt or Shift. On for one time: an outline and "once". Locked: filled, a
  * lock and "locked". So the two are told apart without their colours.
  */
 @Composable
-private fun Toggle(key: PcModifier, latch: Latch, enabled: Boolean, modifier: Modifier, onTap: () -> Unit) {
+private fun Toggle(
+    key: PcModifier,
+    latch: Latch,
+    enabled: Boolean,
+    /** Its text grows no further. */
+    most: Float,
+    modifier: Modifier,
+    onTap: () -> Unit,
+) {
     val colors = LocalColors.current
     val haptic = LocalHapticFeedback.current
     val shape = RoundedCornerShape(12.dp)
@@ -427,14 +469,14 @@ private fun Toggle(key: PcModifier, latch: Latch, enabled: Boolean, modifier: Mo
             },
         contentAlignment = Alignment.Center,
     ) {
-        TextUpTo {
+        TextUpTo(most) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Label(key.label, inter(13.5f, 700, 1.15f), color = ink, lines = 1)
-                if (latch == Latch.Once) Label("once", inter(10.5f, 650, 1.15f), color = colors.accent, lines = 1)
+                Label(key.label, TOGGLE_STYLE, color = ink, lines = 1)
+                if (latch == Latch.Once) Label("once", LATCH_STYLE, color = colors.accent, lines = 1)
                 if (locked) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Glyph(R.drawable.ic_lock, 10.dp, ink)
-                        Label("locked", inter(10.5f, 650, 1.15f), color = ink, lines = 1)
+                        Glyph(R.drawable.ic_lock, LOCK, ink)
+                        Label("locked", LATCH_STYLE, color = ink, lines = 1)
                     }
                 }
             }
@@ -443,22 +485,30 @@ private fun Toggle(key: PcModifier, latch: Latch, enabled: Boolean, modifier: Mo
 }
 
 @Composable
-internal fun KeysRow(ui: KeysUi, act: (List<InputEvent>) -> Unit, start: () -> Unit) {
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (ui.modifiers) {
-            KeyButton(
-                "Start", ui.enabled, Modifier.weight(1f).semantics { contentDescription = "Start menu" }, start,
-            )
-        }
-        listOf("Esc" to PcKey.Escape, "Tab" to PcKey.Tab, "Enter" to PcKey.Enter, "Delete" to PcKey.Delete)
-            .forEach { (label, key) ->
-                KeyButton(label, ui.enabled, Modifier.weight(1f)) { act(listOf(InputEvent.Key(key))) }
-            }
+internal fun KeysRow(
+    ui: KeysUi,
+    act: (List<InputEvent>) -> Unit,
+    wide: Dp = Dp.Unspecified,
+    hide: (() -> Unit)? = null,
+    start: () -> Unit,
+) = EndingWith(hide, 46.dp, 6.dp) {
+    val keys = listOf("Esc" to PcKey.Escape, "Tab" to PcKey.Tab, "Enter" to PcKey.Enter, "Delete" to PcKey.Delete)
+    val each = shared(wide, if (ui.modifiers) keys.size + 1 else keys.size, 6.dp, hide)
+    val most = upTo(each, keys.map { it.first }, KEY_STYLE)
+    if (ui.modifiers) {
+        KeyButton(
+            "Start", ui.enabled, most, Modifier.weight(1f).semantics { contentDescription = "Start menu" }, start,
+        )
+    }
+    keys.forEach { (label, key) ->
+        KeyButton(label, ui.enabled, most, Modifier.weight(1f)) { act(listOf(InputEvent.Key(key))) }
     }
 }
 
+private val KEY_STYLE = inter(13.5f, 700)
+
 @Composable
-private fun KeyButton(label: String, enabled: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun KeyButton(label: String, enabled: Boolean, most: Float, modifier: Modifier, onClick: () -> Unit) {
     val colors = LocalColors.current
     Box(
         modifier
@@ -467,15 +517,99 @@ private fun KeyButton(label: String, enabled: Boolean, modifier: Modifier, onCli
             .background(colors.card)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
-    ) { TextUpTo { Label(label, inter(13.5f, 700), lines = 1) } }
+    ) { TextUpTo(most) { Label(label, KEY_STYLE, lines = 1) } }
 }
 
+/** What each of [count] in a row [wide] has, beside the key that hides the keyboard if there is one. */
+private fun shared(wide: Dp, count: Int, gap: Dp, hide: (() -> Unit)?): Dp {
+    val row = if (hide == null) wide else wide - HIDE_KEY - gap
+    return (row - gap * (count - 1)) / count
+}
+
+/** How far text may grow with the phone's font size so that the widest of [words] is whole in [room]; 1.3 at most. */
+@Composable
+private fun upTo(room: Dp, words: List<String>, style: TextStyle): Float {
+    if (room == Dp.Unspecified) return 1.3f
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current.density
+    val widest = remember(measurer, density, words, style) {
+        words.maxOf { measurer.measure(it, style, density = Density(density)).size.width } / density
+    }
+    // With some air on both sides.
+    return ((room.value - 4) / widest).coerceIn(0.5f, 1.3f)
+}
+
+/**
+ * A row that ends with the small key that hides the phone's keyboard, if there is something to
+ * [hide]. At the right end also on a phone that reads from right to left, as the scroll strip.
+ */
+@Composable
+private fun EndingWith(hide: (() -> Unit)?, high: Dp, gap: Dp, content: @Composable RowScope.() -> Unit) {
+    val mirrored = LocalLayoutDirection.current == LayoutDirection.Rtl
+    Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
+        if (hide != null && mirrored) HideKey(high, hide)
+        content()
+        if (hide != null && !mirrored) HideKey(high, hide)
+    }
+}
+
+/** The button that shows or hides the phone's keyboard, whichever it is just now. */
+internal const val KEYBOARD_BUTTON = "keyboard button"
+private const val HIDE = "Hide keyboard"
+private val HIDE_KEY = 48.dp
+
+@Composable
+private fun HideKey(high: Dp, onClick: () -> Unit) {
+    val colors = LocalColors.current
+    Box(
+        Modifier
+            .size(HIDE_KEY, high)
+            .notAtOnce()
+            .testTag(KEYBOARD_BUTTON)
+            .clip(RoundedCornerShape(12.dp))
+            .background(colors.accent)
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = HIDE },
+        Alignment.Center,
+    ) { Glyph(R.drawable.ic_keyboard_hide, 22.dp, colors.onAccent) }
+}
+
+/** It came where another key was: a finger that is still tapping there does not mean it. */
+@Composable
+private fun Modifier.notAtOnce(): Modifier {
+    val ready = remember { BooleanArray(1) }
+    LaunchedEffect(ready) {
+        delay(300)
+        ready[0] = true
+    }
+    return pointerInput(ready) {
+        awaitPointerEventScope {
+            while (!ready[0]) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                if (!ready[0]) event.changes.forEach { it.consume() }
+            }
+        }
+    }
+}
+
+/** The button of the phone's keyboard with a row of its own. */
 @Composable
 internal fun KeyboardRow(enabled: Boolean, typing: Boolean, onClick: () -> Unit) {
+    if (typing) {
+        Button(
+            onClick, Modifier.fillMaxWidth().height(PadLayout.HIDE_BAR.dp).notAtOnce().testTag(KEYBOARD_BUTTON),
+            kind = ButtonKind.Primary, radius = 12.dp, padding = PaddingValues(horizontal = 14.dp),
+        ) {
+            Glyph(R.drawable.ic_keyboard_hide, 22.dp)
+            TextUpTo { Label(HIDE, inter(14f, 800), lines = 1) }
+        }
+        return
+    }
     Button(
-        onClick, Modifier.fillMaxWidth().height(56.dp), kind = ButtonKind.Primary, enabled = enabled, radius = 16.dp,
+        onClick, Modifier.fillMaxWidth().height(56.dp).testTag(KEYBOARD_BUTTON),
+        kind = ButtonKind.Primary, enabled = enabled, radius = 16.dp,
     ) {
         Glyph(R.drawable.ic_keyboard, 22.dp)
-        Label(if (typing) "Hide keyboard" else "Show keyboard", inter(15f, 800), lines = 1)
+        Label("Show keyboard", inter(15f, 800), lines = 1)
     }
 }

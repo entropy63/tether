@@ -2,12 +2,15 @@ package app.tether.phone.ui.keys
 
 import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -17,7 +20,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imeAnimationSource
+import androidx.compose.foundation.layout.imeAnimationTarget
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -28,10 +35,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -43,10 +52,12 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -55,7 +66,9 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.offset
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.zIndex
 import app.tether.phone.R
@@ -74,6 +87,7 @@ import app.tether.phone.ui.TextUpTo
 import app.tether.phone.ui.Tile
 import app.tether.phone.ui.theme.LocalColors
 import app.tether.phone.ui.theme.inter
+import kotlin.math.roundToInt
 
 data class KeysUi(
     val pcName: String,
@@ -174,33 +188,61 @@ fun KeysScreen(
     // Nothing here scrolls, so the pad and the buttons stay clear of the bar.
     val cover = LocalBottomCover.current
     val sides = Modifier.padding(horizontal = KEYS_SIDES)
-    Column(modifier.fillMaxSize().padding(top = 6.dp, bottom = 8.dp + cover)) {
-        Header(ui, preview != null, actions.screen, tuning, tune.toggle, air, sides)
+    val typing = keyboardOpen()
+    // The top bar is there or not, at once: only the page's way up or down for it is soft. Android's
+    // setting for less movement makes that none.
+    val bar = animateFloatAsState(if (typing) 0f else 1f, tween(150), label = "top bar")
+    val barHigh = remember { IntArray(1) }
+    ReaderStays(typing)
+    Column(modifier.fillMaxSize().clearOfKeyboard().padding(top = 6.dp, bottom = 8.dp + cover)) {
+        if (!typing) {
+            Box(
+                Modifier
+                    .testTag(TOP_BAR)
+                    .onSizeChanged { barHigh[0] = it.height }
+                    .graphicsLayer { alpha = bar.value },
+            ) {
+                Header(ui, preview != null, actions.screen, tuning, tune.toggle, air, sides)
+            }
+        }
         if (ui.needsUpdate && !tuning) {
             Tile(sides.fillMaxWidth()) {
                 Label(NEEDS_UPDATE, inter(14f, 550, 1.4f))
             }
         } else {
-            val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
             val message = (ui.blocked?.let(::blockedMessage) ?: ui.notice)?.let { it to (ui.blocked != null) }
             val layout = settings.layout
             // Upright only: lying down, the pad would be left no room.
             val upright = LocalConfiguration.current.orientation != Configuration.ORIENTATION_LANDSCAPE
-            val under = layout.under(layout.visible)
             // While tuning, the picture is off, but not forgotten: its choices are there when it comes back.
             val inline = upright && !tuning
             val picture = preview.takeIf { ui.screen == true }
+            val shared = picture != null && inline
             // For a picture as wide as the phone the area gives way further than for a row.
-            // Not while typing: there is no room for that picture anyway.
-            val least = if (picture != null && inline && !typing) PadLayout.SMALLEST else PadLayout.ROOMY
-            WithPreview(picture, under.dp, least.dp, inline, Modifier.weight(1f)) { inner ->
+            val least = if (shared) PadLayout.SMALLEST else PadLayout.ROOMY
+            val under = layout.under(if (shared) layout.first(typing) else layout.shown(typing), typing)
+            val soft = Modifier.offset { IntOffset(0, ((bar.value - if (typing) 0f else 1f) * barHigh[0]).roundToInt()) }
+            WithPreview(picture, under.dp, least.dp, inline, Modifier.weight(1f).then(soft)) { inner ->
                 BoxWithConstraints(inner.then(sides).alpha(if (ui.enabled || tuning) 1f else FADED)) {
+                    // Lying down, a hidden row does not put the area back on top of the others.
+                    val rows = if (upright) under else layout.under(PadRow.entries)
+                    val short = maxHeight.value - rows < least
+                    // Then the touch area is beside the rows; beside the settings whenever the phone lies down.
+                    val beside = maxWidth >= 480.dp && (short || tuning && !upright)
+                    val fitted = if (beside || tuning) Fitted(listOf(PadRow.Pad), maxHeight.value)
+                    else layout.fit(
+                        maxHeight.value, if (typing && shared) PadLayout.LEAST_HEIGHT.toFloat() else least, typing,
+                    )
+                    val side = if (beside) layout.side(typing) else emptyList()
+                    val carrier = if (typing) layout.carrier(if (beside) side else fitted.rows) else null
+                    val wide = if (beside) SIDE else maxWidth
                     val row = @Composable { which: PadRow ->
+                        val hide = if (which == carrier) field::hide else null
                         when (which) {
                             PadRow.Pad -> Pad(ui.enabled, feel, layout.strip, message, ::act, air, tuning) { lifted() }
-                            PadRow.Clicks -> ClicksRow(ui.enabled, ::act)
-                            PadRow.Modifiers -> ModifiersRow(ui, actions.tap)
-                            PadRow.Keys -> KeysRow(ui, ::act) {
+                            PadRow.Clicks -> ClicksRow(ui.enabled, wide, hide, ::act)
+                            PadRow.Modifiers -> ModifiersRow(ui, wide, hide, actions.tap)
+                            PadRow.Keys -> KeysRow(ui, ::act, wide, hide) {
                                 field.clear()
                                 actions.start()
                             }
@@ -209,13 +251,6 @@ fun KeysScreen(
                             }
                         }
                     }
-                    // Lying down, a hidden row does not put the area back on top of the others.
-                    val rows = if (upright) under else layout.under(PadRow.entries)
-                    val short = maxHeight.value - rows < least
-                    // Then the touch area is beside the rows; beside the settings whenever the phone lies down.
-                    val beside = maxWidth >= 480.dp && (short || tuning && !upright)
-                    val fitted = if (beside || tuning) Fitted(listOf(PadRow.Pad), maxHeight.value)
-                    else layout.fit(maxHeight.value, least)
                     val most = (maxHeight - PadLayout.LEAST_HEIGHT.dp - 10.dp).coerceAtLeast(LEAST_PANEL)
                     val panel = @Composable { at: Modifier ->
                         if (air?.on == true) AirPanel(air.settings, air.change, tune.toggle, at)
@@ -249,12 +284,11 @@ fun KeysScreen(
                                 panel(Modifier.fillMaxWidth().heightIn(max = most))
                             }
                         }
-                        val side = if (beside) layout.side() else emptyList()
                         if (tuning) {
                             if (beside) panel(Modifier.width(320.dp).fillMaxHeight())
                         } else if (side.isNotEmpty()) {
                             Column(
-                                Modifier.width(280.dp).fillMaxHeight().verticalScroll(rememberScrollState()),
+                                Modifier.width(SIDE).fillMaxHeight().verticalScroll(rememberScrollState()),
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) { side.forEach { row(it) } }
                         }
@@ -270,6 +304,67 @@ fun KeysScreen(
 
 /** Touchpad settings gets no less than this: its title and some of what scrolls under it. */
 private val LEAST_PANEL = 120.dp
+
+/** How wide the rows are when they stand beside the touch area. */
+private val SIDE = 280.dp
+
+private const val TOP_BAR = "top bar"
+
+/** Whether the phone's keyboard is there, or a part of it on its way. */
+@Composable
+internal fun keyboardOpen(): Boolean {
+    val keyboard = WindowInsets.ime
+    val density = LocalDensity.current
+    // It slides a little every frame: composed again only when it comes or is gone.
+    return remember(keyboard, density) { derivedStateOf { keyboard.getBottom(density) > 0 } }.value
+}
+
+/**
+ * While the phone's keyboard slides, the page has from the start (and to the end) the height that it has
+ * with the keyboard all there. So nothing on it moves meanwhile, and nothing is measured again.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun Modifier.clearOfKeyboard(): Modifier {
+    val now = WindowInsets.ime
+    val from = WindowInsets.imeAnimationSource
+    val to = WindowInsets.imeAnimationTarget
+    // What the page around this one keeps free already.
+    val around = WindowInsets.safeDrawing
+    return layout { measurable, constraints ->
+        val high = now.getBottom(this)
+        val sliding = high > 0 && high != to.getBottom(this)
+        val most = maxOf(from.getBottom(this), to.getBottom(this))
+        val rest = if (sliding) (most - around.getBottom(this)).coerceIn(0, constraints.maxHeight) else 0
+        val page = measurable.measure(constraints.offset(vertical = -rest))
+        layout(page.width, page.height + rest) { page.place(0, 0) }
+    }
+}
+
+/**
+ * When the page changes for the phone's keyboard, a screen reader that was on something that goes is
+ * led on: from the top bar to the touch area, from one button of the keyboard to the other.
+ */
+@Composable
+private fun ReaderStays(typing: Boolean) {
+    val view = LocalView.current
+    val reader = remember(view) { Reader(view) }
+    // Looked for while what goes is still there.
+    val next = remember(typing) {
+        when {
+            typing && reader.isOn(TOP_BAR) -> "touchpad"
+            reader.isOn(KEYBOARD_BUTTON) -> KEYBOARD_BUTTON
+            else -> null
+        }
+    }
+    LaunchedEffect(typing) {
+        if (next == null) return@LaunchedEffect
+        // Once the new page is in place.
+        withFrameNanos {}
+        withFrameNanos {}
+        reader.goTo(next)
+    }
+}
 
 /** The picture gets no less than this, even with the phone's keyboard up. */
 private val SMALLEST_PREVIEW = 110.dp
