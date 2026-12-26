@@ -3,11 +3,14 @@ package app.tether.phone
 import app.tether.phone.data.PcStore
 import app.tether.phone.data.SecretBox
 import app.tether.phone.link.Answer
+import app.tether.phone.link.AudioOutput
 import app.tether.phone.link.Command
 import app.tether.phone.link.Link
 import app.tether.phone.link.LinkCode
+import app.tether.phone.link.Mic
 import app.tether.phone.link.Network
 import app.tether.phone.link.OnceResult
+import app.tether.phone.link.OutputUse
 import app.tether.phone.link.PcStats
 import app.tether.phone.link.PcRepository
 import app.tether.phone.link.Phase
@@ -21,6 +24,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -74,13 +78,20 @@ private class FakeLink : Link {
             """{"handle":$handle,"record":$RECORD}"""
         }
     }
-    override fun state(handle: Long) = answer { state.toJson() }
+    var stateReads = 0
+    override fun state(handle: Long): String {
+        stateReads++
+        return answer { state.toJson() }
+    }
     override fun mediaReport(handle: Long, media: String) = answer { "null" }
     override fun mediaWait(handle: Long, secs: Int) = answer { "[]" }
     override fun cut(handle: Long) = close(handle)
     override fun mixerWait(handle: Long, secs: Int, seen: Long) = answer { "null" }
+    /** While set, the PC says no to every command. */
+    var refuses: String? = null
     override fun run(handle: Long, command: String): String {
         commands += command
+        refuses?.let { return """{"error":"$it"}""" }
         return answer { state.toJson() }
     }
     override fun input(handle: Long, events: String) = answer { """{"blocked":null}""" }
@@ -330,6 +341,111 @@ class RepositoryTest {
         runCurrent()
         assertEquals(listOf("""{"do":"set_volume","percent":10}"""), link.commands)
         assertEquals(10, repository.ui.value.state?.volume)
+    }
+
+    /** What the person was told, while [block] ran and what it began was done. No poll comes in it. */
+    private suspend fun TestScope.told(repository: PcRepository, block: () -> Unit): List<LinkCode> {
+        val told = mutableListOf<LinkCode>()
+        val listening = backgroundScope.launch { repository.problems.collect { told += it } }
+        runCurrent()
+        block()
+        runCurrent()
+        listening.cancel()
+        return told
+    }
+
+    // Windows' two default microphones: one may say no after the other did as it was told.
+    @Test
+    fun a_refused_unmute_shows_at_once_what_the_microphone_is_now() {
+        for ((code, wire) in listOf(LinkCode.Failed to "failed", LinkCode.Unavailable to "unavailable")) {
+            link.refuses = null
+            link.state = SampleState.copy(mic = Mic(70, muted = true))
+            test { repository, _ ->
+                paired(repository)
+                assertEquals(true, repository.ui.value.state?.mic?.muted)
+                link.refuses = wire
+                link.state = SampleState.copy(mic = Mic(70, muted = false).takeIf { code == LinkCode.Failed })
+                val reads = link.stateReads
+                assertEquals(listOf(code), told(repository) { repository.send(Command.SetMicMuted(false)) })
+                assertEquals(reads + 1, link.stateReads)
+                assertEquals(link.state, repository.ui.value.state)
+                assertEquals(Phase.Online, repository.ui.value.phase)
+            }
+        }
+    }
+
+    @Test
+    fun a_refused_microphone_level_is_quiet_and_looked_at_again_too() = test { repository, _ ->
+        link.state = SampleState.copy(mic = Mic(70, muted = false))
+        paired(repository)
+        link.refuses = "failed"
+        link.state = SampleState.copy(mic = Mic(40, muted = false))
+        assertEquals(emptyList<LinkCode>(), told(repository) { repository.sendQuietly(Command.SetMicVolume(40)) })
+        assertEquals(40, repository.ui.value.state?.mic?.volume)
+    }
+
+    @Test
+    fun another_refused_command_is_not_asked_about() = test { repository, _ ->
+        paired(repository)
+        link.refuses = "failed"
+        val reads = link.stateReads
+        assertEquals(listOf(LinkCode.Failed), told(repository) { repository.send(Command.SetMuted(true)) })
+        told(repository) { repository.sendQuietly(Command.SetAppMuted("a1", true)) }
+        assertEquals(reads, link.stateReads)
+    }
+
+    private fun using(id: String) = SampleState.copy(
+        outputs = listOf("speakers", "headphones", "tv").map { AudioOutput(it, it, it == id) },
+    )
+
+    @Test
+    fun the_output_used_before_is_learnt_from_every_change() = test { repository, store ->
+        link.state = using("speakers")
+        paired(repository)
+        fun before() = repository.ui.value.outputBefore
+        assertNull(before())
+        // Changed at the PC, and seen by the next look.
+        link.state = using("tv")
+        advanceTimeBy(PcRepository.POLL_MS + 1)
+        runCurrent()
+        assertEquals("speakers", before())
+        // The same again teaches nothing.
+        advanceTimeBy(PcRepository.POLL_MS * 3)
+        runCurrent()
+        assertEquals("speakers", before())
+        // Changed from here: the answer brings both at once.
+        link.state = using("headphones")
+        repository.run(Command.SetOutput("headphones"))
+        assertEquals("headphones" to "tv", repository.ui.value.state?.outputs?.first { it.current }?.id to before())
+        // For a moment none is in use.
+        link.state = using("none")
+        repository.run(Command.PlayPause)
+        assertEquals("tv", before())
+        link.state = using("speakers")
+        repository.run(Command.PlayPause)
+        assertEquals("headphones", before())
+        assertEquals(OutputUse("speakers", "headphones"), store.outputUse())
+    }
+
+    @Test
+    fun the_output_used_before_is_kept_with_the_pc_and_goes_with_it() = test { repository, store ->
+        link.state = using("speakers")
+        paired(repository)
+        link.state = using("tv")
+        repository.run(Command.SetOutput("tv"))
+        // The app starts anew.
+        val again = PcRepository(
+            link, store, network, backgroundScope, StandardTestDispatcher(testScheduler), clock = { 0 },
+        ) { true }
+        assertEquals("speakers", again.ui.value.outputBefore)
+        // Another PC has other outputs.
+        repository.pair("tether1:y", "Phone")
+        assertNull(repository.ui.value.outputBefore)
+        runCurrent()
+        assertNull(repository.ui.value.outputBefore)
+        assertEquals(OutputUse("tv", null), store.outputUse())
+        repository.forget()
+        assertEquals(OutputUse(), store.outputUse())
     }
 
     @Test

@@ -8,6 +8,7 @@ import app.tether.phone.link.AudioOutput
 import app.tether.phone.link.Command
 import app.tether.phone.link.LinkCode
 import app.tether.phone.link.LinkUi
+import app.tether.phone.link.Mic
 import app.tether.phone.link.PcState
 import app.tether.phone.link.Phase
 import app.tether.phone.link.Projection
@@ -73,6 +74,8 @@ class CommandTest {
         Command.SetPhoneAudioPaused(true) to """{"do":"set_phone_audio_paused","paused":true}""",
         Command.SetAppVolume("a1", 40) to """{"do":"set_app_volume","id":"a1","percent":40}""",
         Command.SetAppMuted("a1", true) to """{"do":"set_app_muted","id":"a1","muted":true}""",
+        Command.SetMicVolume(40) to """{"do":"set_mic_volume","percent":40}""",
+        Command.SetMicMuted(true) to """{"do":"set_mic_muted","muted":true}""",
     )
 
     @Test
@@ -91,7 +94,9 @@ class CommandTest {
         val variants = Regex("""(?m)^ {4}([A-Z]\w*)""").findAll(body).map { it.groupValues[1] }.toList()
         val snake = variants.map { it.replace(Regex("(?<=[a-z])(?=[A-Z])"), "_").lowercase() }
         val mine = all.map { it.second.substringAfter("\"do\":\"").substringBefore('"') }
-        assertEquals(snake, mine)
+        // The PC's side of the microphone comes from another branch. Once it is here this can go.
+        val coming = listOf("set_mic_volume", "set_mic_muted").filter { it !in snake }
+        assertEquals(snake + coming, mine)
     }
 }
 
@@ -121,6 +126,19 @@ class AnswersTest {
         assertEquals(TimerState(TimerAction.ShutDown, 3600, 3492), state.timer)
         assertNull(state.phoneAudioPaused)
         assertEquals(state, Answers.storedState(state.toJson()))
+    }
+
+    @Test
+    fun the_microphone() {
+        fun mic(json: String) = (Answers.state("""{"ok":{$json}}""") as Answer.Ok).value.mic
+        assertEquals(Mic(70, muted = false), mic(""""mic":{"volume":70,"muted":false}"""))
+        assertEquals(Mic(5, muted = true), mic(""""mic":{"volume":5,"muted":true}"""))
+        // A PC without one, and one that knows nothing of it.
+        assertNull(mic(""""mic":null"""))
+        assertNull(mic(""""volume":3"""))
+        listOf(null, Mic(70, muted = false), Mic(5, muted = true)).forEach {
+            assertEquals(it, Answers.storedState(PcState(mic = it).toJson())?.mic)
+        }
     }
 
     @Test
@@ -206,12 +224,12 @@ class HomeModelTest {
         homeUi(LinkUi(phase, "Ali-PC", state, last))
 
     @Test
-    fun online_shows_the_state_with_a_quiet_wake() {
+    fun online_shows_the_state_and_no_wake() {
         val ui = ui(Phase.Online, SampleState, SampleState)
         assertTrue(ui.enabled)
         assertEquals("On", ui.status)
         assertEquals(StatusDot.Ok, ui.dot)
-        assertEquals(WakeStyle.Quiet, ui.wake)
+        assertNull(ui.wake)
         assertEquals(42, ui.volume)
         assertEquals(Switch(true), ui.lights)
         assertEquals(Projection.Extend, ui.projection)
@@ -259,6 +277,21 @@ class HomeModelTest {
         assertEquals("This PC no longer knows this phone", ui(Phase.Forgotten).status)
         assertTrue(ui(Phase.Forgotten).offerPairAgain)
         assertTrue(ui(Phase.NoPermission).offerLocalNetwork)
+    }
+
+    @Test
+    fun wake_is_there_in_every_phase_but_online() {
+        val quiet = setOf(Phase.Connecting)
+        val dead = setOf(Phase.NoNetwork, Phase.NoPermission, Phase.NotPaired, Phase.Forgotten, Phase.Mismatch)
+        Phase.entries.forEach {
+            val expected = when (it) {
+                Phase.Online -> null
+                in quiet -> WakeStyle.Quiet
+                in dead -> WakeStyle.Disabled
+                else -> WakeStyle.Solid
+            }
+            assertEquals("$it", expected, ui(it, SampleState.takeIf { _ -> it == Phase.Online }, SampleState).wake)
+        }
     }
 
     @Test

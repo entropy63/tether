@@ -1,13 +1,9 @@
 package app.tether.phone
 
 import android.content.Intent
-import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
-import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.Lifecycle
@@ -15,10 +11,11 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.tether.phone.clip.Notices
-import app.tether.phone.data.ThemeChoice
 import app.tether.phone.find.RingActivity
 import app.tether.phone.ui.AppRoot
 import app.tether.phone.ui.theme.TetherTheme
+import app.tether.phone.ui.theme.colors
+import app.tether.phone.ui.theme.dress
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -37,19 +34,14 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             val prefs by app.settings.prefs.collectAsStateWithLifecycle()
-            val dark = when (prefs.theme) {
-                ThemeChoice.System -> isSystemInDarkTheme()
-                ThemeChoice.Dark -> true
-                ThemeChoice.Light -> false
-            }
-            LaunchedEffect(dark) {
-                val bars = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { dark }
-                enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
+            val colors = prefs.theme.colors()
+            LaunchedEffect(colors) {
+                dress(colors)
                 // Three-button navigation would otherwise put a block of its own behind the
                 // buttons. The page's fade, or its plain background, is already there.
                 window.isNavigationBarContrastEnforced = false
             }
-            TetherTheme(dark) { AppRoot(app) }
+            TetherTheme(colors) { AppRoot(app) }
         }
     }
 

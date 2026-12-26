@@ -1,12 +1,14 @@
 package app.tether.phone.ui.home
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -42,6 +44,10 @@ fun MixerMenu(
     pcName: String,
     newFeed: () -> MixerFeed,
     run: (Command) -> Unit,
+    mic: MicUi?,
+    /** As [run], but the person hears of it when the PC says no. */
+    runAloud: (Command) -> Unit,
+    notice: String?,
     onDismiss: () -> Unit,
 ) {
     var feed by remember { mutableStateOf<MixerFeed?>(null) }
@@ -54,15 +60,26 @@ fun MixerMenu(
     }
     val none = remember { MutableStateFlow(MixerUi()) }
     val ui by (feed?.ui ?: none).collectAsState()
-    Sheet(onDismiss) { MixerContent(pcName, ui, run) }
+    Sheet(onDismiss) { MixerContent(pcName, ui, run, mic, runAloud, notice) }
 }
 
 /** The inside of [MixerMenu]. */
 @Composable
-fun ColumnScope.MixerContent(pcName: String, ui: MixerUi, run: (Command) -> Unit) {
+fun ColumnScope.MixerContent(
+    pcName: String,
+    ui: MixerUi,
+    run: (Command) -> Unit,
+    mic: MicUi? = null,
+    runAloud: (Command) -> Unit = run,
+    /** What came of the last command, if it is worth a word. */
+    notice: String? = null,
+) {
     val colors = LocalColors.current
     Label("App volume", inter(20f, 700))
     Label(pcName, inter(13f, 450), Modifier.padding(top = 4.dp, bottom = 8.dp), colors.muted)
+    if (mic != null) MicRow(mic, run, runAloud)
+    if (notice != null) Label(notice, inter(13f, 600), Modifier.padding(top = 4.dp), colors.warn)
+    if (mic != null) Box(Modifier.padding(top = 8.dp, bottom = 6.dp).fillMaxWidth().height(1.dp).background(colors.line))
     val apps = ui.apps
     val note = when {
         ui.lost -> "Cannot reach the PC. Trying again."
@@ -77,33 +94,62 @@ fun ColumnScope.MixerContent(pcName: String, ui: MixerUi, run: (Command) -> Unit
 }
 
 @Composable
+private fun MicRow(ui: MicUi, run: (Command) -> Unit, runAloud: (Command) -> Unit) {
+    val volume = ui.mic.volume
+    val muted = ui.live && ui.mic.muted
+    SoundRow(
+        // Out of reach it does not say what may no longer be so.
+        "Microphone", if (!ui.live) "—" else if (muted) "Muted" else "On", volume, muted, R.drawable.ic_mic_off,
+        enabled = ui.live, heard = ui.heard, tag = "mute-microphone",
+        // Whoever thinks it is muted and is not must know. A level is seen to go back.
+        mute = { runAloud(Command.SetMicMuted(it)) },
+        set = { run(Command.SetMicVolume(it)) },
+    )
+}
+
+@Composable
 private fun AppRow(app: MixerApp, rev: Long, enabled: Boolean, run: (Command) -> Unit) {
+    val now = when {
+        app.muted -> "Muted"
+        app.playing -> "Playing"
+        else -> "Quiet"
+    }
+    SoundRow(
+        app.name, now, app.volume, app.muted, R.drawable.ic_mute,
+        enabled, heard = rev, tag = "mute-${app.id}",
+        mute = { run(Command.SetAppMuted(app.id, it)) },
+        set = { run(Command.SetAppVolume(app.id, it)) },
+    )
+}
+
+/** One thing with a volume: its name, what it does [now], a button to mute it and a slider. */
+@Composable
+private fun SoundRow(
+    name: String,
+    now: String,
+    volume: Int,
+    muted: Boolean,
+    icon: Int,
+    enabled: Boolean,
+    heard: Long,
+    tag: String,
+    mute: (Boolean) -> Unit,
+    set: (Int) -> Unit,
+) {
     val colors = LocalColors.current
     Column(Modifier.fillMaxWidth().padding(top = 14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Column(Modifier.weight(1f)) {
-                Label(app.name, inter(14.5f, 650), lines = 1)
-                val now = when {
-                    app.muted -> "Muted"
-                    app.playing -> "Playing"
-                    else -> "Quiet"
-                }
-                Label("$now · ${app.volume}%", inter(12f, 450), Modifier.padding(top = 2.dp), colors.muted)
+                Label(name, inter(14.5f, 650), lines = 1)
+                Label("$now · $volume%", inter(12f, 450), Modifier.padding(top = 2.dp), colors.muted)
             }
             Button(
-                { run(Command.SetAppMuted(app.id, !app.muted)) },
-                kind = if (app.muted) ButtonKind.Primary else ButtonKind.Secondary,
+                { mute(!muted) },
+                kind = if (muted) ButtonKind.Primary else ButtonKind.Secondary,
                 enabled = enabled,
-                modifier = Modifier.testTag("mute-${app.id}"),
-            ) {
-                Glyph(
-                    R.drawable.ic_mute, 20.dp,
-                    description = (if (app.muted) "Unmute " else "Mute ") + app.name,
-                )
-            }
+                modifier = Modifier.testTag(tag),
+            ) { Glyph(icon, 20.dp, description = (if (muted) "Unmute " else "Mute ") + name) }
         }
-        VolumeSlider(app.volume, enabled, "${app.name} volume", heard = rev) {
-            run(Command.SetAppVolume(app.id, it))
-        }
+        VolumeSlider(volume, enabled, "$name volume", heard, set)
     }
 }

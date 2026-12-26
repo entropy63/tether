@@ -51,6 +51,9 @@ sealed interface Answer<out T> {
 
 data class AudioOutput(val id: String, val name: String, val current: Boolean)
 
+/** The PC's microphone. [muted] only when nothing on the PC hears. */
+data class Mic(val volume: Int, val muted: Boolean)
+
 data class TimerState(val then: TimerAction, val totalSecs: Long, val remainingSecs: Long)
 
 /** One app in the PC's volume mixer. [id] is opaque. */
@@ -100,6 +103,8 @@ data class PcState(
     val screen: Boolean? = null,
     /** Each screen's Windows display scale; empty when it may not be changed. */
     val scales: List<ScreenScale> = emptyList(),
+    /** `null` from a PC without a microphone, and from an older one. */
+    val mic: Mic? = null,
 ) {
     /** The same JSON the core sends, for remembering the last state. */
     fun toJson(): String = buildJsonObject {
@@ -154,6 +159,7 @@ data class PcState(
                 }
             }
         }
+        put("mic", mic?.let { buildJsonObject { put("volume", it.volume); put("muted", it.muted) } } ?: JsonNull)
     }.toString()
 }
 
@@ -386,6 +392,9 @@ object Answers {
                     .mapNotNull { (it as? JsonPrimitive)?.content?.toIntOrNull() },
                 undo = (scale["undo"] as? JsonObject)?.number("percent")?.toInt(),
             )
+        },
+        mic = (o["mic"] as? JsonObject)?.let { mic ->
+            mic.percent("volume")?.let { Mic(it, muted = mic.flag("muted") == true) }
         },
     )
 

@@ -201,8 +201,9 @@ fun FullScreenContent(
             // Only this last part runs again when the pointer moves. Not mirrored on phones
             // that are read from right to left.
             layout(view.width, view.height) {
-                // By touch the picture stays: it would move away under the finger.
-                picture.place(slide.place(view, size, pointer, follow = !touch, seen))
+                // By touch the picture stays: it would move away under the finger. Without
+                // fill all of it is in view, and it has nowhere to go.
+                picture.place(slide.place(view, size, pointer, follow = fill && !touch, seen))
             }
         }
         words(ui.screen.phase)?.let { (message, again) ->

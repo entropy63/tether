@@ -1137,6 +1137,37 @@ class ScreenPreviewTest {
         assertSame(surface, surface())
     }
 
+    /** With Fit all of the picture is there: the pointer has no say in where. */
+    @Test
+    @Config(qualifiers = "w800dp-h400dp-land-xhdpi")
+    fun only_fill_places_the_picture_by_the_pointer() {
+        var fill by mutableStateOf(false)
+        var reads = 0
+        at = 0.5f to 0.5f
+        val pane = PaneUi(ScreenUi(ScreenPhase.Showing, ScreenInfo(listOf(main), 0, 1280, 720)), Quality.WIFI)
+        compose.setContent {
+            TetherTheme(dark = true) {
+                FullScreenContent(pane, false, { _, _ -> }, FullActions(), fill = fill, pointer = {
+                    reads++
+                    at
+                })
+            }
+        }
+        // The arrow is drawn from it as well, in both.
+        fun readsOfTenMoves(): Int {
+            compose.waitForIdle()
+            val before = reads
+            for (step in 1..10) {
+                at = 0.5f to step / 10f
+                compose.waitForIdle()
+            }
+            return reads - before
+        }
+        val fit = readsOfTenMoves()
+        fill = true
+        assertEquals(fit + 10, readsOfTenMoves())
+    }
+
     @Test
     @Config(qualifiers = "w800dp-h400dp-land-xhdpi")
     fun the_buttons_do_not_fade_under_a_finger() {

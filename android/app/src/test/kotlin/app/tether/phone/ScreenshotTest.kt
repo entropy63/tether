@@ -65,6 +65,7 @@ import app.tether.phone.ui.keys.Strip
 import app.tether.phone.ui.stats.StatsScreen
 import app.tether.phone.ui.stats.StatsUi
 import app.tether.phone.link.LinkUi
+import app.tether.phone.link.Mic
 import app.tether.phone.link.MixerApp
 import app.tether.phone.link.MixerUi
 import app.tether.phone.ui.Sheet
@@ -77,15 +78,20 @@ import app.tether.phone.link.TimerState
 import app.tether.phone.ui.home.HomeActions
 import app.tether.phone.ui.home.HomeScreen
 import app.tether.phone.ui.home.homeUi
+import app.tether.phone.ui.home.micUi
 import app.tether.phone.ui.settings.SettingsActions
 import app.tether.phone.ui.settings.SettingsScreen
 import app.tether.phone.ui.settings.SettingsUi
+import app.tether.phone.ui.settings.ThemeTile
 import app.tether.phone.ui.setup.PairScreen
 import app.tether.phone.ui.setup.PairState
 import app.tether.phone.ui.setup.PairingController
 import app.tether.phone.ui.setup.PairingFlow
 import app.tether.phone.ui.setup.Permission
 import app.tether.phone.ui.setup.PermissionsScreen
+import app.tether.phone.ui.theme.BlackColors
+import app.tether.phone.ui.theme.DarkColors
+import app.tether.phone.ui.theme.LightColors
 import app.tether.phone.ui.theme.LocalColors
 import app.tether.phone.ui.theme.TetherTheme
 import app.tether.phone.widget.ConfirmCard
@@ -140,6 +146,7 @@ class ScreenshotTest(private val theme: String) {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
     private val dark get() = theme == "dark"
+    private var black by mutableStateOf(false)
     private fun file(name: String) = "${System.getProperty("tether.shots")}/$name-$theme.png"
 
     @Before
@@ -153,7 +160,7 @@ class ScreenshotTest(private val theme: String) {
     private fun show(content: @Composable () -> Unit) {
         scene = content
         compose.setContent {
-            TetherTheme(dark) {
+            TetherTheme(if (black) BlackColors else if (dark) DarkColors else LightColors) {
                 Box(Modifier.fillMaxSize().background(LocalColors.current.window)) { scene() }
             }
         }
@@ -165,10 +172,19 @@ class ScreenshotTest(private val theme: String) {
         captureScreenRoboImage(file(name))
     }
 
+    /** Also in Black. */
+    private fun shots(name: String) {
+        shot(name)
+        if (!dark) return
+        black = true
+        compose.waitForIdle()
+        captureScreenRoboImage("${System.getProperty("tether.shots")}/$name-black.png")
+    }
+
     @Composable
-    private fun Home(phase: Phase, state: PcState? = SampleState, last: PcState? = SampleState) {
+    private fun Home(phase: Phase, state: PcState? = SampleState, last: PcState? = SampleState, pc: String = "Ali-PC") {
         HomeScreen(
-            homeUi(LinkUi(phase, "Ali-PC", state.takeIf { phase == Phase.Online }, last)),
+            homeUi(LinkUi(phase, pc, state.takeIf { phase == Phase.Online }, last)),
             HomeActions(),
             phoneName = "Galaxy S23 Ultra",
             // 14:05 UTC, 108 seconds after the timer in the sample began.
@@ -179,20 +195,20 @@ class ScreenshotTest(private val theme: String) {
     @Test
     fun home_on() {
         show { Home(Phase.Online) }
-        shot("home-on")
+        shots("home-on")
     }
 
     @Test
     fun home_off() {
         show { Home(Phase.Off) }
-        shot("home-off")
+        shots("home-off")
     }
 
     @Test
     fun home_tv_mode() {
         val tv = SampleState.copy(tvMode = true, lights = false, projection = Projection.SecondOnly)
         show { Home(Phase.Online, tv, tv) }
-        shot("home-tv")
+        shots("home-tv")
     }
 
     // A shorter window, so the page really scrolls and the small header shows.
@@ -209,7 +225,7 @@ class ScreenshotTest(private val theme: String) {
         val waiting = SampleState.copy(timer = TimerState(TimerAction.Sleep, 3600, 3492))
         show { Home(Phase.Online, waiting) }
         compose.onNodeWithText("Cancel").performScrollTo()
-        shot("home-timer-wait")
+        shots("home-timer-wait")
     }
 
     @Test
@@ -217,7 +233,7 @@ class ScreenshotTest(private val theme: String) {
         show { Home(Phase.Online) }
         // The first is the power button; the second belongs to the timer.
         compose.onAllNodesWithText("Shut down")[0].performClick()
-        shot("home-confirm")
+        shots("home-confirm")
     }
 
     @Test
@@ -236,7 +252,7 @@ class ScreenshotTest(private val theme: String) {
     @Test
     fun pairing() {
         show { PairScreen(PairState.Scanning, Permission.Allowed, Permission.Allowed, {}, {}, {}, {}) }
-        shot("pairing")
+        shots("pairing")
     }
 
     @Test
@@ -295,7 +311,29 @@ class ScreenshotTest(private val theme: String) {
                 SettingsActions(),
             )
         }
-        shot("settings")
+        shots("settings")
+    }
+
+    /** The four themes, in the theme they are in. */
+    @Composable
+    private fun Themes(chosen: ThemeChoice) {
+        Column(Modifier.padding(14.dp)) { ThemeTile(chosen) {} }
+    }
+
+    @Test
+    fun the_four_themes() {
+        show { Themes(if (black) ThemeChoice.Black else if (dark) ThemeChoice.Dark else ThemeChoice.Light) }
+        shots("settings-theme")
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h711dp-xhdpi")
+    fun themes_on_a_narrow_phone() {
+        var text by mutableStateOf(1f)
+        show { sized(text) { Themes(ThemeChoice.Black) } }
+        shot("settings-theme-narrow")
+        text = 2f
+        shot("settings-theme-narrow-large")
     }
 
     @Test
@@ -428,13 +466,111 @@ class ScreenshotTest(private val theme: String) {
             Home(Phase.Online, SampleState.copy(mixer = true))
             Sheet({}) { MixerContent("Ali-PC", MixerUi(apps, 1), {}) }
         }
-        shot("mixer-menu")
+        shots("mixer-menu")
     }
+
+    private val sounds = SampleState.copy(
+        mixer = true, mic = Mic(70, muted = false),
+        outputs = listOf("Speakers", "Headphones", "TV", "Monitor", "Earbuds")
+            .mapIndexed { i, name -> AudioOutput(name, name, i == 0) },
+    )
+    private val hushed = sounds.copy(mic = Mic(70, muted = true))
+
+    @Composable
+    private fun Sounds(state: PcState = sounds, phase: Phase = Phase.Online) = Home(phase, state, state, "My-PC")
+
+    @Test
+    fun home_with_a_microphone_and_five_outputs() {
+        show { Sounds() }
+        shots("home-sound")
+    }
+
+    @Test
+    fun home_with_the_microphone_muted() {
+        show { Sounds(hushed) }
+        shots("home-mic-muted")
+    }
+
+    @Test
+    fun home_with_a_microphone_out_of_reach() {
+        show { Sounds(hushed, Phase.Off) }
+        shots("home-sound-off")
+    }
+
+    @Test
+    fun home_connecting() {
+        show { Sounds(phase = Phase.Connecting) }
+        shots("home-connecting")
+    }
+
+    private val longNames = hushed.copy(
+        outputs = listOf(
+            AudioOutput("a", "Speakers (High Definition Audio Device)", false),
+            AudioOutput("b", "Headset (Wireless Headset Audio Device)", false),
+            AudioOutput("c", "Living room TV (High Definition Audio)", true),
+        ),
+    )
+
+    @Test
+    fun home_with_long_names() {
+        show { Sounds(longNames) }
+        shot("home-outputs-long")
+    }
+
+    @Test
+    fun home_with_large_text() {
+        show { sized(2f) { Sounds(hushed) } }
+        shots("home-large")
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h711dp-xhdpi")
+    fun home_on_a_narrow_phone() {
+        var text by mutableStateOf(1f)
+        show { sized(text) { Sounds(longNames) } }
+        shot("home-narrow")
+        text = 2f
+        shot("home-narrow-large")
+    }
+
+    private fun outputSheet(name: String, state: PcState, text: Float = 1f) {
+        // A sheet is a window of its own and takes the size of its text from the phone.
+        RuntimeEnvironment.setFontScale(text)
+        show { Sounds(state) }
+        compose.onNodeWithTag("all outputs").performScrollTo().performClick()
+        shots(name)
+    }
+
+    @Test
+    fun output_sheet() = outputSheet("output-sheet", sounds)
+
+    @Test
+    fun output_sheet_with_long_names_and_large_text() = outputSheet("output-sheet-large", longNames, text = 2f)
+
+    private fun micSheet(name: String, state: PcState, ui: MixerUi, notice: String? = null) {
+        show {
+            Sounds(state)
+            Sheet({}) { MixerContent("My-PC", ui, {}, micUi(LinkUi(Phase.Online, "My-PC", state)), notice = notice) }
+        }
+        shots(name)
+    }
+
+    private val playing = MixerUi(listOf(MixerApp("a1", "Spotify", 80, playing = true), MixerApp("a2", "Discord", 100, muted = true)), 1)
+
+    @Test
+    fun mixer_menu_with_the_microphone() = micSheet("mic-sheet", sounds, playing)
+
+    @Test
+    fun mixer_menu_with_the_microphone_muted_and_refused() =
+        micSheet("mic-sheet-refused", hushed, playing, "The PC could not do that.")
+
+    @Test
+    fun mixer_menu_with_the_microphone_and_no_apps_yet() = micSheet("mic-sheet-asking", sounds, MixerUi())
 
     @Test
     fun keys() {
         show { WithBar(Tab.Keys) { KeysScreen(KeysUi("Ali-PC", enabled = true, modifiers = true), {}) } }
-        shot("keys")
+        shots("keys")
     }
 
     private val twoScreens = listOf(PcScreen(0, "Main screen", true), PcScreen(1, "Screen 2", false))
@@ -565,13 +701,13 @@ class ScreenshotTest(private val theme: String) {
                 })
             }
         }
-        shot("keys-preview-off")
+        shots("keys-preview-off")
     }
 
     @Test
     fun preview_settings() {
         show { Column(Modifier.padding(18.dp)) { PreviewSettings(Quality.WIFI, false, {}) } }
-        shot("preview-settings")
+        shots("preview-settings")
     }
 
     @Test
@@ -686,7 +822,7 @@ class ScreenshotTest(private val theme: String) {
         show {
             WithBar(Tab.Keys) { KeysScreen(KeysUi("Ali-PC", enabled = true, modifiers = true, mods = mods), {}) }
         }
-        shot("keys-toggles")
+        shots("keys-toggles")
     }
 
     private val toggled = KeysUi(
@@ -837,13 +973,13 @@ class ScreenshotTest(private val theme: String) {
         // Read at 14:05 UTC.
         val ui = StatsUi(stats = stats, readAt = 14 * 3_600_000L + 5 * 60_000L, fresh = true)
         show { WithBar(Tab.Stats) { StatsScreen(ui, online = true, needsUpdate = false) } }
-        shot("stats")
+        shots("stats")
     }
 
     @Test
     fun find() {
         show { RingScreen("Ali-PC", {}) }
-        shot("find")
+        shots("find")
     }
 
     @Test
@@ -856,7 +992,7 @@ class ScreenshotTest(private val theme: String) {
                 )
             }
         }
-        shot("widget-confirm")
+        shots("widget-confirm")
     }
 
     private fun widget(name: String, phase: Phase, state: PcState?, buttons: List<WidgetButton> = WidgetButtons.DEFAULT) {

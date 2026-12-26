@@ -142,7 +142,7 @@ class TetherApp : Application() {
         getSystemService(UiModeManager::class.java).setApplicationNightMode(
             when (theme) {
                 ThemeChoice.System -> UiModeManager.MODE_NIGHT_AUTO
-                ThemeChoice.Dark -> UiModeManager.MODE_NIGHT_YES
+                ThemeChoice.Dark, ThemeChoice.Black -> UiModeManager.MODE_NIGHT_YES
                 ThemeChoice.Light -> UiModeManager.MODE_NIGHT_NO
             },
         )

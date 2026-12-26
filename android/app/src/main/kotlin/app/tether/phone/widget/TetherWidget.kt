@@ -17,9 +17,10 @@ import app.tether.phone.data.ThemeChoice
 import app.tether.phone.link.Answers
 import app.tether.phone.link.PcState
 import app.tether.phone.link.Phase
+import app.tether.phone.ui.theme.BlackColors
 import app.tether.phone.ui.theme.DarkColors
-import app.tether.phone.ui.theme.LightColors
 import app.tether.phone.ui.theme.TetherColors
+import app.tether.phone.ui.theme.colors
 import androidx.compose.ui.graphics.toArgb
 
 /** Everything the widget draws. It only ever shows what was last seen. */
@@ -51,11 +52,16 @@ private val icons = intArrayOf(R.id.icon0, R.id.icon1, R.id.icon2, R.id.icon3, R
 private val labels = intArrayOf(R.id.label0, R.id.label1, R.id.label2, R.id.label3, R.id.label4)
 private val slots = intArrayOf(R.id.button0, R.id.button1, R.id.button2, R.id.button3, R.id.button4)
 
+/** What a widget wears by day and by night. It has no Black: there it stays as with Dark. */
+internal fun widgetColors(theme: ThemeChoice): Pair<TetherColors, TetherColors> =
+    theme.colors(night = false).forWidget() to theme.colors(night = true).forWidget()
+
+private fun TetherColors.forWidget() = if (this == BlackColors) DarkColors else this
+
 fun widgetViews(context: Context, model: WidgetModel): RemoteViews {
     val views = RemoteViews(context.packageName, R.layout.widget)
     // The launcher draws the widget, so the app's own theme choice is put into the colours.
-    val day = if (model.theme == ThemeChoice.Dark) DarkColors else LightColors
-    val night = if (model.theme == ThemeChoice.Light) LightColors else DarkColors
+    val (day, night) = widgetColors(model.theme)
     fun colour(view: Int, method: String, pick: (TetherColors) -> androidx.compose.ui.graphics.Color) =
         views.setColorInt(view, method, pick(day).toArgb(), pick(night).toArgb())
 

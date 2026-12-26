@@ -2,16 +2,12 @@ package app.tether.phone.find
 
 import android.content.Context
 import android.content.Intent
-import android.graphics.Color
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
-import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
@@ -20,10 +16,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.tether.phone.TetherApp
-import app.tether.phone.data.ThemeChoice
 import app.tether.phone.link.Answers
 import app.tether.phone.ui.theme.LocalColors
 import app.tether.phone.ui.theme.TetherTheme
+import app.tether.phone.ui.theme.colors
+import app.tether.phone.ui.theme.dress
 
 /**
  * "Your PC is looking for this phone", over the lock screen. Not exported: only Tether
@@ -40,19 +37,12 @@ class RingActivity : ComponentActivity() {
         val name = app.store.record()?.let(Answers::pcName)
         setContent {
             val prefs by app.settings.prefs.collectAsStateWithLifecycle()
-            val dark = when (prefs.theme) {
-                ThemeChoice.System -> isSystemInDarkTheme()
-                ThemeChoice.Dark -> true
-                ThemeChoice.Light -> false
-            }
-            LaunchedEffect(dark) {
-                val bars = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { dark }
-                enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
-            }
+            val colors = prefs.theme.colors()
+            LaunchedEffect(colors) { dress(colors) }
             val ringing by app.ringer.ringing.collectAsStateWithLifecycle()
             // Stopped by itself after a minute, or from somewhere else.
             LaunchedEffect(ringing) { if (!ringing) finish() }
-            TetherTheme(dark) {
+            TetherTheme(colors) {
                 Box(Modifier.fillMaxSize().background(LocalColors.current.window).safeDrawingPadding()) {
                     // Whoever presses back is holding the phone: it has been found.
                     BackHandler(onBack = ::stop)

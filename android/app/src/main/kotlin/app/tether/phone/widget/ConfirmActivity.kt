@@ -5,7 +5,6 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -17,7 +16,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import app.tether.phone.TetherApp
-import app.tether.phone.data.ThemeChoice
 import app.tether.phone.link.Answers
 import app.tether.phone.link.Command
 import app.tether.phone.ui.ConfirmContent
@@ -25,6 +23,7 @@ import app.tether.phone.ui.home.Confirmation
 import app.tether.phone.ui.home.confirmationFor
 import app.tether.phone.ui.theme.LocalColors
 import app.tether.phone.ui.theme.TetherTheme
+import app.tether.phone.ui.theme.colors
 
 /** "Are you sure?" for Restart and Shut down tapped on the widget. Not exported. */
 class ConfirmActivity : ComponentActivity() {
@@ -47,12 +46,7 @@ class ConfirmActivity : ComponentActivity() {
         window.decorView.filterTouchesWhenObscured = true
         val theme = app.settings.prefs.value.theme
         setContent {
-            val dark = when (theme) {
-                ThemeChoice.System -> isSystemInDarkTheme()
-                ThemeChoice.Dark -> true
-                ThemeChoice.Light -> false
-            }
-            TetherTheme(dark) {
+            TetherTheme(theme.colors()) {
                 ConfirmCard(question, onCancel = ::finish) {
                     sendBroadcast(actionIntent(this, button, widgetOf(intent)))
                     finish()

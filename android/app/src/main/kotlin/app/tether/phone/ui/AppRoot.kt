@@ -44,6 +44,7 @@ import app.tether.phone.ui.home.MixerMenu
 import app.tether.phone.ui.home.HomeActions
 import app.tether.phone.ui.home.HomeScreen
 import app.tether.phone.ui.home.homeUi
+import app.tether.phone.ui.home.micUi
 import app.tether.phone.ui.keys.KeysTab
 import app.tether.phone.ui.settings.SettingsActions
 import app.tether.phone.ui.settings.SettingsScreen
@@ -316,7 +317,10 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
         if (screen != Screen.Home || link.phase == Phase.NotPaired || link.state?.mixer == false) {
             LaunchedEffect(Unit) { mixerOpen = false }
         } else {
-            MixerMenu(link.pcName, app::mixerFeed, repository::sendQuietly) { mixerOpen = false }
+            MixerMenu(
+                link.pcName, app::mixerFeed, repository::sendQuietly,
+                micUi(link), repository::send, notice,
+            ) { mixerOpen = false }
         }
     }
 }
