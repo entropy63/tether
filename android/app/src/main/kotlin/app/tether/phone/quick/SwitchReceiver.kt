@@ -1,5 +1,6 @@
 package app.tether.phone.quick
 
+import android.app.KeyguardManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -15,6 +16,11 @@ class SwitchReceiver : BroadcastReceiver() {
         val notices = Notices(context)
         // Made by any press: its start takes away a notice left by a process that Android ended.
         val clipboard = app.clipboard
+        // For a labelled button Android has the phone unlocked first; for an icon it does not. Those
+        // go when the phone is locked, but one can still be there for a moment.
+        if (intent.getBooleanExtra(EXTRA_ICON, false) &&
+            context.getSystemService(KeyguardManager::class.java).isDeviceLocked
+        ) return
         when (intent.action) {
             CANCEL_FILE -> intent.getStringExtra(EXTRA_ID)?.let(clipboard::cancelTransfer)
             CLEARED -> clipboard.noticeCleared()
@@ -52,5 +58,7 @@ class SwitchReceiver : BroadcastReceiver() {
         const val CLEARED = "app.tether.phone.NOTICE_CLEARED"
         const val HIDE = "app.tether.phone.HIDE_NOTICE"
         const val EXTRA_ID = "id"
+        /** Whether one of the icons of the folded notice was pressed. Not set by Hide, which is free to all. */
+        const val EXTRA_ICON = "icon"
     }
 }

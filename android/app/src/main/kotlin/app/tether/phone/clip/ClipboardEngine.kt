@@ -210,6 +210,8 @@ class ClipboardEngine(
             rings.poke()
             sounds.poke()
             if (intent.action == Intent.ACTION_USER_PRESENT && _status.value == SyncStatus.Synced) lookAtAudio()
+            // What a locked phone offers is not the same.
+            showStatus()
             // The service may run for weeks without the app being opened.
             tidy()
         }
@@ -614,11 +616,13 @@ class ClipboardEngine(
         if (!serving && app.settings.prefs.value.sync) ClipService.start(app)
     }
 
-    fun serviceNotification() = notices.service(_status.value, app.audioOn())
+    private fun locked() = app.getSystemService(KeyguardManager::class.java).isDeviceLocked
 
-    private fun showStatus() = notice.show(_status.value, app.audioOn())
+    fun serviceNotification() = notices.service(_status.value, app.audioOn(), locked())
 
-    override fun noticeCleared() = notice.cleared(_status.value, app.audioOn())
+    private fun showStatus() = notice.show(_status.value, app.audioOn(), locked())
+
+    override fun noticeCleared() = notice.cleared(_status.value, app.audioOn(), locked())
 
     override fun hideNotice() = notice.hide()
 
@@ -631,7 +635,7 @@ class ClipboardEngine(
 
     fun serviceStarted() {
         // The service has just shown its own, also when it was already running.
-        notice.started()
+        notice.started(_status.value, app.audioOn(), locked())
         if (serving) return
         serving = true
         resumeMoves()

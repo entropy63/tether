@@ -1,61 +1,143 @@
 package app.tether.phone.clip
 
+import android.os.Handler
+import android.os.Looper
+
 /**
  * Which notice says that sync runs.
  *
- * Clear all takes the service's own notice away, and an app may not take that one away
- * itself. So once it was cleared an ordinary notice takes its place, which comes back when
- * it is cleared and goes for good, until sync starts again, with its button Hide.
+ * Clear all takes the service's own notice away. An ordinary notice then takes its place,
+ * which comes back when it is cleared. Hide takes either away until sync starts again. Android
+ * may not let an app do that to the service's own: then the person swipes it away, which for a
+ * minute means Hide as well.
  */
 class SyncNotice(private val notices: Notices) {
-    private enum class State { Off, Normal, Returned, Hidden }
+    private enum class State {
+        Off,
+        /** The service's own. */
+        Normal,
+        /** The service's own was taken away by Hide; whether it went is seen in a moment. */
+        Looking,
+        /** It did not go. It asks to be swiped away. */
+        Asking,
+        /** The ordinary one. */
+        Returned,
+        Hidden,
+    }
 
+    /** What there is to say. */
+    private data class Said(val status: SyncStatus, val audioOn: Boolean?, val locked: Boolean)
+
+    private val main = Handler(Looper.getMainLooper())
     private var state = State.Off
+    private var said = Said(SyncStatus.Off, null, false)
+    /** What the notice that is there says. */
+    private var posted: Pair<State, Said>? = null
 
     init {
         // One left by a process that Android ended stands for nothing.
         notices.cancelReturned()
     }
 
-    /** The service runs and shows its own notice. */
+    /** The service runs and shows its own notice, with this. */
     @Synchronized
-    fun started() {
-        state = State.Normal
+    fun started(status: SyncStatus, audioOn: Boolean?, locked: Boolean = false) {
+        note(status, audioOn, locked)
+        become(State.Normal)
+        posted = state to said
         notices.cancelReturned()
     }
 
     /** The service's own notice goes with it. */
     @Synchronized
     fun stopped() {
-        state = State.Off
+        become(State.Off)
         notices.cancelReturned()
     }
 
-    /** There is something new to say. */
+    /** There may be something new to say. */
     @Synchronized
-    fun show(status: SyncStatus, audioOn: Boolean?) = when (state) {
-        State.Normal -> notices.update(status, audioOn)
-        State.Returned -> notices.returned(status, audioOn)
-        // The other one would bring back what was hidden.
-        State.Off, State.Hidden -> Unit
+    fun show(status: SyncStatus, audioOn: Boolean?, locked: Boolean = false) {
+        note(status, audioOn, locked)
+        // Swiped away, and the news of it is still on its way: this must not bring it back.
+        if (state == State.Asking && !notices.serviceShown()) become(State.Hidden)
+        post()
     }
 
     /** By Clear all or by a swipe: Android does not say which. */
     @Synchronized
-    fun cleared(status: SyncStatus, audioOn: Boolean?) {
-        if (state == State.Off || state == State.Hidden) return
-        // A change, or a new start, brought the service's own back before this was told.
-        // One posted only just now may not be in Android's list yet: then two show until the
-        // next clear or the end of sync. The other way round, none at all, would be worse.
-        if (state == State.Normal && notices.serviceShown()) return
-        state = State.Returned
-        notices.returned(status, audioOn)
+    fun cleared(status: SyncStatus, audioOn: Boolean?, locked: Boolean = false) {
+        note(status, audioOn, locked)
+        when (state) {
+            State.Off, State.Hidden, State.Looking -> return
+            // A change, or a new start, brought the service's own back before this was told.
+            // One posted only just now may not be in Android's list yet: then two show until the
+            // next clear or the end of sync. The other way round, none at all, would be worse.
+            State.Normal -> if (notices.serviceShown()) return else become(State.Returned)
+            State.Asking -> if (notices.serviceShown()) return else become(State.Hidden)
+            State.Returned -> posted = null
+        }
+        post()
     }
 
     @Synchronized
     fun hide() {
-        if (state != State.Returned) return
-        state = State.Hidden
-        notices.cancelReturned()
+        when (state) {
+            State.Returned -> {
+                become(State.Hidden)
+                notices.cancelReturned()
+            }
+            State.Normal, State.Asking -> {
+                become(State.Looking)
+                notices.cancelService()
+                main.postDelayed(::look, LOOK_MS)
+            }
+            State.Off, State.Looking, State.Hidden -> Unit
+        }
+    }
+
+    /** Android takes a notice away a moment after it was told to, if it does. */
+    @Synchronized
+    private fun look() {
+        if (state != State.Looking) return
+        if (!notices.serviceShown()) return become(State.Hidden)
+        become(State.Asking)
+        post()
+        main.postDelayed(::giveUp, SWIPE_MS)
+    }
+
+    @Synchronized
+    private fun giveUp() {
+        if (state != State.Asking) return
+        // Swiped away just now, the news of it is still on its way.
+        become(if (notices.serviceShown()) State.Normal else State.Hidden)
+        post()
+    }
+
+    private fun note(status: SyncStatus, audioOn: Boolean?, locked: Boolean) {
+        // Without the PC there is no button for the sound.
+        said = Said(status, audioOn.takeIf { Notices.connected(status) }, locked)
+    }
+
+    private fun become(next: State) {
+        state = next
+        posted = null
+        main.removeCallbacksAndMessages(null)
+    }
+
+    /** Only what is new, or not there: without permission nothing was shown. */
+    private fun post() {
+        val own = state == State.Normal || state == State.Asking
+        if (!own && state != State.Returned) return
+        val now = state to said
+        if (now == posted && if (own) notices.serviceShown() else notices.returnedShown()) return
+        posted = now
+        if (own) notices.update(said.status, said.audioOn, said.locked, swipe = state == State.Asking)
+        else notices.returned(said.status, said.audioOn, said.locked)
+    }
+
+    private companion object {
+        const val LOOK_MS = 400L
+        const val SWIPE_MS = 60_000L
     }
 }

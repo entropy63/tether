@@ -18,6 +18,16 @@
         <item name="android:windowNoTitle">true</item>
         <item name="android:backgroundDimAmount">0.66</item>
     </style>
+    <!-- A button in the folded notice: 40 dp wide, so that the words beside three of them can be read. -->
+    <style name="NoticeIcon">
+        <item name="android:layout_width">40dp</item>
+        <item name="android:layout_height">48dp</item>
+        <item name="android:background">?android:attr/selectableItemBackgroundBorderless</item>
+        <item name="android:padding">9dp</item>
+        <item name="android:scaleType">fitCenter</item>
+        <item name="android:tint">?android:attr/textColorPrimary</item>
+    </style>
+
     <!-- The clipboard reader and the share target: a window with nothing to see. -->
     <style name="Theme.Tether.Unseen" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@android:color/transparent</item>

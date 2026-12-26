@@ -1,9 +1,13 @@
 package app.tether.phone
 
+import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationManager
 import android.content.ComponentName
 import android.content.Intent
+import android.os.Looper
+import android.view.View
+import android.widget.FrameLayout
 import app.tether.phone.clip.ClipService
 import app.tether.phone.clip.Notices
 import app.tether.phone.clip.SyncNotice
@@ -12,6 +16,7 @@ import app.tether.phone.quick.SwitchReceiver
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -19,6 +24,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
+import java.time.Duration
 
 @RunWith(RobolectricTestRunner::class)
 class SyncNoticeTest {
@@ -29,8 +35,8 @@ class SyncNoticeTest {
 
     /** As [ClipService] does it. */
     private fun start() {
-        notices.update(SyncStatus.Synced)
-        notice.started()
+        notices.update(SyncStatus.Synced, true)
+        notice.started(SyncStatus.Synced, true)
     }
 
     /** What the person's Clear all, or a swipe, does: Android takes it away and tells. */
@@ -118,7 +124,7 @@ class SyncNoticeTest {
         val own = manager.getNotification(Notices.SERVICE_ID)
         clear(Notices.SERVICE_ID)
         val returned = manager.getNotification(Notices.RETURNED_ID)
-        assertEquals(listOf("Sync off"), own.actions.map { it.title.toString() })
+        assertEquals(own.actions.map { it.title.toString() }, returned.actions.map { it.title.toString() })
         for (part in listOf(Notification.EXTRA_TITLE, Notification.EXTRA_TEXT)) {
             assertEquals(own.extras.getCharSequence(part).toString(), returned.extras.getCharSequence(part).toString())
         }
@@ -155,7 +161,7 @@ class SyncNoticeTest {
         val next = SyncNotice(Notices(app))
         assertEquals(emptyList<Int>(), shown())
         notices.update(SyncStatus.Waiting)
-        next.started()
+        next.started(SyncStatus.Waiting, null)
         assertEquals(listOf(Notices.SERVICE_ID), shown())
     }
 
@@ -225,6 +231,169 @@ class SyncNoticeTest {
         assertEquals(emptyList<Int>(), shown())
         told(SwitchReceiver.CLEARED)
         assertEquals("nothing runs that it could stand for", emptyList<Int>(), shown())
+    }
+
+    // Hide on the service's own notice.
+
+    private val system = app.getSystemService(NotificationManager::class.java)
+    private fun line(id: Int = Notices.SERVICE_ID) =
+        manager.getNotification(id).extras.getCharSequence(Notification.EXTRA_TEXT).toString()
+    private fun pass(seconds: Long) = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(seconds))
+
+    /** Hide, on a phone whose Android does not let an app take the notice of its service away. */
+    private fun hideRefused() {
+        val there = manager.getNotification(Notices.SERVICE_ID)
+        notice.hide()
+        system.notify(Notices.SERVICE_ID, there)
+        pass(1)
+    }
+
+    @Test
+    fun hide_is_there_from_the_start() {
+        start()
+        assertEquals(listOf("Hide", "Sync off", "Audio off"), labels(Notices.SERVICE_ID))
+        assertEquals(listOf(false, true, true), manager.getNotification(Notices.SERVICE_ID).actions.map { it.isAuthenticationRequired })
+    }
+
+    @Test
+    fun hidden_at_once_where_android_lets_it_go() {
+        start()
+        notice.hide()
+        notice.show(SyncStatus.Waiting, null)
+        assertEquals("not while it is being looked at", emptyList<Int>(), shown())
+        pass(1)
+        notice.show(SyncStatus.Synced, true)
+        notice.cleared(SyncStatus.Synced, true)
+        pass(120)
+        assertEquals(emptyList<Int>(), shown())
+        notice.stopped()
+        start()
+        assertEquals(listOf(Notices.SERVICE_ID), shown())
+    }
+
+    @Test
+    fun where_android_does_not_the_next_clearing_hides_it() {
+        start()
+        hideRefused()
+        assertEquals(listOf(Notices.SERVICE_ID), shown())
+        assertEquals("Swipe away to hide it", line())
+        clear(Notices.SERVICE_ID)
+        assertEquals(emptyList<Int>(), shown())
+        notice.show(SyncStatus.Waiting, null)
+        pass(120)
+        assertEquals(emptyList<Int>(), shown())
+    }
+
+    @Test
+    fun not_cleared_within_a_minute_it_is_as_before() {
+        start()
+        hideRefused()
+        pass(55)
+        assertEquals("Swipe away to hide it", line())
+        pass(6)
+        assertEquals("Synced with the PC", line())
+        clear(Notices.SERVICE_ID)
+        assertEquals(listOf(Notices.RETURNED_ID), shown())
+    }
+
+    @Test
+    fun hide_pressed_again_starts_the_minute_again() {
+        start()
+        hideRefused()
+        pass(40)
+        hideRefused()
+        pass(40)
+        assertEquals("Swipe away to hide it", line())
+        pass(25)
+        assertEquals("Synced with the PC", line())
+    }
+
+    @Test
+    fun a_change_while_it_waits_for_the_swipe_keeps_the_line() {
+        start()
+        hideRefused()
+        notice.show(SyncStatus.Waiting, null)
+        assertEquals("Swipe away to hide it", line())
+        assertEquals(listOf("Hide", "Sync off"), labels(Notices.SERVICE_ID))
+        pass(61)
+        assertEquals("Waiting for the PC", line())
+    }
+
+    /** Else the change would bring back what has just been swiped away. */
+    @Test
+    fun a_change_between_the_swipe_and_its_news_leaves_it_hidden() {
+        start()
+        hideRefused()
+        system.cancel(Notices.SERVICE_ID)
+        notice.show(SyncStatus.Waiting, null)
+        assertEquals(emptyList<Int>(), shown())
+        notice.cleared(SyncStatus.Waiting, null)
+        assertEquals(emptyList<Int>(), shown())
+    }
+
+    @Test
+    fun a_new_start_ends_the_wait() {
+        start()
+        hideRefused()
+        notice.stopped()
+        start()
+        assertEquals("Synced with the PC", line())
+        val now = manager.getNotification(Notices.SERVICE_ID)
+        pass(120)
+        assertSame("nothing of the old one is left", now, manager.getNotification(Notices.SERVICE_ID))
+    }
+
+    @Test
+    fun it_is_posted_again_only_when_something_shown_has_changed() {
+        start()
+        fun posted(id: Int, act: () -> Unit): Boolean {
+            val before = manager.getNotification(id)
+            act()
+            return manager.getNotification(id) !== before
+        }
+        val own = Notices.SERVICE_ID
+        assertFalse(posted(own) { notice.show(SyncStatus.Synced, true) })
+        assertTrue(posted(own) { notice.show(SyncStatus.Synced, false) })
+        assertTrue(posted(own) { notice.show(SyncStatus.Synced, false, locked = true) })
+        // Behind the lock the sound has no icon, but its labelled button says the other thing.
+        assertTrue(posted(own) { notice.show(SyncStatus.Synced, true, locked = true) })
+        assertFalse(posted(own) { notice.show(SyncStatus.Synced, true, locked = true) })
+        assertTrue(posted(own) { notice.show(SyncStatus.Waiting, true) })
+        // Not connected, the sound is not on it.
+        assertFalse(posted(own) { notice.show(SyncStatus.Waiting, false) })
+        clear(own)
+        assertFalse(posted(Notices.RETURNED_ID) { notice.show(SyncStatus.Synced, true) })
+        assertTrue(posted(Notices.RETURNED_ID) { notice.show(SyncStatus.Waiting, null) })
+    }
+
+    @Test
+    fun the_running_service_follows_the_lock_without_being_asked() {
+        val keyguard = shadowOf(app.getSystemService(KeyguardManager::class.java))
+        val service = Robolectric.buildService(ClipService::class.java).create().startCommand(0, 1)
+        try {
+            system.notify(Notices.SERVICE_ID, shadowOf(service.get()).lastForegroundNotification)
+            fun syncShown(): Boolean {
+                shadowOf(Looper.getMainLooper()).idle()
+                val views = manager.getNotification(Notices.SERVICE_ID).contentView.apply(app, FrameLayout(app))
+                return views.findViewById<View>(R.id.notice_sync).visibility == View.VISIBLE
+            }
+            assertTrue(syncShown())
+            keyguard.setIsDeviceLocked(true)
+            app.sendBroadcast(Intent(Intent.ACTION_SCREEN_OFF))
+            assertFalse(syncShown())
+            keyguard.setIsDeviceLocked(false)
+            app.sendBroadcast(Intent(Intent.ACTION_USER_PRESENT))
+            assertTrue(syncShown())
+            // Locked only some seconds after the screen went off.
+            app.sendBroadcast(Intent(Intent.ACTION_SCREEN_OFF))
+            assertTrue(syncShown())
+            keyguard.setIsDeviceLocked(true)
+            app.sendBroadcast(Intent(Intent.ACTION_SCREEN_ON))
+            assertFalse(syncShown())
+        } finally {
+            keyguard.setIsDeviceLocked(false)
+            service.destroy()
+        }
     }
 
     @Test

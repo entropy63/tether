@@ -211,6 +211,12 @@ Only the real phone and PC show:
 - How Fill slides, how sharp it is, the fading buttons, and a text field under the keyboard.
 - The notification: that one Clear all, with sync idle, brings the second one at once; Hide on
   a locked phone; and over days, since One UI may treat a notice that comes back in its own way.
+- The folded notification (0.8.1): Samsung's colours and room around the three icons, whether they
+  are easy to hit beside the arrow that unfolds it, and that they go in time on a locked phone.
+- Hide on the service's own notice (0.8.1): whether Android lets it go, or it asks to be swiped
+  away; and that the swipe then hides it.
+- The small picture from edge to edge (0.8.1) with real video, and whether a touch area of about
+  100 dp under it is enough.
 - A click while the smooth pointer still glides: the rest of the way goes as one step, which
   Windows' "Enhance pointer precision" may make longer than it was.
 

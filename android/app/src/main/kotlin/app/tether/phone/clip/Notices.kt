@@ -8,6 +8,8 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.graphics.drawable.Icon
+import android.view.View
+import android.widget.RemoteViews
 import app.tether.phone.MainActivity
 import app.tether.phone.R
 import app.tether.phone.quick.SwitchReceiver
@@ -43,34 +45,79 @@ class Notices(private val context: Context) {
             .setContentIntent(open())
     }
 
-    /** [audioOn] is what the PC last said of the phone's sound; `null` shows no button for it. */
-    fun service(status: SyncStatus, audioOn: Boolean? = null): Notification = running(status, audioOn, hide = false)
-
-    fun update(status: SyncStatus, audioOn: Boolean? = null) = post(SERVICE_ID, service(status, audioOn))
-
-    fun serviceShown() = manager.activeNotifications.any { it.id == SERVICE_ID }
-
-    /** In place of the service's own, once that was cleared. */
-    fun returned(status: SyncStatus, audioOn: Boolean?) = post(RETURNED_ID, running(status, audioOn, hide = true))
-
-    fun cancelReturned() = manager.cancel(RETURNED_ID)
-
-    private fun running(status: SyncStatus, audioOn: Boolean?, hide: Boolean): Notification {
-        val connected = status == SyncStatus.Synced || status == SyncStatus.OffOnPc
+    /**
+     * That sync runs. [audioOn] is what the PC last said of the phone's sound; `null` shows no
+     * button for it. [locked]: the phone is. [swipe]: Hide was pressed, and Android left it there.
+     */
+    fun service(
+        status: SyncStatus, audioOn: Boolean? = null, locked: Boolean = false, swipe: Boolean = false,
+    ): Notification {
+        val title = context.getString(R.string.clip_channel)
+        val line = context.getString(if (swipe) R.string.quick_swipe_to_hide else line(status))
+        val sound = audioOn?.takeIf { connected(status) }
         return builder()
-            .setContentTitle(context.getString(R.string.clip_channel))
-            .setContentText(context.getString(line(status)))
+            .setContentTitle(title)
+            .setContentText(line)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setDeleteIntent(tell(SwitchReceiver.CLEARED))
-            .apply {
-                // Hiding changes nothing but this notice, so it needs no unlocking.
-                if (hide) addAction(button(R.drawable.ic_close, R.string.quick_hide, SwitchReceiver.HIDE, unlock = false))
-            }
+            // Android shows the labelled buttons only once the notice is unfolded.
+            .setStyle(Notification.DecoratedCustomViewStyle())
+            .setCustomContentView(folded(title, line, sound, locked))
+            .setCustomBigContentView(unfolded(title, line))
+            // Hiding changes nothing but this notice, so it needs no unlocking.
+            .addAction(button(R.drawable.ic_close, R.string.quick_hide, SwitchReceiver.HIDE, unlock = false))
             .addAction(button(R.drawable.ic_sync_off, R.string.quick_sync_off, SwitchReceiver.SYNC_OFF))
-            .apply { if (connected) audioButton(audioOn)?.let(::addAction) }
+            .apply { audioButton(sound)?.let(::addAction) }
             .build()
     }
+
+    private fun words(title: String, line: String) = RemoteViews(context.packageName, R.layout.notice).apply {
+        setTextViewText(R.id.notice_title, title)
+        setTextViewText(R.id.notice_line, line)
+    }
+
+    private fun folded(title: String, line: String, sound: Boolean?, locked: Boolean) = words(title, line).apply {
+        // Android asks for no unlocking when one of these is pressed.
+        show(R.id.notice_sound, sound != null && !locked)
+        show(R.id.notice_sync, !locked)
+        if (sound != null) {
+            val (icon, name) = if (sound) R.drawable.ic_mute to R.string.quick_audio_off
+            else R.drawable.ic_headphones to R.string.quick_audio_on
+            setImageViewResource(R.id.notice_sound, icon)
+            setContentDescription(R.id.notice_sound, context.getString(name))
+        }
+        val turn = if (sound == true) SwitchReceiver.AUDIO_OFF else SwitchReceiver.AUDIO_ON
+        setOnClickPendingIntent(R.id.notice_sound, tell(turn, icon = true))
+        setOnClickPendingIntent(R.id.notice_sync, tell(SwitchReceiver.SYNC_OFF, icon = true))
+        setOnClickPendingIntent(R.id.notice_hide, tell(SwitchReceiver.HIDE))
+    }
+
+    /** Only the words: its buttons are Android's own, below them. */
+    private fun unfolded(title: String, line: String) = words(title, line).apply {
+        for (icon in listOf(R.id.notice_sound, R.id.notice_sync, R.id.notice_hide)) show(icon, false)
+    }
+
+    private fun RemoteViews.show(id: Int, shown: Boolean) =
+        setViewVisibility(id, if (shown) View.VISIBLE else View.GONE)
+
+    fun update(status: SyncStatus, audioOn: Boolean? = null, locked: Boolean = false, swipe: Boolean = false) =
+        post(SERVICE_ID, service(status, audioOn, locked, swipe))
+
+    fun serviceShown() = shown(SERVICE_ID)
+
+    fun returnedShown() = shown(RETURNED_ID)
+
+    private fun shown(id: Int) = manager.activeNotifications.any { it.id == id }
+
+    /** Android is said not to do this while the service runs. */
+    fun cancelService() = manager.cancel(SERVICE_ID)
+
+    /** In place of the service's own, once that was cleared. */
+    fun returned(status: SyncStatus, audioOn: Boolean?, locked: Boolean = false) =
+        post(RETURNED_ID, service(status, audioOn, locked))
+
+    fun cancelReturned() = manager.cancel(RETURNED_ID)
 
     /** Left behind when sync is switched off from the notification; it can be swiped away. */
     fun syncOff(audioOn: Boolean?) = post(
@@ -98,10 +145,11 @@ class Notices(private val context: Context) {
         tell(what),
     ).setAuthenticationRequired(unlock).build()
 
-    private fun tell(what: String) = PendingIntent.getBroadcast(
+    /** One from an [icon] is another one to Android, also by its number: what is put in it does not count. */
+    private fun tell(what: String, icon: Boolean = false) = PendingIntent.getBroadcast(
         context,
-        0,
-        Intent(context, SwitchReceiver::class.java).setAction(what),
+        if (icon) 1 else 0,
+        Intent(context, SwitchReceiver::class.java).setAction(what).putExtra(SwitchReceiver.EXTRA_ICON, icon),
         PendingIntent.FLAG_IMMUTABLE,
     )
 
@@ -212,6 +260,9 @@ class Notices(private val context: Context) {
     }
 
     companion object {
+        /** Whether the PC can be asked for anything just now. */
+        fun connected(status: SyncStatus) = status == SyncStatus.Synced || status == SyncStatus.OffOnPc
+
         /** "Tap to resume clipboard sync" was tapped. */
         const val ACTION_RESUME = "app.tether.phone.RESUME_SYNC"
 

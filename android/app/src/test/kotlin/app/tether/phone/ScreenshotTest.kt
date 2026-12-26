@@ -100,6 +100,7 @@ import app.tether.phone.ui.clip.SyncSetup
 import app.tether.phone.ui.clip.SetupActions
 import app.tether.phone.ui.settings.CopyCheckTile
 import app.tether.phone.clip.CopyCheck
+import app.tether.phone.clip.SyncStatus
 import app.tether.phone.widget.PlacedSmall
 import app.tether.phone.ui.settings.SmallWidgetTile
 import app.tether.phone.widget.SmallKind
@@ -1070,6 +1071,66 @@ class ScreenshotTest(private val theme: String) {
             frame.getChildAt(0).captureRoboImage(file(name))
         }
     }
+
+    /** The running notice in Android's own frame, on a phone of 384 and of 360 dp. */
+    private fun notice(name: String, wide: Int, open: Boolean, vararg shown: Pair<android.app.Notification, Float>) {
+        val activity = compose.activity
+        compose.runOnUiThread {
+            val density = activity.resources.displayMetrics.density
+            fun px(dp: Int) = (dp * density).toInt()
+            val list = android.widget.LinearLayout(activity).apply {
+                orientation = android.widget.LinearLayout.VERTICAL
+                setBackgroundColor(if (dark) 0xFF000000.toInt() else 0xFFC9CDD8.toInt())
+                setPadding(px(12), px(12), px(12), px(2))
+            }
+            for ((notification, text) in shown) {
+                val view = noticeView(activity.application, notification, open, night = dark, text = text, wide = wide - 24)
+                view.background = android.graphics.drawable.GradientDrawable().apply {
+                    setColor(if (dark) 0xFF26272B.toInt() else 0xFFFCFCFF.toInt())
+                    cornerRadius = 24 * density
+                }
+                list.addView(view, android.widget.LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = px(10) })
+            }
+            activity.setContentView(
+                FrameLayout(activity).apply { addView(list, FrameLayout.LayoutParams(px(wide), -2)) },
+            )
+        }
+        compose.waitForIdle()
+        compose.runOnUiThread {
+            val frame = activity.findViewById<FrameLayout>(android.R.id.content).getChildAt(0) as FrameLayout
+            frame.getChildAt(0).captureRoboImage(file(name))
+        }
+    }
+
+    private fun notices(wide: Int) {
+        val notices = app.tether.phone.clip.Notices(compose.activity)
+        fun one(status: SyncStatus, sound: Boolean?, locked: Boolean = false, swipe: Boolean = false, text: Float = 1f) =
+            notices.service(status, sound, locked, swipe) to text
+        val (synced, waiting) = SyncStatus.Synced to SyncStatus.Waiting
+        notice(
+            "notice-folded-$wide", wide, open = false,
+            one(synced, true), one(synced, false), one(waiting, null), one(synced, true, locked = true),
+            one(synced, true, swipe = true), one(waiting, null, swipe = true),
+        )
+        notice(
+            "notice-folded-more-$wide", wide, open = false,
+            one(SyncStatus.NotPaired, null), one(SyncStatus.OffOnPc, true), one(SyncStatus.NoLocalNetwork, null),
+            one(synced, true, text = 1.3f), one(synced, true, swipe = true, text = 1.3f), one(synced, true, text = 2f),
+        )
+        notice(
+            "notice-unfolded-$wide", wide, open = true,
+            one(synced, true), one(waiting, null), one(synced, true, swipe = true),
+            one(SyncStatus.NotPaired, null, text = 1.3f),
+        )
+    }
+
+    @Test
+    @Config(qualifiers = "w384dp-h824dp-xhdpi")
+    fun running_notice() = notices(384)
+
+    @Test
+    @Config(qualifiers = "w360dp-h780dp-xhdpi")
+    fun running_notice_on_a_narrow_phone() = notices(360)
 
     /** The 1×1 and 2×1 widgets at about the size of a cell of a Galaxy home screen. */
     private fun small(name: String, fontScale: Float = 1f) {

@@ -112,23 +112,43 @@ reader is on, or when they stand on a bar.
 - Tried on a Galaxy S23 Ultra (Android 17) on 26 December 2026: a cleared notice came back
   each time, Hide took the ordinary one away for good, and the service was still running
   after that. Cancelling the service's own notice was not tried; nothing here relies on it.
+- A notice's buttons are seen only once it is unfolded. What is to be pressed on a folded one
+  has to be in a view of the app's own, and there Android asks for no unlocking.
 
 ### What happens
 
 | State | Shown | Next |
 | --- | --- | --- |
-| Normal | The service's own notice, as today | Cleared in any way: **Returned** |
-| Returned | An ordinary, ongoing notice with the same text and buttons, and **Hide** | Cleared in any way: posted again. Hide: **Hidden** |
+| Normal | The service's own notice, with **Hide** since 0.8.1 | Cleared in any way: **Returned**. Hide: the app cancels it; gone: **Hidden**, still there: **Asking** |
+| Asking | The same notice; its line is "Swipe away to hide it" | Cleared in any way: **Hidden**. After a minute: Normal. Hide: tried again, and a new minute |
+| Returned | An ordinary, ongoing notice with the same text and buttons | Cleared in any way: posted again. Hide: **Hidden** |
 | Hidden | Nothing | Sync turned off and on, or the phone restarted: Normal |
 
 - Only one of the two is ever there. In Returned and Hidden, status changes no longer post
   the service's own notice, which today brings it back.
-- Android shows three buttons. In Returned these are Hide, "Sync off" and, as today only when
-  connected, the audio button.
+- Android shows three buttons. These are Hide, "Sync off" and, as today only when connected,
+  the audio button.
+- Whether the cancelled notice is gone is looked at once, 0.4 seconds after Hide. A change of
+  status in that moment posts nothing.
+- It is posted again only when something on it has changed.
 - Hide does not ask for the phone to be unlocked. It changes nothing on the PC and sync goes on.
 - The state lives in memory. If Android ends the app and starts it again, it is Normal.
 - It is posted again at once and silently, once for each time it was cleared.
 - "Clipboard sync is off", "Tap to resume" and the notices about files stay as they are.
+
+### Folded (phone 0.8.1)
+
+Folded, the notice has the title, the line and at the right a button for each, without words:
+the sound (only when connected and known), "Sync off" and Hide. Each is 40 dp wide and 48 high
+and has its name for screen readers. With 48 dp the words beside three of them could not be read.
+
+- The view is Android's `DecoratedCustomViewStyle` around a small layout, with the system's own
+  colours and text styles for notices. Android gives it 48 dp of height, so long lines and large
+  text get smaller, or two lines, before anything is cut off.
+- Unfolded there are the words and Android's labelled buttons, and these icons not again.
+- **On a locked phone** only Hide is left of the icons. The app looks at the lock when the screen
+  goes off or on and when the phone is unlocked, which it is told anyway. An icon that is still
+  there for a moment does nothing. The labelled buttons ask for unlocking as before.
 
 **If the trial on the phone fails**, this section stops there and is decided anew.
 
@@ -141,7 +161,7 @@ reader is on, or when they stand on a bar.
 | `ui/screen/FillView.kt` (new) | Size, sliding and limits of the picture as plain arithmetic |
 | `ui/screen/FullScreen.kt` | Menu rows, Fill, the handle, fading |
 | `ui/screen/ScreenPreview.kt`, `screen/ScreenPrefs.kt` | Carry and keep the choices |
-| `clip/Notices.kt`, `clip/ClipboardEngine.kt`, `quick/SwitchReceiver.kt` | The three states of the notice |
+| `clip/Notices.kt`, `clip/SyncNotice.kt`, `clip/ClipboardEngine.kt`, `quick/SwitchReceiver.kt`, `res/layout/notice.xml` | The notice, its states and its folded view |
 | `docs/NOT-TESTED.md` | What only the real phone shows |
 
 ## 6. Tests

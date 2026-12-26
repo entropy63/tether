@@ -38,6 +38,7 @@
     <string name="quick_audio_off">Audio off</string>
     <string name="quick_audio_on">Audio on</string>
     <string name="quick_hide">Hide</string>
+    <string name="quick_swipe_to_hide">Swipe away to hide it</string>
     <string name="quick_sync_is_off">Clipboard sync is off</string>
     <string name="clip_status_off">Off</string>
     <string name="clip_status_no_local_network">Allow local network access in Tether</string>
