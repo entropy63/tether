@@ -126,11 +126,14 @@ fn nothing_reads_the_sessions_once_the_phone_hangs_up() {
     let phone = std::thread::spawn(move || waiting.mixer_wait(30, first.rev));
     wait_until(|| rig.pc.pc().sound_reads > 5);
     closer.close();
-    assert!(phone.join().unwrap().is_err());
     std::thread::sleep(Duration::from_millis(300));
     let after = rig.pc.pc().sound_reads;
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(rig.pc.pc().sound_reads, after);
+    // The phone runs Android, where closing ends its own wait at once. Windows does not wake
+    // a read that is already waiting, so there it ends with the PC's last answer instead.
+    let ended = phone.join().unwrap();
+    assert!(cfg!(windows) || ended.is_err());
 }
 
 #[test]

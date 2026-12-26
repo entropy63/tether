@@ -99,8 +99,11 @@ fn a_phone_that_closes_its_wait_is_gone_at_once() {
     let told = rig.app.media.load(std::sync::atomic::Ordering::SeqCst);
 
     closer.close();
-    assert!(phone.join().unwrap().is_err());
     wait_until(|| rig.controller.phone_sound().is_some_and(|s| !s.reachable));
     assert!(!rig.controller.phone_media_do(MediaAction::PlayPause));
     wait_until(|| rig.app.media.load(std::sync::atomic::Ordering::SeqCst) > told);
+    // The phone runs Android, where closing ends its own wait at once. Windows does not wake
+    // a read that is already waiting, so there it ends with the PC's last answer instead.
+    let ended = phone.join().unwrap();
+    assert!(cfg!(windows) || ended.is_err());
 }

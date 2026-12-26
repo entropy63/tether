@@ -1,0 +1,4 @@
+# The same line endings on every system: some tests read the source files.
+* text=auto eol=lf
+# Kept byte for byte, with the CRLF that Windows wants.
+*.bat -text
