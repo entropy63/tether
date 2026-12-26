@@ -4,31 +4,30 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
+import android.view.Surface
+import android.view.View
+import android.view.WindowManager
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.LifecycleStartEffect
-import java.util.EnumSet
 import java.util.WeakHashMap
 
-/** What may be asked of the screen's direction. When both are, the last one here has it. */
-private enum class Way(val orientation: Int) {
-    Kept(ActivityInfo.SCREEN_ORIENTATION_LOCKED),
-    LyingDown(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE),
+/** What is asked of the screen's direction, in whatever order it comes and goes. */
+private class Asked {
+    /** The full preview; it goes first. */
+    var lyingDown = false
+    /** The air mouse. */
+    var kept: Int? = null
 }
 
-/** Who asks what of an activity, and what it had before anyone did. In whatever order they come and go. */
-private class Ways(val before: Int) {
-    val asked: EnumSet<Way> = EnumSet.noneOf(Way::class.java)
-}
+private val asked = WeakHashMap<Activity, Asked>()
 
-private val ways = WeakHashMap<Activity, Ways>()
-
-private fun Activity.ask(way: Way, on: Boolean) {
-    val all = ways.getOrPut(this) { Ways(requestedOrientation) }
-    if (on) all.asked += way else all.asked -= way
-    if (all.asked.isEmpty()) ways.remove(this)
-    val wanted = all.asked.maxOrNull()?.orientation ?: all.before
+private fun Activity.ask(change: Asked.() -> Unit) {
+    val now = asked.getOrPut(this) { Asked() }.apply(change)
+    // Else free, and not what it had: that may be from before Android ended the app.
+    val wanted = if (now.lyingDown) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+    else now.kept ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
     if (requestedOrientation != wanted) requestedOrientation = wanted
 }
 
@@ -38,24 +37,39 @@ private fun Context.activity(): Activity? = when (this) {
     else -> null
 }
 
+/** The way the screen is now, as one to ask for later: "as it is" would then mean another. */
+internal fun View.screenDirection(): Int {
+    // Not the window: in split screen it is wide on an upright phone.
+    val screen = context.getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds
+    val rotation = display?.rotation ?: Surface.ROTATION_0
+    return if (screen.width() > screen.height()) {
+        if (rotation == Surface.ROTATION_0 || rotation == Surface.ROTATION_90) ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+        else ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE
+    } else {
+        // 270: a tablet, whose own way is lying down.
+        if (rotation == Surface.ROTATION_0 || rotation == Surface.ROTATION_270) ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        else ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT
+    }
+}
+
 /** The phone is held sideways while this is shown. */
 @Composable
 internal fun LyingDown() {
     val context = LocalContext.current
     DisposableEffect(context) {
         val activity = context.activity()
-        activity?.ask(Way.LyingDown, true)
-        onDispose { activity?.ask(Way.LyingDown, false) }
+        activity?.ask { lyingDown = true }
+        onDispose { activity?.ask { lyingDown = false } }
     }
 }
 
-/** While this is shown the screen stays as it is, however the phone is turned; not for longer than the app is seen. */
+/** While this is shown the screen is [direction], however the phone is turned; not for longer than the app is seen. */
 @Composable
-internal fun KeptDirection() {
+internal fun KeptDirection(direction: Int) {
     val context = LocalContext.current
-    LifecycleStartEffect(context) {
+    LifecycleStartEffect(context, direction) {
         val activity = context.activity()
-        activity?.ask(Way.Kept, true)
-        onStopOrDispose { activity?.ask(Way.Kept, false) }
+        activity?.ask { kept = direction }
+        onStopOrDispose { activity?.ask { kept = null } }
     }
 }

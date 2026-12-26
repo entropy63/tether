@@ -250,8 +250,13 @@ sensor. Only a real phone and PC show:
 - The real gyroscope: how much it drifts and how often it reports, a phone without Android's
   gravity sensor, and which way is up while lying down with the phone held overhead.
 - The pointer at the moment of a tap: whether 60 ms are enough for the shake of the finger.
+- The trembling of a real hand against `TREMBLE` in `AirPointer.kt`: too low and the pointer creeps
+  while the hand rests, too high and slow aiming sticks.
+- Which way is up when Hold begins far overhead, about 130 degrees and more, and with the phone
+  rolled on its side and pointing more than about 65 degrees up.
 - That the phone's screen stays as it is while the phone is rolled in the hand with auto-rotate on,
-  and turns again after the air mouse is switched off.
+  comes back to that after the full preview and after another app, and turns again after the air
+  mouse is switched off.
 - The volume buttons on a Samsung: that no volume bar shows, and that both held at once do
   not do something of Android's own.
 - A call that comes in, by the phone and by another app, and that the volume buttons then

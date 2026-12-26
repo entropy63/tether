@@ -69,6 +69,7 @@ import app.tether.phone.screen.ScreenSession
 import app.tether.phone.ui.AppRoot
 import app.tether.phone.ui.keys.KeysTab
 import app.tether.phone.ui.screen.ScreenTools
+import app.tether.phone.ui.screenDirection
 import app.tether.phone.ui.theme.TetherTheme
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.LinkedBlockingQueue
@@ -151,7 +152,10 @@ class AirTabTest {
     private val pc = AirPc()
     private var link by mutableStateOf(online())
     private var here by mutableStateOf(true)
-    private var on by mutableStateOf(true)
+    private var airDirection by mutableStateOf<Int?>(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT)
+    private var on
+        get() = airDirection != null
+        set(value) { airDirection = if (value) compose.activity.window.decorView.screenDirection() else null }
     private var arranging by mutableStateOf(false)
     private var focused by mutableStateOf(true)
     private var tools: ScreenTools? = null
@@ -172,7 +176,7 @@ class AirTabTest {
                     if (here) key(visit) {
                         CompositionLocalProvider(LocalWindowInfo provides window) { KeysTab(
                             link, { InputSession(pc, scope, Dispatchers.Unconfined) { SystemClock.uptimeMillis() } }, {},
-                            screen = tools, airOn = on, switchAir = { on = it }, airTools = phone,
+                            screen = tools, airDirection = airDirection, switchAir = { airDirection = it }, airTools = phone,
                             arranging = arranging, arrange = { arranging = it },
                         ) }
                     }
@@ -690,10 +694,15 @@ class AirTabTest {
     fun the_screen_keeps_its_direction_while_it_is_on_and_not_longer() {
         on = false
         show()
-        val before = direction
+        // Free, and not what it had: that may be from before Android ended the app.
+        val before = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        compose.runOnUiThread { compose.activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE }
+        on = true
+        compose.waitForIdle()
+        on = false
         fun kept(why: String, now: Boolean) {
             compose.waitForIdle()
-            assertEquals(why, if (now) ActivityInfo.SCREEN_ORIENTATION_LOCKED else before, direction)
+            assertEquals(why, if (now) ActivityInfo.SCREEN_ORIENTATION_PORTRAIT else before, direction)
         }
         kept("off", false)
         on = true
@@ -719,34 +728,42 @@ class AirTabTest {
         kept("no gyroscope", false)
     }
 
+    private fun openFull() {
+        compose.waitUntil(10_000) {
+            compose.onAllNodesWithContentDescription("Full screen").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithContentDescription("Full screen").performClick()
+        compose.waitForIdle()
+    }
+
+    private fun leaveFull() {
+        compose.onNodeWithContentDescription("Options").performClick()
+        compose.onNodeWithText("Exit full screen").performClick()
+        compose.waitForIdle()
+    }
+
     /** The preview over the whole phone wants it lying down. Whoever comes or goes first, it has it so. */
     @Test
     fun the_full_preview_has_its_own_direction_and_the_two_do_not_fight() {
         withPreview()
         on = false
         show()
-        val before = direction
+        val before = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         fun is_(why: String, wanted: Int) {
             compose.waitForIdle()
             assertEquals(why, wanted, direction)
         }
         fun open() {
-            compose.waitUntil(10_000) {
-                compose.onAllNodesWithContentDescription("Full screen").fetchSemanticsNodes().isNotEmpty()
-            }
-            compose.onNodeWithContentDescription("Full screen").performClick()
+            openFull()
             is_("open", ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE)
         }
-        fun close() {
-            compose.onNodeWithContentDescription("Options").performClick()
-            compose.onNodeWithText("Exit full screen").performClick()
-        }
+        fun close() = leaveFull()
         // Kept before it, and still after it.
         on = true
-        is_("on", ActivityInfo.SCREEN_ORIENTATION_LOCKED)
+        is_("on", ActivityInfo.SCREEN_ORIENTATION_PORTRAIT)
         open()
         close()
-        is_("on before and after", ActivityInfo.SCREEN_ORIENTATION_LOCKED)
+        is_("on before and after", ActivityInfo.SCREEN_ORIENTATION_PORTRAIT)
         // Switched off under it.
         open()
         on = false
@@ -758,11 +775,118 @@ class AirTabTest {
         on = true
         is_("on under it", ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE)
         close()
-        is_("on after it", ActivityInfo.SCREEN_ORIENTATION_LOCKED)
+        is_("on after it", ActivityInfo.SCREEN_ORIENTATION_PORTRAIT)
         // The page goes with the preview still over it.
         open()
         here = false
         is_("all gone", before)
+    }
+
+    // The same with a phone that is turned in the hand, and a screen that turns as Android has it turn.
+
+    private val display get() = app.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
+
+    private fun turnScreen(to: Int) {
+        val lying = to == Surface.ROTATION_90 || to == Surface.ROTATION_270
+        RuntimeEnvironment.setQualifiers(if (lying) "w915dp-h412dp-land-xhdpi" else "w412dp-h915dp-port-xhdpi")
+        shadowOf(display).setRotation(to)
+        shadowOf(Looper.getMainLooper()).idle()
+        compose.waitForIdle()
+        assertEquals(to, display.rotation)
+    }
+
+    /** How the phone is held. Android turns the screen with it, as far as the app lets it. */
+    private var held = Surface.ROTATION_0
+        set(value) {
+            field = value
+            follow()
+        }
+
+    private fun follow() {
+        compose.waitForIdle()
+        val now = display.rotation
+        val lying = listOf(Surface.ROTATION_90, Surface.ROTATION_270)
+        val next = when (direction) {
+            ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED -> held
+            ActivityInfo.SCREEN_ORIENTATION_LOCKED -> now
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE -> held.takeIf { it in lying } ?: now.takeIf { it in lying } ?: lying[0]
+            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT -> Surface.ROTATION_0
+            ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE -> Surface.ROTATION_90
+            ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT -> Surface.ROTATION_180
+            ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE -> Surface.ROTATION_270
+            else -> error("asked for $direction")
+        }
+        if (next != now) turnScreen(next)
+    }
+
+    private fun switch() {
+        compose.onNodeWithContentDescription("Air mouse").performClick()
+        follow()
+    }
+
+    private fun screenIs(why: String, rotation: Int) {
+        follow()
+        assertEquals(why, rotation, display.rotation)
+    }
+
+    @Test
+    fun after_the_full_preview_the_screen_is_upright_again_with_the_phone_still_sideways() {
+        withPreview()
+        on = false
+        show()
+        switch()
+        for (move in listOf(AirMove.Hold, AirMove.Toggle)) {
+            held = Surface.ROTATION_0
+            show(AirSettings(move))
+            openFull()
+            held = Surface.ROTATION_90
+            screenIs("$move, over the phone", Surface.ROTATION_90)
+            leaveFull()
+            screenIs("$move, left", Surface.ROTATION_0)
+        }
+        switch()
+        screenIs("free again", Surface.ROTATION_90)
+    }
+
+    @Test
+    fun coming_back_with_the_phone_sideways_the_screen_is_upright() {
+        on = false
+        show()
+        switch()
+        held = Surface.ROTATION_90
+        screenIs("rolled in the hand", Surface.ROTATION_0)
+        compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+        screenIs("another app", Surface.ROTATION_90)
+        compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        screenIs("the app again", Surface.ROTATION_0)
+        here = false
+        screenIs("another page", Surface.ROTATION_90)
+        here = true
+        screenIs("the page again", Surface.ROTATION_0)
+        arranging = true
+        screenIs("the rows are arranged", Surface.ROTATION_90)
+        arranging = false
+        screenIs("and done", Surface.ROTATION_0)
+    }
+
+    @Test
+    fun it_stays_whichever_way_it_was_when_switched_on() {
+        on = false
+        show()
+        val all = listOf(Surface.ROTATION_0, Surface.ROTATION_90, Surface.ROTATION_180, Surface.ROTATION_270)
+        for (first in all) for (then in all - first) {
+            held = first
+            screenIs("off", first)
+            switch()
+            held = then
+            screenIs("$first, then held $then", first)
+            here = false
+            screenIs("$first, page left", then)
+            here = true
+            screenIs("$first, back again", first)
+            switch()
+            screenIs("off again", then)
+        }
     }
 
     @Test

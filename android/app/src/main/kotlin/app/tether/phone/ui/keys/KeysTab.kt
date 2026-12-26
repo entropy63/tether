@@ -1,6 +1,7 @@
 package app.tether.phone.ui.keys
 
 import android.content.Context
+import android.content.pm.ActivityInfo
 import android.hardware.display.DisplayManager
 import android.net.wifi.WifiManager
 import android.os.SystemClock
@@ -48,6 +49,7 @@ import app.tether.phone.link.LinkUi
 import app.tether.phone.link.Phase
 import app.tether.phone.screen.PcScreen
 import app.tether.phone.ui.KeptDirection
+import app.tether.phone.ui.screenDirection
 import app.tether.phone.ui.screen.ScreenPreview
 import app.tether.phone.ui.screen.ScreenTools
 import kotlinx.coroutines.delay
@@ -69,9 +71,12 @@ fun KeysTab(
     /** The rows are being moved, resized and hidden. */
     arranging: Boolean = false,
     arrange: (Boolean) -> Unit = {},
-    /** The air mouse is on. Not kept here: it stays on while another tab is open. */
-    airOn: Boolean = false,
-    switchAir: (Boolean) -> Unit = {},
+    /**
+     * The direction the screen had when the air mouse was switched on, as [ActivityInfo] has it; `null` while
+     * it is off. Not kept here: it stays on while another tab is open.
+     */
+    airDirection: Int? = null,
+    switchAir: (Int?) -> Unit = {},
     airTools: AirTools = rememberAirTools(),
 ) {
     val state = link.state.takeIf { link.phase == Phase.Online }
@@ -90,6 +95,7 @@ fun KeysTab(
     }
     LowLatencyWifi()
 
+    val airOn = airDirection != null
     val air = remember(airTools) { AirMouse(airTools.motion, SystemClock::uptimeMillis) }
     val none = remember { MutableStateFlow(InputUi()) }
     val input by (session?.ui ?: none).collectAsState()
@@ -117,6 +123,7 @@ fun KeysTab(
     val knownScreens = remember(link.pcName) { mutableStateOf(emptyList<PcScreen>()) }
 
     val context = LocalContext.current
+    val view = LocalView.current
     val prefs = remember { TouchpadPrefs(context) }
     var pad by remember { mutableStateOf(prefs.read()) }
     var tuning by rememberSaveable { mutableStateOf(false) }
@@ -138,7 +145,7 @@ fun KeysTab(
             air.on = airOn
         }
         // Rolled in the hand, the phone would turn its screen under the finger, and up would be left.
-        if (airOn && !fullScreen && !arranging) KeptDirection()
+        if (airDirection != null && !arranging) KeptDirection(airDirection)
         AirLife(
             air, airTools.calls,
             possible = airOn && online && !fullScreen && !arranging,
@@ -220,7 +227,7 @@ fun KeysTab(
             arrange = { arrange(true) },
         ),
         air = if (!airTools.motion.there) null else AirUi(
-            air, airOn, airSettings, switchAir,
+            air, airOn, airSettings, { switchAir(if (it) view.screenDirection() else null) },
             change = {
                 airSettings = it
                 airPrefs.save(it)
