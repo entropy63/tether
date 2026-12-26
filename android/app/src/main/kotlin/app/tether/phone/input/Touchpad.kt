@@ -7,22 +7,27 @@ import kotlin.math.hypot
 class PointerSpeed(private val sensitivity: () -> Float = { 1f }) {
     private var restX = 0f
     private var restY = 0f
+    private var restMillis = 0L
 
     fun move(dx: Float, dy: Float, millis: Long): InputEvent.Move? {
         val gain = gain(hypot(dx, dy) / millis.coerceAtLeast(1)) * sensitivity()
         // What is less than a pixel is kept for the next time, so slow moves get there.
         restX += dx * gain
         restY += dy * gain
+        // The time those took is kept with it.
+        restMillis = (restMillis + millis.coerceIn(0, LONGEST)).coerceAtMost(MOST)
         val x = restX.toInt()
         val y = restY.toInt()
         restX -= x
         restY -= y
-        return if (x == 0 && y == 0) null else InputEvent.Move(x, y, millis.coerceIn(0, LONGEST).toInt())
+        if (x == 0 && y == 0) return null
+        return InputEvent.Move(x, y, restMillis.toInt()).also { restMillis = 0 }
     }
 
     fun reset() {
         restX = 0f
         restY = 0f
+        restMillis = 0
     }
 
     companion object {
@@ -30,6 +35,8 @@ class PointerSpeed(private val sensitivity: () -> Float = { 1f }) {
         const val FAST = 4f
         /** What a finger did before it moved again is not part of the move. */
         const val LONGEST = 40L
+        /** A finger that trembled in place and then flicks must not have the flick trail. */
+        const val MOST = 100L
         private const val SLOW_BELOW = 0.15f
         private const val FAST_ABOVE = 1.5f
 
@@ -90,8 +97,12 @@ class Touchpad(
     /** Whether there is a middle button to click. */
     private val middle: () -> Boolean = { false },
 ) {
-    private class Finger(var startX: Float, var startY: Float, var x: Float, var y: Float, var at: Long) {
-        fun travelled() = hypot(x - startX, y - startY)
+    private class Finger(val landedX: Float, val landedY: Float, var x: Float, var y: Float, var at: Long) {
+        /** Where it was when the second finger came: two are measured from there. */
+        var startX = landedX
+        var startY = landedY
+
+        fun travelled() = hypot(x - landedX, y - landedY)
     }
 
     private enum class Mode { Idle, One, Move, Drag, Two, Scroll, Zoom, Three, Ignore }
@@ -167,7 +178,7 @@ class Touchpad(
                     dragStarted()
                 }
                 // All of the way from where it came down: nothing is lost to the slop.
-                speed.move(x - finger.startX, y - finger.startY, at - downAt)?.let(out)
+                speed.move(x - finger.landedX, y - finger.landedY, at - downAt)?.let(out)
             }
             Mode.Move, Mode.Drag -> if (id == primary) speed.move(dx, dy, millis)?.let(out)
             Mode.Two -> decide(finger, at)
@@ -239,7 +250,7 @@ class Touchpad(
         if (finger.travelled() > SLOP) slid = true
         // The other one has lifted: there is nothing to pinch.
         if (fingers.size == 1) {
-            if (slid) scroll((finger.y - finger.startY) / 2)
+            if (slid) scroll((finger.y - finger.landedY) / 2)
             return
         }
         val (a, b) = both(at) ?: return

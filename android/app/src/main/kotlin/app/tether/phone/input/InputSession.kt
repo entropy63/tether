@@ -107,7 +107,7 @@ class InputSession(
         synchronized(lock) {
             if (closed) return
             events.forEach { each ->
-                val event = if (each is InputEvent.Move && !smooth) each.copy(over = 0) else each
+                val event = if (each is InputEvent.Move && each.over != 0 && !smooth) each.copy(over = 0) else each
                 if (event is InputEvent.Button) {
                     // No second "down", and no "up" for a button that is not held.
                     val changes = if (event.down) held.add(event.button) else held.remove(event.button)

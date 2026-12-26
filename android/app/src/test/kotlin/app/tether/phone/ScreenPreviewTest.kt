@@ -21,6 +21,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -29,6 +30,7 @@ import androidx.compose.ui.test.pinch
 import app.tether.phone.input.InputPort
 import app.tether.phone.input.InputSession
 import app.tether.phone.input.MouseButton
+import app.tether.phone.input.PcModifier
 import app.tether.phone.input.Zoom
 import app.tether.phone.link.Answer
 import app.tether.phone.link.Blocked
@@ -59,6 +61,9 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicBoolean
 
 private val INFO = """{"screens":[{"id":0,"name":"Screen 1","primary":true}],"screen":0,"width":1280,"height":720}"""
 
@@ -79,6 +84,20 @@ private class FakeScreenPort(var refuse: ScreenPhase? = null, vararg packets: By
     override fun next(handle: Long) = queue.removeFirstOrNull() ?: ByteArray(0)
     override fun wantKey(handle: Long) { keys++ }
     override fun cut(handle: Long) { cuts++ }
+}
+
+/** A PC whose picture stands still until the viewing ends. */
+private class StillPort : ScreenPort {
+    private val showing = AtomicBoolean()
+    private val ended = CountDownLatch(1)
+    override fun open(ask: String): ScreenOpened = ScreenOpened.Ok(1, ScreenInfo.parse(INFO)!!)
+    override fun next(handle: Long): ByteArray {
+        if (showing.compareAndSet(false, true)) return bytes(3, 0)
+        ended.await()
+        return ByteArray(0)
+    }
+    override fun wantKey(handle: Long) = Unit
+    override fun cut(handle: Long) = ended.countDown()
 }
 
 private object NoInput : InputPort {
@@ -340,6 +359,96 @@ class ScreenPreviewTest {
         feel = TouchFeel(sensitivity = 2f)
         compose.waitForIdle()
         assertTrue(far() in usual * 2 - 2..usual * 2 + 2)
+    }
+
+    /** What reached the pretend PC. */
+    private class Heard : InputPort {
+        val messages = CopyOnWriteArrayList<String>()
+        override fun open(): Answer<Long> = Answer.Ok(1)
+        override fun send(handle: Long, events: String): Answer<Blocked?> = Answer.Ok(null).also { messages += events }
+        override fun close(handle: Long) = Unit
+
+        /** Everything since the last time, as one list. */
+        fun all() = messages.joinToString("") { it.removeSurrounding("[", "]") + ";" }
+            .also { messages.clear() }
+    }
+
+    private fun said(vararg events: InputEvent) = events.joinToString("") { listOf(it).toJson().removeSurrounding("[", "]") + ";" }
+
+    private fun tab(link: () -> LinkUi, port: InputPort, tools: ScreenTools? = null) = compose.setContent {
+        TetherTheme(dark = true) {
+            KeysTab(link(), { InputSession(port, CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined) { 0L } }, {}, screen = tools)
+        }
+    }
+
+    private fun pinch(tag: String) {
+        compose.onNodeWithTag(tag).performTouchInput {
+            pinch(center - Offset(40f, 0f), center - Offset(200f, 0f), center + Offset(40f, 0f), center + Offset(200f, 0f))
+        }
+        compose.waitForIdle()
+    }
+
+    @Test
+    fun the_pad_zooms_and_middle_clicks_only_where_the_pc_can() {
+        fun can(modifiers: Boolean, middle: Boolean) =
+            LinkUi(Phase.Online, "My-PC", SampleState.copy(input = true, modifiers = modifiers, middle = middle))
+        var link by mutableStateOf(can(modifiers = false, middle = false))
+        val port = Heard()
+        tab({ link }, port)
+        fun both(): Pair<Boolean, Boolean> {
+            compose.waitForIdle()
+            pinch("touchpad")
+            compose.onNodeWithTag("touchpad").performTouchInput {
+                for (id in 0..2) down(id, Offset(100f + id * 100f, 100f))
+                for (id in 0..2) up(id)
+            }
+            compose.waitForIdle()
+            val heard = port.all()
+            return ("\"ctrl\"" in heard) to ("\"middle\"" in heard)
+        }
+        assertEquals(false to false, both())
+        link = can(modifiers = true, middle = false)
+        assertEquals(true to false, both())
+        link = can(modifiers = false, middle = true)
+        assertEquals(false to true, both())
+        link = can(modifiers = true, middle = true)
+        assertEquals(true to true, both())
+    }
+
+    /** The full screen of a tab whose Ctrl was tapped [taps] times, pinched once. */
+    private fun pinchInFullScreen(taps: Int): String {
+        val prefs = ScreenPrefs(RuntimeEnvironment.getApplication())
+        val tools = ScreenTools(prefs, { false }) { decoder, ask ->
+            ScreenSession(StillPort(), decoder, ask, CoroutineScope(Dispatchers.IO), Dispatchers.IO)
+        }
+        tools.prefs.on = true
+        tools.prefs.touch = false
+        val port = Heard()
+        val state = SampleState.copy(input = true, modifiers = true, middle = true, screen = true)
+        tab({ LinkUi(Phase.Online, "My-PC", state) }, port, tools)
+        repeat(taps) { compose.onNodeWithTag("toggle-ctrl").performClick() }
+        compose.waitUntil(10_000) {
+            compose.onAllNodesWithContentDescription("Full screen").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithContentDescription("Full screen").performClick()
+        compose.waitForIdle()
+        port.all()
+        pinch("full")
+        return port.all()
+    }
+
+    @Test
+    fun a_once_is_used_up_when_the_fingers_leave_the_full_screen() {
+        val heard = pinchInFullScreen(taps = 1)
+        assertTrue(heard, heard.startsWith(said(InputEvent.Hold(PcModifier.Ctrl, true)).dropLast(1)))
+        assertTrue(heard, heard.endsWith(said(InputEvent.Hold(PcModifier.Ctrl, false))))
+    }
+
+    @Test
+    fun a_locked_ctrl_stays_when_the_fingers_leave_the_full_screen() {
+        val heard = pinchInFullScreen(taps = 2)
+        assertTrue(heard, "\"scroll\"" in heard)
+        assertTrue(heard, "\"down\":false" !in heard)
     }
 
     @Test

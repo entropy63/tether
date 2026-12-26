@@ -35,7 +35,8 @@ class ScreenTools(
  * The preview at work: a viewing runs while this is on the screen and the app is in
  * front, and ends with it. [allowed] is the PC's switch: turning it on there starts
  * the picture here. [inline] is off when there is no room for the small picture;
- * what a finger does in full screen goes to [send], and its touchpad has this [feel].
+ * what a finger does in full screen goes to [send], and its touchpad has this [feel]
+ * and says when the fingers [lifted].
  */
 @Composable
 fun ScreenPreview(
@@ -47,6 +48,7 @@ fun ScreenPreview(
     scales: List<ScreenScale> = emptyList(),
     run: (Command) -> Unit = {},
     feel: TouchFeel = TouchFeel(),
+    lifted: () -> Unit = {},
 ) {
     var metered by remember { mutableStateOf(tools.metered()) }
     var quality by remember { mutableStateOf(tools.prefs.quality(metered)) }
@@ -143,6 +145,7 @@ fun ScreenPreview(
                 },
                 exit = { leaving = true },
                 feel = feel,
+                lifted = lifted,
             ),
         )
     }

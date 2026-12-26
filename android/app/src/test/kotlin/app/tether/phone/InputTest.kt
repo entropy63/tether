@@ -489,6 +489,52 @@ class TouchpadTest {
         assertEquals(listOf<InputEvent>(Click(Right)), sent)
         assertEquals(0, zooms.ended)
     }
+
+    @Test
+    fun slow_steps_keep_their_time_until_there_is_a_pixel_to_say_it_with() {
+        val speed = PointerSpeed()
+        val told = (1..100).sumOf { speed.move(0.3f, 0f, 16)?.over ?: 0 }
+        // What is missing belongs to the part of a pixel still waiting.
+        assertTrue("$told", told in 1_550..1_600)
+    }
+
+    @Test
+    fun a_finger_that_trembled_in_place_does_not_make_its_flick_trail() {
+        val speed = PointerSpeed()
+        repeat(60) { assertNull(speed.move(0.001f, 0f, 16)) }
+        assertEquals(100, speed.move(20f, 0f, 16)!!.over)
+        assertEquals("told once", 16, speed.move(20f, 0f, 16)!!.over)
+        repeat(5) { speed.move(0.001f, 0f, 16) }
+        speed.reset()
+        assertEquals("a new touch", 16, speed.move(20f, 0f, 16)!!.over)
+    }
+
+    /** 4 dp before the second finger came and 3 after: a scroll since 0.7.0, never a tap. */
+    @Test
+    fun what_the_first_finger_moved_before_the_second_came_counts() {
+        fun slide(zooms: Zoom?) = zooming(zooms).run {
+            down(1, 100f, 100f, 0)
+            move(1, 100f, 104f, 5)
+            down(2, 200f, 100f, 10)
+            move(1, 100f, 107f, 30); move(2, 200f, 100f, 30)
+            up(1, 60); up(2, 70)
+        }
+        slide(null)
+        assertTrue(sent.isNotEmpty() && sent.all { it is Scroll })
+        sent.clear()
+        slide(Zooms())
+        assertTrue(sent.isEmpty())
+        // And of three fingers none has moved more than 6 dp.
+        Touchpad({ sent.add(it) }, { _, _ -> ({}) }, zoom = { Zooms() }, middle = { true }).run {
+            down(1, 100f, 100f, 0)
+            move(1, 100f, 104f, 5)
+            down(2, 200f, 100f, 10)
+            down(3, 300f, 100f, 20)
+            move(1, 100f, 107f, 30)
+            listOf(1L, 2L, 3L).forEach { up(it, 60) }
+        }
+        assertTrue(sent.isEmpty())
+    }
 }
 
 /** The pretend session: what was sent, and what goes wrong. */
@@ -700,5 +746,12 @@ class OlderPcTest {
         assertEquals(false to false, PcState().smooth to PcState().middle)
         val kept = Answers.storedState(PcState(smooth = true, middle = true).toJson())!!
         assertEquals(true to true, kept.smooth to kept.middle)
+    }
+
+    @Test
+    fun a_state_kept_by_an_older_app_can_neither() {
+        val kept = Answers.storedState("""{"input":true,"modifiers":true}""")!!
+        assertEquals(true, kept.modifiers)
+        assertEquals(false to false, kept.smooth to kept.middle)
     }
 }

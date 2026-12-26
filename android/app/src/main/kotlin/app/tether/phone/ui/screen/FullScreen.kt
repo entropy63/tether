@@ -83,6 +83,8 @@ class FullActions(
     val nextScreen: () -> Unit = {},
     val exit: () -> Unit = {},
     val feel: TouchFeel = TouchFeel(),
+    /** The fingers left the touchpad. */
+    val lifted: () -> Unit = {},
 )
 
 /** The PC's screen over the whole phone, without the system's bars. */
@@ -135,7 +137,7 @@ fun FullScreenContent(
     val shape = if (info == null) 16f / 9f else info.width.toFloat() / info.height
 
     Box(Modifier.fillMaxSize().background(Color.Black).imePadding()) {
-        val pad = if (touch) Modifier else Modifier.pointerInput(touchpad) { fingers(touchpad) {} }
+        val pad = if (touch) Modifier else Modifier.pointerInput(touchpad) { fingers(touchpad) { current.lifted() } }
         BoxWithConstraints(Modifier.fillMaxSize().testTag("full").then(pad), Alignment.Center) {
             val width = minOf(maxWidth, maxHeight * shape)
             val onPicture = if (touch && shown != null && shown.width > 0 && shown.height > 0) {
