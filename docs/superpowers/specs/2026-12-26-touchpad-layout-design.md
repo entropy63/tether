@@ -42,8 +42,8 @@ Rows: `pad`, `clicks`, `modifiers`, `keys`, `keyboard`.
 | --- | --- |
 | Upright, enough room | Rows in the saved order, hidden ones left out, 10 dp apart (8 dp between modifiers and keys, as today) |
 | Touch area taller than the room left | It is drawn smaller; the saved height is kept |
-| Not even 96 dp left for it | As today: the clicks go first; the keys and then the modifiers go only when less than 56 dp would be left. The keyboard row stays if it is not hidden |
-| PC's screen showing | The picture stays on top and gets what the rows leave, as today |
+| Not even 96 dp left for it (56 dp with the PC's picture showing and the keyboard down, since phone 0.8.1) | As today: the clicks go first; the keys and then the modifiers go only when less than 56 dp would be left. The keyboard row stays if it is not hidden |
+| PC's screen showing | The picture stays on top and gets what the rows leave, as today. Since 0.8.1 the touch area gives way to it, down to 56 dp |
 | Lying down | Touch area on the left, the other visible rows in today's 280 dp column, in the saved order; without a saved order, in today's |
 | PC too old for held keys | The `modifiers` row shows today's "Update Tether" line, unless hidden |
 

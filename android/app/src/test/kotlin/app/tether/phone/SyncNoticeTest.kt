@@ -331,6 +331,100 @@ class SyncNoticeTest {
         assertEquals(emptyList<Int>(), shown())
     }
 
+    // Android lets nobody swipe an ongoing notice away while the phone is locked.
+
+    @Test
+    fun hide_on_a_locked_phone_waits_for_the_unlocking_and_then_for_the_swipe() {
+        start()
+        notice.show(SyncStatus.Synced, true, locked = true)
+        hideRefused()
+        assertEquals("Unlock, then swipe away to hide it", line())
+        pass(600)
+        assertEquals("the minute does not run", "Unlock, then swipe away to hide it", line())
+        notice.show(SyncStatus.Synced, true, locked = false)
+        assertEquals("Swipe away to hide it", line())
+        pass(55)
+        clear(Notices.SERVICE_ID)
+        assertEquals(emptyList<Int>(), shown())
+        pass(120)
+        assertEquals(emptyList<Int>(), shown())
+    }
+
+    @Test
+    fun the_minute_starts_when_the_phone_is_unlocked() {
+        start()
+        notice.show(SyncStatus.Synced, true, locked = true)
+        hideRefused()
+        pass(600)
+        notice.show(SyncStatus.Synced, true, locked = false)
+        pass(40)
+        notice.show(SyncStatus.Waiting, null, locked = false)
+        assertEquals("Swipe away to hide it", line())
+        pass(21)
+        assertEquals("a change does not start it anew", "Waiting for the PC", line())
+        clear(Notices.SERVICE_ID)
+        assertEquals(listOf(Notices.RETURNED_ID), shown())
+    }
+
+    @Test
+    fun locked_within_the_minute_it_waits_again() {
+        start()
+        hideRefused()
+        pass(40)
+        notice.show(SyncStatus.Synced, true, locked = true)
+        pass(600)
+        assertEquals("Unlock, then swipe away to hide it", line())
+        notice.show(SyncStatus.Synced, true, locked = false)
+        pass(55)
+        assertEquals("Swipe away to hide it", line())
+        pass(6)
+        assertEquals("Synced with the PC", line())
+    }
+
+    /** One posted only just now was not in Android's list yet when the clearing was told. */
+    private fun two() {
+        start()
+        val own = manager.getNotification(Notices.SERVICE_ID)
+        clear(Notices.SERVICE_ID)
+        system.notify(Notices.SERVICE_ID, own)
+        assertEquals(listOf(Notices.SERVICE_ID, Notices.RETURNED_ID), shown())
+    }
+
+    @Test
+    fun of_two_hide_takes_both() {
+        two()
+        notice.hide()
+        pass(1)
+        assertEquals(emptyList<Int>(), shown())
+        notice.show(SyncStatus.Waiting, null)
+        assertEquals(emptyList<Int>(), shown())
+    }
+
+    @Test
+    fun of_two_the_service_s_own_asks_for_the_swipe_where_android_keeps_it() {
+        two()
+        hideRefused()
+        assertEquals(listOf(Notices.SERVICE_ID), shown())
+        assertEquals("Swipe away to hide it", line())
+        clear(Notices.SERVICE_ID)
+        assertEquals(emptyList<Int>(), shown())
+    }
+
+    @Test
+    fun hide_works_on_the_service_s_own_that_came_back_after_hiding() {
+        start()
+        val own = manager.getNotification(Notices.SERVICE_ID)
+        clear(Notices.SERVICE_ID)
+        notice.hide()
+        assertEquals(emptyList<Int>(), shown())
+        system.notify(Notices.SERVICE_ID, own)
+        hideRefused()
+        assertEquals("Swipe away to hide it", line())
+        notice.hide()
+        pass(1)
+        assertEquals(emptyList<Int>(), shown())
+    }
+
     @Test
     fun a_new_start_ends_the_wait() {
         start()

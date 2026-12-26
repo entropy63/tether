@@ -20,6 +20,7 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.DpRect
+import app.tether.phone.input.PadSettings
 import app.tether.phone.screen.PcScreen
 import app.tether.phone.screen.Quality
 import app.tether.phone.screen.ScreenInfo
@@ -27,6 +28,8 @@ import app.tether.phone.screen.ScreenPhase
 import app.tether.phone.screen.ScreenUi
 import app.tether.phone.ui.keys.KeysScreen
 import app.tether.phone.ui.keys.KeysUi
+import app.tether.phone.ui.keys.PadLayout
+import app.tether.phone.ui.keys.PadRow
 import app.tether.phone.ui.screen.PaneUi
 import app.tether.phone.ui.screen.ScreenPane
 import app.tether.phone.ui.theme.TetherTheme
@@ -51,6 +54,7 @@ class KeysPreviewTest {
     private var size by mutableStateOf(1280 to 720)
     /** What the PC has told of its screen before there is a picture. */
     private var told by mutableStateOf(0 to 0)
+    private var layout by mutableStateOf(PadLayout())
     private var started = 0
 
     private fun show(pointer: Pair<Float, Float>? = null) {
@@ -59,6 +63,7 @@ class KeysPreviewTest {
                 Phone {
                     KeysScreen(
                         KeysUi("My-PC", enabled = true, modifiers = true, screen = true), {},
+                        settings = PadSettings(layout),
                         preview = { inline ->
                             val screens = listOf(PcScreen(0, "Main screen", true, width = told.first, height = told.second))
                             val info = ScreenInfo(screens, 0, size.first, size.second)
@@ -108,6 +113,39 @@ class KeysPreviewTest {
         assertEquals(18f, text("Keys & mouse").left.value, 0.5f)
         val switch = compose.onNodeWithContentDescription("Touchpad settings").getUnclippedBoundsInRoot()
         assertEquals(366f, switch.right.value, 0.5f)
+    }
+
+    @Test
+    fun rows_that_are_hidden_leave_their_room_to_the_touch_area() {
+        show()
+        val before = tag("touchpad").high
+        layout = PadLayout(hidden = setOf(PadRow.Clicks))
+        compose.waitForIdle()
+        edgeToEdge(tag("preview"), 384f)
+        assertEquals(216f, tag("preview").high, 0.5f)
+        compose.onNodeWithText("Left click").assertDoesNotExist()
+        // The row and the gap under it.
+        assertEquals(before + 56 + 10, tag("touchpad").high, 0.5f)
+        layout = PadLayout(hidden = setOf(PadRow.Clicks, PadRow.Keys))
+        compose.waitForIdle()
+        assertEquals(before + 56 + 10 + 46 + 8, tag("touchpad").high, 0.5f)
+        edgeToEdge(tag("preview"), 384f)
+    }
+
+    @Test
+    fun with_the_rows_moved_the_picture_stays_on_top_at_its_full_width() {
+        show()
+        val before = tag("touchpad").high
+        layout = PadLayout(PadRow.entries.reversed(), hidden = setOf(PadRow.Modifiers))
+        compose.waitForIdle()
+        edgeToEdge(tag("preview"), 384f)
+        assertEquals(216f, tag("preview").high, 0.5f)
+        val keyboard = text("Show keyboard")
+        assertTrue(tag("preview").bottom <= keyboard.top && keyboard.bottom <= text("Esc").top)
+        assertTrue(text("Esc").bottom <= text("Left click").top && text("Left click").bottom <= tag("touchpad").top)
+        assertTrue(tag("touchpad").bottom <= tag("bottom bar").top)
+        // The row and the 8 dp it had to the keys.
+        assertEquals(before + 50 + 8, tag("touchpad").high, 0.5f)
     }
 
     /** With this much for the page the touch area kept 96 dp, and the picture was narrower. */

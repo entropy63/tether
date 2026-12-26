@@ -53,7 +53,14 @@ class Notices(private val context: Context) {
         status: SyncStatus, audioOn: Boolean? = null, locked: Boolean = false, swipe: Boolean = false,
     ): Notification {
         val title = context.getString(R.string.clip_channel)
-        val line = context.getString(if (swipe) R.string.quick_swipe_to_hide else line(status))
+        val line = context.getString(
+            when {
+                !swipe -> line(status)
+                // Android lets nobody swipe it away while the phone is locked.
+                locked -> R.string.quick_unlock_to_hide
+                else -> R.string.quick_swipe_to_hide
+            },
+        )
         val sound = audioOn?.takeIf { connected(status) }
         return builder()
             .setContentTitle(title)

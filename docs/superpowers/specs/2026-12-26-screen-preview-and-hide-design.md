@@ -121,7 +121,8 @@ reader is on, or when they stand on a bar.
 | --- | --- | --- |
 | Normal | The service's own notice, with **Hide** since 0.8.1 | Cleared in any way: **Returned**. Hide: the app cancels it; gone: **Hidden**, still there: **Asking** |
 | Asking | The same notice; its line is "Swipe away to hide it" | Cleared in any way: **Hidden**. After a minute: Normal. Hide: tried again, and a new minute |
-| Returned | An ordinary, ongoing notice with the same text and buttons | Cleared in any way: posted again. Hide: **Hidden** |
+| Asking, phone locked | "Unlock, then swipe away to hide it" | The minute does not run; unlocked, a new one starts |
+| Returned | An ordinary, ongoing notice with the same text and buttons | Cleared in any way: posted again. Hide: **Hidden**. If the service's own is there too, both are taken away, that one as in Normal |
 | Hidden | Nothing | Sync turned off and on, or the phone restarted: Normal |
 
 - Only one of the two is ever there. In Returned and Hidden, status changes no longer post
@@ -130,6 +131,9 @@ reader is on, or when they stand on a bar.
   the audio button.
 - Whether the cancelled notice is gone is looked at once, 0.4 seconds after Hide. A change of
   status in that moment posts nothing.
+- Android lets nobody swipe an ongoing notice away while the phone is locked.
+- The minute stands still while the phone sleeps: nothing wakes it for this. So by the clock it
+  can take longer until the notice is Normal again.
 - It is posted again only when something on it has changed.
 - Hide does not ask for the phone to be unlocked. It changes nothing on the PC and sync goes on.
 - The state lives in memory. If Android ends the app and starts it again, it is Normal.

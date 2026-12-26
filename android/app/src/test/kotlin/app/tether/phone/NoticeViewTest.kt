@@ -105,6 +105,9 @@ class NoticeViewTest {
         for (text in listOf(1f, 1.3f, 2f)) {
             for (status in SyncStatus.entries) fits(drawn(notices.service(status, true), text = text), "$status at $text")
             fits(drawn(notices.service(SyncStatus.Synced, true, swipe = true), text = text), "swipe at $text")
+            val locked = notices.service(SyncStatus.Synced, true, locked = true, swipe = true)
+            assertEquals("Unlock, then swipe away to hide it", drawn(locked).findViewById<TextView>(R.id.notice_line).text.toString())
+            for (open in listOf(false, true)) fits(drawn(locked, open, text = text), "locked swipe, unfolded $open, at $text")
         }
     }
 

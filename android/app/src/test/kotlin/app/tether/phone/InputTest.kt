@@ -494,9 +494,40 @@ class TouchpadTest {
         assertEquals(16_000 to -7_200, parts.sumOf { it.dx } to parts.sumOf { it.dy })
         // Straight, not first along one side: each part goes the same way.
         assertEquals(List(4) { Move(4_000, -1_800, 16) }, parts)
-        // The PC spreads them over the time the last one names, all together.
-        val behind = queue(Move(4_000, 0, 8), Move(4_000, 1, 8), Move(-9_000, 0, 8)).take().map { it as Move }
-        assertEquals(-1_000 to 1, behind.sumOf { it.dx } to behind.sumOf { it.dy })
+    }
+
+    /**
+     * The PC puts what it has not made yet and the next move together, and spreads both over the
+     * time that the next one names. So one that does not fit in the one before names the time of both.
+     */
+    @Test
+    fun a_move_that_goes_alone_says_how_long_all_that_waits_took() {
+        assertEquals(
+            listOf<InputEvent>(Move(4_000, 0, 60), Move(4_000, 1, 68)),
+            queue(Move(4_000, 0, 60), Move(4_000, 1, 8)).take(),
+        )
+        assertEquals(
+            listOf<InputEvent>(Move(4_000, 0, 60), Move(4_000, 0, 68), Move(-500, 0, 76)),
+            queue(Move(4_000, 0, 60), Move(8_000, 0, 8), Move(-4_500, 0, 8)).take(),
+        )
+        assertEquals(
+            listOf<InputEvent>(Move(4_000, 0, 990), Move(4_000, 0, Limits.OVER)),
+            queue(Move(4_000, 0, 990), Move(4_000, 0, 40)).take(),
+        )
+        // Something else between them, and the time before it does not count.
+        assertEquals(Move(4_000, 0, 8), queue(Move(4_000, 0, 60), Click(MouseButton.Left), Move(4_000, 0, 8)).take().last())
+        // Without smoothing no time is told, nor made up.
+        assertEquals(listOf<InputEvent>(Move(4_000, 0), Move(4_000, 0)), queue(Move(4_000, 0), Move(4_000, 0)).take())
+    }
+
+    @Test
+    fun a_drag_in_parts_stays_between_the_button_s_down_and_up() {
+        val (down, up) = Button(MouseButton.Left, true) to Button(MouseButton.Left, false)
+        val part = Move(4_000, 0, 16)
+        assertEquals(
+            listOf(Move(5, 0, 8), down, part, part, part, part, up, Move(5, 0, 8)),
+            queue(Move(5, 0, 8), down, Move(16_000, 0, 16), up, Move(5, 0, 8)).take(),
+        )
     }
 
     @Test

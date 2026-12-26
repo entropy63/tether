@@ -1117,6 +1117,15 @@ class ScreenshotTest(private val theme: String) {
             one(synced, true, swipe = true), one(waiting, null, swipe = true),
         )
         notice(
+            "notice-locked-$wide", wide, open = false,
+            one(synced, true, locked = true), one(synced, true, locked = true, swipe = true),
+            one(synced, true, locked = true, swipe = true, text = 1.3f), one(synced, true, locked = true, swipe = true, text = 2f),
+        )
+        notice(
+            "notice-locked-unfolded-$wide", wide, open = true,
+            one(synced, true, locked = true, swipe = true), one(synced, true, locked = true, swipe = true, text = 1.3f),
+        )
+        notice(
             "notice-folded-more-$wide", wide, open = false,
             one(SyncStatus.NotPaired, null), one(SyncStatus.OffOnPc, true), one(SyncStatus.NoLocalNetwork, null),
             one(synced, true, text = 1.3f), one(synced, true, swipe = true, text = 1.3f), one(synced, true, text = 2f),

@@ -171,12 +171,14 @@ class InputQueue {
                     events.removeLast()
                     put(InputEvent.Move(last.dx + dx, last.dy + dy, (last.over + over).coerceAtMost(Limits.OVER)))
                 } else {
-                    // One flick can be more than a message lets one move be. Each part says how long
-                    // all of it took: the PC spreads what it has over the time it heard last.
+                    // The PC spreads all it has not made yet over the time it heard last, so that is the
+                    // time of what waits before this too. One flick can be more than a message lets one
+                    // move be: each part of it says the same time.
+                    val all = ((last as? InputEvent.Move)?.over ?: 0).plus(over).coerceAtMost(Limits.OVER)
                     val parts = (maxOf(abs(dx), abs(dy)) + Limits.MOVE - 1) / Limits.MOVE
                     for (i in 1..parts) {
                         fun part(of: Int) = of * i / parts - of * (i - 1) / parts
-                        put(InputEvent.Move(part(dx), part(dy), over))
+                        put(InputEvent.Move(part(dx), part(dy), all))
                     }
                 }
             }

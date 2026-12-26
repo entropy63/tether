@@ -9,7 +9,8 @@ import android.os.Looper
  * Clear all takes the service's own notice away. An ordinary notice then takes its place,
  * which comes back when it is cleared. Hide takes either away until sync starts again. Android
  * may not let an app do that to the service's own: then the person swipes it away, which for a
- * minute means Hide as well.
+ * minute means Hide as well. A locked phone lets nobody swipe it away, so there the minute
+ * starts with the unlocking.
  */
 class SyncNotice(private val notices: Notices) {
     private enum class State {
@@ -33,6 +34,8 @@ class SyncNotice(private val notices: Notices) {
     private var said = Said(SyncStatus.Off, null, false)
     /** What the notice that is there says. */
     private var posted: Pair<State, Said>? = null
+    /** The minute for the swipe runs. */
+    private var counting = false
 
     init {
         // One left by a process that Android ended stands for nothing.
@@ -62,6 +65,7 @@ class SyncNotice(private val notices: Notices) {
         // Swiped away, and the news of it is still on its way: this must not bring it back.
         if (state == State.Asking && !notices.serviceShown()) become(State.Hidden)
         post()
+        if (state == State.Asking) count()
     }
 
     /** By Clear all or by a swipe: Android does not say which. */
@@ -82,17 +86,15 @@ class SyncNotice(private val notices: Notices) {
 
     @Synchronized
     fun hide() {
-        when (state) {
-            State.Returned -> {
-                become(State.Hidden)
-                notices.cancelReturned()
-            }
-            State.Normal, State.Asking -> {
-                become(State.Looking)
-                notices.cancelService()
-                main.postDelayed(::look, LOOK_MS)
-            }
-            State.Off, State.Looking, State.Hidden -> Unit
+        if (state == State.Off || state == State.Looking) return
+        val own = state == State.Normal || state == State.Asking
+        become(State.Hidden)
+        notices.cancelReturned()
+        // It can also be there beside the ordinary one, or after that was hidden: see [cleared].
+        if (own || notices.serviceShown()) {
+            become(State.Looking)
+            notices.cancelService()
+            main.postDelayed(::look, LOOK_MS)
         }
     }
 
@@ -103,7 +105,14 @@ class SyncNotice(private val notices: Notices) {
         if (!notices.serviceShown()) return become(State.Hidden)
         become(State.Asking)
         post()
-        main.postDelayed(::giveUp, SWIPE_MS)
+        count()
+    }
+
+    /** A minute from here on, or from the unlocking on. A change in between does not start it anew. */
+    private fun count() {
+        if (counting == !said.locked) return
+        counting = !said.locked
+        if (counting) main.postDelayed(::giveUp, SWIPE_MS) else main.removeCallbacksAndMessages(null)
     }
 
     @Synchronized
@@ -122,6 +131,7 @@ class SyncNotice(private val notices: Notices) {
     private fun become(next: State) {
         state = next
         posted = null
+        counting = false
         main.removeCallbacksAndMessages(null)
     }
 

@@ -215,6 +215,10 @@ Only the real phone and PC show:
   are easy to hit beside the arrow that unfolds it, and that they go in time on a locked phone.
 - Hide on the service's own notice (0.8.1): whether Android lets it go, or it asks to be swiped
   away; and that the swipe then hides it.
+- Hide on the service's own notice on a locked phone (0.8.1): the line "Unlock, then swipe away to
+  hide it", that it changes with the unlocking, and that the swipe then hides it.
+- The notification in the signed, shrunk build (0.8.1): its folded view, icons and words are found
+  by the system from outside the app; the tests use the build that is not shrunk.
 - Sensitivity up to 400% (0.8.1): how it feels over two screens side by side, whether slow moves
   are still exact enough, and how easily the thumb sets one step (about 8 dp each). If Windows'
   "Enhance pointer precision" is on, it makes fast moves go farther still.
