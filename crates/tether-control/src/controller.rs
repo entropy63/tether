@@ -9,7 +9,8 @@ use std::time::{Duration, Instant, SystemTime};
 use serde_json::Value;
 use tether_link::screen::{ScreenAsk, ScreenNo, ScreenSource};
 use tether_link::types::{
-    Battery, Blocked, InputEvent, MediaAction, Mixer, PhoneMedia, ScaleUndo, ScreenScale, Stats, TimerState, TvScreen,
+    AppIcon, AppList, Battery, Blocked, InputEvent, MediaAction, Mixer, PhoneMedia, ScaleUndo, ScreenScale, Stats,
+    TimerState, TvScreen,
 };
 use tether_link::{Command, CommandError, Fingerprint, Handler, Projection, State, TimerAction, WakeTarget};
 
@@ -21,6 +22,7 @@ use crate::net;
 use crate::phone_media::{Media, PhoneSound};
 use crate::ring::Calls;
 use crate::saved::{Saved, SavedFile};
+use crate::start_menu::{AppTimes, Shell, StartMenu};
 use crate::stats;
 use crate::timer::{Check, Timer};
 
@@ -86,6 +88,8 @@ pub struct Options {
     pub mixer_look: Duration,
     /// A display scale set from a phone goes back after this unless it is kept.
     pub scale_keep: Duration,
+    /// Reading the Start menu and opening apps.
+    pub apps: AppTimes,
     pub clock: Arc<dyn Fn() -> SystemTime + Send + Sync>,
 }
 
@@ -104,6 +108,7 @@ impl Default for Options {
             tv_sound_step: Duration::from_millis(500),
             scale_keep: Duration::from_secs(15),
             mixer_look: Duration::from_millis(500),
+            apps: AppTimes::default(),
             clock: Arc::new(SystemTime::now),
         }
     }
@@ -145,6 +150,7 @@ struct Inner<M> {
     able: Mutex<Vec<Fingerprint>>,
     /// Held while the PC is read, so there is one reading at a time.
     reading: Mutex<()>,
+    start_menu: StartMenu,
 }
 
 pub struct Controller<M: Machine> {
@@ -181,6 +187,7 @@ impl<M: Machine> Controller<M> {
             batteries: Mutex::default(),
             able,
             reading: Mutex::default(),
+            start_menu: StartMenu::default(),
         };
         Self { inner: Arc::new(inner) }
     }
@@ -325,6 +332,33 @@ impl<M: Machine> Controller<M> {
             return Err(CommandError::Failed);
         }
         Ok(())
+    }
+
+    /// Whoever may use the mouse and keyboard can open anything, so opening apps goes
+    /// with them.
+    fn may_open(&self) -> bool {
+        let machine = &self.inner.machine;
+        machine.has_apps() && machine.has_input() && self.inner.hooks.input_allowed()
+    }
+
+    fn app_shell(&self) -> Shell {
+        let inner = self.inner.clone();
+        Arc::new(move || inner.machine.app_shell())
+    }
+
+    /// Apart from the other commands: it can take seconds, and holds up none of them.
+    fn open_app(&self, id: &str) -> Result<(), CommandError> {
+        // Behind the lock screen nobody sees what starts.
+        if !self.may_open() || self.inner.machine.input_blocked(false) == Some(Blocked::LockScreen) {
+            return Err(CommandError::Unavailable);
+        }
+        self.inner.start_menu.open(&self.app_shell(), &self.inner.options.apps, id)
+    }
+
+    /// Whether anything of the Start menu is kept, and how many threads read it (for tests).
+    #[doc(hidden)]
+    pub fn start_menu_holds(&self) -> (bool, usize) {
+        self.inner.start_menu.holds()
     }
 
     /// Whether a pointer move is being spread now (for tests).
@@ -494,7 +528,7 @@ impl<M: Machine> Handler for Controller<M> {
             screen: self.inner.hooks.screen_allowed(),
             scales: if input { self.scales() } else { Vec::new() },
             mic: machine.mic(),
-            apps: false,
+            apps: self.may_open(),
         }
     }
 
@@ -581,6 +615,9 @@ impl<M: Machine> Handler for Controller<M> {
         if !command.is_valid() {
             return Err(CommandError::Invalid);
         }
+        if let Command::OpenApp { id } = command {
+            return self.open_app(id);
+        }
         let machine = &self.inner.machine;
         let mut saved = lock(&self.inner.saved);
         let has_sound = || machine.volume().map(|_| ()).ok_or(CommandError::Unavailable);
@@ -635,7 +672,7 @@ impl<M: Machine> Handler for Controller<M> {
             Command::SetAppMuted { id, muted } => self.app_sound(id, None, Some(*muted)),
             Command::SetMicVolume { percent } => has_mic().and_then(|()| machine.set_mic_volume(*percent)),
             Command::SetMicMuted { muted } => has_mic().and_then(|()| machine.set_mic_muted(*muted)),
-            Command::OpenApp { .. } => Err(CommandError::Unavailable),
+            Command::OpenApp { id } => self.open_app(id),
         }
     }
 
@@ -699,6 +736,20 @@ impl<M: Machine> Handler for Controller<M> {
         let changed = || self.inner.hooks.phone_sound_changed();
         let (linger, valid) = (options.media_linger, options.action_valid);
         Some(self.inner.media.wait(phone, timeout, linger, valid, gone, &changed))
+    }
+
+    fn apps(&self, _phone: Fingerprint, seen: u64) -> Option<Option<AppList>> {
+        if !self.may_open() {
+            return None;
+        }
+        self.inner.start_menu.list(&self.app_shell(), &self.inner.options.apps, seen)
+    }
+
+    fn app_icons(&self, _phone: Fingerprint, ids: &[String]) -> Option<Vec<AppIcon>> {
+        if !self.may_open() {
+            return None;
+        }
+        self.inner.start_menu.icons(&self.app_shell(), &self.inner.options.apps, ids)
     }
 
     fn mixer_wait(

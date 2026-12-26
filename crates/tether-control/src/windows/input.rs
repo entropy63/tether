@@ -99,6 +99,12 @@ pub fn move_by(dx: i32, dy: i32) -> Result<(), CommandError> {
     send(&[mouse(dx, dy, 0, MOUSEEVENTF_MOVE)])
 }
 
+/// Input that does nothing: the pointer stays where it is. Windows then takes Tether for
+/// the program that was used last.
+pub fn nothing() {
+    let _ = send(&[mouse(0, 0, 0, MOUSE_EVENT_FLAGS(0))]);
+}
+
 pub fn wheel(dy: i32) -> Result<(), CommandError> {
     send(&[mouse(0, 0, dy, MOUSEEVENTF_WHEEL)])
 }

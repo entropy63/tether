@@ -37,6 +37,37 @@ pub struct SoundSession {
     pub system: bool,
 }
 
+/// One entry of the PC's Start menu. Only its name leaves the PC, and nothing of it is
+/// logged.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct StartApp {
+    /// What Windows calls it (its AppUserModelID): unique, and the same after a restart.
+    pub key: String,
+    pub name: String,
+    /// The file or address it opens; `None` when Windows does not say, as for apps from
+    /// the Store.
+    pub target: Option<String>,
+    pub arguments: Option<String>,
+    /// From the Store, or installed as if it were.
+    pub store: bool,
+    /// Another text when the icon may be another one, such as a version.
+    pub look: String,
+}
+
+/// The PC's Start menu as Windows' shell shows it. Made, used and dropped on one thread.
+/// Any of these calls may hang, by the doing of whoever made the entry.
+pub trait AppShell {
+    /// What Windows calls each entry; empty when it does not tell.
+    fn keys(&mut self) -> Vec<String>;
+    /// `None`: this one cannot be read.
+    fn read(&mut self, key: &str) -> Option<StartApp>;
+    /// Its icon as a PNG of 96 x 96.
+    fn icon(&mut self, key: &str) -> Option<Vec<u8>>;
+    /// Start it as the Start menu does. `Invalid`: it is no longer there. `key` is one
+    /// that this PC listed.
+    fn open(&mut self, key: &str) -> Result<(), CommandError>;
+}
+
 /// Everything that depends on the system. A reading that is `None` or empty means
 /// "this PC cannot do or tell that", and the phone then hides the control.
 pub trait Machine: Send + Sync + 'static {
@@ -113,6 +144,14 @@ pub trait Machine: Send + Sync + 'static {
     /// Whether this PC can list and change each app's volume.
     fn has_mixer(&self) -> bool {
         false
+    }
+    /// Whether this PC can list and open its apps.
+    fn has_apps(&self) -> bool {
+        false
+    }
+    /// Its Start menu, for the thread this is called on.
+    fn app_shell(&self) -> Option<Box<dyn AppShell>> {
+        None
     }
     /// Every session that has not ended.
     fn sound_sessions(&self) -> Vec<SoundSession> {

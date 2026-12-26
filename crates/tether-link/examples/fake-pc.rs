@@ -21,7 +21,8 @@ use std::time::Duration;
 use tether_link::server::{Handler, Server, ServerOptions};
 use tether_link::types::AudioOutput;
 use tether_link::types::{
-    AppEntry, AppIcon, AppList, DiskStats, GpuStats, MediaAction, Mic, Mixer, MixerApp, PhoneMedia, Stats, TvSettings, TvSound, Usage,
+    AppEntry, AppIcon, AppList, DiskStats, GpuStats, MediaAction, Mic, Mixer, MixerApp, PhoneMedia, Stats, TvSettings,
+    TvSound, Usage,
 };
 use tether_link::Fingerprint;
 use tether_link::{Command, CommandError, Identity, PhoneStore, Projection, State, WakeTarget};
@@ -84,8 +85,7 @@ fn app_id(n: usize) -> String {
 }
 
 /// A coloured disc on nothing, another colour for each app.
-fn disc(n: usize) -> Option<String> {
-    use base64::Engine;
+fn disc(n: usize) -> Option<Vec<u8>> {
     const SIDE: usize = 96;
     let color = [40 + (n * 67 % 180) as u8, 40 + (n * 101 % 180) as u8, 40 + (n * 149 % 180) as u8];
     let mut pixels = Vec::with_capacity(SIDE * SIDE * 4);
@@ -98,7 +98,7 @@ fn disc(n: usize) -> Option<String> {
     let mut encoder = png::Encoder::new(&mut png, SIDE as u32, SIDE as u32);
     encoder.set_color(png::ColorType::Rgba);
     encoder.write_header().ok()?.write_image_data(&pixels).ok()?;
-    Some(base64::engine::general_purpose::STANDARD.encode(png))
+    Some(png)
 }
 
 impl Fake {
@@ -225,7 +225,7 @@ impl Handler for Fake {
     fn app_icons(&self, _phone: Fingerprint, ids: &[String]) -> Option<Vec<AppIcon>> {
         let icon = |id: &String| {
             let n = (0..APPS.len()).find(|n| app_id(*n) == *id).filter(|n| APPS[*n] != "Plain App");
-            AppIcon { id: id.clone(), png: n.and_then(disc) }
+            AppIcon::new(id, n.and_then(disc).as_deref())
         };
         Some(ids.iter().map(icon).collect())
     }

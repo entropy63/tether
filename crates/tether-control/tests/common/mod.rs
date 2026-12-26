@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use tether_control::net::Adapter;
-use tether_control::{Contact, Controller, Hooks, Machine, Options, Scale, SoundSession};
+use tether_control::{AppShell, Contact, Controller, Hooks, Machine, Options, Scale, SoundSession, StartApp};
 use tether_link::client::{self, LinkError, PcRecord};
 use tether_link::server::{Server, ServerOptions};
 use tether_link::types::{AudioOutput, Blocked, Key, Mic, Modifier, MouseButton, Stats};
@@ -49,6 +49,14 @@ pub struct Pc {
     pub sessions: Option<Vec<SoundSession>>,
     pub sound_reads: u32,
     pub scales: Vec<Scale>,
+    /// The Start menu; `None`: this PC cannot list it.
+    pub start_menu: Option<Vec<StartApp>>,
+    /// While one of these is asked for something, it does not answer.
+    pub hangs: Vec<String>,
+    /// What the Start menu was asked: "keys", "read", "icon" or "open", with the entry.
+    pub shell: Vec<String>,
+    /// What opening an app answers.
+    pub opens: Result<(), CommandError>,
 }
 
 impl Default for Pc {
@@ -76,6 +84,10 @@ impl Default for Pc {
             signalrgb: true,
             sessions: None,
             sound_reads: 0,
+            start_menu: None,
+            hangs: Vec::new(),
+            shell: Vec::new(),
+            opens: Ok(()),
         }
     }
 }
@@ -112,7 +124,48 @@ impl FakeMachine {
     }
 }
 
+/// The pretend Start menu, on the thread that asks it.
+struct FakeShell(FakeMachine);
+
+impl FakeShell {
+    fn asked(&self, what: &str, key: &str) {
+        self.0.pc().shell.push(format!("{what} {key}").trim_end().to_string());
+        while self.0.pc().hangs.iter().any(|h| h == key) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+    fn find(&self, key: &str) -> Option<StartApp> {
+        self.0.pc().start_menu.iter().flatten().find(|a| a.key == key).cloned()
+    }
+}
+
+impl AppShell for FakeShell {
+    fn keys(&mut self) -> Vec<String> {
+        self.asked("keys", "");
+        self.0.pc().start_menu.iter().flatten().map(|a| a.key.clone()).collect()
+    }
+    fn read(&mut self, key: &str) -> Option<StartApp> {
+        self.asked("read", key);
+        self.find(key).filter(|a| a.name != "broken")
+    }
+    fn icon(&mut self, key: &str) -> Option<Vec<u8>> {
+        self.asked("icon", key);
+        self.find(key).filter(|a| a.name != "Plain").map(|a| a.look.into_bytes())
+    }
+    fn open(&mut self, key: &str) -> Result<(), CommandError> {
+        self.asked("open", key);
+        self.find(key).ok_or(CommandError::Invalid)?;
+        self.0.pc().opens
+    }
+}
+
 impl Machine for FakeMachine {
+    fn has_apps(&self) -> bool {
+        self.pc().start_menu.is_some()
+    }
+    fn app_shell(&self) -> Option<Box<dyn AppShell>> {
+        Some(Box::new(FakeShell(self.clone())))
+    }
     fn has_mixer(&self) -> bool {
         self.pc().sessions.is_some()
     }

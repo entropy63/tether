@@ -1,6 +1,7 @@
 //! Messages. Everything the phone can ask for is in [`Request`] and [`Command`];
 //! there is no message that carries text to be run.
 
+use base64::Engine;
 use serde::{Deserialize, Serialize};
 
 /// The fixed list of things the phone can make the PC do.
@@ -526,6 +527,14 @@ impl AppList {
                 app.name = app.name.chars().take_while(whole).collect::<String>().trim_end().to_string();
             }
         }
+    }
+}
+
+impl AppIcon {
+    /// `png` as the bytes of the file. One that is too large is none.
+    pub fn new(id: &str, png: Option<&[u8]>) -> Self {
+        let png = png.filter(|p| p.len() <= MAX_ICON_PNG);
+        Self { id: id.into(), png: png.map(|p| base64::engine::general_purpose::STANDARD.encode(p)) }
     }
 }
 

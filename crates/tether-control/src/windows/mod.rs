@@ -13,6 +13,7 @@ mod policy;
 mod power;
 mod shell;
 mod signal_window;
+mod start_menu;
 mod stats;
 
 pub use stats::report as stats_report;
@@ -20,7 +21,7 @@ pub use stats::report as stats_report;
 use tether_link::types::{AudioOutput, Blocked, Key, Mic, Modifier, MouseButton, Stats};
 use tether_link::{CommandError, Projection};
 
-use crate::machine::{Contact, Machine, Scale, SoundSession};
+use crate::machine::{AppShell, Contact, Machine, Scale, SoundSession};
 use crate::net::Adapter;
 
 pub use adapters::public_network;
@@ -147,6 +148,12 @@ impl Machine for SystemMachine {
     }
     fn has_mixer(&self) -> bool {
         true
+    }
+    fn has_apps(&self) -> bool {
+        true
+    }
+    fn app_shell(&self) -> Option<Box<dyn AppShell>> {
+        Some(Box::new(start_menu::StartMenu::new()))
     }
     fn sound_sessions(&self) -> Vec<SoundSession> {
         mixer::sessions()

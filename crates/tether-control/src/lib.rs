@@ -10,6 +10,7 @@
 //! handed to Windows as characters, as a keyboard would, and is never logged.
 
 pub mod approval;
+mod apps;
 mod controller;
 mod glide;
 mod input;
@@ -18,10 +19,13 @@ mod machine;
 mod mixer;
 pub mod net;
 mod phone_media;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod picture;
 mod ring;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod rules;
 mod saved;
+mod start_menu;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod stats;
 mod timer;
@@ -30,8 +34,9 @@ mod window_guard;
 
 pub use controller::{Controller, Hooks, Options};
 pub use lights::LightsSetting;
-pub use machine::{Contact, Machine, Scale, SoundSession};
+pub use machine::{AppShell, Contact, Machine, Scale, SoundSession, StartApp};
 pub use phone_media::PhoneSound;
+pub use start_menu::AppTimes;
 
 #[cfg(windows)]
 mod windows;
