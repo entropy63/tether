@@ -29,6 +29,10 @@ pub struct Pc {
     pub swapped: bool,
     /// Windows refuses every input.
     pub refuses_input: bool,
+    /// How many it has refused.
+    pub refused: u32,
+    /// When it was asked what is in the way of the window with the keyboard.
+    pub looks: Vec<Instant>,
     pub stats: Stats,
     /// Readings running now, and the most that ever ran together.
     pub reading: (u32, u32),
@@ -58,6 +62,8 @@ impl Default for Pc {
             under_pointer: None,
             swapped: false,
             refuses_input: false,
+            refused: 0,
+            looks: Vec::new(),
             stats: Stats { cpu_percent: Some(12), disk_name: Some("C:".into()), ..Stats::default() },
             reading: (0, 0),
             volume_stuck: false,
@@ -96,6 +102,7 @@ impl FakeMachine {
     fn press(&self, what: impl Into<String>) -> Result<(), CommandError> {
         let mut pc = self.pc();
         if pc.refuses_input {
+            pc.refused += 1;
             return Err(CommandError::Failed);
         }
         pc.input.push(what.into());
@@ -205,7 +212,10 @@ impl Machine for FakeMachine {
         self.pc().can_input
     }
     fn input_blocked(&self, at_pointer: bool) -> Option<Blocked> {
-        let pc = self.pc();
+        let mut pc = self.pc();
+        if !at_pointer {
+            pc.looks.push(Instant::now());
+        }
         pc.front.or(pc.under_pointer.filter(|_| at_pointer))
     }
     fn buttons_swapped(&self) -> bool {

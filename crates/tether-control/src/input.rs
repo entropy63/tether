@@ -208,20 +208,30 @@ impl State {
     }
 
     /// Make the rest of the move now: what comes next happens where it leads.
-    fn finish<M: Machine>(&mut self, machine: &M) {
-        let rest = self.glide.take().map(|g| g.glide.rest());
-        if let Some((x, y)) = rest.filter(|r| *r != (0, 0)) {
-            let _ = machine.mouse_move(x, y);
+    fn finish<M: Machine>(&mut self, machine: &M) -> Result<(), CommandError> {
+        match self.glide.take().map(|g| g.glide.rest()) {
+            None | Some((0, 0)) => Ok(()),
+            Some((x, y)) => machine.mouse_move(x, y),
         }
     }
 
-    fn spread<M: Machine>(&mut self, machine: &M, phone: Fingerprint, connection: u64, by: (i32, i32), over: u16) {
+    /// Fails when the rest of another's move was refused; this one is on its way all the same.
+    fn spread<M: Machine>(
+        &mut self,
+        machine: &M,
+        phone: Fingerprint,
+        connection: u64,
+        by: (i32, i32),
+        over: u16,
+    ) -> Result<(), CommandError> {
         let now = Instant::now();
         if let Some(g) = self.glide.as_mut().filter(|g| g.phone == phone && g.connection == connection) {
-            return g.glide.add(by, over, now);
+            g.glide.add(by, over, now);
+            return Ok(());
         }
-        self.finish(machine);
+        let finished = self.finish(machine);
         self.glide = Some(Gliding { phone, connection, glide: Glide::new(by, over, now) });
+        finished
     }
 
     /// Everything one set of connections holds, keys first so that a drag ends
@@ -320,10 +330,15 @@ impl Input {
             // Nothing is typed or clicked behind a lock screen. Letting go is
             // still tried.
             let locked = blocked == Some(Blocked::LockScreen);
+            // Set for a move that is spread.
+            let spread = match event {
+                InputEvent::Move { over, .. } => over.filter(|over| Glide::spreads(*over)),
+                _ => None,
+            };
             if locked {
                 state.glide = None;
-            } else if !matches!(event, InputEvent::Move { over: Some(over), .. } if Glide::spreads(*over)) {
-                state.finish(machine);
+            } else if spread.is_none() {
+                failed |= state.finish(machine).is_err();
             }
             let done = match event {
                 InputEvent::Button { button, down: false } => {
@@ -370,12 +385,9 @@ impl Input {
                     blocked = Some(Blocked::LockScreen);
                     machine.lock()
                 }
-                InputEvent::Move { dx, dy, over } => match over {
-                    Some(over) if Glide::spreads(*over) => {
-                        state.spread(machine, phone, connection, (*dx, *dy), *over);
-                        Ok(())
-                    }
-                    _ => machine.mouse_move(*dx, *dy),
+                InputEvent::Move { dx, dy, .. } => match spread {
+                    Some(over) => state.spread(machine, phone, connection, (*dx, *dy), over),
+                    None => machine.mouse_move(*dx, *dy),
                 },
                 InputEvent::Scroll { dy } => {
                     // Ctrl and the wheel zoom.
@@ -480,7 +492,8 @@ impl Input {
     /// The gliding thread could not be started: the move is made at once.
     pub fn unglided<M: Machine>(&self, machine: &M) {
         let mut state = self.state();
-        state.finish(machine);
+        // Refused or not: what the phone is told is settled already.
+        let _ = state.finish(machine);
         state.gliding = false;
     }
 
