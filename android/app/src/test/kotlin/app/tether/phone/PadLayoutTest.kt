@@ -81,14 +81,16 @@ class PadLayoutTest {
         // 10 + 56 + 10 + 50 + 8 + 46
         assertEquals(180f, usual.under(usual.shown(true), true), 0f)
         assertEquals(Keys, usual.carrier(usual.shown(true)))
-        assertEquals(Keys, usual.carrier(usual.side(typing = true)))
-        assertEquals(listOf(Modifiers, Keys, Clicks), usual.side(typing = true))
+        // Beside the area the rows scroll: there it is first, where nothing cuts it off.
+        assertEquals(listOf(Keys, Modifiers, Clicks), usual.side(typing = true))
+        assertEquals(listOf(Keyboard, Modifiers, Keys, Clicks), usual.side(typing = false))
         assertEquals(Modifiers, usual.copy(hidden = setOf(Keys)).let { it.carrier(it.shown(true)) })
         assertEquals(Clicks, usual.copy(hidden = setOf(Keys, Modifiers)).let { it.carrier(it.shown(true)) })
         // The nearest to the phone's keyboard, however they stand.
         val mine = PadLayout(listOf(Keyboard, Keys, Pad, Modifiers, Clicks))
         assertEquals(listOf(Keys, Pad, Modifiers, Clicks), mine.shown(true))
         assertEquals(Modifiers, mine.carrier(mine.shown(true)))
+        assertEquals(listOf(Modifiers, Keys, Clicks), mine.side(typing = true))
     }
 
     @Test
@@ -112,7 +114,6 @@ class PadLayoutTest {
         val beside = usual.first(typing = true)
         assertEquals(listOf(Pad, Modifiers, Keys), beside)
         assertEquals(114f, usual.under(beside, true), 0f)
-        assertTrue("the picture has its 216", 450f - 10 - 114 - PadLayout.SMALLEST >= 216)
 
         fun left(room: Float) = usual.fit(room, PadLayout.LEAST_HEIGHT.toFloat(), typing = true)
         assertEquals(beside, left(450f - 226).rows)

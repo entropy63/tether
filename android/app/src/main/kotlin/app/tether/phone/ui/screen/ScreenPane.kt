@@ -51,8 +51,8 @@ import app.tether.phone.link.ScreenScale
 import app.tether.phone.ui.Label
 import app.tether.phone.ui.Sheet
 import app.tether.phone.ui.TextUpTo
+import app.tether.phone.ui.keyboardOpen
 import app.tether.phone.ui.keys.KEYS_SIDES
-import app.tether.phone.ui.keys.keyboardOpen
 import app.tether.phone.ui.theme.LocalColors
 import app.tether.phone.ui.theme.inter
 

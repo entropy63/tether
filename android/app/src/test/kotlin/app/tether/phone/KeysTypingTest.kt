@@ -21,6 +21,7 @@ import androidx.compose.ui.test.ComposeUiTestConfig
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -30,6 +31,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.text.TextLayoutResult
@@ -42,6 +44,7 @@ import app.tether.phone.input.AirMove
 import app.tether.phone.input.AirSettings
 import app.tether.phone.input.InputEvent
 import app.tether.phone.input.Latch
+import app.tether.phone.input.MouseButton
 import app.tether.phone.input.PadSettings
 import app.tether.phone.input.PcKey
 import app.tether.phone.input.PcModifier
@@ -50,7 +53,11 @@ import app.tether.phone.link.ScreenScale
 import app.tether.phone.screen.PcScreen
 import app.tether.phone.screen.Quality
 import app.tether.phone.screen.ScreenInfo
+import app.tether.phone.screen.ScreenOpened
 import app.tether.phone.screen.ScreenPhase
+import app.tether.phone.screen.ScreenPort
+import app.tether.phone.screen.ScreenPrefs
+import app.tether.phone.screen.ScreenSession
 import app.tether.phone.screen.ScreenUi
 import app.tether.phone.ui.keys.AirUi
 import app.tether.phone.ui.keys.KeysActions
@@ -60,8 +67,13 @@ import app.tether.phone.ui.keys.PadLayout
 import app.tether.phone.ui.keys.PadRow
 import app.tether.phone.ui.screen.PaneUi
 import app.tether.phone.ui.screen.ScreenPane
+import app.tether.phone.ui.screen.ScreenPreview
+import app.tether.phone.ui.screen.ScreenTools
 import app.tether.phone.ui.theme.TetherTheme
+import java.util.concurrent.LinkedBlockingQueue
 import kotlin.math.abs
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -368,6 +380,122 @@ class KeysTypingTest {
         assertTrue(before!!.isAttachedToWindow)
     }
 
+    /** A PC whose picture stands still until the viewing ends. */
+    private class OnePicture : ScreenPort {
+        private val packets = LinkedBlockingQueue<ByteArray>(listOf(byteArrayOf(3, 0)))
+        @Volatile var opened = 0
+        @Volatile var cuts = 0
+        override fun open(ask: String): ScreenOpened {
+            opened++
+            return ScreenOpened.Ok(1, ScreenInfo(listOf(PcScreen(0, "Main screen", true)), 0, 1280, 720))
+        }
+        override fun next(handle: Long): ByteArray = packets.take()
+        override fun wantKey(handle: Long) = Unit
+        override fun cut(handle: Long) {
+            cuts++
+            packets += ByteArray(0)
+        }
+    }
+
+    @Test
+    fun the_viewing_goes_on_while_the_keyboard_opens_and_closes() {
+        val port = OnePicture()
+        val prefs = ScreenPrefs(RuntimeEnvironment.getApplication())
+        val tools = ScreenTools(prefs, { false }) { decoder, ask ->
+            ScreenSession(port, decoder, ask, CoroutineScope(Dispatchers.IO), Dispatchers.IO)
+        }
+        compose.setContent {
+            TetherTheme(dark = true) {
+                Phone { KeysScreen(ui, {}, preview = { inline -> ScreenPreview(tools, allowed = true, inline = inline) }) }
+            }
+        }
+        compose.insets(compose.activity, navigation = 16, status = STATUS)
+        compose.waitUntil { port.opened == 1 }
+        val before = surface(compose.activity.window.decorView)
+        repeat(2) {
+            compose.slide(compose.activity, 0, KEYBOARD, 16, STATUS)
+            compose.slide(compose.activity, KEYBOARD, 0, 16, STATUS)
+        }
+        assertEquals("asked for once", 1, port.opened)
+        assertEquals("and never ended", 0, port.cuts)
+        assertSame(before, surface(compose.activity.window.decorView))
+    }
+
+    @Test
+    fun a_held_click_button_is_let_go_once_when_its_row_goes_for_the_keyboard() {
+        show()
+        compose.onNodeWithText("Left click").performTouchInput { down(center) }
+        compose.waitForIdle()
+        compose.slide(compose.activity, 0, KEYBOARD, 16, STATUS)
+        assertEquals(0, texts("Left click"))
+        compose.onRoot().performTouchInput { up() }
+        compose.waitForIdle()
+        assertEquals(listOf(true, false).map { InputEvent.Button(MouseButton.Left, it) }, sent)
+    }
+
+    @Test
+    fun a_keyboard_that_grows_changes_the_page_once_and_moves_no_pointer() {
+        show()
+        keyboard(KEYBOARD - 50)
+        val before = places()
+        var at = compose.onNodeWithTag("touchpad").fetchSemanticsNode().boundsInRoot.center
+        compose.onRoot().performTouchInput { down(at) }
+        repeat(5) {
+            at += Offset(10f, 0f)
+            compose.onRoot().performTouchInput { moveTo(at) }
+        }
+        compose.waitForIdle()
+        assertTrue(sent.isNotEmpty())
+        sent.clear()
+        val after = mutableListOf<List<DpRect>>()
+        compose.slide(compose.activity, KEYBOARD - 50, KEYBOARD, 16, STATUS) {
+            after += places()
+            compose.onRoot().performTouchInput { moveTo(at) }
+        }
+        assertEquals("one change", 1, after.distinct().size)
+        assertTrue(after[0] != before)
+        assertSmall()
+        keyboard()
+        assertEquals(after[0], places())
+    }
+
+    // Keyboards that take little or nothing of the page
+
+    @Test
+    fun a_thin_strip_of_a_keyboard_leaves_the_page_as_it_is() {
+        show()
+        keyboard(48)
+        compose.onNodeWithTag("title").assertExists()
+        assertEquals(1, described("Full screen"))
+        assertEquals(1, texts("Left click"))
+        assertTrue("above the strip", text(HIDE).bottom.value <= 824f - 48)
+        keyboard(99)
+        compose.onNodeWithTag("title").assertExists()
+        keyboard(100)
+        compose.onNodeWithTag("title").assertDoesNotExist()
+        // From all of it to the strip: one change, at the end.
+        keyboard()
+        val open = places()
+        compose.slide(compose.activity, KEYBOARD, 48, 16, STATUS) { if (it > 48) assertEquals("at $it", open, places()) }
+        compose.onNodeWithTag("title").assertExists()
+    }
+
+    @Test
+    fun a_floating_keyboard_is_hidden_by_the_bar_that_opened_it() {
+        show()
+        compose.onNodeWithText("Show keyboard").performClick()
+        assertTrue(android.isSoftInputVisible)
+        val before = places()
+        compose.insets(compose.activity, navigation = 16, status = STATUS, floating = true)
+        assertEquals("the page has all its height", before, places())
+        assertEquals(0, texts("Show keyboard"))
+        assertEquals(56f, text(HIDE).high, 0.5f)
+        compose.onNodeWithText(HIDE).performClick()
+        assertFalse(android.isSoftInputVisible)
+        keyboard(0)
+        assertEquals(1, texts("Show keyboard"))
+    }
+
     // The top bar
 
     @Test
@@ -661,6 +789,24 @@ class KeysTypingTest {
         layout = PadLayout()
         compose.waitForIdle()
         assertEquals(1, texts("Show keyboard"))
+    }
+
+    @Test
+    @Config(qualifiers = "w824dp-h384dp-land-xhdpi")
+    fun lying_down_with_a_high_keyboard_the_key_is_all_there() {
+        val moved = PadLayout(listOf(PadRow.Clicks, PadRow.Pad, PadRow.Modifiers, PadRow.Keys, PadRow.Keyboard))
+        show()
+        for (mine in listOf(PadLayout(), moved)) {
+            layout = mine
+            keyboard(0)
+            // Also when the rows were scrolled away before.
+            compose.onNodeWithText(if (mine == moved) "Esc" else "Left click").performScrollTo()
+            keyboard(260)
+            val (all, seen) = hide().bounds() to hide().getBoundsInRoot()
+            assertEquals("cut", all, seen)
+            assertEquals(46f, seen.high, 0.5f)
+            assertTrue("$seen", seen.top.value >= STATUS + 6 && seen.bottom.value <= 384f - 260)
+        }
     }
 
     /** The camera's hole is at the side then, and the status bar above. */

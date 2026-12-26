@@ -50,6 +50,8 @@ row of buttons and everything below keep their 14 dp from the edges.
   its first 300 ms. Room goes to the rows of keys and 56 dp of touch area, the picture up to the
   phone's width, the touch area up to 160 dp, the click buttons, then the touch area. The page
   changes once, when the keyboard begins to come or is gone, and stands still while it slides.
+  Lying down, the row with the key is the first beside the touch area. A keyboard that floats, or
+  is lower than 100 dp, changes nothing but the word on the bar: "Hide keyboard".
 - **Words** in place of a picture have the whole band. It has the shape of the screen that is
   shown or asked for, and 16:9 as long as that is not known, so nothing jumps when the picture
   comes. Only the first picture of a screen with another shape can move what is below it.

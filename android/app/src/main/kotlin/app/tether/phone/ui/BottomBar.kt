@@ -65,7 +65,8 @@ fun WithBottomBar(
     bar: Boolean = true,
     content: @Composable () -> Unit,
 ) {
-    val navigation = with(LocalDensity.current) { WindowInsets.safeDrawing.getBottom(this).toDp() }
+    // Without the bar the keyboard may be sliding, and nothing here depends on how far it is.
+    val navigation = if (bar) with(LocalDensity.current) { WindowInsets.safeDrawing.getBottom(this).toDp() } else 0.dp
     val cover = if (bar) BarTop + BarHeight + BarBottom + navigation else 0.dp
     Box(modifier.fillMaxSize()) {
         CompositionLocalProvider(LocalBottomCover provides cover, content = content)

@@ -339,7 +339,7 @@ private fun Buttons(row: PadRow) = Box(Modifier.clearAndSetSemantics {}) {
         PadRow.Clicks -> ClicksRow(false) {}
         PadRow.Modifiers -> ModifiersRow(Shown) {}
         PadRow.Keys -> KeysRow(Shown, {}) {}
-        PadRow.Keyboard -> KeyboardRow(enabled = false, typing = false) {}
+        PadRow.Keyboard -> KeyboardRow(enabled = false, visible = false) {}
     }
 }
 

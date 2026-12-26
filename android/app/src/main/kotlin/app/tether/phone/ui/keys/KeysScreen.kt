@@ -19,9 +19,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.imeAnimationSource
-import androidx.compose.foundation.layout.imeAnimationTarget
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -35,7 +33,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
@@ -85,6 +82,8 @@ import app.tether.phone.ui.Label
 import app.tether.phone.ui.LocalBottomCover
 import app.tether.phone.ui.TextUpTo
 import app.tether.phone.ui.Tile
+import app.tether.phone.ui.keyboardOpen
+import app.tether.phone.ui.phoneKeyboard
 import app.tether.phone.ui.theme.LocalColors
 import app.tether.phone.ui.theme.inter
 import kotlin.math.roundToInt
@@ -140,6 +139,7 @@ internal val KEYS_SIDES = 14.dp
 internal const val NEEDS_UPDATE = "Update Tether on the PC to use this phone as its mouse and keyboard."
 
 /** "Keys": the phone as the PC's touchpad, air mouse and keyboard. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun KeysScreen(
     ui: KeysUi,
@@ -189,6 +189,8 @@ fun KeysScreen(
     val cover = LocalBottomCover.current
     val sides = Modifier.padding(horizontal = KEYS_SIDES)
     val typing = keyboardOpen()
+    // Also one that takes no room, as it floats or is a thin strip: the button hides that too.
+    val visible = typing || WindowInsets.isImeVisible
     // The top bar is there or not, at once: only the page's way up or down for it is soft. Android's
     // setting for less movement makes that none.
     val bar = animateFloatAsState(if (typing) 0f else 1f, tween(150), label = "top bar")
@@ -234,7 +236,7 @@ fun KeysScreen(
                         maxHeight.value, if (typing && shared) PadLayout.LEAST_HEIGHT.toFloat() else least, typing,
                     )
                     val side = if (beside) layout.side(typing) else emptyList()
-                    val carrier = if (typing) layout.carrier(if (beside) side else fitted.rows) else null
+                    val carrier = if (typing) layout.carrier(if (beside) layout.shown(true) else fitted.rows) else null
                     val wide = if (beside) SIDE else maxWidth
                     val row = @Composable { which: PadRow ->
                         val hide = if (which == carrier) field::hide else null
@@ -246,8 +248,8 @@ fun KeysScreen(
                                 field.clear()
                                 actions.start()
                             }
-                            PadRow.Keyboard -> KeyboardRow(ui.enabled, typing) {
-                                if (typing) field.hide() else field.show()
+                            PadRow.Keyboard -> KeyboardRow(ui.enabled, visible, bar = !typing) {
+                                if (visible) field.hide() else field.show()
                             }
                         }
                     }
@@ -287,10 +289,12 @@ fun KeysScreen(
                         if (tuning) {
                             if (beside) panel(Modifier.width(320.dp).fillMaxHeight())
                         } else if (side.isNotEmpty()) {
+                            // From its top again when the keyboard comes: there is the key that hides it.
+                            val scroll = key(typing) { rememberScrollState() }
                             Column(
-                                Modifier.width(SIDE).fillMaxHeight().verticalScroll(rememberScrollState()),
+                                Modifier.width(SIDE).fillMaxHeight().verticalScroll(scroll),
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
-                            ) { side.forEach { row(it) } }
+                            ) { side.forEach { key(it) { row(it) } } }
                         }
                     }
                 }
@@ -310,32 +314,17 @@ private val SIDE = 280.dp
 
 private const val TOP_BAR = "top bar"
 
-/** Whether the phone's keyboard is there, or a part of it on its way. */
-@Composable
-internal fun keyboardOpen(): Boolean {
-    val keyboard = WindowInsets.ime
-    val density = LocalDensity.current
-    // It slides a little every frame: composed again only when it comes or is gone.
-    return remember(keyboard, density) { derivedStateOf { keyboard.getBottom(density) > 0 } }.value
-}
-
 /**
  * While the phone's keyboard slides, the page has from the start (and to the end) the height that it has
  * with the keyboard all there. So nothing on it moves meanwhile, and nothing is measured again.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Modifier.clearOfKeyboard(): Modifier {
-    val now = WindowInsets.ime
-    val from = WindowInsets.imeAnimationSource
-    val to = WindowInsets.imeAnimationTarget
+    val keyboard = phoneKeyboard()
     // What the page around this one keeps free already.
     val around = WindowInsets.safeDrawing
     return layout { measurable, constraints ->
-        val high = now.getBottom(this)
-        val sliding = high > 0 && high != to.getBottom(this)
-        val most = maxOf(from.getBottom(this), to.getBottom(this))
-        val rest = if (sliding) (most - around.getBottom(this)).coerceIn(0, constraints.maxHeight) else 0
+        val rest = (keyboard.high(this) - around.getBottom(this)).coerceIn(0, constraints.maxHeight)
         val page = measurable.measure(constraints.offset(vertical = -rest))
         layout(page.width, page.height + rest) { page.place(0, 0) }
     }

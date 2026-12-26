@@ -594,8 +594,15 @@ private fun Modifier.notAtOnce(): Modifier {
 
 /** The button of the phone's keyboard with a row of its own. */
 @Composable
-internal fun KeyboardRow(enabled: Boolean, typing: Boolean, onClick: () -> Unit) {
-    if (typing) {
+internal fun KeyboardRow(
+    enabled: Boolean,
+    /** The keyboard is there, to be hidden. */
+    visible: Boolean,
+    /** As high as it is while that takes no room of the page. */
+    bar: Boolean = true,
+    onClick: () -> Unit,
+) {
+    if (!bar) {
         Button(
             onClick, Modifier.fillMaxWidth().height(PadLayout.HIDE_BAR.dp).notAtOnce().testTag(KEYBOARD_BUTTON),
             kind = ButtonKind.Primary, radius = 12.dp, padding = PaddingValues(horizontal = 14.dp),
@@ -609,7 +616,7 @@ internal fun KeyboardRow(enabled: Boolean, typing: Boolean, onClick: () -> Unit)
         onClick, Modifier.fillMaxWidth().height(56.dp).testTag(KEYBOARD_BUTTON),
         kind = ButtonKind.Primary, enabled = enabled, radius = 16.dp,
     ) {
-        Glyph(R.drawable.ic_keyboard, 22.dp)
-        Label("Show keyboard", inter(15f, 800), lines = 1)
+        Glyph(if (visible) R.drawable.ic_keyboard_hide else R.drawable.ic_keyboard, 22.dp)
+        Label(if (visible) HIDE else "Show keyboard", inter(15f, 800), lines = 1)
     }
 }

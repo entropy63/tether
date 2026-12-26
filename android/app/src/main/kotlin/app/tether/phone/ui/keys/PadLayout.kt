@@ -70,9 +70,15 @@ data class PadLayout(
     fun carrier(rows: List<PadRow>): PadRow? =
         rows.lastOrNull { it == PadRow.Modifiers || it == PadRow.Keys } ?: PadRow.Clicks.takeIf { it in rows }
 
-    /** The rows beside the touch area when the phone lies down. */
-    fun side(typing: Boolean = false): List<PadRow> =
-        (if (order == PadRow.entries) LYING else order).filter { it != PadRow.Pad && it in shown(typing) }
+    /**
+     * The rows beside the touch area when the phone lies down. They scroll there: while [typing] the one
+     * with the key that hides the phone's keyboard is the first, so that it is never cut off.
+     */
+    fun side(typing: Boolean = false): List<PadRow> {
+        val rows = (if (order == PadRow.entries) LYING else order).filter { it != PadRow.Pad && it in shown(typing) }
+        val first = if (typing) carrier(shown(true)) else null
+        return if (first == null) rows else listOf(first) + (rows - first)
+    }
 
     /** What [rows] take, without the touch area itself. */
     fun under(rows: List<PadRow>, typing: Boolean = false): Float =

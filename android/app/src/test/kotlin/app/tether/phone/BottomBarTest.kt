@@ -24,7 +24,10 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.runtime.Composer
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.CompositionTracer
+import androidx.compose.runtime.InternalComposeTracingApi
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -377,5 +380,34 @@ class BottomBarTest {
         compose.onNodeWithTag("bottom bar").assertDoesNotExist()
         compose.onNodeWithTag("bottom fade").assertDoesNotExist()
         assertEquals(screenBottom() - 300.dp, list().bottom)
+    }
+
+    @OptIn(InternalComposeTracingApi::class)
+    @Test
+    fun while_the_keyboard_slides_nothing_is_composed() {
+        val app = RuntimeEnvironment.getApplication() as TetherApp
+        app.store.savePaired("""{"pc":"ab","name":"My-PC"}""")
+        compose.setContent { TetherTheme(dark = true) { AppRoot(app, FakeClipboard(history = many), FakeCheck(available = false)) } }
+        for (page in listOf("Keys", "Clipboard")) {
+            compose.onNodeWithTag("bottom bar").assertExists()
+            compose.onNodeWithText(page).performClick()
+            compose.insets(compose.activity, navigation = 24)
+            val composed = mutableListOf<String>()
+            Composer.setTracer(object : CompositionTracer {
+                override fun isTraceInProgress() = true
+                override fun traceEventEnd() = Unit
+                override fun traceEventStart(key: Int, dirty1: Int, dirty2: Int, info: String) { composed += info }
+            })
+            try {
+                // It begins with one change, and closing ends with one.
+                compose.slide(compose.activity, 0, 300, navigation = 24) { if (it <= 30) composed.clear() }
+                assertEquals(page, emptyList<String>(), composed.distinct())
+                var last = 0
+                compose.slide(compose.activity, 300, 0, navigation = 24) { if (it > 0) last = composed.size }
+                assertEquals("$page: $composed", 0, last)
+            } finally {
+                Composer.setTracer(null)
+            }
+        }
     }
 }
