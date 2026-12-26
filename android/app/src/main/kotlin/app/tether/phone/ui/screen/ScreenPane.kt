@@ -28,16 +28,20 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import app.tether.phone.R
-import app.tether.phone.screen.PcScreen
 import app.tether.phone.screen.Quality
 import app.tether.phone.screen.ScreenPhase
 import app.tether.phone.screen.ScreenUi
@@ -94,6 +98,8 @@ fun ScreenPane(
     modifier: Modifier = Modifier,
     fullScreen: () -> Unit = {},
     run: (Command) -> Unit = {},
+    /** Choose another of the PC's screens. */
+    pick: () -> Unit = {},
 ) {
     val colors = LocalColors.current
     val info = ui.screen.info
@@ -102,13 +108,17 @@ fun ScreenPane(
     // Short of room (the phone's keyboard is up): the picture alone.
     val roomy = maxHeight >= 180.dp
     Column {
+        val message = if (ui.waiting) "Tap to show the screen. It uses mobile data." to true
+        else words(ui.screen.phase)
+        // Without the row, the full screen button stands beside the picture.
+        val beside = !roomy && message == null
         BoxWithConstraints(Modifier.weight(1f, fill = false).fillMaxWidth(), Alignment.Center) {
             // As wide as the phone; a screen on its side is no taller than a wide one.
             val tallest = minOf(maxWidth * 9 / 16, maxHeight)
-            val width = minOf(maxWidth, tallest * shape)
+            val widest = if (beside) maxWidth - 56.dp else maxWidth
+            val width = minOf(widest, tallest * shape)
             val frame = RoundedCornerShape(14.dp)
-            val message = if (ui.waiting) "Tap to show the screen. It uses mobile data." to true
-            else words(ui.screen.phase)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
             Box(
                 Modifier
                     .width(width)
@@ -123,19 +133,6 @@ fun ScreenPane(
                 if (!ui.waiting) {
                     Picture(onSurface)
                     Pointer(ui.screen.pointer)
-                }
-                if (message == null) {
-                    Box(
-                        Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(8.dp)
-                            .size(44.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(SHADE)
-                            .clickable(role = Role.Button, onClick = fullScreen)
-                            .semantics { contentDescription = "Full screen" },
-                        Alignment.Center,
-                    ) { Glyph(R.drawable.ic_fullscreen, 22.dp, Color.White) }
                 }
                 if (message != null) {
                     Box(
@@ -155,24 +152,30 @@ fun ScreenPane(
                     }
                 }
             }
+            if (beside) FullScreenButton(48.dp, fullScreen)
+            }
         }
         if (roomy) {
-            Row(Modifier.fillMaxWidth().padding(top = 8.dp), Arrangement.spacedBy(6.dp)) {
+            Buttons(Modifier.fillMaxWidth().padding(top = 8.dp)) {
                 val scale = ui.scale
                 if (scale?.undo != null) {
                     // A new scale is on trial, wherever it was chosen.
-                    Chip("Keep ${scale.percent}%", "Keep the new display scale", Modifier.weight(1f)) {
+                    Chip("Keep ${scale.percent}%", "Keep the new display scale") {
                         run(Command.KeepScale)
                     }
-                    Chip("Back to ${scale.undo}%", "Go back to the old display scale", Modifier.weight(1f)) {
+                    Chip("Back to ${scale.undo}%", "Go back to the old display scale") {
                         run(Command.SetScale(scale.x, scale.y, scale.undo))
                     }
                 } else {
-                    Chip(ui.quality.label, "Preview settings", Modifier.weight(1f), settings)
-                    if (scale != null) {
-                        Chip("Scale ${scale.percent}%", "PC display scale", Modifier.weight(1f), settings)
+                    val screens = info?.screens.orEmpty()
+                    if (screens.size > 1) {
+                        val name = screens.firstOrNull { it.id == info?.screen }?.name ?: "Screen"
+                        Chip(name, "Screen to show", Modifier.layoutId(Part.Name), R.drawable.ic_monitor, pick)
                     }
+                    Chip(ui.quality.label, "Preview settings", onClick = settings)
+                    if (scale != null) Chip("Scale ${scale.percent}%", "PC display scale", onClick = settings)
                 }
+                if (message == null) FullScreenButton(CHIP, fullScreen, Modifier.layoutId(Part.Full))
             }
         }
     }
@@ -182,18 +185,108 @@ fun ScreenPane(
 /** Behind a button that lies on the picture. */
 internal val SHADE = Color(0x99000000)
 
+private val CHIP = 40.dp
+
+/** The children of [Buttons] that are not like the others. */
+private enum class Part { Name, Full }
+
+/**
+ * The buttons under the picture, as wide as each other if their words allow it, else each
+ * as wide as its words need. A long name gives way; what then still finds no room, on a
+ * narrow phone with large text, goes to a second line. The text grows a little less than
+ * elsewhere: so "Main screen" is still whole beside the others.
+ */
 @Composable
-private fun Chip(label: String, description: String, modifier: Modifier, onClick: () -> Unit) {
+private fun Buttons(modifier: Modifier, content: @Composable () -> Unit) = TextUpTo(1.2f) {
+    Layout(content, modifier) { all, constraints ->
+        val gap = 6.dp.roundToPx()
+        val room = constraints.maxWidth
+        val wanted = all.map { it.maxIntrinsicWidth(Constraints.Infinity) }
+        // The icon and about "Screen 1".
+        val name = (34.dp + 60.sp.toDp()).roundToPx()
+        val least = all.mapIndexed { i, each -> if (each.layoutId == Part.Name) minOf(wanted[i], name) else wanted[i] }
+        val lines = mutableListOf(mutableListOf<Int>())
+        for (i in all.indices) {
+            val line = lines.last()
+            if (line.isNotEmpty() && line.sumOf { least[it] + gap } + least[i] > room) lines += mutableListOf(i) else line += i
+        }
+        // Full screen does not stand alone.
+        if (lines.size > 1 && lines.last().size == 1) lines.last().add(0, lines[lines.size - 2].let { it.removeAt(it.lastIndex) })
+
+        val widths = IntArray(all.size)
+        for (line in lines) {
+            val (full, others) = line.partition { all[it].layoutId == Part.Full }
+            full.forEach { widths[it] = wanted[it] }
+            if (others.isEmpty()) continue
+            val free = (room - gap * (line.size - 1) - full.sumOf { wanted[it] }).coerceAtLeast(0)
+            val alike = others.all { wanted[it] <= free / others.size }
+            val spare = free - others.sumOf { wanted[it] }
+            for (i in others) {
+                val wide = when {
+                    alike -> free / others.size
+                    spare >= 0 -> wanted[i] + spare / others.size
+                    all[i].layoutId == Part.Name -> wanted[i] + spare
+                    else -> wanted[i]
+                }
+                widths[i] = wide.coerceIn(0, free)
+            }
+        }
+        val high = CHIP.roundToPx()
+        // So far apart that each has its 48 dp for a finger.
+        val step = 48.dp.roundToPx()
+        val placed = all.mapIndexed { i, each -> each.measure(Constraints.fixed(widths[i], high)) }
+        layout(room, step * (lines.size - 1) + high) {
+            lines.forEachIndexed { row, line ->
+                // Full screen ends where the picture does.
+                var x = 0
+                for (i in line) {
+                    val last = all[i].layoutId == Part.Full
+                    placed[i].placeRelative(if (last) room - widths[i] else x, row * step)
+                    x += widths[i] + gap
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FullScreenButton(high: Dp, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val colors = LocalColors.current
     Box(
         modifier
-            .height(40.dp)
+            .size(48.dp, high)
             .clip(RoundedCornerShape(12.dp))
             .background(colors.card)
             .clickable(role = Role.Button, onClick = onClick)
-            .semantics { contentDescription = description },
+            .semantics { contentDescription = "Full screen" },
         Alignment.Center,
-    ) { TextUpTo { Label(label, inter(13f, 700), lines = 1) } }
+    ) { Glyph(R.drawable.ic_fullscreen, 22.dp, colors.text) }
+}
+
+@Composable
+private fun Chip(
+    label: String,
+    description: String,
+    modifier: Modifier = Modifier,
+    icon: Int? = null,
+    onClick: () -> Unit,
+) {
+    val colors = LocalColors.current
+    Box(
+        modifier
+            .height(CHIP)
+            .clip(RoundedCornerShape(12.dp))
+            .background(colors.card)
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = description }
+            .padding(horizontal = 6.dp),
+        Alignment.Center,
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (icon != null) Glyph(icon, 16.dp, colors.text)
+            Label(label, inter(13f, 700), lines = 1)
+        }
+    }
 }
 
 @Composable
@@ -240,30 +333,24 @@ internal fun Pointer(at: Pair<Float, Float>?) {
     }
 }
 
-/** Resolution, frame rate, what they may use, and which screen is shown. */
+/** Resolution, frame rate and what they may use. */
 @Composable
 fun PreviewSettingsSheet(
     quality: Quality,
     metered: Boolean,
-    screens: List<PcScreen>,
-    shown: Int?,
     onQuality: (Quality) -> Unit,
-    onScreen: (Int) -> Unit,
     onDismiss: () -> Unit,
     scale: ScreenScale? = null,
     run: (Command) -> Unit = {},
 ) {
-    Sheet(onDismiss) { PreviewSettings(quality, metered, screens, shown, onQuality, onScreen, scale, run) }
+    Sheet(onDismiss) { PreviewSettings(quality, metered, onQuality, scale, run) }
 }
 
 @Composable
 fun PreviewSettings(
     quality: Quality,
     metered: Boolean,
-    screens: List<PcScreen>,
-    shown: Int?,
     onQuality: (Quality) -> Unit,
-    onScreen: (Int) -> Unit,
     scale: ScreenScale? = null,
     run: (Command) -> Unit = {},
 ) {
@@ -295,15 +382,6 @@ fun PreviewSettings(
         if (metered) "These are your choices for mobile data." else "Mobile data keeps its own choices.",
         inter(12f, 450, 1.4f), Modifier.padding(top = 4.dp), colors.muted,
     )
-    if (screens.size > 1) {
-        heading("Screen shown")
-        // Three fit in a row with their names.
-        screens.chunked(3).forEach { row ->
-            Box(Modifier.padding(bottom = 6.dp)) {
-                choices(row, row.firstOrNull { it.id == shown }, PcScreen::name) { onScreen(it.id) }
-            }
-        }
-    }
     if (scale != null) {
         heading("Display scale on the PC")
         val back = scale.undo

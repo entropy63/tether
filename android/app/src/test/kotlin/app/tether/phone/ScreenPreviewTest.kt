@@ -27,6 +27,23 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.pinch
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isSelected
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import app.tether.phone.input.InputPort
 import app.tether.phone.input.InputSession
 import app.tether.phone.input.MouseButton
@@ -63,6 +80,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.atomic.AtomicBoolean
 
 private val INFO = """{"screens":[{"id":0,"name":"Screen 1","primary":true}],"screen":0,"width":1280,"height":720}"""
@@ -98,6 +116,26 @@ private class StillPort : ScreenPort {
     }
     override fun wantKey(handle: Long) = Unit
     override fun cut(handle: Long) = ended.countDown()
+}
+
+/** A PC with two screens, whose picture stands still until something is put in [packets]. */
+private class TwoScreensPort : ScreenPort {
+    val asked = CopyOnWriteArrayList<String>()
+    val packets = LinkedBlockingQueue<ByteArray>()
+    @Volatile var refuse: ScreenPhase? = null
+
+    override fun open(ask: String): ScreenOpened {
+        asked += ask
+        refuse?.let { return ScreenOpened.No(it) }
+        val screens = listOf(
+            PcScreen(0, "Screen 1", true, 0, 0, 1920, 1080), PcScreen(1, "Screen 2", false, 1920, 0, 1920, 1080),
+        )
+        packets += bytes(3, 0)
+        return ScreenOpened.Ok(1, ScreenInfo(screens, 0, 1280, 720))
+    }
+    override fun next(handle: Long): ByteArray = packets.take()
+    override fun wantKey(handle: Long) = Unit
+    override fun cut(handle: Long) { packets += ByteArray(0) }
 }
 
 private object NoInput : InputPort {
@@ -250,12 +288,219 @@ class ScreenPreviewTest {
         val scale = ScreenScale(-1920, 0, 150, 150, listOf(100, 125, 150, 175, 200))
         compose.setContent {
             TetherTheme(dark = true) {
-                PreviewSettings(Quality.WIFI, false, emptyList(), null, {}, {}, scale) { run += it }
+                PreviewSettings(Quality.WIFI, false, {}, scale) { run += it }
             }
         }
         compose.onNodeWithText("150%").performClick()
         compose.onNodeWithText("200%").performClick()
         assertEquals(listOf<Command>(Command.SetScale(-1920, 0, 200)), run)
+    }
+
+    private fun pane(
+        count: Int,
+        scale: ScreenScale? = null,
+        high: Dp = 400.dp,
+        asked: MutableList<String> = mutableListOf(),
+        name: (Int) -> String = { "Screen ${it + 1}" },
+        text: Float = 1f,
+    ) {
+        val screens = (0 until count).map { PcScreen(it, name(it), it == 0, it * 1920, 0, 1920, 1080) }
+        val ui = PaneUi(ScreenUi(ScreenPhase.Showing, ScreenInfo(screens, 0, 1280, 720)), Quality.WIFI, scale = scale)
+        compose.setContent {
+            val density = LocalDensity.current.density
+            CompositionLocalProvider(LocalDensity provides Density(density, text)) {
+                TetherTheme(dark = true) {
+                    Box(Modifier.height(high)) {
+                        ScreenPane(
+                            ui, { _, _ -> }, {}, { asked += "settings" }, fullScreen = { asked += "full" },
+                            pick = { asked += "pick" },
+                        )
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+    }
+
+    private fun box(node: SemanticsNodeInteraction) = node.getUnclippedBoundsInRoot()
+
+    @Test
+    fun the_full_screen_button_is_under_the_picture_and_the_screen_first_in_the_row() {
+        val asked = mutableListOf<String>()
+        pane(2, asked = asked)
+        val full = compose.onNodeWithContentDescription("Full screen")
+        assertTrue(box(full).top >= box(compose.onNodeWithTag("preview")).bottom)
+        assertEquals(48f, (box(full).right - box(full).left).value, 0.5f)
+        full.performClick()
+        compose.onNodeWithText("Screen 1").performClick()
+        assertEquals(listOf("full", "pick"), asked)
+        assertTrue(box(compose.onNodeWithText("Screen 1")).left < box(compose.onNodeWithText("720p · 30")).left)
+    }
+
+    @Test
+    fun the_row_takes_a_finger_on_48_dp_of_height() {
+        val asked = mutableListOf<String>()
+        pane(2, asked = asked)
+        for (node in listOf(compose.onNodeWithText("Screen 1"), compose.onNodeWithContentDescription("Full screen"))) {
+            node.performTouchInput { click(Offset(width / 2f, -3.dp.toPx())) }
+            node.performTouchInput { click(Offset(width / 2f, height + 3.dp.toPx())) }
+        }
+        assertEquals(listOf("pick", "pick", "full", "full"), asked)
+    }
+
+    /** Whether all of [text] is to be read. */
+    private fun whole(text: String): Boolean {
+        val found = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText(text, useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(found) }
+        return found.single().let { !it.isLineEllipsized(0) && it.multiParagraph.maxIntrinsicWidth <= it.layoutInput.constraints.maxWidth }
+    }
+
+    private val scaled = ScreenScale(0, 0, 150, 150, listOf(100, 125, 150))
+
+    @Test
+    // As wide as the page is on a phone of 412.
+    @Config(qualifiers = "w384dp-h800dp-xhdpi")
+    fun the_name_the_pc_gives_its_main_screen_is_whole() = mainScreen(text = 1f)
+
+    @Test
+    @Config(qualifiers = "w384dp-h800dp-xhdpi")
+    fun the_name_the_pc_gives_its_main_screen_is_whole_in_large_text_too() = mainScreen(text = 2f)
+
+    private fun mainScreen(text: Float) {
+        pane(2, scaled, name = { if (it == 0) "Main screen" else "Screen 2" }, text = text)
+        for (each in listOf("Main screen", "720p · 30", "Scale 150%")) assertTrue(each, whole(each))
+        // All in one line.
+        assertEquals(box(compose.onNodeWithText("Main screen")).top, box(compose.onNodeWithContentDescription("Full screen")).top)
+    }
+
+    @Test
+    @Config(qualifiers = "w284dp-h800dp-xhdpi")
+    fun on_a_narrow_phone_with_large_text_everything_is_read_and_touched() {
+        val asked = mutableListOf<String>()
+        pane(2, scaled, asked = asked, text = 2f)
+        for (text in listOf("Screen 1", "720p · 30", "Scale 150%")) {
+            assertTrue(text, whole(text))
+            compose.onNodeWithText(text).performClick()
+        }
+        compose.onNodeWithContentDescription("Full screen").performClick()
+        assertEquals(listOf("pick", "settings", "settings", "full"), asked)
+        assertTrue(box(compose.onNodeWithContentDescription("Full screen")).right <= 284.dp)
+    }
+
+    @Test
+    fun a_long_name_leaves_the_others_their_room() {
+        pane(2, scaled, name = { "A monitor with a very long name $it" })
+        for (text in listOf("720p · 30", "Scale 150%")) assertTrue(text, whole(text))
+        assertTrue(box(compose.onNodeWithContentDescription("Full screen")).right <= 412.dp)
+    }
+
+    @Test
+    fun with_one_screen_there_is_nothing_to_choose() {
+        pane(1)
+        compose.onNodeWithText("Screen 1").assertDoesNotExist()
+    }
+
+    @Test
+    fun a_scale_on_trial_leaves_only_its_two_buttons_and_full_screen() {
+        pane(2, ScreenScale(0, 0, 125, 150, listOf(100, 125, 150), undo = 150))
+        compose.onNodeWithText("Screen 1").assertDoesNotExist()
+        compose.onNodeWithText("720p · 30").assertDoesNotExist()
+        compose.onNodeWithText("Keep 125%").assertExists()
+        compose.onNodeWithContentDescription("Full screen").assertExists()
+    }
+
+    @Test
+    @Config(qualifiers = "w220dp-h800dp-xhdpi")
+    fun short_of_room_the_button_stands_beside_the_picture() {
+        pane(2, high = 170.dp)
+        val (picture, full) = box(compose.onNodeWithTag("preview")) to box(compose.onNodeWithContentDescription("Full screen"))
+        assertTrue(full.left >= picture.right)
+        assertEquals(picture.bottom.value, full.bottom.value, 1f)
+        assertTrue(full.right <= 220.dp)
+    }
+
+    @Test
+    fun the_chosen_screen_is_asked_for_and_holds_when_the_preview_was_away() {
+        val port = FakeScreenPort(ScreenPhase.Lost)
+        val tools = tools(port)
+        tools.prefs.on = true
+        var chosen by mutableStateOf<Int?>(null)
+        var here by mutableStateOf(true)
+        compose.setContent {
+            TetherTheme(dark = true) { if (here) ScreenPreview(tools, true, chosen = chosen, choose = { chosen = it }) }
+        }
+        compose.waitForIdle()
+        chosen = 1
+        compose.waitForIdle()
+        here = false
+        compose.waitForIdle()
+        here = true
+        compose.waitForIdle()
+        assertEquals(listOf("null", "1", "1"), port.asked.map(::screenIn))
+    }
+
+    private fun screenIn(ask: String) = Regex(""""screen":(\w+)""").find(ask)!!.groupValues[1]
+
+    /** The preview of a PC with two screens, its sheet open. */
+    private fun picking(port: TwoScreensPort): (Boolean) -> Unit {
+        val tools = ScreenTools(ScreenPrefs(RuntimeEnvironment.getApplication()), { false }) { decoder, ask ->
+            ScreenSession(port, decoder, ask, CoroutineScope(Dispatchers.IO), Dispatchers.IO)
+        }
+        var allowed by mutableStateOf(true)
+        var chosen by mutableStateOf<Int?>(null)
+        compose.setContent {
+            TetherTheme(dark = true) { ScreenPreview(tools, allowed, chosen = chosen, choose = { chosen = it }) }
+        }
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("Screen 1").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Screen 1").performClick()
+        compose.onNodeWithText("Screen to show").assertExists()
+        return { allowed = it }
+    }
+
+    private fun closed() = compose.waitUntil(10_000) {
+        compose.onAllNodesWithText("Screen to show").fetchSemanticsNodes().isEmpty()
+    }
+
+    @Test
+    fun a_tap_in_the_sheet_asks_for_that_screen_and_closes_it() {
+        val port = TwoScreensPort()
+        picking(port)
+        compose.onNodeWithText("Screen 2").performClick()
+        closed()
+        compose.waitUntil(10_000) { port.asked.size == 2 }
+        assertEquals(listOf("null", "1"), port.asked.map(::screenIn))
+    }
+
+    @Test
+    fun a_tap_on_the_screen_already_shown_does_not_start_the_picture_again() {
+        val port = TwoScreensPort()
+        picking(port)
+        compose.onNode(hasText("Screen 1") and isSelected()).performClick()
+        closed()
+        assertEquals(1, port.asked.size)
+    }
+
+    @Test
+    fun the_sheet_goes_when_the_other_screen_is_unplugged() {
+        val port = TwoScreensPort()
+        picking(port)
+        port.packets += bytes(6) + INFO.encodeToByteArray()
+        closed()
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("Screen 1").fetchSemanticsNodes().isEmpty() }
+        compose.onNodeWithText("720p · 30").assertExists()
+    }
+
+    @Test
+    fun the_sheet_goes_when_the_picture_starts_again_and_the_pc_says_nothing_yet() {
+        val port = TwoScreensPort()
+        val allow = picking(port)
+        port.refuse = ScreenPhase.Lost
+        allow(false)
+        compose.waitForIdle()
+        allow(true)
+        closed()
+        assertEquals(2, port.asked.size)
     }
 
     private val main = PcScreen(0, "Screen 1", true, x = -1920, y = 0, width = 1920, height = 1080)
