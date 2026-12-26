@@ -238,3 +238,21 @@ Only the real phone and PC show:
   and dark while the window is open, a bar that opens during a change, and a screen reader.
 - Windows' own high contrast. The on/off switches do not show their state there; that is older.
 - Shut down turning into Wake while a real PC goes off.
+
+## Air mouse (phone 0.9.0)
+
+The sums, the fingers, everything that stops it and the volume buttons are tested with a made-up
+sensor. Only a real phone and PC show:
+
+- How it feels: whether 30 degrees across the screen at 100% is right, whether the pointer rests
+  when the hand does, and whether slow and quick turns go as far as one expects. The numbers are
+  at the top of `AirPointer.kt`, those of the tap in `AirMouse.kt`.
+- The real gyroscope: how much it drifts and how often it reports, a phone without Android's
+  gravity sensor, and which way is up while lying down with the phone held overhead.
+- The pointer at the moment of a tap: whether 60 ms are enough for the shake of the finger.
+- The volume buttons on a Samsung: that no volume bar shows, and that both held at once do
+  not do something of Android's own.
+- A call that comes in, by the phone and by another app, and that the volume buttons then
+  silence it.
+- What TalkBack says at the circle, and that its Start and Stop are found.
+- What an hour of it takes from the battery.
