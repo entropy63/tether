@@ -1,17 +1,14 @@
 package app.tether.phone.ui.keys
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.LocalIndication
-import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitVerticalTouchSlopOrCancellation
-import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.gestures.verticalDrag
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -35,23 +32,18 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.MutableState
-import androidx.compose.runtime.Stable
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -91,18 +83,8 @@ import app.tether.phone.ui.theme.LocalColors
 import app.tether.phone.ui.theme.inter
 import kotlin.math.roundToInt
 
-/** Between two rows, in dp. */
-private const val GAP = 10f
-
-/** How far the bar to resize with reaches under the touch area, in dp. */
-private const val BAR_BELOW = 13f
-
 /** "Bigger" and "Smaller", in dp. */
 private const val STEP = 20
-
-/** A grip this near an edge has the list go on by itself, this fast. In dp, and dp a second. */
-private const val EDGE = 40f
-private const val SPEED = 480f
 
 /** A handle and the room it has beside the rows. */
 private val SIDE = 48.dp
@@ -111,161 +93,6 @@ private val DraftSaver = listSaver<PadLayout, String>({ it.encode() }, { PadLayo
 
 /** What the rows show here: every button there is, and none of them does anything. */
 private val Shown = KeysUi("", enabled = false, modifiers = true)
-
-/**
- * The draft and what a finger does to it. All in dp but for what is said to be pixels.
- * What changes with each move of a finger is read only where the rows are laid out.
- */
-@Stable
-private class Arranging(
-    draft: MutableState<PadLayout>,
-    private val scroll: ScrollState,
-    private val density: Float,
-    /** What the rows have on "Keys & mouse" with the phone upright. */
-    private val room: Float,
-) {
-    var draft by draft
-        private set
-    val hidden by derivedStateOf { this.draft.hidden }
-    val strip by derivedStateOf { this.draft.strip }
-
-    /** As high as "Keys & mouse" draws it, however high it was saved. */
-    val padHeight get() = minOf(draft.padHeight ?: PadLayout.DEFAULT_HEIGHT, draft.most(room))
-
-    fun height(row: PadRow) = if (row == PadRow.Pad) padHeight + BAR_BELOW else row.height
-
-    /** The row a finger has lifted. */
-    var lifted by mutableStateOf<PadRow?>(null)
-        private set
-    private var resizing by mutableStateOf(false)
-    val held get() = lifted != null || resizing
-
-    /** How far the finger is from where it began, and where the list was then, in pixels. */
-    private var finger by mutableFloatStateOf(0f)
-    private var from = 0
-
-    /** How far the lifted row is from its place: the list may have gone on under it. */
-    private val by get() = finger + (scroll.value - from) / density
-
-    /** The order there would be if the finger let go now. */
-    val order by derivedStateOf {
-        val row = lifted
-        if (row == null) this.draft.order else landed(row).order
-    }
-
-    private fun landed(row: PadRow) =
-        draft.moved(row, landing(draft.order, row, by, GAP, ::height) - draft.order.indexOf(row))
-
-    fun top(row: PadRow, of: List<PadRow>) =
-        of.takeWhile { it != row }.fold(0f) { sum, each -> sum + height(each) + GAP }
-
-    /** Where the lifted row is. */
-    fun liftedTop(row: PadRow) = top(row, draft.order) + by
-
-    /** The row that was let go last, where that was, and how much of the way to its place is left. */
-    var fallen by mutableStateOf<Pair<PadRow, Float>?>(null)
-        private set
-    private var left by mutableFloatStateOf(0f)
-
-    suspend fun fall() {
-        if (fallen == null) return
-        animate(1f, 0f) { value, _ -> left = value }
-        fallen = null
-    }
-
-    fun placed(row: PadRow, rest: Float): Float {
-        if (row == lifted) return liftedTop(row)
-        val at = fallen?.takeIf { it.first == row }?.second ?: return rest
-        return rest + (at - rest) * left
-    }
-
-    /** What stands above the rows in the list, in pixels. */
-    var above by mutableIntStateOf(0)
-
-    /** Which way the list has to go on: -1, 0 or 1. */
-    val pull by derivedStateOf {
-        val row = lifted ?: return@derivedStateOf 0
-        val middle = (height(row) - if (row == PadRow.Pad) BAR_BELOW else 0f) / 2
-        val grip = liftedTop(row) + middle + (above - scroll.value) / density
-        when {
-            finger < 0 && grip < EDGE -> -1
-            finger > 0 && grip > scroll.viewportSize / density - EDGE -> 1
-            else -> 0
-        }
-    }
-
-    suspend fun goOn() {
-        if (pull == 0) return
-        var last = withFrameNanos { it }
-        do {
-            val now = withFrameNanos { it }
-            val went = scroll.scrollBy(pull * SPEED * density * (now - last) / 1e9f)
-            last = now
-        } while (went != 0f)
-    }
-
-    /** One finger at a time: false for another one. */
-    fun lift(row: PadRow): Boolean {
-        if (held) return false
-        finger = 0f
-        from = scroll.value
-        fallen = null
-        lifted = row
-        return true
-    }
-
-    fun drag(by: Float) {
-        finger += by
-    }
-
-    fun drop() {
-        val row = lifted ?: return
-        fallen = row to liftedTop(row)
-        left = 1f
-        draft = landed(row)
-        lifted = null
-    }
-
-    private var wanted = 0f
-
-    fun startResizing(): Boolean {
-        if (held) return false
-        wanted = padHeight.toFloat()
-        resizing = true
-        return true
-    }
-
-    fun pullBar(by: Float) {
-        wanted += by
-        resize(wanted.roundToInt())
-    }
-
-    fun stopResizing() {
-        resizing = false
-    }
-
-    fun resize(to: Int) {
-        val height = to.coerceIn(PadLayout.LEAST_HEIGHT, draft.most(room))
-        // Already as high as it can be: what was saved for more room is kept.
-        if (height != padHeight) draft = draft.copy(padHeight = height)
-    }
-
-    fun move(row: PadRow, by: Int) {
-        if (!held) draft = draft.moved(row, by)
-    }
-
-    fun hide(row: PadRow, hide: Boolean) {
-        draft = draft.copy(hidden = if (hide) draft.hidden + row else draft.hidden - row)
-    }
-
-    fun strip(to: Strip) {
-        draft = draft.copy(strip = to)
-    }
-
-    fun putBack() {
-        if (!held) draft = PadLayout()
-    }
-}
 
 /** The rows of "Keys & mouse" to be moved, resized and hidden. Nothing here reaches the PC. */
 @Composable
@@ -366,7 +193,7 @@ private fun RowList(rows: Arranging) {
     // and what is under it follows at once.
     val places = PadRow.entries.map { row ->
         val above = order.takeWhile { it != row }
-        val others = above.filter { it != PadRow.Pad }.fold(0f) { sum, each -> sum + each.height + GAP }
+        val others = stacked(above - PadRow.Pad, GAP) { it.height }
         Pair(
             animateFloatAsState(others, label = "row"),
             animateFloatAsState(if (PadRow.Pad in above) 1f else 0f, label = "area"),
@@ -401,7 +228,7 @@ private fun RowList(rows: Arranging) {
             val all = PadRow.entries.mapIndexed { i, row ->
                 parts[i + 1].measure(Constraints.fixed(given.maxWidth, px(rows.height(row))))
             }
-            layout(given.maxWidth, px(PadRow.entries.fold(0f) { sum, each -> sum + rows.height(each) + GAP })) {
+            layout(given.maxWidth, px(stacked(PadRow.entries, GAP, rows::height))) {
                 gap?.place(0, px(rows.top(rows.lifted ?: PadRow.Pad, rows.order)))
                 PadRow.entries.forEachIndexed { i, row ->
                     val (others, area) = places[i]
@@ -437,7 +264,8 @@ private fun ArrangeRow(
             .testTag("row ${row.id}")
             .semantics {
                 contentDescription = row.label
-                if (!isPad) stateDescription = if (hidden) "Hidden" else "Shown"
+                // Read here, so that a pull at the bar composes nothing again.
+                stateDescription = if (isPad) "Height ${rows.padPercent} percent" else if (hidden) "Hidden" else "Shown"
                 customActions = actions
             },
     ) {
@@ -457,15 +285,7 @@ private fun ArrangeRow(
             Modifier.fillMaxSize().padding(bottom = if (isPad) BAR_BELOW.dp else 0.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(
-                Modifier
-                    // Higher than a low row, and clear of the next one.
-                    .requiredSize(SIDE)
-                    .testTag("grip ${row.id}")
-                    .pulled(rows, { rows.lift(row) }, rows::drag, rows::drop)
-                    .padding(start = 8.dp),
-                Alignment.Center,
-            ) { Glyph(R.drawable.ic_grip, 22.dp, if (held) colors.accent else colors.muted) }
+            Grip(rows, row, held)
             Box(Modifier.weight(1f).alpha(if (hidden) 0.35f else 1f)) {
                 if (isPad) {
                     PadCard(rows.strip, rows::strip)
@@ -491,6 +311,24 @@ private fun ArrangeRow(
         }
         if (isPad) ResizeBar(rows, Modifier.align(Alignment.BottomCenter))
     }
+}
+
+@Composable
+private fun Grip(rows: Arranging, row: PadRow, held: Boolean) {
+    val colors = LocalColors.current
+    Box(
+        Modifier
+            // Higher than a low row, and clear of the next one.
+            .requiredSize(SIDE)
+            .testTag("grip ${row.id}")
+            .pulled(rows, { rows.lift(row) }, rows::drag, rows::drop)
+            // Not the whole of it: Android keeps its Back off 200 dp of an edge at most, and there
+            // are five. It asks when a finger comes down, so nothing is told while the rows move.
+            .padding(vertical = 4.dp)
+            .then(if (rows.held) Modifier else Modifier.systemGestureExclusion())
+            .padding(start = 8.dp),
+        Alignment.Center,
+    ) { Glyph(R.drawable.ic_grip, 22.dp, if (held) colors.accent else colors.muted) }
 }
 
 /** A row as it is on "Keys & mouse", to look at only; the row around it has its name. */

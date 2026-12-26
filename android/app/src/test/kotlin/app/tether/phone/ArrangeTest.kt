@@ -1,6 +1,7 @@
 package app.tether.phone
 
 import android.net.ConnectivityManager
+import android.view.View
 import android.view.ViewConfiguration
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
@@ -23,6 +24,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -45,6 +47,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -59,6 +62,7 @@ import app.tether.phone.ui.keys.PadRow.Pad
 import app.tether.phone.ui.keys.Strip
 import app.tether.phone.ui.theme.TetherTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -83,8 +87,10 @@ class ArrangeTest {
     private var room by mutableFloatStateOf(700f)
 
     private val screen = @Composable {
+        view = LocalView.current
         TetherTheme(dark = true) { ArrangeScreen(start, room, { saved = it }, { cancelled++ }) }
     }
+    private lateinit var view: View
 
     private fun done(): PadLayout {
         compose.onNodeWithText("Done").performClick()
@@ -290,11 +296,15 @@ class ArrangeTest {
         compose.waitForIdle()
         assertEquals("what the gap showed", listOf(Pad, Modifiers, Clicks, Keys, Keyboard), saved!!.order)
         move(200.dp)
+        lift()
+        assertEquals(listOf(Pad, Modifiers, Clicks, Keys, Keyboard), done().order)
+        press("grip keyboard")
+        begin((-40).dp)
         compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
         compose.waitForIdle()
         assertEquals(1, cancelled)
         lift()
-        assertEquals(PadRow.entries.toSet(), done().order.toSet())
+        assertEquals("what the gap showed", listOf(Pad, Modifiers, Clicks, Keyboard, Keys), done().order)
     }
 
     @Test
@@ -313,9 +323,14 @@ class ArrangeTest {
         assertEquals(listOf(Clicks, Pad, Modifiers, Keyboard, Keys), done().order)
     }
 
-    /** What a phone that is turned, or whose room changes, does to a drag. */
+    /** What a phone that is turned does to a drag. */
     @Test
-    fun turning_in_the_middle_of_a_drag_keeps_the_draft_whole() {
+    fun turning_in_the_middle_of_a_drag_keeps_the_draft_whole() = turningKeepsTheDraft(700f)
+
+    @Test
+    fun and_so_does_turning_when_the_room_changes_with_it() = turningKeepsTheDraft(680f)
+
+    private fun turningKeepsTheDraft(roomThen: Float) {
         var size by mutableStateOf(DpSize(412.dp, 800.dp))
         compose.setContent {
             Box(Modifier.fillMaxSize(), Alignment.TopStart) { Box(Modifier.requiredSize(size)) { screen() } }
@@ -323,14 +338,12 @@ class ArrangeTest {
         press("grip modifiers")
         move((-70).dp)
         size = DpSize(412.dp, 380.dp)
-        room = 680f
+        room = roomThen
         compose.waitForIdle()
         move(5.dp)
         lift()
-        val now = done()
-        assertEquals(PadRow.entries.toSet(), now.order.toSet())
-        assertEquals(5, now.order.size)
-        assertNull(now.padHeight)
+        // What the gap showed.
+        assertEquals(PadLayout(listOf(Pad, Modifiers, Clicks, Keys, Keyboard)), done())
         // And everything still answers.
         size = DpSize(412.dp, 800.dp)
         compose.waitForIdle()
@@ -448,6 +461,92 @@ class ArrangeTest {
         assertTrue("$way", bounds("strip").left > middle)
     }
 
+    private fun said() =
+        compose.onNodeWithTag("row pad").fetchSemanticsNode().config[SemanticsProperties.StateDescription]
+
+    @Test
+    fun a_screen_reader_hears_how_high_the_area_is() {
+        compose.setContent(screen)
+        // From 160 to 454.
+        assertEquals("Height 58 percent", said())
+        act(Pad, "Bigger")
+        assertEquals("Height 65 percent", said())
+        act(Pad, "Smaller")
+        act(Pad, "Smaller")
+        assertEquals("Height 51 percent", said())
+        repeat(10) { act(Pad, "Bigger") }
+        assertEquals("Height 100 percent", said())
+        repeat(20) { act(Pad, "Smaller") }
+        assertEquals("Height 0 percent", said())
+        // The most is higher without a row.
+        act(Pad, "Bigger")
+        act(Clicks, "Hide")
+        assertEquals("Height 6 percent", said())
+    }
+
+    @Test
+    fun with_room_for_one_height_only_that_is_all_of_it() {
+        room = 300f
+        compose.setContent(screen)
+        assertEquals("Height 100 percent", said())
+    }
+
+    /** Where a finger is not taken for Android's Back, in dp. */
+    private fun kept(): List<DpRect> = compose.runOnIdle {
+        val density = compose.density
+        view.systemGestureExclusionRects.filter { !it.isEmpty }.sortedBy { it.top }.map {
+            with(density) { DpRect(it.left.toDp(), it.top.toDp(), it.right.toDp(), it.bottom.toDp()) }
+        }
+    }
+
+    private fun assertKept(rows: List<PadRow>) {
+        val kept = kept()
+        val grips = rows.map { bounds("grip ${it.id}") }
+        assertEquals("$kept", rows.size, kept.size)
+        // Android takes no more than 200 dp along an edge, and then only the lowest.
+        assertTrue("$kept", kept.sumOf { (it.bottom - it.top).value.toDouble() } <= 200)
+        kept.zip(grips).forEach { (at, grip) ->
+            assertEquals(grip.left.value, at.left.value, 0.6f)
+            assertEquals(grip.right.value, at.right.value, 0.6f)
+            assertEquals((grip.top + grip.bottom).value / 2, (at.top + at.bottom).value / 2, 0.6f)
+            assertTrue("$at", at.bottom - at.top >= 38.dp)
+        }
+    }
+
+    @Test
+    fun a_finger_on_a_grip_is_not_taken_for_back() {
+        compose.setContent(screen)
+        assertKept(PadRow.entries)
+        press("grip modifiers")
+        compose.waitForIdle()
+        // While the row is moved nothing of it is told to Android; it asked when the finger came.
+        begin((-60).dp)
+        assertEquals(emptyList<DpRect>(), kept())
+        lift()
+        assertKept(listOf(Pad, Modifiers, Clicks, Keys, Keyboard))
+        drag("resize", 60.dp)
+        assertKept(listOf(Pad, Modifiers, Clicks, Keys, Keyboard))
+    }
+
+    @Test
+    fun a_finger_on_a_grip_is_not_taken_for_back_from_right_to_left() {
+        compose.setContent { CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) { screen() } }
+        assertEquals(412f, bounds("grip pad").right.value, 0.6f)
+        assertKept(PadRow.entries)
+    }
+
+    @Test
+    @Config(qualifiers = "w412dp-h420dp-xhdpi")
+    fun a_grip_out_of_sight_keeps_nothing_from_android() {
+        compose.setContent(screen)
+        assertKept(listOf(Pad))
+        compose.onNodeWithText("Put everything back").performScrollTo()
+        compose.waitForIdle()
+        val top = bounds("grip pad").bottom
+        assertTrue("$top", top < 60.dp)
+        assertKept(PadRow.entries - Pad)
+    }
+
     @Test
     fun it_shakes_at_the_start_and_with_each_place() {
         var shakes = 0
@@ -495,6 +594,7 @@ class ArrangeTest {
             rows = 0
             move((-40).dp)
             assertEquals("pulling the bar", 0, rows)
+            assertNotEquals("Height 58 percent", said())
             lift()
         } finally {
             Composer.setTracer(null)
@@ -612,7 +712,7 @@ class TurnedAppTest {
         compose.onNodeWithText("Keys").performClick()
         compose.onNodeWithContentDescription("Touchpad settings").performClick()
         compose.onNodeWithText("Arrange buttons").performScrollTo().performClick()
-        compose.onNodeWithContentDescription("Hide Show keyboard").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("Hide Keyboard button").performScrollTo().performClick()
         val activity = compose.activity
         for (way in listOf("w824dp-h384dp-land-xhdpi", "w384dp-h824dp-port-xhdpi")) {
             RuntimeEnvironment.setQualifiers(way)
@@ -620,7 +720,7 @@ class TurnedAppTest {
             assertSame(activity, compose.activity)
             compose.onNodeWithTag("bottom bar").assertDoesNotExist()
             compose.onNodeWithText("Done").assertIsDisplayed()
-            compose.onNodeWithContentDescription("Show Show keyboard").assertExists()
+            compose.onNodeWithContentDescription("Show Keyboard button").assertExists()
         }
         assertEquals(way(activity), "384x824")
     }

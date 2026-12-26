@@ -278,11 +278,11 @@ class BottomBarTest {
         val restored = StateRestorationTester(compose)
         app(restored::setContent)
         arrange()
-        compose.onNodeWithContentDescription("Hide Show keyboard").performClick()
+        compose.onNodeWithContentDescription("Hide Keyboard button").performClick()
         repeat(2) {
             restored.emulateSavedInstanceStateRestore()
             arranging(true)
-            compose.onNodeWithContentDescription("Show Show keyboard").assertExists()
+            compose.onNodeWithContentDescription("Show Keyboard button").assertExists()
         }
     }
 

@@ -728,7 +728,7 @@ class TouchpadPanelTest {
         // The connection goes: the draft does not.
         link = LinkUi(Phase.Off, "My-PC", null)
         compose.waitForIdle()
-        compose.onNodeWithContentDescription("Hide Show keyboard").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("Hide Keyboard button").performScrollTo().performClick()
         compose.onNodeWithText("Done").performClick()
         compose.waitForIdle()
         assertFalse(arranging)
