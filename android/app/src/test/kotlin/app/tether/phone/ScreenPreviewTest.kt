@@ -199,6 +199,10 @@ class ScreenPreviewTest {
         assertEquals("0.3 GB an hour", Quality.METERED.perHour)
         assertEquals("1.2 GB an hour", Quality.WIFI.perHour)
         assertEquals("3.6 GB an hour", Quality(1080, 60).perHour)
+        assertEquals("3.9 GB an hour", Quality(1440, 30).perHour)
+        assertEquals("6.2 GB an hour", Quality(1440, 60).perHour)
+        // The numbers of the PC (tether-link screen.rs).
+        assertEquals(listOf(540_000, 2_500_000, 8_000_000, 8_500_000), listOf(Quality.METERED, Quality.WIFI, Quality(1080, 60), Quality(1440, 30)).map { it.bitrate })
         assertEquals("""{"screen":null,"height":540,"fps":10}""", Quality.METERED.ask(null))
     }
 
@@ -861,6 +865,95 @@ class ScreenPreviewTest {
         assertEquals(false to true, both())
         link = can(modifiers = true, middle = true)
         assertEquals(true to true, both())
+    }
+
+    @Test
+    fun an_older_pc_is_asked_for_1080p_in_place_of_1440p() {
+        assertEquals(listOf(540, 720, 1080), Quality.heights(p1440 = false))
+        assertEquals(listOf(540, 720, 1080, 1440), Quality.heights(p1440 = true))
+        assertEquals(Quality(1080, 60), Quality(1440, 60).on(p1440 = false))
+        assertEquals(Quality(1440, 60), Quality(1440, 60).on(p1440 = true))
+        for (each in listOf(Quality.WIFI, Quality.METERED, Quality(1080, 15))) {
+            assertEquals(each to each, each.on(p1440 = false) to each.on(p1440 = true))
+        }
+    }
+
+    private fun tall() = tools(FakeScreenPort(ScreenPhase.Lost)).prefs.apply {
+        on = true
+        save(false, Quality(1440, 30))
+    }
+
+    private fun online(p1440: Boolean, volume: Int = 42) =
+        LinkUi(Phase.Online, "My-PC", SampleState.copy(volume = volume, input = true, screen = true, p1440 = p1440))
+
+    @Test
+    fun the_choice_of_1440p_waits_for_a_pc_that_can() {
+        val prefs = tall()
+        assertEquals(Quality(1440, 30), prefs.quality(false))
+        val port = FakeScreenPort(ScreenPhase.Lost)
+        var link by mutableStateOf(online(p1440 = false))
+        tab({ link }, NoInput, tools(port))
+        compose.waitForIdle()
+        assertEquals(listOf(Quality(1080, 30).ask(null)), port.asked)
+        compose.onNodeWithText("1080p · 30").assertExists()
+
+        compose.onNodeWithContentDescription("Preview settings").performClick()
+        compose.onNodeWithText("1440p").assertDoesNotExist()
+        compose.onNodeWithText("1080p").assertIsSelected()
+        compose.onNodeWithText("Uses at most 2.3 GB an hour", substring = true).assertExists()
+        // Another rate is no other height, and neither is a tap on the one that is marked.
+        compose.onNodeWithText("60").performClick()
+        compose.onNodeWithText("1080p").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf(Quality(1080, 30).ask(null), Quality(1080, 60).ask(null)), port.asked)
+        assertEquals(Quality(1440, 60), prefs.quality(false))
+
+        port.asked.clear()
+        link = LinkUi(Phase.Connecting, "My-PC")
+        compose.waitForIdle()
+        assertTrue(port.asked.isEmpty())
+        link = online(p1440 = true)
+        compose.waitForIdle()
+        assertEquals(listOf(Quality(1440, 60).ask(null)), port.asked)
+        compose.onNodeWithText("1440p · 60").assertExists()
+
+        // Another one is a choice, also with a PC that knows fewer.
+        link = online(p1440 = false)
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Preview settings").performClick()
+        compose.onNodeWithText("720p").performClick()
+        compose.waitForIdle()
+        assertEquals(Quality(720, 60), prefs.quality(false))
+    }
+
+    @Test
+    fun a_pc_that_is_known_late_is_asked_once() {
+        tall()
+        val port = FakeScreenPort(ScreenPhase.Lost)
+        var link by mutableStateOf(LinkUi(Phase.Connecting, "My-PC", lastState = online(p1440 = false).state))
+        tab({ link }, NoInput, tools(port))
+        compose.waitForIdle()
+        assertTrue(port.asked.isEmpty())
+        link = online(p1440 = true)
+        compose.waitForIdle()
+        link = online(p1440 = true, volume = 43)
+        compose.waitForIdle()
+        assertEquals(listOf(Quality(1440, 30).ask(null)), port.asked)
+    }
+
+    @Test
+    fun a_pc_that_can_is_asked_for_1440p() {
+        val port = FakeScreenPort(ScreenPhase.Lost)
+        val tools = tools(port)
+        tools.prefs.on = true
+        tab({ online(p1440 = true) }, NoInput, tools)
+        compose.onNodeWithContentDescription("Preview settings").performClick()
+        compose.onNodeWithText("1440p").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("1440p").assertIsSelected()
+        assertEquals(listOf(Quality.WIFI.ask(null), Quality(1440, 30).ask(null)), port.asked)
+        assertEquals(Quality(1440, 30), tools.prefs.quality(false))
+        assertEquals(Quality.METERED, tools.prefs.quality(true))
     }
 
     /** The full screen of a tab whose Ctrl was tapped [taps] times, pinched once. */

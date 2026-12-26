@@ -41,7 +41,8 @@ class ScreenTools(
  * what a finger does in full screen goes to [send], and its touchpad has this [feel]
  * and says when the fingers [lifted]. The PC shows its [chosen] screen, `null` for its
  * main one; another is asked for with [choose]. [known] keeps the PC's screens while there
- * is no picture: one that cannot be shown can still be left for another.
+ * is no picture: one that cannot be shown can still be left for another. [p1440]: the PC can
+ * send 1440 lines.
  */
 @Composable
 fun ScreenPreview(
@@ -57,9 +58,12 @@ fun ScreenPreview(
     chosen: Int? = null,
     choose: (Int) -> Unit = {},
     known: MutableState<List<PcScreen>> = remember { mutableStateOf(emptyList()) },
+    p1440: Boolean = false,
 ) {
     var metered by remember { mutableStateOf(tools.metered()) }
-    var quality by remember { mutableStateOf(tools.prefs.quality(metered)) }
+    // The choice as it is kept, and what this PC is asked for.
+    var kept by remember { mutableStateOf(tools.prefs.quality(metered)) }
+    val quality = kept.on(p1440)
     // On mobile data only a tap starts it, also after the app was away.
     var tapped by remember { mutableStateOf(!metered) }
     var tries by remember { mutableIntStateOf(0) }
@@ -83,7 +87,7 @@ fun ScreenPreview(
         val now = tools.metered()
         if (now != metered) {
             metered = now
-            quality = tools.prefs.quality(now)
+            kept = tools.prefs.quality(now)
             tapped = !now
         } else if (tapped && active) {
             session = tools.session(decoder, quality.ask(chosen))
@@ -174,11 +178,13 @@ fun ScreenPreview(
         PreviewSettingsSheet(
             quality, metered,
             onQuality = {
-                quality = it
-                tools.prefs.save(metered, it)
+                // Without another height picked, the one kept stays, be it one this PC cannot send.
+                kept = if (it.height == quality.height) it.copy(height = kept.height) else it
+                tools.prefs.save(metered, kept)
             },
             onDismiss = { settings = false },
             scale = scale,
+            p1440 = p1440,
             run = run,
         )
     }

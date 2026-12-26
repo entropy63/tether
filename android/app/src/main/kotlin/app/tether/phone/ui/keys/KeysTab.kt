@@ -158,6 +158,7 @@ fun KeysTab(
                     chosen = shownScreen,
                     choose = { shownScreen = it },
                     known = knownScreens,
+                    p1440 = state?.p1440 == true,
                 )
             }
         },

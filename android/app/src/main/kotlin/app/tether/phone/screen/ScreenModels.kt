@@ -18,7 +18,8 @@ data class Quality(val height: Int, val fps: Int) {
             val at30 = when (height) {
                 540 -> 1_200_000
                 720 -> 2_500_000
-                else -> 5_000_000
+                1080 -> 5_000_000
+                else -> 8_500_000
             }
             val percent = when (fps) {
                 10 -> 45
@@ -37,11 +38,17 @@ data class Quality(val height: Int, val fps: Int) {
             return "${tenths / 10}.${tenths % 10} GB an hour"
         }
 
+    /** As it is asked of a PC and shown: the most that PC can, in place of 1440 lines it would refuse. */
+    fun on(p1440: Boolean): Quality = copy(height = minOf(height, heights(p1440).last()))
+
     fun ask(screen: Int?): String = """{"screen":${screen ?: "null"},"height":$height,"fps":$fps}"""
 
     companion object {
-        val HEIGHTS = listOf(540, 720, 1080)
+        val HEIGHTS = listOf(540, 720, 1080, 1440)
         val RATES = listOf(10, 15, 30, 60)
+
+        /** Those there are to choose from; [p1440]: the PC says that it can. */
+        fun heights(p1440: Boolean): List<Int> = if (p1440) HEIGHTS else HEIGHTS - 1440
 
         /** What it starts with on a network that does not count bytes, and on one that does. */
         val WIFI = Quality(720, 30)

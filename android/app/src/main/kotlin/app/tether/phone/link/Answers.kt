@@ -148,6 +148,8 @@ data class PcState(
     val smooth: Boolean = false,
     /** The PC has a middle mouse button. */
     val middle: Boolean = false,
+    /** The PC can be asked for its screen in 1440 lines; an older one refuses that. */
+    val p1440: Boolean = false,
     /** What TV mode does; `null` from a PC that cannot be told. */
     val tvSettings: TvSettings? = null,
     /** TV mode is on and its sound output did not appear. */
@@ -194,6 +196,7 @@ data class PcState(
         put("modifiers", modifiers)
         put("smooth", smooth)
         put("middle", middle)
+        put("p1440", p1440)
         tvSettings?.let { tv ->
             putJsonObject("tv_settings") {
                 put("screen", tv.screen.wire)
@@ -473,6 +476,7 @@ object Answers {
         modifiers = o.flag("modifiers") == true,
         smooth = o.flag("smooth") == true,
         middle = o.flag("middle") == true,
+        p1440 = o.flag("p1440") == true,
         tvSettings = (o["tv_settings"] as? JsonObject)?.let { tv ->
             TvSettings(
                 // Something newer than this app knows is shown as left alone.
