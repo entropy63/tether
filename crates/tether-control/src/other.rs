@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use tether_link::types::{AudioOutput, Blocked, Key, Modifier, MouseButton, Stats};
+use tether_link::types::{AudioOutput, Blocked, Key, Mic, Modifier, MouseButton, Stats};
 use tether_link::{CommandError, Projection};
 
 use crate::machine::{Contact, Machine, Scale};
@@ -49,6 +49,15 @@ impl Machine for SystemMachine {
         Vec::new()
     }
     fn set_output(&self, _id: &str) -> Result<(), CommandError> {
+        Err(CommandError::Unavailable)
+    }
+    fn mic(&self) -> Option<Mic> {
+        None
+    }
+    fn set_mic_volume(&self, _percent: u8) -> Result<(), CommandError> {
+        Err(CommandError::Unavailable)
+    }
+    fn set_mic_muted(&self, _muted: bool) -> Result<(), CommandError> {
         Err(CommandError::Unavailable)
     }
     fn projection(&self) -> Option<Projection> {

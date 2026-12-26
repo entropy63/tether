@@ -17,7 +17,7 @@ mod stats;
 
 pub use stats::report as stats_report;
 
-use tether_link::types::{AudioOutput, Blocked, Key, Modifier, MouseButton, Stats};
+use tether_link::types::{AudioOutput, Blocked, Key, Mic, Modifier, MouseButton, Stats};
 use tether_link::{CommandError, Projection};
 
 use crate::machine::{Contact, Machine, Scale, SoundSession};
@@ -75,6 +75,15 @@ impl Machine for SystemMachine {
     }
     fn set_output(&self, id: &str) -> Result<(), CommandError> {
         policy::set_default(id).map_err(|e| refused("changing the sound output", e))
+    }
+    fn mic(&self) -> Option<Mic> {
+        audio::mic()
+    }
+    fn set_mic_volume(&self, percent: u8) -> Result<(), CommandError> {
+        audio::set_mic_volume(percent)
+    }
+    fn set_mic_muted(&self, muted: bool) -> Result<(), CommandError> {
+        audio::set_mic_muted(muted)
     }
     fn projection(&self) -> Option<Projection> {
         display::current()

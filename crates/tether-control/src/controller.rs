@@ -493,6 +493,7 @@ impl<M: Machine> Handler for Controller<M> {
             audio_watch: true,
             screen: self.inner.hooks.screen_allowed(),
             scales: if input { self.scales() } else { Vec::new() },
+            mic: machine.mic(),
         }
     }
 
@@ -582,6 +583,7 @@ impl<M: Machine> Handler for Controller<M> {
         let machine = &self.inner.machine;
         let mut saved = lock(&self.inner.saved);
         let has_sound = || machine.volume().map(|_| ()).ok_or(CommandError::Unavailable);
+        let has_mic = || machine.mic().map(|_| ()).ok_or(CommandError::Unavailable);
         match command {
             Command::Sleep => self.later(M::sleep),
             Command::Restart => self.later(M::restart),
@@ -630,6 +632,8 @@ impl<M: Machine> Handler for Controller<M> {
             }
             Command::SetAppVolume { id, percent } => self.app_sound(id, Some(*percent), None),
             Command::SetAppMuted { id, muted } => self.app_sound(id, None, Some(*muted)),
+            Command::SetMicVolume { percent } => has_mic().and_then(|()| machine.set_mic_volume(*percent)),
+            Command::SetMicMuted { muted } => has_mic().and_then(|()| machine.set_mic_muted(*muted)),
         }
     }
 

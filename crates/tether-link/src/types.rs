@@ -69,6 +69,13 @@ pub enum Command {
         id: String,
         muted: bool,
     },
+    /// The microphone, 0 to 100. Only to a PC whose [`State::mic`] is there.
+    SetMicVolume {
+        percent: u8,
+    },
+    SetMicMuted {
+        muted: bool,
+    },
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -433,7 +440,7 @@ impl Command {
     pub fn is_valid(&self) -> bool {
         match self {
             Command::StartTimer { minutes, .. } => (1..=MAX_TIMER_MINUTES).contains(minutes),
-            Command::SetVolume { percent } => *percent <= 100,
+            Command::SetVolume { percent } | Command::SetMicVolume { percent } => *percent <= 100,
             Command::SetOutput { id } => !id.is_empty() && id.len() <= 512,
             Command::SetTvSettings { sound: Some(id), .. } => !id.is_empty() && id.len() <= 512,
             Command::SetAppVolume { id, percent } => !id.is_empty() && id.len() <= MAX_APP_ID && *percent <= 100,
@@ -518,6 +525,16 @@ pub struct AudioOutput {
     pub current: bool,
 }
 
+/// The PC's microphone: Windows' default one, and the default one for calls when that is
+/// another. `muted` only when every one Tether would mute is muted.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct Mic {
+    /// 0 to 100, of the default one.
+    pub volume: u8,
+    pub muted: bool,
+}
+
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TimerState {
     pub then: TimerAction,
@@ -591,6 +608,8 @@ pub struct State {
     /// Only for a phone that may use the mouse and keyboard; empty when Windows
     /// does not tell.
     pub scales: Vec<ScreenScale>,
+    /// `None` from an older PC and from one without a microphone.
+    pub mic: Option<Mic>,
 }
 
 /// How to wake the PC: read by the PC itself and stored on the phone.

@@ -621,6 +621,8 @@ fn name_of(command: &Command) -> &'static str {
         Command::SetPhoneAudioPaused { .. } => "phone audio",
         Command::SetAppVolume { .. } => "app volume",
         Command::SetAppMuted { .. } => "app mute",
+        Command::SetMicVolume { .. } => "microphone level",
+        Command::SetMicMuted { .. } => "microphone mute",
     }
 }
 
