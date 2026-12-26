@@ -76,6 +76,7 @@ class CommandTest {
         Command.SetAppMuted("a1", true) to """{"do":"set_app_muted","id":"a1","muted":true}""",
         Command.SetMicVolume(40) to """{"do":"set_mic_volume","percent":40}""",
         Command.SetMicMuted(true) to """{"do":"set_mic_muted","muted":true}""",
+        Command.OpenApp("9f2c51d07a3be846") to """{"do":"open_app","id":"9f2c51d07a3be846"}""",
     )
 
     @Test
