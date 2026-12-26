@@ -73,6 +73,9 @@ class FakeMotion(override val there: Boolean = true) : Motion {
         say(floatArrayOf(0.6f, 0f, 0f), floatArrayOf(0f, (9.81 * sin(it)).toFloat(), (9.81 * cos(it)).toFloat()))
     }
 
+    /** It lies on the table. */
+    fun rest() = say(floatArrayOf(0f, 0f, 0f), floatArrayOf(0f, 0f, 9.81f))
+
     private fun say(rates: FloatArray, gravity: FloatArray) {
         nanos += 20_000_000
         told?.invoke(rates, gravity, nanos)
@@ -294,6 +297,57 @@ class AirMouseTest {
         // Slid off the circle: no, thank you.
         down(1)
         touch.move(1, 170f, 100f, now)
+        up(1)
+        assertFalse(motion.listening)
+    }
+
+    /** The phone was put down. */
+    private fun resting(millis: Long) = repeat((millis / 20).toInt()) {
+        now += 20
+        due()
+        motion.rest()
+    }
+
+    @Test
+    fun toggle_ends_by_itself_two_minutes_after_the_last_step() {
+        choose(AirMove.Toggle)
+        down(1); up(1)
+        turning(500)
+        resting(119_000)
+        assertTrue("not yet", motion.listening && air.moving.value)
+        // Taken up again: the two minutes begin anew.
+        turning(500)
+        resting(119_000)
+        assertTrue("counted from the last step", motion.listening)
+        sent.clear()
+        resting(2_000)
+        assertFalse(motion.listening || air.moving.value)
+        assertTrue("nothing was held", sent.isEmpty())
+        assertTrue("it is not switched off", air.on)
+        down(1); up(1)
+        resting(119_000)
+        assertTrue("a tap starts it, and the two minutes", motion.listening)
+        turning(200)
+        assertTrue(moves.isNotEmpty())
+    }
+
+    @Test
+    fun toggle_ends_also_when_it_never_moved_or_something_lies_on_the_circle() {
+        choose(AirMove.Toggle)
+        down(1); up(1)
+        resting(121_000)
+        assertFalse(motion.listening)
+        down(1); up(1)
+        down(1)
+        turning(121_000)
+        assertFalse(motion.listening)
+    }
+
+    @Test
+    fun hold_goes_on_for_as_long_as_the_finger_is_there() {
+        down(1)
+        resting(300_000)
+        assertTrue(motion.listening && air.moving.value)
         up(1)
         assertFalse(motion.listening)
     }

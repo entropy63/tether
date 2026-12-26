@@ -319,6 +319,23 @@ class AirTabTest {
     }
 
     @Test
+    fun put_down_for_two_minutes_the_circle_rests_and_a_tap_starts_it_again() {
+        show(AirSettings(AirMove.Toggle))
+        start(AirMove.Toggle)
+        turn()
+        SystemClock.sleep(121_000)
+        compose.runOnUiThread { motion.rest() }
+        compose.waitForIdle()
+        assertFalse(moving())
+        assertFalse(staysOn())
+        compose.onNodeWithText("Tap to start", useUnmergedTree = true).assertExists()
+        compose.onNodeWithContentDescription("Air mouse").assertIsOn()
+        start(AirMove.Toggle)
+        assertTrue(moving())
+        assertTrue("\"move\"" in turn())
+    }
+
+    @Test
     fun how_long_a_move_took_is_said_as_for_a_finger() {
         TouchpadPrefs(app).save(PadSettings(smooth = true))
         show()

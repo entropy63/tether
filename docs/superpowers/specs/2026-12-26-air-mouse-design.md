@@ -22,7 +22,7 @@ A second finger on the buttons on the page works while a finger holds the circle
 While the air mouse is on, the button at the top right opens its own panel: "Move the pointer" (Hold, Toggle), "Click with" (Screen, Volume buttons), the small list that says which does what, exactly as in the drawing, and "Speed". While it is off, the touchpad's panel opens as today.
 
 ## It stops
-When the page or the app is left, the screen goes off, a call comes, the PC is lost or refuses, the screen preview goes full screen, or the switch goes off: sensor off at once, held buttons let go, Toggle back to "Tap to start". Turning the phone's screen direction does not stop it nor jump.
+When the page or the app is left, the screen goes off, a call comes, the PC is lost or refuses, the screen preview goes full screen, or the switch goes off: sensor off at once, held buttons let go, Toggle back to "Tap to start". Toggle also ends by itself when the pointer has not moved for two minutes, as with the phone put down; a tap starts it again. Turning the phone's screen direction does not stop it nor jump.
 While the air mouse is on and this page is showing, the screen has the direction it had when it was switched on, so that rolling the phone in the hand does not turn it, in Hold and in Toggle. Another page, another app and the full screen preview have their own; coming back from them it is that direction again, however the phone is held by then. When the switch goes off the screen is free.
 
 ## Cost

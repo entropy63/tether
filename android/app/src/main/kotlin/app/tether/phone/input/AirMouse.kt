@@ -57,6 +57,9 @@ class AirMouse(private val motion: Motion, private val clock: () -> Long) {
     private var quietUntil = Long.MIN_VALUE
     private var liftedAt = 0L
 
+    /** When the pointer last moved, or it was started. */
+    private var steppedAt = 0L
+
     /** The pointer waits for as long as this is set. */
     var paused = false
 
@@ -64,6 +67,7 @@ class AirMouse(private val motion: Motion, private val clock: () -> Long) {
         if (!on || _moving.value) return
         this.loose = loose
         pointer.reset()
+        steppedAt = clock()
         _moving.value = motion.start(::turned)
     }
 
@@ -115,13 +119,22 @@ class AirMouse(private val motion: Motion, private val clock: () -> Long) {
 
     private fun turned(rates: FloatArray, gravity: FloatArray, nanos: Long) {
         if (!_moving.value) return
-        if (paused || clock() < quietUntil) pointer.skip(gravity)
-        else pointer.move(rates, gravity, nanos)?.let(out)
+        val now = clock()
+        // The phone was put down: neither the sensor nor the screen is to run until the battery is empty.
+        if (settings.move == AirMove.Toggle && now - steppedAt >= PUT_DOWN_MS) return stop()
+        if (paused || now < quietUntil) return pointer.skip(gravity)
+        pointer.move(rates, gravity, nanos)?.let {
+            steppedAt = now
+            out(it)
+        }
     }
 
     companion object {
         /** From the landing of a finger or the press of a button on, nothing moves for this long. */
         const val QUIET_MS = 60L
+
+        /** Toggle ends by itself when the pointer has not moved for this long. */
+        const val PUT_DOWN_MS = 120_000L
     }
 }
 
