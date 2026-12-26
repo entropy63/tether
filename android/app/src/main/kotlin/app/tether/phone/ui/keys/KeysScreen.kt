@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -22,7 +21,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -91,6 +89,7 @@ import app.tether.phone.ui.TextUpTo
 import app.tether.phone.ui.Tile
 import app.tether.phone.ui.headerChip
 import app.tether.phone.ui.keyboardOpen
+import app.tether.phone.ui.keyboardVisible
 import app.tether.phone.ui.phoneKeyboard
 import app.tether.phone.ui.theme.LocalColors
 import app.tether.phone.ui.theme.inter
@@ -148,7 +147,6 @@ internal val KEYS_SIDES = 14.dp
 internal const val NEEDS_UPDATE = "Update Tether on the PC to use this phone as its mouse and keyboard."
 
 /** "Keys": the phone as the PC's touchpad, air mouse and keyboard. */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun KeysScreen(
     ui: KeysUi,
@@ -200,7 +198,7 @@ fun KeysScreen(
     val sides = Modifier.padding(horizontal = KEYS_SIDES)
     val typing = keyboardOpen()
     // Also one that takes no room, as it floats or is a thin strip: the button hides that too.
-    val visible = typing || WindowInsets.isImeVisible
+    val visible = keyboardVisible()
     // The top bar is there or not, at once: only the page's way up or down for it is soft. Android's
     // setting for less movement makes that none.
     val bar = animateFloatAsState(if (typing) 0f else 1f, tween(150), label = "top bar")

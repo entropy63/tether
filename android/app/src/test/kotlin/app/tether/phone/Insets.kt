@@ -79,7 +79,8 @@ fun ComposeContentTestRule.slide(
     }
     waitForIdle()
     each(from)
-    for (step in 1..10) {
+    // The first step has no height yet, with a keyboard that is said to be there.
+    for (step in 0..10) {
         val now = from + (to - from) * step / 10
         runOnUiThread {
             sliding.fraction = step / 10f

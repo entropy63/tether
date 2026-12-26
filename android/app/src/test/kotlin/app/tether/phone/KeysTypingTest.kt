@@ -7,6 +7,7 @@ import android.view.accessibility.AccessibilityManager
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.InputMethodManager
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -59,6 +60,7 @@ import app.tether.phone.screen.ScreenPort
 import app.tether.phone.screen.ScreenPrefs
 import app.tether.phone.screen.ScreenSession
 import app.tether.phone.screen.ScreenUi
+import app.tether.phone.ui.PhoneKeyboard
 import app.tether.phone.ui.keys.AirUi
 import app.tether.phone.ui.keys.KeysActions
 import app.tether.phone.ui.keys.KeysScreen
@@ -352,6 +354,27 @@ class KeysTypingTest {
         compose.slide(compose.activity, KEYBOARD, 0, 16, STATUS) {
             assertEquals("at $it", if (it > 0) open[0] else closed, places())
         }
+    }
+
+    @Test
+    fun the_wide_bar_never_offers_to_hide_what_only_begins_to_come() {
+        show()
+        compose.slide(compose.activity, 0, KEYBOARD, 16, STATUS) {
+            assertEquals("opening, at $it", 0, texts(HIDE))
+            assertEquals("opening, at $it", if (it > 0) 1 else 0, described(HIDE))
+        }
+        compose.slide(compose.activity, KEYBOARD, 0, 16, STATUS) { assertEquals("closing, at $it", 0, texts(HIDE)) }
+        // A thin strip is there once it has come.
+        compose.slide(compose.activity, 0, 48, 16, STATUS) { assertEquals("at $it", if (it == 48) 1 else 0, texts(HIDE)) }
+    }
+
+    @Test
+    fun a_keyboard_that_is_higher_than_both_ends_of_its_way_covers_nothing() {
+        fun high(now: Int, from: Int, to: Int) =
+            PhoneKeyboard(WindowInsets(bottom = now), WindowInsets(bottom = from), WindowInsets(bottom = to)).high(Density(1f))
+        assertEquals(330, high(now = 100, from = 0, to = 330))
+        assertEquals(360, high(now = 360, from = 0, to = 330))
+        assertEquals(360, high(now = 360, from = 330, to = 0))
     }
 
     @Test
