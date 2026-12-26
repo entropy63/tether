@@ -108,6 +108,7 @@ class ToolsNativeTest {
             assertEquals(true to true, state.input to state.stats)
             assertEquals(true, state.modifiers)
             assertEquals(true to true, state.smooth to state.middle)
+            assertEquals(true, state.p1440)
             port.close(session)
             until("the PC heard the end") { log.readLines().last() == "ended" }
 

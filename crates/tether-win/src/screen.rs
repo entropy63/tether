@@ -440,7 +440,8 @@ fn try_capture(capture: &mut Capture, secs: u64, say: &mut impl FnMut(String)) -
     pass
 }
 
-/// Stages 2 and 3: one encoder, given the same picture at the frame rate.
+/// Stages 2 and 3: one encoder at the frame rate, given the screen as if it scrolled: a
+/// still one would say little about how long a picture takes.
 fn try_encoder(
     label: &str,
     which: Which,
@@ -462,11 +463,19 @@ fn try_encoder(
         return false;
     };
     say(format!("  {label}: {} (takes textures: {})", encoder.name, encoder.on_card()));
+    let bright =
+        |capture: &mut Capture| capture.picture().and_then(|picture| capture.brightness(&picture)).unwrap_or_default();
+    let first_seen = bright(capture);
     let interval = Duration::from_secs(1) / fps;
     let length = interval.as_nanos() as i64 / 100;
     let begun = Instant::now();
     let (mut bytes, mut keys, mut first) = (0, 0, None);
+    let (mut next, mut busy, mut longest) = (begun, Duration::ZERO, Duration::ZERO);
     for i in 0..fps * 3 {
+        let from = Instant::now();
+        // Also what is new on the screen, as in the app; a locked one gives nothing new.
+        let _ = capture.grab();
+        capture.scrolled(i * 4 % 64);
         let Ok(picture) = capture.picture() else {
             say("  no picture to give it".into());
             break;
@@ -480,22 +489,38 @@ fn try_encoder(
         let Ok(units) = made else { break };
         for unit in units {
             if first.is_none() {
-                let kinds = kinds(&unit.data);
-                first = Some((encoder.tally.given, begun.elapsed().as_millis(), unit.key, kinds));
+                let (kinds, level) = (kinds(&unit.data), level(&unit.data));
+                first = Some((encoder.tally.given, begun.elapsed().as_millis(), unit.key, kinds, level));
             }
             bytes += unit.data.len();
             keys += u32::from(unit.key);
         }
-        std::thread::sleep(interval);
+        (busy, longest) = (busy + from.elapsed(), longest.max(from.elapsed()));
+        next = (next + interval).max(Instant::now());
+        std::thread::sleep(next.saturating_duration_since(Instant::now()));
     }
+    let took = begun.elapsed().as_secs_f64();
+    capture.scrolled(0);
+    say(format!(
+        "  average and highest brightness of the first picture {first_seen:?}, of the last {:?}",
+        bright(capture)
+    ));
     let t = &encoder.tally;
     say(format!(
         "  given {}, received {}, need-input events {}, have-output events {}, stream changes {}, need-more answers {}, other events {}",
         t.given, t.received, t.need_input, t.have_output, t.stream_changes, t.need_more, t.other_events
     ));
     failures(say, &t.errors);
-    if let Some((given, ms, key, kinds)) = &first {
-        say(format!("  first picture after {given} given, {ms} ms: key {key}, Annex B kinds {kinds:?}"));
+    say(format!(
+        "  {:.1} pictures a second; each took {:.1} ms, the longest {:.1} ms",
+        f64::from(t.received) / took,
+        busy.as_secs_f64() * 1000.0 / f64::from(t.given.max(1)),
+        longest.as_secs_f64() * 1000.0
+    ));
+    if let Some((given, ms, key, kinds, level)) = &first {
+        say(format!(
+            "  first picture after {given} given, {ms} ms: key {key}, Annex B kinds {kinds:?}, H.264 level {level:?}"
+        ));
     }
     say(format!("  {bytes} bytes, {keys} key pictures"));
     let whole = first.as_ref().is_some_and(|f| f.2 && f.3.contains(&7));
@@ -505,8 +530,9 @@ fn try_encoder(
 }
 
 /// For trying it on a PC without Tether: each stage by itself, then the whole way
-/// as the app goes, to nobody. Nothing is written anywhere.
-pub fn probe(height: u16, fps: u8, say: &mut impl FnMut(String)) -> i32 {
+/// as the app goes, to nobody. Nothing is written anywhere. `bare`: without the way of
+/// looking that draws a border on the screen.
+pub fn probe(height: u16, fps: u8, bare: bool, say: &mut impl FnMut(String)) -> i32 {
     let ask = ScreenAsk { screen: None, height, fps };
     if let Err(e) = prepare() {
         say(format!("FAIL start: {e}"));
@@ -532,7 +558,7 @@ pub fn probe(height: u16, fps: u8, say: &mut impl FnMut(String)) -> i32 {
     // Each way of looking by itself. Only one is open at a time: a process may
     // duplicate a screen only once.
     let mut good = None;
-    for method in Method::ALL {
+    for method in Method::ALL.into_iter().filter(|m| !(bare && *m == Method::Graphics)) {
         say(format!("way: {}", method.name()));
         match Capture::new(method, screen, width, height, u32::from(fps)) {
             Ok(mut capture) => {
@@ -565,6 +591,11 @@ pub fn probe(height: u16, fps: u8, say: &mut impl FnMut(String)) -> i32 {
         say("no way of looking gave a picture, so the encoders were not tried".into());
     }
 
+    if bare && good != Some(Method::Duplication) {
+        // The next way it would try is the one with the border.
+        say("the whole way was not tried".into());
+        return 1;
+    }
     say("whole way, as the app goes".into());
     let pipeline = match Pipeline::open(&ask, Which::Any, Method::Duplication) {
         Ok(p) => p,
@@ -616,4 +647,10 @@ pub fn probe(height: u16, fps: u8, say: &mut impl FnMut(String)) -> i32 {
 /// The kinds of the parts of an H.264 picture: a first one needs 7, 8 and 5.
 fn kinds(data: &[u8]) -> Vec<u8> {
     data.windows(4).filter(|w| w[..3] == [0, 0, 1]).map(|w| w[3] & 0x1f).take(8).collect()
+}
+
+/// Ten times the H.264 level the stream says it has, such as 51.
+fn level(data: &[u8]) -> Option<u8> {
+    let at = data.windows(4).position(|w| w[..3] == [0, 0, 1] && w[3] & 0x1f == 7)?;
+    data.get(at + 6).copied()
 }

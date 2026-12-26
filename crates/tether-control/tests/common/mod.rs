@@ -367,9 +367,14 @@ pub struct FakeApp {
     pub decline: Arc<AtomicBool>,
     /// Tether was run as administrator.
     pub admin: Arc<AtomicBool>,
+    /// Whether the screen may be watched; `None`: this PC cannot show it.
+    pub screen: Arc<Mutex<Option<bool>>>,
 }
 
 impl Hooks for FakeApp {
+    fn screen_allowed(&self) -> Option<bool> {
+        *self.screen.lock().unwrap()
+    }
     fn input_allowed(&self) -> bool {
         !self.admin.load(Ordering::SeqCst)
     }

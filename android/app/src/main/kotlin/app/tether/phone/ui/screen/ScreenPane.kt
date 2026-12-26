@@ -374,9 +374,10 @@ fun PreviewSettingsSheet(
     onQuality: (Quality) -> Unit,
     onDismiss: () -> Unit,
     scale: ScreenScale? = null,
+    p1440: Boolean = false,
     run: (Command) -> Unit = {},
 ) {
-    Sheet(onDismiss) { PreviewSettings(quality, metered, onQuality, scale, run) }
+    Sheet(onDismiss) { PreviewSettings(quality, metered, onQuality, scale, p1440, run) }
 }
 
 @Composable
@@ -385,6 +386,8 @@ fun PreviewSettings(
     metered: Boolean,
     onQuality: (Quality) -> Unit,
     scale: ScreenScale? = null,
+    /** The PC can send 1440 lines. */
+    p1440: Boolean = false,
     run: (Command) -> Unit = {},
 ) {
     val colors = LocalColors.current
@@ -404,7 +407,7 @@ fun PreviewSettings(
 
     Label("Preview settings", inter(19f, 750))
     heading("Resolution")
-    choices(Quality.HEIGHTS, quality.height, { "${it}p" }) { onQuality(quality.copy(height = it)) }
+    choices(Quality.heights(p1440), quality.height, { "${it}p" }) { onQuality(quality.copy(height = it)) }
     heading("Frames a second")
     choices(Quality.RATES, quality.fps, { "$it" }) { onQuality(quality.copy(fps = it)) }
     Label(

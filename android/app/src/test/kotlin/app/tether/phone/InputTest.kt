@@ -820,10 +820,12 @@ class InputSessionTest {
 
 class OlderPcTest {
     @Test
-    fun a_pc_that_does_not_say_so_can_neither_smooth_nor_middle_click() {
+    fun a_pc_that_does_not_say_so_can_neither_smooth_nor_middle_click_nor_1440p() {
         assertEquals(false to false, PcState().smooth to PcState().middle)
-        val kept = Answers.storedState(PcState(smooth = true, middle = true).toJson())!!
+        assertEquals(false, PcState().p1440)
+        val kept = Answers.storedState(PcState(smooth = true, middle = true, p1440 = true).toJson())!!
         assertEquals(true to true, kept.smooth to kept.middle)
+        assertEquals(true, kept.p1440)
     }
 
     @Test
@@ -831,5 +833,6 @@ class OlderPcTest {
         val kept = Answers.storedState("""{"input":true,"modifiers":true}""")!!
         assertEquals(true, kept.modifiers)
         assertEquals(false to false, kept.smooth to kept.middle)
+        assertEquals(false, kept.p1440)
     }
 }

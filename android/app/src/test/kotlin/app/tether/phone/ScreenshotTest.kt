@@ -766,6 +766,23 @@ class ScreenshotTest(private val theme: String) {
         shots("preview-settings")
     }
 
+    // The narrowest common phone, with the four resolutions and large text.
+    @Test
+    @Config(qualifiers = "w360dp-h780dp-xhdpi")
+    fun preview_settings_with_1440p() {
+        var text by mutableStateOf(1f)
+        show {
+            sized(text) {
+                Column(Modifier.padding(18.dp)) { PreviewSettings(Quality(1440, 30), false, {}, p1440 = true) }
+            }
+        }
+        for (size in listOf(1f, 1.3f, 2f)) {
+            text = size
+            black = false
+            shots("preview-settings-1440-${(size * 100).toInt()}")
+        }
+    }
+
     @Test
     fun preview_settings_with_scale() {
         show {

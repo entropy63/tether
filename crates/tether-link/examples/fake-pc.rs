@@ -296,6 +296,7 @@ fn main() {
         modifiers: true,
         smooth: true,
         middle: true,
+        p1440: false,
         tv_settings: Some(TvSettings::default()),
         tv_note: None,
         audio_watch: false,
