@@ -157,6 +157,8 @@ private object NoLink : Link {
     override fun mediaReport(handle: Long, media: String) = error("unused")
     override fun mediaWait(handle: Long, secs: Int) = error("unused")
     override fun mixerWait(handle: Long, secs: Int, seen: Long) = error("unused")
+    override fun apps(handle: Long, seen: Long) = error("unused")
+    override fun appIcons(handle: Long, ids: String) = error("unused")
     override fun close(handle: Long) = Unit
     override fun cut(handle: Long) = Unit
     override fun wake(record: String) = error("unused")
