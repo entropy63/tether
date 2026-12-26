@@ -189,3 +189,18 @@ popup by mouse and keyboard, first frame). Still not tried there:
 - The same paste with the icon on the taskbar itself, not in the hidden-icons box.
 - A real click on the bare desktop before opening the popup (the check gave the
   desktop the focus another way).
+
+## Touchpad, preview and notification (PC 0.11.0, phone 0.8.0)
+
+The rules are tested alone and over the real link on one machine; the screens as pictures.
+Only the real phone and PC show:
+
+- Whether a smooth pointer feels better on mobile data, and whether 200 ms is right.
+- Pinching at 24 dp a notch, and what programs do with Ctrl and the wheel. A thumb that rests
+  on the touch area keeps two other fingers from pinching.
+- Whether three fingers are caught within 300 ms, and that Samsung leaves them to the app.
+- Android's edge gestures against the touch area, the handles of Arrange and full screen.
+- The vibration when a row is lifted and changes places, and what TalkBack says there.
+- How Fill slides, how sharp it is, the fading buttons, and a text field under the keyboard.
+- The notification: that one Clear all, with sync idle, brings the second one at once; Hide on
+  a locked phone; and over days, since One UI may treat a notice that comes back in its own way.
