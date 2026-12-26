@@ -292,19 +292,23 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
-    use windows::Win32::System::Threading::{GetCurrentProcess, GetGuiResources, GR_GDIOBJECTS, GR_USEROBJECTS};
+    use windows::Win32::System::Threading::{
+        GetCurrentProcess, GetGuiResources, GetProcessHandleCount, GR_GDIOBJECTS, GR_USEROBJECTS,
+    };
 
     use super::*;
     use crate::apps::{self, LeftOut};
 
-    /// Memory of its own in KB, GDI and USER handles.
-    fn used() -> (usize, u32, u32) {
+    /// Memory of its own in KB, GDI, USER and other handles.
+    fn used() -> (usize, u32, u32, u32) {
         let mut memory = PROCESS_MEMORY_COUNTERS::default();
         // SAFETY: about this process, into a record of the size said.
         unsafe {
             let _ = GetProcessMemoryInfo(GetCurrentProcess(), &mut memory, size_of_val(&memory) as u32);
+            let mut others = 0;
+            let _ = GetProcessHandleCount(GetCurrentProcess(), &mut others);
             let count = |what| GetGuiResources(GetCurrentProcess(), what);
-            (memory.PagefileUsage / 1024, count(GR_GDIOBJECTS), count(GR_USEROBJECTS))
+            (memory.PagefileUsage / 1024, count(GR_GDIOBJECTS), count(GR_USEROBJECTS), others)
         }
     }
 
@@ -316,7 +320,7 @@ mod tests {
     #[test]
     #[ignore = "reads this PC's Start menu"]
     fn the_real_start_menu_in_numbers() {
-        println!("memory KB, GDI, USER at the start: {:?}", used());
+        println!("memory KB, GDI, USER, other handles at the start: {:?}", used());
         let mut handles = 0;
         for round in 1..=10 {
             // As in the app: a thread with a shell of its own for the list, and for each
@@ -378,7 +382,7 @@ mod tests {
                 sizes.iter().max().unwrap_or(&0),
             );
             drop((icons, entries));
-            println!("memory KB, GDI, USER after round {round}: {:?}", used());
+            println!("memory KB, GDI, USER, other handles after round {round}: {:?}", used());
             // The first rounds leave what Windows itself keeps for a program.
             assert!(round <= 3 || used().1 <= handles + 5, "bitmaps are left behind");
             if round <= 3 {
