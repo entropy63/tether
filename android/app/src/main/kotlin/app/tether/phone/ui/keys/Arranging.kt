@@ -33,7 +33,7 @@ internal class Arranging(
     draft: MutableState<PadLayout>,
     private val scroll: ScrollState,
     private val density: Float,
-    /** What the rows have on "Keys & mouse" with the phone upright. */
+    /** What the rows have on "Keys" with the phone upright. */
     private val room: Float,
 ) {
     var draft by draft
@@ -41,7 +41,7 @@ internal class Arranging(
     val hidden by derivedStateOf { this.draft.hidden }
     val strip by derivedStateOf { this.draft.strip }
 
-    /** As high as "Keys & mouse" draws it, however high it was saved. */
+    /** As high as "Keys" draws it, however high it was saved. */
     val padHeight get() = minOf(draft.padHeight ?: PadLayout.DEFAULT_HEIGHT, draft.most(room))
 
     /** Where that is between the lowest and the highest it can be, in percent. */

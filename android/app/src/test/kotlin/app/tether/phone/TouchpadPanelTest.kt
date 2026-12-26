@@ -325,7 +325,7 @@ class TouchpadPanelTest {
     private fun theTitleStays(text: Float) {
         tuning = false
         show(text, preview = {})
-        fun width() = compose.onNodeWithText("Keys & mouse").getUnclippedBoundsInRoot().let { it.right - it.left }
+        fun width() = compose.onNodeWithTag("title").getUnclippedBoundsInRoot().let { it.right - it.left }
         val away = width()
         for (screen in listOf(false, true)) {
             ui = ui.copy(screen = screen)
@@ -466,10 +466,11 @@ class TouchpadPanelTest {
             for (screen in listOf(null, true)) {
                 ui = ui.copy(pcName = name, screen = screen)
                 compose.waitForIdle()
-                val title = compose.onNodeWithText("Keys & mouse")
+                val title = compose.onNodeWithTag("title")
                 title.whole()
                 val button = compose.onNodeWithContentDescription("Touchpad settings").getUnclippedBoundsInRoot()
-                assertEquals(40f, (button.right - button.left).value, 0.6f)
+                assertEquals(48f, (button.right - button.left).value, 0.6f)
+                assertEquals(48f, (button.bottom - button.top).value, 0.6f)
                 assertEquals(panel.right.value - 4, button.right.value, 0.6f)
                 assertTrue(title.getUnclippedBoundsInRoot().right < button.left)
             }
@@ -507,22 +508,18 @@ class TouchpadPanelTest {
     fun it_fits_a_small_phone_lying_down_with_very_large_text() = everythingFits(2f)
 
     @Test
-    fun the_header_button_is_touched_wider_than_it_is_drawn() {
+    fun the_header_button_is_touched_up_to_its_edges() {
         tuning = false
         show()
         val button = compose.onNodeWithContentDescription("Touchpad settings")
-        button.performTouchInput {
-            down(Offset(-3.dp.toPx(), centerY))
-            up()
+        for (open in listOf(true, false)) {
+            button.performTouchInput {
+                down(if (open) Offset(1f, centerY) else Offset(centerX, bottom - 1))
+                up()
+            }
+            compose.waitForIdle()
+            assertEquals(open, tuning)
         }
-        compose.waitForIdle()
-        assertTrue(tuning)
-        button.performTouchInput {
-            down(Offset(centerX, bottom + 3.dp.toPx()))
-            up()
-        }
-        compose.waitForIdle()
-        assertFalse(tuning)
     }
 
     // The tab: what is stored, what the PC hears, and the picture.

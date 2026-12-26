@@ -10,6 +10,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.Lifecycle
@@ -59,6 +60,8 @@ fun ScreenPreview(
     choose: (Int) -> Unit = {},
     known: MutableState<List<PcScreen>> = remember { mutableStateOf(emptyList()) },
     p1440: Boolean = false,
+    /** It covers the whole phone, or no longer does. */
+    onFull: (Boolean) -> Unit = {},
 ) {
     var metered by remember { mutableStateOf(tools.metered()) }
     // The choice as it is kept, and what this PC is asked for.
@@ -71,6 +74,11 @@ fun ScreenPreview(
     var picking by remember { mutableStateOf(false) }
     var full by remember { mutableStateOf(false) }
     var leaving by remember { mutableStateOf(false) }
+    val tellFull by rememberUpdatedState(onFull)
+    DisposableEffect(full) {
+        tellFull(full)
+        onDispose { tellFull(false) }
+    }
     var touch by remember { mutableStateOf(tools.prefs.touch) }
     var fill by remember { mutableStateOf(tools.prefs.fill) }
     val decoder = remember { VideoDecoder() }

@@ -408,7 +408,7 @@ class ArrangeTest {
         assertEquals(520, done().padHeight)
         compose.onNodeWithContentDescription("Show ${Clicks.label}").performScrollTo().performClick()
         assertEquals(520, done().padHeight)
-        // Drawn as "Keys & mouse" draws it, and no higher than that.
+        // Drawn as "Keys" draws it, and no higher than that.
         assertEquals(454f + 13, bounds("row pad").let { it.bottom - it.top }.value, 1f)
         act(Pad, "Bigger")
         assertEquals(520, done().padHeight)
@@ -427,7 +427,7 @@ class ArrangeTest {
 
     @Test
     fun a_height_that_was_only_the_default_is_not_saved() {
-        // Less than the default: "Keys & mouse" draws the area smaller.
+        // Less than the default: "Keys" draws the area smaller.
         room = 500f
         compose.setContent(screen)
         assertEquals(PadLayout(), done())

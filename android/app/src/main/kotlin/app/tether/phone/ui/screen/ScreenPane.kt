@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -27,9 +26,9 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.keepScreenOn
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layoutId
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -52,6 +51,7 @@ import app.tether.phone.link.ScreenScale
 import app.tether.phone.ui.Label
 import app.tether.phone.ui.Sheet
 import app.tether.phone.ui.TextUpTo
+import app.tether.phone.ui.keyboardOpen
 import app.tether.phone.ui.keys.KEYS_SIDES
 import app.tether.phone.ui.theme.LocalColors
 import app.tether.phone.ui.theme.inter
@@ -106,6 +106,8 @@ fun ScreenPane(
     /** Choose another of the PC's screens. */
     pick: () -> Unit = {},
     pointer: () -> Pair<Float, Float>? = { ui.screen.pointer },
+    /** The phone's keyboard is up: the picture stands alone, only a scale on trial keeps its buttons. */
+    typing: Boolean = keyboardOpen(),
 ) {
     val colors = LocalColors.current
     val info = ui.screen.info
@@ -117,10 +119,10 @@ fun ScreenPane(
         else -> 16f / 9f
     }
     BoxWithConstraints(modifier.fillMaxWidth()) {
-    // Short of room (the phone's keyboard is up): without the row, and the full screen
-    // button beside the picture. Its place is kept free also while there is no picture.
+    // Short of room (a low window): without the row, and the full screen button beside the
+    // picture. Its place is kept free also while there is no picture.
     val roomy = maxHeight >= 180.dp
-    val beside = if (roomy) 0.dp else 56.dp + KEYS_SIDES
+    val beside = if (roomy || typing) 0.dp else 56.dp + KEYS_SIDES
     Column {
         val message = if (ui.waiting) "Tap to show the screen. It uses mobile data." to true
         else words(ui.screen.phase)
@@ -169,7 +171,7 @@ fun ScreenPane(
                             Label(message.first, inter(13f, 550, 1.4f), color = colors.muted, align = TextAlign.Center)
                         }
                     }
-                } else if (!roomy) {
+                } else if (!roomy && !typing) {
                     // On the band, so one step lighter than it.
                     FullScreenButton(
                         48.dp, Modifier.align(Alignment.BottomEnd).padding(end = KEYS_SIDES), fullScreen, colors.raise,
@@ -177,7 +179,7 @@ fun ScreenPane(
                 }
             }
         }
-        if (roomy) {
+        if (if (typing) ui.scale?.undo != null else roomy) {
             Buttons(Modifier.fillMaxWidth().padding(start = KEYS_SIDES, end = KEYS_SIDES, top = 8.dp)) {
                 val scale = ui.scale
                 if (scale?.undo != null) {
@@ -196,6 +198,7 @@ fun ScreenPane(
                     Chip(ui.quality.label, "Preview settings", onClick = settings)
                     if (scale != null) Chip("Scale ${scale.percent}%", "PC display scale", onClick = settings)
                 }
+                if (typing) return@Buttons
                 if (message == null) {
                     FullScreenButton(CHIP, Modifier.layoutId(Part.Full), fullScreen)
                 } else if (!ui.waiting && ui.screen.phase == ScreenPhase.Connecting) {
@@ -321,12 +324,6 @@ private fun Chip(
 
 @Composable
 internal fun Picture(onSurface: OnSurface) {
-    val view = LocalView.current
-    // Watching is not touching: the phone's screen stays on meanwhile.
-    DisposableEffect(view) {
-        view.keepScreenOn = true
-        onDispose { view.keepScreenOn = false }
-    }
     AndroidView(
         { context ->
             SurfaceView(context).apply {
@@ -337,7 +334,8 @@ internal fun Picture(onSurface: OnSurface) {
                 })
             }
         },
-        Modifier.fillMaxSize(),
+        // Watching is not touching: the phone's screen stays on meanwhile.
+        Modifier.fillMaxSize().keepScreenOn(),
     )
 }
 

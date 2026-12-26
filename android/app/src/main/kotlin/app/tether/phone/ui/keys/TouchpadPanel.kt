@@ -49,6 +49,8 @@ import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import app.tether.phone.R
@@ -67,6 +69,7 @@ class TuneActions(
     val arrange: () -> Unit = {},
 )
 
+// The air mouse's speed goes as far.
 private val LEAST = PadSettings.SENSITIVITY.first
 private val MOST = PadSettings.SENSITIVITY.last
 
@@ -92,7 +95,7 @@ internal fun TouchpadPanel(
             .border(1.dp, colors.line, shape)
             .testTag("touchpad panel"),
     ) {
-        PullToClose(tune.toggle)
+        PullToClose("Touchpad settings", inter(17f, 750), tune.toggle)
         Column(
             Modifier.verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
         ) {
@@ -108,7 +111,7 @@ internal fun TouchpadPanel(
                 Label("Sensitivity", inter(14f, 650), Modifier.weight(1f))
                 Label("${settings.sensitivity}%", inter(14f, 700), color = colors.onSelected)
             }
-            SensitivitySlider(settings.sensitivity) { tune.change(settings.copy(sensitivity = it)) }
+            PercentSlider("Sensitivity", "sensitivity", settings.sensitivity) { tune.change(settings.copy(sensitivity = it)) }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Label("Slower, more exact", inter(12f, 450), Modifier.weight(1f), colors.muted)
                 Label("Faster", inter(12f, 450), color = colors.muted)
@@ -166,7 +169,7 @@ private fun Setting(
 
 /** The title with its handle, which does not scroll away: pulled down, it closes the panel. */
 @Composable
-private fun PullToClose(close: () -> Unit) {
+internal fun PullToClose(title: String, style: TextStyle, close: () -> Unit, under: Dp = 0.dp) {
     val colors = LocalColors.current
     var pulled by remember { mutableFloatStateOf(0f) }
     val enough = with(LocalDensity.current) { 48.dp.toPx() }
@@ -185,12 +188,12 @@ private fun PullToClose(close: () -> Unit) {
         Box(Modifier.fillMaxWidth().height(26.dp), Alignment.Center) {
             Box(Modifier.size(36.dp, 4.dp).clip(CircleShape).background(colors.line))
         }
-        Label("Touchpad settings", inter(17f, 750))
+        Label(title, style, Modifier.padding(bottom = under))
     }
 }
 
 @Composable
-private fun SensitivitySlider(percent: Int, onChange: (Int) -> Unit) {
+internal fun PercentSlider(name: String, tag: String, percent: Int, onChange: (Int) -> Unit) {
     val colors = LocalColors.current
     val backwards = LocalLayoutDirection.current == LayoutDirection.Rtl
     val now by rememberUpdatedState(percent)
@@ -201,9 +204,9 @@ private fun SensitivitySlider(percent: Int, onChange: (Int) -> Unit) {
         Modifier
             .fillMaxWidth()
             .height(48.dp)
-            .testTag("sensitivity")
+            .testTag(tag)
             .semantics {
-                contentDescription = "Sensitivity"
+                contentDescription = name
                 stateDescription = "$percent percent"
                 progressBarRangeInfo =
                     ProgressBarRangeInfo(percent.toFloat(), LEAST.toFloat()..MOST.toFloat(), (MOST - LEAST) / 10 - 1)

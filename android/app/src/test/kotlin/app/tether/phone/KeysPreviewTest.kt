@@ -110,7 +110,7 @@ class KeysPreviewTest {
         val settings = compose.onNodeWithContentDescription("Preview settings").getUnclippedBoundsInRoot()
         assertEquals(14f, settings.left.value, 0.5f)
         assertEquals(370f, full().right.value, 0.5f)
-        assertEquals(18f, text("Keys & mouse").left.value, 0.5f)
+        assertEquals(18f, tag("title").left.value, 0.5f)
         val switch = compose.onNodeWithContentDescription("Touchpad settings").getUnclippedBoundsInRoot()
         assertEquals(366f, switch.right.value, 0.5f)
     }
@@ -179,16 +179,13 @@ class KeysPreviewTest {
     }
 
     @Test
-    fun with_the_keyboard_up_the_picture_stands_in_a_band_beside_its_button() {
+    fun with_the_keyboard_up_an_upright_screen_is_alone_in_the_middle_of_its_band() {
+        size = 720 to 1280
         show()
         compose.insets(compose.activity, navigation = 0, keyboard = 300)
         middle(384f)
-        val picture = tag("preview")
-        assertEquals(16 / 9f, picture.wide / picture.high, 0.02f)
-        assertTrue(full().left > picture.right)
-        assertEquals(370f, full().right.value, 0.5f)
-        assertTrue(full().wide >= 48f && full().high >= 48f)
-        assertEquals(tag("preview band").bottom.value, full().bottom.value, 0.5f)
+        assertEquals(9 / 16f, tag("preview").wide / tag("preview").high, 0.02f)
+        compose.onNodeWithContentDescription("Full screen").assertDoesNotExist()
     }
 
     @Test
