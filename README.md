@@ -17,7 +17,7 @@ One app for the PC and the phone. This repository holds the app; the PC half is 
 - Clipboard sync with the paired phone, over the encrypted link on the home network. The
   PC side is done; the phone app does not sync yet. The protocol is in
   `docs/sync-protocol.md`.
-- Settings window (dark and light, follows Windows).
+- Settings window. The theme follows Windows, or is Dark, Black or Light.
 
 ## Layout
 

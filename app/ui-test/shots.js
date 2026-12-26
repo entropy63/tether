@@ -1,4 +1,4 @@
-// Screenshots of every state, dark and light: node app/ui-test/shots.js [out folder]
+// Screenshots of every state, dark, black and light: node app/ui-test/shots.js [out folder]
 "use strict";
 const fs = require("fs");
 const path = require("path");
@@ -12,6 +12,7 @@ const keys = async (page, ...list) => {
 const off = { config: { mask: false } };
 const tall = { viewport: { width: 780, height: 600 } };
 
+const SCHEMES = ["dark", "black", "light"];
 const SHOTS = {
   // name: [page, options, what to do first]
   "pc-popup": ["popup.html", off, async () => {}],
@@ -54,12 +55,16 @@ const SHOTS = {
     await p.click("#winv");
   }],
   "pc-set-audio": ["index.html", tall, (p) => p.click('[data-page="audio"]')],
+  "pc-set-general": ["index.html", tall, (p) => p.click('[data-page="general"]')],
+  "pc-set-general-narrow": ["index.html", { viewport: { width: 680, height: 440 } },
+    (p) => p.click('[data-page="general"]')],
+  "pc-screenbar": ["screenbar.html", {}, async () => {}],
 };
 
 (async () => {
   const browser = await launch();
   const problems = [];
-  for (const scheme of ["dark", "light"]) {
+  for (const scheme of SCHEMES) {
     fs.mkdirSync(path.join(OUT, scheme), { recursive: true });
     for (const [name, [file, options, run]] of Object.entries(SHOTS)) {
       // 1.5 is the scale the design pictures were taken at.
@@ -72,7 +77,7 @@ const SHOTS = {
     }
   }
   await browser.close();
-  console.log(Object.keys(SHOTS).length * 2 + " screenshots in " + OUT);
+  console.log(Object.keys(SHOTS).length * SCHEMES.length + " screenshots in " + OUT);
   if (problems.length) {
     console.log(problems.join("\n"));
     process.exit(1);

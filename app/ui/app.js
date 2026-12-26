@@ -293,6 +293,22 @@
     $("phone-help").textContent = phonesError || "Plays its sound through this PC.";
   }
 
+  /* ---------- Theme ---------- */
+
+  let choosing = 0; // choices still being saved: only the last one's answer is shown
+
+  function renderTheme() {
+    if (choosing) return;
+    for (const radio of document.getElementsByName("theme")) radio.checked = radio.value === state.settings.theme;
+  }
+
+  async function chooseTheme(theme) {
+    choosing += 1;
+    await call("set_theme", { theme });
+    choosing -= 1;
+    renderTheme();
+  }
+
   function apply(next) {
     state = next;
     const a = state.settings.audio;
@@ -301,6 +317,7 @@
     $("paused").setAttribute("aria-checked", String(a.paused));
     $("start").setAttribute("aria-checked", String(state.settings.start_with_windows));
     $("version").textContent = state.version;
+    renderTheme();
 
     $("dot").className = "dot" + (s.kind === "connected" ? " ok" : s.kind === "waiting" || s.kind === "connecting" ? " warn" : "");
     $("status-text").textContent = s.text;
@@ -346,6 +363,10 @@
   toggle("auto", "auto_connect");
   toggle("paused", "paused");
   toggle("start", "start_with_windows");
+
+  for (const radio of document.getElementsByName("theme")) {
+    radio.addEventListener("change", () => chooseTheme(radio.value));
+  }
 
   function clipSwitch(id, name) {
     $(id).addEventListener("click", () => {

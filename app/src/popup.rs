@@ -5,14 +5,14 @@
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use tauri::window::Color;
 use tauri::{
-    AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, Theme, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+    AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
     WindowEvent,
 };
 use tether_win::{Rect, Target};
 
 use crate::history::Clip;
+use crate::theme::{self, paint};
 
 pub const LABEL: &str = "popup";
 const WIDTH: f64 = 400.0;
@@ -82,6 +82,7 @@ impl Popup {
 
 pub fn create(app: &AppHandle) {
     let built = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("popup.html".into()))
+        .initialization_script(theme::page_start(app))
         .title("Tether clipboard")
         .inner_size(WIDTH, HEIGHT)
         .decorations(false)
@@ -210,16 +211,6 @@ fn history(app: &AppHandle, window: &WebviewWindow, popup: &Popup, spot: Option<
     let _ = app.emit_to(LABEL, "popup-show", ());
 }
 
-/// The page's own background (style.css), so that a part of the window the page has
-/// not drawn yet, as just after it grows, does not show white.
-fn paint(window: &WebviewWindow) {
-    let color = match window.theme() {
-        Ok(Theme::Dark) => Color(0x0E, 0x14, 0x28, 0xFF),
-        _ => Color(0xF3, 0xF5, 0xFC, 0xFF),
-    };
-    let _ = window.set_background_color(Some(color));
-}
-
 fn put(window: &WebviewWindow, (x, y, w, h): (i32, i32, f64, f64)) {
     // Position first: moving to a screen with another scale resizes the window.
     let _ = window.set_position(PhysicalPosition::new(x, y));
@@ -338,6 +329,19 @@ pub fn hide(app: &AppHandle) {
     let _ = window.hide();
     // Reset and redraw now, so the next opening starts clean. It sleeps after that.
     let _ = app.emit_to(LABEL, "popup-open", ());
+}
+
+/// While hidden the page sleeps, and would open with a last look at its old colors. So it
+/// is woken for the change, and draws as after `hide`: then it sleeps again.
+pub fn change_colors(app: &AppHandle, change: impl FnOnce()) {
+    let (Some(popup), Some(window)) = (app.try_state::<Popup>(), app.get_webview_window(LABEL)) else {
+        return change();
+    };
+    wake(&window);
+    change();
+    if popup.state().shown.is_none() {
+        let _ = app.emit_to(LABEL, "popup-open", ());
+    }
 }
 
 /// The page has drawn.

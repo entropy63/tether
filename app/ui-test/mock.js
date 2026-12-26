@@ -66,7 +66,7 @@
     sync: true, phone_clipboard: true,
   };
   const settings = {
-    version: 1, start_with_windows: true,
+    version: 1, start_with_windows: true, theme: config.theme || "system",
     audio: { phone: { id: "p1", name: "Galaxy S23 Ultra" }, auto_connect: true, paused: false },
     clipboard,
   };
@@ -208,6 +208,13 @@
     set_option({ name, value }) {
       if (name === "start_with_windows") settings.start_with_windows = value;
       else settings.audio[name] = value;
+      return state();
+    },
+    // Dark and Light reach the page through the window itself, which a test plays with
+    // emulateMedia; Black through this call into every open page.
+    set_theme({ theme }) {
+      settings.theme = theme;
+      window.setBlack(theme === "black");
       return state();
     },
     set_clipboard_option({ name, value }) {

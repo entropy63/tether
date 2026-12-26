@@ -4,7 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Tether settings</title>
+<script src="theme.js"></script>
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="black.css">
 <link rel="stylesheet" href="phones.css">
 </head>
 <body>
@@ -263,6 +265,15 @@
     <section id="page-general" hidden>
       <h1>General</h1>
       <div class="set">
+        <div class="fr">
+          <div><span id="l-theme">Theme</span><small id="theme-help">System follows Windows.</small></div>
+          <div class="r pick" role="radiogroup" aria-labelledby="l-theme" aria-describedby="theme-help">
+            <label class="bt"><input type="radio" name="theme" value="system">System</label>
+            <label class="bt"><input type="radio" name="theme" value="dark">Dark</label>
+            <label class="bt"><input type="radio" name="theme" value="black">Black</label>
+            <label class="bt"><input type="radio" name="theme" value="light">Light</label>
+          </div>
+        </div>
         <div class="fr">
           <span id="l-start">Start with Windows<small>Tether waits by the clock, ready to connect.</small></span>
           <div class="r"><button type="button" class="sw" role="switch" id="start" aria-labelledby="l-start"></button></div>

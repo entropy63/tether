@@ -63,6 +63,13 @@ select:disabled,.bt:disabled{opacity:.42}
 .bt{border-radius:9px;padding:8px 14px;font-size:13px;font-weight:700;background:var(--raise);color:var(--tx);white-space:nowrap;min-height:34px}
 .bt:hover:not(:disabled){background:var(--sel)}
 
+/* One out of several: radio buttons that look like buttons. */
+.fr .pick{gap:16px}
+.pick .bt{position:relative;display:grid;place-items:center}
+.pick input{position:absolute;inset:0;opacity:0}
+.pick .bt:has(:checked){background:var(--sel);color:var(--seltx);box-shadow:inset 0 0 0 1.5px var(--acc)}
+.pick .bt:has(:focus-visible){outline:2px solid var(--acc);outline-offset:2px}
+
 .bt.ic{display:grid;place-items:center;width:38px;padding:8px 0;flex:none}
 .bt.ic[aria-pressed="true"]{background:var(--sel);color:var(--seltx)}
 .vol{flex:1;min-width:0;accent-color:var(--acc)}

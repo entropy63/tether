@@ -9,6 +9,7 @@ mod popup;
 mod reading;
 mod screen;
 mod sync;
+mod theme;
 mod tray;
 mod tray_view;
 mod window;
@@ -79,6 +80,9 @@ impl App {
         if old.clipboard.sync != new.clipboard.sync {
             sync::set_on(app, new.clipboard.sync);
         }
+        if old.theme != new.theme {
+            theme::apply(app);
+        }
         if old.start_with_windows != new.start_with_windows {
             apply_autostart(new.start_with_windows, true);
         }
@@ -147,6 +151,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let power = tether_win::watch_power(audio.clone());
 
     screen::set_allowed(settings.screen_share);
+    theme::start(&handle, settings.theme);
     let audio_settings = settings.audio.clone();
     let start_with_windows = settings.start_with_windows;
     let needs_phone = settings.audio.phone.is_none();
@@ -205,11 +210,13 @@ fn main() {
         }))
         // A phone pairing code works only while the settings window can be seen.
         .on_window_event(phones::window_event)
+        .on_window_event(theme::window_event)
         .invoke_handler(tauri::generate_handler![
             commands::get_state,
             commands::window_ready,
             commands::list_phones,
             commands::set_option,
+            commands::set_theme,
             commands::select_phone,
             commands::connect_now,
             commands::disconnect_now,

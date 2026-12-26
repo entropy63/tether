@@ -3,6 +3,8 @@
 
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 
+use crate::theme;
+
 pub const LABEL: &str = "settings";
 
 pub fn open(app: &AppHandle) {
@@ -16,6 +18,7 @@ pub fn open(app: &AppHandle) {
             return;
         }
         let built = WebviewWindowBuilder::new(&app, LABEL, WebviewUrl::App("index.html".into()))
+            .initialization_script(theme::page_start(&app))
             .title("Tether settings")
             .inner_size(780.0, 600.0)
             .min_inner_size(680.0, 440.0)
@@ -24,8 +27,9 @@ pub fn open(app: &AppHandle) {
             // Shown by the page once it has drawn, to avoid a white flash.
             .visible(false)
             .build();
-        if let Err(e) = built {
-            log::error!("settings window failed: {e}");
+        match built {
+            Ok(window) => theme::paint(&window),
+            Err(e) => log::error!("settings window failed: {e}"),
         }
     });
 }
