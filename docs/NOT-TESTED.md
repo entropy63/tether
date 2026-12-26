@@ -181,3 +181,11 @@ Linux. The window itself needs real Windows (Wine has no WebView2):
   tried on real Windows: whether an administrator program's window is reported to it,
   virtual desktops, and pasting after Alt+Tab.
 - The popup's background colour, against the white strip in its first frame.
+
+The 0.10.1 build passed a check on real Windows (update from 0.9.4, pasting from the
+popup by mouse and keyboard, first frame). Still not tried there:
+
+- Copy-only after every window is minimised.
+- The same paste with the icon on the taskbar itself, not in the hidden-icons box.
+- A real click on the bare desktop before opening the popup (the check gave the
+  desktop the focus another way).
