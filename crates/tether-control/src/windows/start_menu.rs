@@ -160,6 +160,9 @@ impl AppShell for StartMenu {
 
 /// Takes over a text that the shell gave.
 fn text(from: PWSTR) -> Option<String> {
+    if from.is_null() {
+        return None;
+    }
     // SAFETY: a text of the shell's, ended by a zero and freed once, here.
     unsafe {
         let text = from.to_string().ok();
@@ -315,72 +318,90 @@ mod tests {
     fn the_real_start_menu_in_numbers() {
         println!("memory KB, GDI, USER at the start: {:?}", used());
         let mut handles = 0;
-        for round in 1..=3 {
-            // As in the app: a thread for the list, another for the icons.
+        for round in 1..=10 {
+            // As in the app: a thread with a shell of its own for the list, and for each
+            // message of twelve icons.
             let (entries, took) = std::thread::spawn(|| {
                 let began = Instant::now();
                 let mut menu = StartMenu::new();
                 let keys = menu.keys();
                 let listed = began.elapsed();
                 let entries: Vec<StartApp> = keys.iter().filter_map(|k| menu.read(k)).collect();
-                println!("{} entries, {} read", keys.len(), entries.len());
+                assert_eq!(entries.len(), keys.len(), "entries that cannot be read");
                 (entries, (listed, began.elapsed()))
             })
             .join()
             .unwrap();
-            println!("round {round}: listed in {:?}, all read in {:?}; {:?}", took.0, took.1, used());
             let (list, keys) = apps::list(&entries);
-            let of = |why| entries.iter().filter(|e| apps::left_out(e) == Some(why)).count();
-            let left = [LeftOut::Website, LeftOut::Document, LeftOut::Uninstaller, LeftOut::Reading];
-            println!(
-                "kept {}, one row for two {}, left out {:?}; from the Store {}",
-                list.apps.len(),
-                entries.iter().filter(|e| apps::left_out(e).is_none()).count() - list.apps.len(),
-                left.map(|why| (why, of(why))),
-                entries.iter().filter(|e| e.store).count(),
-            );
+            if round == 1 {
+                numbers(&entries, list.apps.len());
+            }
             let wanted: Vec<String> = list.apps.iter().map(|a| keys[&a.id].clone()).collect();
-            let (icons, took) = std::thread::spawn(move || {
-                let began = Instant::now();
-                let mut menu = StartMenu::new();
-                let mut longest = Duration::ZERO;
-                let own = |k: &String| extracted(&menu.item(k).ok()?).map(|p| p.width);
-                let mut ways: Vec<Option<usize>> = wanted.iter().map(own).collect();
-                ways.sort();
-                let sizes = ways.chunk_by(|a, b| a == b).map(|w| (w[0], w.len())).collect::<Vec<_>>();
-                println!("the entries' own icons, by size: {sizes:?}; {:?}", used());
-                let began = began + began.elapsed();
-                let icon = |key: &String| {
-                    let one = Instant::now();
-                    let icon = menu.icon(key);
-                    longest = longest.max(one.elapsed());
-                    icon
-                };
-                let icons: Vec<Option<Vec<u8>>> = wanted.iter().map(icon).collect();
-                (icons, (began.elapsed(), longest))
-            })
-            .join()
-            .unwrap();
+            let began = Instant::now();
+            let mut longest = (Duration::ZERO, Duration::ZERO);
+            let mut icons: Vec<Option<Vec<u8>>> = Vec::new();
+            for twelve in wanted.chunks(12) {
+                let twelve = twelve.to_vec();
+                let message = Instant::now();
+                let (some, one) = std::thread::spawn(move || {
+                    let mut menu = StartMenu::new();
+                    let mut longest = Duration::ZERO;
+                    let icon = |key: &String| {
+                        let one = Instant::now();
+                        let icon = menu.icon(key);
+                        longest = longest.max(one.elapsed());
+                        icon
+                    };
+                    (twelve.iter().map(icon).collect::<Vec<_>>(), longest)
+                })
+                .join()
+                .unwrap();
+                icons.extend(some);
+                longest = (longest.0.max(one), longest.1.max(message.elapsed()));
+            }
+            let all = began.elapsed();
             let sizes: Vec<usize> = icons.iter().flatten().map(Vec::len).collect();
-            println!(
-                "icons: {} drawn, {} without, in {:?} (longest {:?}); {} KB in all, largest {} bytes",
-                sizes.len(),
-                icons.len() - sizes.len(),
-                took.0,
-                took.1,
-                sizes.iter().sum::<usize>() / 1024,
-                sizes.iter().max().unwrap_or(&0),
-            );
             assert!(sizes.iter().all(|s| *s <= tether_link::types::MAX_ICON_PNG));
             if let (1, Some(to)) = (round, std::env::var_os("TETHER_ICON_SHEET")) {
                 sheet(&icons, std::path::Path::new(&to));
             }
+            println!(
+                "round {round}: listed in {:?}, all read in {:?}; {} icons, {} without, in {all:?} \
+                 (longest icon {:?}, longest twelve {:?}); {} KB in all, largest {} bytes",
+                took.0,
+                took.1,
+                sizes.len(),
+                icons.len() - sizes.len(),
+                longest.0,
+                longest.1,
+                sizes.iter().sum::<usize>() / 1024,
+                sizes.iter().max().unwrap_or(&0),
+            );
             drop((icons, entries));
             println!("memory KB, GDI, USER after round {round}: {:?}", used());
-            // The first round leaves what Windows itself keeps for a program.
-            assert!(round == 1 || used().1 <= handles + 5, "bitmaps are left behind");
-            handles = used().1;
+            // The first rounds leave what Windows itself keeps for a program.
+            assert!(round <= 3 || used().1 <= handles + 5, "bitmaps are left behind");
+            if round <= 3 {
+                handles = used().1;
+            }
         }
+    }
+
+    fn numbers(entries: &[StartApp], kept: usize) {
+        let of = |why, by_key: bool| {
+            let is = |e: &&StartApp| apps::left_out(e) == Some(why) && (!by_key || e.target.is_none());
+            entries.iter().filter(is).count()
+        };
+        let left = [LeftOut::Website, LeftOut::Document, LeftOut::Uninstaller, LeftOut::Reading];
+        println!(
+            "{} entries, {} from the Store; kept {kept}, one row for two {}, left out {:?}, of these by the key \
+             alone {:?}",
+            entries.len(),
+            entries.iter().filter(|e| e.store).count(),
+            entries.iter().filter(|e| apps::left_out(e).is_none()).count() - kept,
+            left.map(|why| (why, of(why, false))),
+            left.map(|why| (why, of(why, true))),
+        );
     }
 
     /// Twelve icons from all over the list in one picture, on light and on dark.

@@ -153,6 +153,19 @@ struct Inner<M> {
     start_menu: StartMenu,
 }
 
+impl<M: Machine> Inner<M> {
+    /// Whoever may use the mouse and keyboard can open anything, so opening apps goes
+    /// with them.
+    fn may_open(&self) -> bool {
+        self.machine.has_apps() && self.machine.has_input() && self.hooks.input_allowed()
+    }
+
+    /// Behind the lock screen nobody sees what starts.
+    fn may_start(&self) -> bool {
+        self.may_open() && self.machine.input_blocked(false) != Some(Blocked::LockScreen)
+    }
+}
+
 pub struct Controller<M: Machine> {
     inner: Arc<Inner<M>>,
 }
@@ -334,25 +347,20 @@ impl<M: Machine> Controller<M> {
         Ok(())
     }
 
-    /// Whoever may use the mouse and keyboard can open anything, so opening apps goes
-    /// with them.
-    fn may_open(&self) -> bool {
-        let machine = &self.inner.machine;
-        machine.has_apps() && machine.has_input() && self.inner.hooks.input_allowed()
-    }
-
     fn app_shell(&self) -> Shell {
         let inner = self.inner.clone();
         Arc::new(move || inner.machine.app_shell())
     }
 
-    /// Apart from the other commands: it can take seconds, and holds up none of them.
+    /// It can take seconds, so it holds no lock that another command needs. On its own
+    /// connection nothing else is answered meanwhile: the phone sends it over that of the
+    /// page with the apps, not over Home's.
     fn open_app(&self, id: &str) -> Result<(), CommandError> {
-        // Behind the lock screen nobody sees what starts.
-        if !self.may_open() || self.inner.machine.input_blocked(false) == Some(Blocked::LockScreen) {
+        if !self.inner.may_start() {
             return Err(CommandError::Unavailable);
         }
-        self.inner.start_menu.open(&self.app_shell(), &self.inner.options.apps, id)
+        let inner = self.inner.clone();
+        self.inner.start_menu.open(&self.app_shell(), &self.inner.options.apps, id, move || inner.may_start())
     }
 
     /// Whether anything of the Start menu is kept, and how many threads read it (for tests).
@@ -528,7 +536,7 @@ impl<M: Machine> Handler for Controller<M> {
             screen: self.inner.hooks.screen_allowed(),
             scales: if input { self.scales() } else { Vec::new() },
             mic: machine.mic(),
-            apps: self.may_open(),
+            apps: self.inner.may_open(),
         }
     }
 
@@ -672,7 +680,7 @@ impl<M: Machine> Handler for Controller<M> {
             Command::SetAppMuted { id, muted } => self.app_sound(id, None, Some(*muted)),
             Command::SetMicVolume { percent } => has_mic().and_then(|()| machine.set_mic_volume(*percent)),
             Command::SetMicMuted { muted } => has_mic().and_then(|()| machine.set_mic_muted(*muted)),
-            Command::OpenApp { id } => self.open_app(id),
+            Command::OpenApp { .. } => unreachable!("answered above"),
         }
     }
 
@@ -739,14 +747,14 @@ impl<M: Machine> Handler for Controller<M> {
     }
 
     fn apps(&self, _phone: Fingerprint, seen: u64) -> Option<Option<AppList>> {
-        if !self.may_open() {
+        if !self.inner.may_open() {
             return None;
         }
         self.inner.start_menu.list(&self.app_shell(), &self.inner.options.apps, seen)
     }
 
     fn app_icons(&self, _phone: Fingerprint, ids: &[String]) -> Option<Vec<AppIcon>> {
-        if !self.may_open() {
+        if !self.inner.may_open() {
             return None;
         }
         self.inner.start_menu.icons(&self.app_shell(), &self.inner.options.apps, ids)

@@ -6,7 +6,7 @@ mod common;
 use std::time::{Duration, Instant};
 
 use common::*;
-use tether_control::StartApp;
+use tether_control::{AppTimes, StartApp};
 use tether_link::client::LinkError;
 use tether_link::types::{AppIcon, AppList, Blocked};
 use tether_link::{Command, CommandError};
@@ -36,6 +36,17 @@ fn rig_keeping(entries: Vec<StartApp>, keep: Duration) -> Rig {
         o.apps.icons = Duration::from_millis(1500);
         o.apps.open = Duration::from_millis(200);
     })
+}
+
+/// With the real times, except those that `change` sets.
+fn rig_timed(entries: Vec<StartApp>, change: impl FnOnce(&mut AppTimes)) -> Rig {
+    let pc = FakeMachine::default();
+    pc.pc().start_menu = Some(entries);
+    rig_built(pc, |o| change(&mut o.apps))
+}
+
+const fn ms(ms: u64) -> Duration {
+    Duration::from_millis(ms)
 }
 
 fn list(rig: &mut Rig) -> AppList {
@@ -171,13 +182,13 @@ fn a_start_menu_that_hangs_whole_ends_and_is_not_asked_for_ever() {
     assert!(!waiting.is_finished());
     assert!(waiting.join().unwrap() == known);
 
-    // With nothing known there is nothing to say; the threads stay few.
+    // With nothing known there is nothing to say, and one thread waits for Windows.
     let mut rig = rig_of(menu());
     rig.pc.pc().hangs = vec![String::new()];
     for _ in 0..7 {
         assert_eq!(rig.session.apps(0).unwrap_err(), LinkError::Command(CommandError::Unavailable));
     }
-    assert_eq!(rig.controller.start_menu_holds().1, 6);
+    assert_eq!(rig.controller.start_menu_holds().1, 1);
     rig.pc.pc().hangs.clear();
     wait_until(|| rig.controller.start_menu_holds().1 == 0);
     assert_eq!(list(&mut rig).apps.len(), 4);
@@ -287,15 +298,223 @@ fn a_removed_app_is_gone_from_the_next_list_at_once() {
 #[test]
 fn an_app_that_asks_something_first_holds_up_nothing() {
     let mut rig = rig_of(menu());
-    let paint = id(&list(&mut rig), "Paint");
-    rig.pc.pc().hangs = vec!["Vendor.Paint".into()];
-    let mut other = rig.connect();
-    let opening = std::thread::spawn(move || other.run(Command::OpenApp { id: paint }).map(|_| ()));
+    // As the phone does it: Home has its connection, the page with the apps another.
+    let mut page = rig.connect();
+    let paint = id(&page.apps(0).unwrap().unwrap(), "Paint");
+    page.app_icons(vec![paint.clone()]).unwrap();
+    rig.pc.pc().hangs = vec!["open Vendor.Paint".into()];
+    let command = Command::OpenApp { id: paint.clone() };
+    let opening = std::thread::spawn(move || (page.run(command).map(|_| ()), page));
     wait_until(|| asked(&rig, "open") == 1);
     let began = Instant::now();
     rig.session.run(Command::SetVolume { percent: 20 }).unwrap();
-    assert!(began.elapsed() < Duration::from_millis(150));
+    rig.session.run(Command::Sleep).unwrap();
+    assert!(began.elapsed() < ms(150));
     // Windows' question waits for the person; the phone does not.
-    assert_eq!(opening.join().unwrap(), Ok(()));
+    let (opened, mut page) = opening.join().unwrap();
+    assert_eq!(opened, Ok(()));
+    assert!(page.apps(0).unwrap().is_some());
+    page.app_icons(vec![paint.clone()]).unwrap();
+    // Asked again, the question is not put a second time.
+    page.run(Command::OpenApp { id: paint }).unwrap();
+    assert_eq!(asked(&rig, "open"), 1);
+    wait_until(|| rig.pc.done().iter().any(|d| d == "sleep"));
+    rig.pc.pc().hangs.clear();
+}
+
+#[test]
+fn entries_that_hang_for_good_cost_a_thread_each_and_nothing_else() {
+    let mut entries = menu();
+    entries.push(app("Stuck"));
+    let mut rig = rig_timed(entries, |t| {
+        t.keep = ms(250);
+        t.entry = ms(150);
+        t.open = ms(150);
+    });
+    let bad = ["read Vendor.Stuck", "icon Vendor.Calculator", "open Vendor.Editor"];
+    rig.pc.pc().hangs = bad.map(String::from).to_vec();
+    for visit in 1..=20 {
+        let all = list(&mut rig);
+        assert_eq!(names(&all), ["Calculator", "Editor", "Paint", "Plain"], "visit {visit}");
+        let ids = all.apps.iter().map(|a| a.id.clone()).collect();
+        let icons = rig.session.app_icons(ids).unwrap();
+        assert_eq!(icons.iter().map(|i| i.png.is_some()).collect::<Vec<_>>(), [false, true, true, false]);
+        assert_eq!(open(&mut rig, &id(&all, "Editor")), Ok(()));
+        assert_eq!(open(&mut rig, &id(&all, "Paint")), Ok(()));
+        assert_eq!(asked(&rig, "open Vendor.Paint"), visit);
+        // All that was read is gone before the next visit.
+        wait_until(|| !rig.controller.start_menu_holds().0);
+        assert!(rig.controller.start_menu_holds().1 <= 3, "visit {visit}");
+    }
+    assert_eq!(bad.map(|what| asked(&rig, what)), [1, 1, 1]);
+    // Those that answer after all are back.
+    rig.pc.pc().hangs.clear();
+    wait_until(|| rig.controller.start_menu_holds().1 == 0);
+    let all = list(&mut rig);
+    assert_eq!(names(&all), ["Calculator", "Editor", "Paint", "Plain", "Stuck"]);
+    assert!(rig.session.app_icons(vec![id(&all, "Calculator")]).unwrap()[0].png.is_some());
+    assert_eq!(open(&mut rig, &id(&all, "Editor")), Ok(()));
+    assert_eq!(asked(&rig, "open Vendor.Editor"), 2);
+}
+
+#[test]
+fn an_icon_that_was_late_is_tried_once_more() {
+    let mut rig = rig_timed(menu(), |t| t.entry = ms(100));
+    let paint = id(&list(&mut rig), "Paint");
+    let icon = |rig: &mut Rig| rig.session.app_icons(vec![paint.clone()]).unwrap()[0].png.is_some();
+    let hangs = |rig: &Rig, yes: bool| {
+        rig.pc.pc().hangs = if yes { vec!["icon Vendor.Paint".into()] } else { Vec::new() };
+    };
+    hangs(&rig, true);
+    assert!(!icon(&mut rig));
+    // Not while its thread is still at it.
+    assert!(!icon(&mut rig));
+    assert_eq!(asked(&rig, "icon"), 1);
+    hangs(&rig, false);
+    wait_until(|| rig.controller.start_menu_holds().1 == 0);
+    hangs(&rig, true);
+    assert!(!icon(&mut rig));
+    assert_eq!(asked(&rig, "icon"), 2);
+    hangs(&rig, false);
+    wait_until(|| rig.controller.start_menu_holds().1 == 0);
+    assert!(!icon(&mut rig));
+    assert_eq!(asked(&rig, "icon"), 2);
+}
+
+#[test]
+fn opening_ends_in_time_also_when_the_list_hangs() {
+    // Another phone has the list read, and that hangs.
+    let mut rig = rig_timed(menu(), |t| {
+        t.list = ms(1500);
+        t.whole = ms(400);
+    });
+    let paint = id(&list(&mut rig_of(menu())), "Paint");
+    rig.pc.pc().hangs = vec![String::new()];
+    let mut other = rig.connect();
+    let reading = std::thread::spawn(move || other.apps(0).is_err());
+    wait_until(|| asked(&rig, "keys") == 1);
+    let began = Instant::now();
+    assert_eq!(open(&mut rig, &paint), Err(CommandError::Failed));
+    assert!(began.elapsed() < ms(900), "{:?}", began.elapsed());
+    rig.pc.pc().hangs.clear();
+    reading.join().unwrap();
+    wait_until(|| rig.controller.start_menu_holds().1 == 0);
+    assert_eq!(asked(&rig, "open"), 0);
+}
+
+#[test]
+fn an_app_that_was_not_tried_in_time_is_not_started_later() {
+    // The list is known, but Windows' shell does not come.
+    let mut rig = rig_timed(menu(), |t| t.open = ms(200));
+    let paint = id(&list(&mut rig), "Paint");
+    rig.pc.pc().hangs = vec!["shell".into()];
+    assert_eq!(open(&mut rig, &paint), Err(CommandError::Failed));
+    rig.pc.pc().hangs.clear();
+    wait_until(|| rig.controller.start_menu_holds().1 == 0);
+    assert_eq!(asked(&rig, "open"), 0);
+    assert_eq!(open(&mut rig, &paint), Ok(()));
+}
+
+#[test]
+fn right_and_lock_are_looked_at_again_just_before_the_start() {
+    let rig = rig_timed(menu(), |_| {});
+    let paint = id(&rig.connect().apps(0).unwrap().unwrap(), "Paint");
+    let meanwhile = |change: &dyn Fn(bool)| {
+        wait_until(|| rig.controller.start_menu_holds().1 == 0);
+        let mut page = rig.connect();
+        rig.pc.pc().hangs = vec!["shell".into()];
+        let command = Command::OpenApp { id: paint.clone() };
+        let opening = std::thread::spawn(move || page.run(command).map(|_| ()));
+        wait_until(|| rig.controller.start_menu_holds().1 == 1);
+        change(true);
+        rig.pc.pc().hangs.clear();
+        assert_eq!(opening.join().unwrap(), Err(LinkError::Command(CommandError::Unavailable)));
+        change(false);
+    };
+    meanwhile(&|locked| rig.pc.pc().front = locked.then_some(Blocked::LockScreen));
+    meanwhile(&|admin| rig.app.admin.store(admin, std::sync::atomic::Ordering::SeqCst));
+    assert_eq!(asked(&rig, "open"), 0);
+}
+
+fn ten() -> Vec<StartApp> {
+    (0..10).map(|n| app(&format!("App {n}"))).collect()
+}
+
+/// A PC that needs longer for its list than it has.
+fn slow_rig() -> Rig {
+    let rig = rig_timed(ten(), |t| t.list = ms(300));
+    rig.pc.pc().slow = ms(55);
+    rig
+}
+
+#[test]
+fn part_of_the_list_is_followed_by_the_whole_at_once() {
+    let mut rig = slow_rig();
+    let part = list(&mut rig);
+    assert!((1..10).contains(&part.apps.len()), "{}", part.apps.len());
+    // A shorter one is no better.
+    rig.pc.pc().slow = ms(130);
+    assert_eq!(rig.session.apps(part.rev).unwrap(), None);
+    // What is there can be used, without another reading.
+    let read = asked(&rig, "keys");
+    assert_eq!(read, 2);
+    assert!(rig.session.app_icons(vec![part.apps[0].id.clone()]).unwrap()[0].png.is_some());
+    assert_eq!(open(&mut rig, &part.apps[0].id), Ok(()));
+    assert_eq!(asked(&rig, "keys"), read);
+    rig.pc.pc().slow = Duration::ZERO;
+    let whole = rig.session.apps(part.rev).unwrap().expect("another list");
+    assert_eq!(whole.apps.len(), 10);
+    // That one is kept for the usual time.
+    let read = asked(&rig, "keys");
+    assert_eq!(rig.session.apps(whole.rev).unwrap(), None);
+    assert_eq!(asked(&rig, "keys"), read);
+}
+
+#[test]
+fn a_whole_list_is_better_than_part_of_a_new_one() {
+    let mut rig = rig_timed(ten(), |t| {
+        t.list = ms(300);
+        t.fresh = ms(50);
+    });
+    let whole = list(&mut rig);
+    rig.pc.pc().slow = ms(55);
+    std::thread::sleep(ms(60));
+    assert!(rig.session.apps(0).unwrap().unwrap() == whole);
+    assert_eq!(asked(&rig, "keys"), 2);
+}
+
+#[test]
+fn an_app_missing_from_part_of_the_list_is_not_said_to_be_gone() {
+    let mut rig = slow_rig();
+    // An id is the same on every PC.
+    let last = id(&list(&mut rig_of(vec![app("App 9")])), "App 9");
+    assert!(list(&mut rig).apps.iter().all(|a| a.id != last));
+    assert_eq!(open(&mut rig, &last), Err(CommandError::Failed));
+    assert_eq!(asked(&rig, "keys"), 2, "it was looked for again");
+    rig.pc.pc().slow = Duration::ZERO;
+    assert_eq!(open(&mut rig, &last), Ok(()));
+    assert_eq!(open(&mut rig, "0000000000000000"), Err(CommandError::Invalid));
+}
+
+#[test]
+fn nor_is_one_missing_from_an_old_list_or_one_that_hangs() {
+    let mut rig = rig_timed(ten(), |t| {
+        t.list = ms(300);
+        t.entry = ms(100);
+        t.fresh = ms(50);
+    });
+    list(&mut rig);
+    // The new list was cut short, so nothing is known of an app that the old one lacks.
+    rig.pc.pc().slow = ms(55);
+    std::thread::sleep(ms(60));
+    assert_eq!(open(&mut rig, "0000000000000000"), Err(CommandError::Failed));
+    rig.pc.pc().slow = Duration::ZERO;
+    wait_until(|| rig.controller.start_menu_holds().1 == 0);
+    rig.pc.pc().hangs = vec!["read Vendor.App 9".into()];
+    let hangs = id(&list(&mut rig_of(vec![app("App 9")])), "App 9");
+    std::thread::sleep(ms(60));
+    assert_eq!(list(&mut rig).apps.len(), 9);
+    assert_eq!(open(&mut rig, &hangs), Err(CommandError::Failed));
+    assert_eq!(open(&mut rig, "0000000000000000"), Err(CommandError::Invalid));
     rig.pc.pc().hangs.clear();
 }

@@ -51,8 +51,11 @@ pub struct Pc {
     pub scales: Vec<Scale>,
     /// The Start menu; `None`: this PC cannot list it.
     pub start_menu: Option<Vec<StartApp>>,
-    /// While one of these is asked for something, it does not answer.
+    /// While an entry is here, it does not answer; with "read ", "icon " or "open " before
+    /// it, only not to that. "" is the list of entries, "shell" the shell itself.
     pub hangs: Vec<String>,
+    /// How long reading one entry takes.
+    pub slow: Duration,
     /// What the Start menu was asked: "keys", "read", "icon" or "open", with the entry.
     pub shell: Vec<String>,
     /// What opening an app answers.
@@ -86,6 +89,7 @@ impl Default for Pc {
             sound_reads: 0,
             start_menu: None,
             hangs: Vec::new(),
+            slow: Duration::ZERO,
             shell: Vec::new(),
             opens: Ok(()),
         }
@@ -102,6 +106,12 @@ impl FakeMachine {
     fn note(&self, what: impl Into<String>) -> Result<(), CommandError> {
         self.pc().done.push(what.into());
         Ok(())
+    }
+    /// Does not return while one of these hangs.
+    fn hang(&self, names: &[&str]) {
+        while self.pc().hangs.iter().any(|h| names.contains(&h.as_str())) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
     pub fn done(&self) -> Vec<String> {
         self.pc().done.clone()
@@ -130,9 +140,7 @@ struct FakeShell(FakeMachine);
 impl FakeShell {
     fn asked(&self, what: &str, key: &str) {
         self.0.pc().shell.push(format!("{what} {key}").trim_end().to_string());
-        while self.0.pc().hangs.iter().any(|h| h == key) {
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        self.0.hang(&[key, &format!("{what} {key}")]);
     }
     fn find(&self, key: &str) -> Option<StartApp> {
         self.0.pc().start_menu.iter().flatten().find(|a| a.key == key).cloned()
@@ -146,6 +154,8 @@ impl AppShell for FakeShell {
     }
     fn read(&mut self, key: &str) -> Option<StartApp> {
         self.asked("read", key);
+        let slow = self.0.pc().slow;
+        std::thread::sleep(slow);
         self.find(key).filter(|a| a.name != "broken")
     }
     fn icon(&mut self, key: &str) -> Option<Vec<u8>> {
@@ -164,6 +174,7 @@ impl Machine for FakeMachine {
         self.pc().start_menu.is_some()
     }
     fn app_shell(&self) -> Option<Box<dyn AppShell>> {
+        self.hang(&["shell"]);
         Some(Box::new(FakeShell(self.clone())))
     }
     fn has_mixer(&self) -> bool {
