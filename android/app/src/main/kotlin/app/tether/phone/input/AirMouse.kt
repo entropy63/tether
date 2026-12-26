@@ -49,14 +49,20 @@ class AirMouse(private val motion: Motion, private val clock: () -> Long) {
     private val _moving = MutableStateFlow(false)
     val moving: StateFlow<Boolean> = _moving.asStateFlow()
 
+    /** It was started without a finger on it, as a screen reader does in Hold: then no finger is there to let go. */
+    var loose = false
+        private set
+
     /** Until then the pointer waits. */
     private var quietUntil = Long.MIN_VALUE
+    private var liftedAt = 0L
 
     /** The pointer waits for as long as this is set. */
     var paused = false
 
-    fun start() {
+    fun start(loose: Boolean = false) {
         if (!on || _moving.value) return
+        this.loose = loose
         pointer.reset()
         _moving.value = motion.start(::turned)
     }
@@ -83,25 +89,39 @@ class AirMouse(private val motion: Motion, private val clock: () -> Long) {
         quietUntil = maxOf(quietUntil, clock() + millis)
     }
 
-    /**
-     * Whether the PC is to hear of this that a finger beside the circle did. With the volume
-     * buttons to click, a tap on the screen does not.
-     */
-    fun passes(event: InputEvent): Boolean {
-        if (!on || event !is InputEvent.Click) return true
-        // The click is out: the pointer may go on.
-        quietUntil = Long.MIN_VALUE
-        return settings.click == AirClick.Screen
+    /** A finger beside the circle lifted. That may be a click, but the pad only knows after [millis]. */
+    fun lifted(millis: Long) {
+        liftedAt = clock()
+        quiet(millis + QUIET_MS)
+    }
+
+    /** The PC is told this, whoever it is from. */
+    fun heard(event: InputEvent) {
+        when {
+            !_moving.value -> Unit
+            // Pressing a button and letting it go gives the phone a jolt.
+            event is InputEvent.Button -> quiet(QUIET_MS)
+            // The click is out: no need to wait for it any longer.
+            event is InputEvent.Click -> quietUntil = minOf(quietUntil, liftedAt + QUIET_MS)
+        }
     }
 
     /** With the screen direction a phone is held anew. A finger that holds the circle means the phone in the hand. */
     fun screenTurned() {
-        if (_moving.value && settings.move == AirMove.Toggle) motion.screenTurned()
+        if (!_moving.value || settings.move != AirMove.Toggle) return
+        motion.screenTurned()
+        pointer.reset()
     }
 
     private fun turned(rates: FloatArray, gravity: FloatArray, nanos: Long) {
         if (!_moving.value) return
-        if (paused || clock() < quietUntil) pointer.reset() else pointer.move(rates, gravity, nanos)?.let(out)
+        if (paused || clock() < quietUntil) pointer.skip(gravity)
+        else pointer.move(rates, gravity, nanos)?.let(out)
+    }
+
+    companion object {
+        /** From the landing of a finger or the press of a button on, nothing moves for this long. */
+        const val QUIET_MS = 60L
     }
 }
 
@@ -142,15 +162,16 @@ class AirTouch(
             own.isEmpty() && second == null && onCircle -> {
                 own[id] = finger
                 firstAt = at
-                tap = 1
+                // Going without a finger, it is stopped by one: that is no tap to click with.
+                tap = if (hold && air.moving.value) 0 else 1
                 endedBefore = air.ended
                 takeBack(at)
-                air.quiet(QUIET_MS)
+                air.quiet(AirMouse.QUIET_MS)
                 if (hold) air.start() else air.paused = true
             }
             tap == 1 && others.isEmpty() && at - firstAt <= Touchpad.TWO_TAP_MS -> {
                 tap = 2
-                air.quiet(QUIET_MS)
+                air.quiet(AirMouse.QUIET_MS)
                 if (onCircle) own[id] = finger else second = id to finger
             }
             else -> {
@@ -163,7 +184,7 @@ class AirTouch(
 
     private fun toPad(id: Long, finger: Finger) {
         others[id] = finger
-        if (air.on) air.quiet(QUIET_MS)
+        if (air.on) air.quiet(AirMouse.QUIET_MS)
         pad.down(id, finger.landedX, finger.landedY, finger.at)
     }
 
@@ -216,7 +237,7 @@ class AirTouch(
                 val other = others.remove(id)
                 // Until the pad has made up its mind, and sent the click.
                 if (air.on && other != null && !other.moved() && at - other.at <= Touchpad.TWO_TAP_MS) {
-                    air.quiet(Touchpad.DRAG_WINDOW_MS + QUIET_MS)
+                    air.lifted(Touchpad.DRAG_WINDOW_MS)
                 }
                 pad.up(id, at)
                 return
@@ -253,8 +274,6 @@ class AirTouch(
     }
 
     companion object {
-        /** From the landing of a finger on, nothing moves for this long. */
-        const val QUIET_MS = 60L
         /** A tap on the circle is shorter than this. */
         const val TAP_MS = 200L
     }

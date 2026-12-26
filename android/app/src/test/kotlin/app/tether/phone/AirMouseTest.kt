@@ -18,6 +18,7 @@ import app.tether.phone.input.InputEvent.Click
 import app.tether.phone.input.InputEvent.Move
 import app.tether.phone.input.Motion
 import app.tether.phone.input.MouseButton.Left
+import app.tether.phone.input.MouseButton.Middle
 import app.tether.phone.input.MouseButton.Right
 import app.tether.phone.input.Touchpad
 import org.junit.Assert.assertArrayEquals
@@ -31,10 +32,14 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.shadows.SensorBuilder
 import org.robolectric.shadows.SensorEventBuilder
+import kotlin.math.cos
+import kotlin.math.sin
 
 /** Sensors that a test turns by hand. */
 class FakeMotion(override val there: Boolean = true) : Motion {
     var listener: ((FloatArray, FloatArray, Long) -> Unit)? = null
+    /** Also after the end: a reading may be on its way still. */
+    private var told: ((FloatArray, FloatArray, Long) -> Unit)? = null
     var starts = 0
     var screenTurns = 0
     var refuse = false
@@ -44,6 +49,7 @@ class FakeMotion(override val there: Boolean = true) : Motion {
         check(listener == null) { "started twice" }
         starts++
         if (!refuse) listener = turned
+        told = turned
         return !refuse
     }
 
@@ -59,8 +65,17 @@ class FakeMotion(override val there: Boolean = true) : Motion {
 
     /** [millis] of turning to the right, about 35 degrees a second. */
     fun turn(millis: Long = 100) = repeat((millis / 20).toInt()) {
+        say(floatArrayOf(0f, 0f, -0.6f), floatArrayOf(0f, 0f, 9.81f))
+    }
+
+    /** Tilted up without being rolled, its top now this many degrees up; 20 ms of it. */
+    fun tilt(degrees: Double) = (degrees * Math.PI / 180).let {
+        say(floatArrayOf(0.6f, 0f, 0f), floatArrayOf(0f, (9.81 * sin(it)).toFloat(), (9.81 * cos(it)).toFloat()))
+    }
+
+    private fun say(rates: FloatArray, gravity: FloatArray) {
         nanos += 20_000_000
-        listener?.invoke(floatArrayOf(0f, 0f, -0.6f), floatArrayOf(0f, 0f, 9.81f), nanos)
+        told?.invoke(rates, gravity, nanos)
     }
 }
 
@@ -75,12 +90,16 @@ class AirMouseTest {
         on = true
     }
     private val pad = Touchpad(
-        out = { if (air.passes(it)) sent += it },
+        out = {
+            air.heard(it)
+            sent += it
+        },
         later = { millis, run ->
             val entry = now + millis to run
             later += entry
             ({ later -= entry })
         },
+        middle = { true },
     )
     private val touch = AirTouch(air, pad) { x, y -> air.on && x in 50f..150f && y in 50f..150f }
 
@@ -220,6 +239,41 @@ class AirMouseTest {
         assertEquals(alone, sent)
     }
 
+    /** Over the head of someone who lies in bed. */
+    private fun tilting(from: Int, to: Int): List<Move> {
+        sent.clear()
+        for (degrees in from..to) {
+            now += 20
+            due()
+            motion.tilt(degrees.toDouble())
+        }
+        return moves
+    }
+
+    @Test
+    fun a_tap_past_the_ceiling_does_not_turn_up_and_down_around() {
+        choose(AirMove.Toggle)
+        down(1); up(1)
+        assertTrue(tilting(60, 145).all { it.dy < 0 })
+        down(1, 200f); now += 50; up(1)
+        val after = tilting(145, 175)
+        assertTrue("$after", after.size > 5 && after.all { it.dy < 0 })
+    }
+
+    @Test
+    fun a_screen_that_turned_is_begun_with_anew() {
+        choose(AirMove.Toggle)
+        down(1); up(1)
+        tilting(60, 145)
+        air.screenTurned()
+        val after = tilting(145, 170)
+        down(1); up(1)
+        down(1); up(1)
+        val fresh = tilting(145, 170)
+        assertTrue("$after, $fresh", after.isNotEmpty() && fresh.isNotEmpty())
+        assertEquals(fresh.first().dy > 0, after.last().dy > 0)
+    }
+
     @Test
     fun toggle_starts_with_one_tap_and_stops_with_the_next() {
         choose(AirMove.Toggle)
@@ -272,15 +326,22 @@ class AirMouseTest {
     }
 
     @Test
-    fun with_the_volume_buttons_to_click_no_tap_does() {
+    fun with_the_volume_buttons_to_click_no_tap_on_the_circle_does() {
         for (move in AirMove.entries) {
             choose(move, AirClick.Volume)
             down(1); now += 50; up(1)
-            down(1, 200f); now += 50; up(1)
             turning(300)
             down(1); down(2, 200f); now += 50; up(1); up(2)
             turning(300)
             assertTrue("$move: $clicks", clicks.isEmpty())
+            // Beside it the touchpad is as always.
+            down(1, 200f); now += 50; up(1)
+            turning(300)
+            down(1, 200f); down(2, 230f); now += 50; up(1); up(2)
+            turning(300)
+            down(1, 200f); down(2, 230f); down(3, 260f); now += 50; up(1); up(2); up(3)
+            turning(300)
+            assertEquals("$move", listOf<InputEvent>(Click(Left), Click(Right), Click(Middle)), clicks)
             air.end()
             sent.clear()
         }

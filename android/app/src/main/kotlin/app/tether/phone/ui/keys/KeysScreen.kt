@@ -161,6 +161,7 @@ fun KeysScreen(
     // A click or a key may move the caret on the PC: the keyboard starts afresh.
     fun act(events: List<InputEvent>) {
         if (events.any { it is InputEvent.Click || it is InputEvent.Button || it is InputEvent.Key }) field.clear()
+        air?.mouse?.let { events.forEach(it::heard) }
         currentSend(events)
     }
     SideEffect { air?.mouse?.out = { act(listOf(it)) } }
