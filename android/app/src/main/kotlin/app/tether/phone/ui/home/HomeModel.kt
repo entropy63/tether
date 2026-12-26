@@ -10,7 +10,7 @@ import app.tether.phone.link.TimerState
 enum class StatusDot { Ok, Off, Warn }
 
 enum class WakeStyle {
-    /** PC on (or not known yet): dashed outline. */
+    /** Not known yet: dashed outline. */
     Quiet,
     /** PC not reachable: the one solid accent button. */
     Solid,
@@ -30,7 +30,8 @@ data class HomeUi(
     val dot: StatusDot,
     /** Controls are live; otherwise they are faded and do nothing. */
     val enabled: Boolean,
-    val wake: WakeStyle,
+    /** `null` while the PC is on: Shut down is in its place. */
+    val wake: WakeStyle?,
     val volumeShown: Boolean,
     val volume: Int?,
     val muteShown: Boolean,
@@ -102,7 +103,8 @@ fun homeUi(link: LinkUi): HomeUi {
         },
         enabled = live != null,
         wake = when (link.phase) {
-            Phase.Online, Phase.Connecting -> WakeStyle.Quiet
+            Phase.Online -> null
+            Phase.Connecting -> WakeStyle.Quiet
             // No packet can be sent from here.
             // Nor would it help a PC that answers but will not talk to this phone.
             Phase.NoNetwork, Phase.NoPermission, Phase.NotPaired, Phase.Forgotten, Phase.Mismatch -> WakeStyle.Disabled

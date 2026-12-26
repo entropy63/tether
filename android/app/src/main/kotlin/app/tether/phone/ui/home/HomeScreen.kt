@@ -272,23 +272,31 @@ private fun Power(ui: HomeUi, wake: () -> Unit, run: (Command) -> Unit) {
     Tile(Modifier.fillMaxWidth()) {
         TileTitle("Power")
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            val wakeFill = if (ui.wake == WakeStyle.Solid) colors.accent else Color.Transparent
-            val wakeInk = if (ui.wake == WakeStyle.Solid) colors.onAccent else colors.muted
-            PowerButton(
-                "Wake", R.drawable.ic_bolt, wakeFill, wakeInk, ui.wake != WakeStyle.Disabled,
-                Modifier
-                    .weight(1f)
-                    .then(if (ui.wake == WakeStyle.Solid) Modifier else Modifier.dashedBorder(colors.line, 12.dp)),
-                wake,
-            )
             @Composable
-            fun other(label: String, icon: Int, command: Command, ink: Color = colors.text) {
+            fun onPc(label: String, icon: Int, command: Command, ink: Color = colors.text) {
                 PowerButton(label, icon, colors.raise, ink, ui.enabled, Modifier.weight(1f)) { run(command) }
             }
-            other("Sleep", R.drawable.ic_sleep, Command.Sleep)
-            other("Restart", R.drawable.ic_restart, Command.Restart)
-            other("Shut down", R.drawable.ic_power, Command.ShutDown, colors.danger)
-            other("Lock", R.drawable.ic_lock, Command.Lock)
+            val style = ui.wake
+            // Two buttons and not one that changes: a finger that is down as the PC comes or
+            // goes presses neither.
+            if (style == null) {
+                onPc("Shut down", R.drawable.ic_power, Command.ShutDown, colors.danger)
+            } else {
+                val solid = style == WakeStyle.Solid
+                PowerButton(
+                    "Wake", R.drawable.ic_bolt,
+                    fill = if (solid) colors.accent else Color.Transparent,
+                    ink = if (solid) colors.onAccent else colors.muted,
+                    enabled = style != WakeStyle.Disabled,
+                    Modifier
+                        .weight(1f)
+                        .then(if (solid) Modifier else Modifier.dashedBorder(colors.line, 12.dp)),
+                    wake,
+                )
+            }
+            onPc("Sleep", R.drawable.ic_sleep, Command.Sleep)
+            onPc("Restart", R.drawable.ic_restart, Command.Restart)
+            onPc("Lock", R.drawable.ic_lock, Command.Lock)
         }
     }
 }

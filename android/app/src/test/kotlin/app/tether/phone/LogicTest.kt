@@ -206,12 +206,12 @@ class HomeModelTest {
         homeUi(LinkUi(phase, "Ali-PC", state, last))
 
     @Test
-    fun online_shows_the_state_with_a_quiet_wake() {
+    fun online_shows_the_state_and_no_wake() {
         val ui = ui(Phase.Online, SampleState, SampleState)
         assertTrue(ui.enabled)
         assertEquals("On", ui.status)
         assertEquals(StatusDot.Ok, ui.dot)
-        assertEquals(WakeStyle.Quiet, ui.wake)
+        assertNull(ui.wake)
         assertEquals(42, ui.volume)
         assertEquals(Switch(true), ui.lights)
         assertEquals(Projection.Extend, ui.projection)
@@ -259,6 +259,21 @@ class HomeModelTest {
         assertEquals("This PC no longer knows this phone", ui(Phase.Forgotten).status)
         assertTrue(ui(Phase.Forgotten).offerPairAgain)
         assertTrue(ui(Phase.NoPermission).offerLocalNetwork)
+    }
+
+    @Test
+    fun wake_is_there_in_every_phase_but_online() {
+        val quiet = setOf(Phase.Connecting)
+        val dead = setOf(Phase.NoNetwork, Phase.NoPermission, Phase.NotPaired, Phase.Forgotten, Phase.Mismatch)
+        Phase.entries.forEach {
+            val expected = when (it) {
+                Phase.Online -> null
+                in quiet -> WakeStyle.Quiet
+                in dead -> WakeStyle.Disabled
+                else -> WakeStyle.Solid
+            }
+            assertEquals("$it", expected, ui(it, SampleState.takeIf { _ -> it == Phase.Online }, SampleState).wake)
+        }
     }
 
     @Test
