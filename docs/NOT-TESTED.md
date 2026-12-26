@@ -197,7 +197,7 @@ popup by mouse and keyboard, first frame). Still not tried there:
 - A real click on the bare desktop before opening the popup (the check gave the
   desktop the focus another way).
 
-## Touchpad, preview and notification (PC 0.11.0, phone 0.8.0)
+## Touchpad, preview and notification (PC 0.11.0, phone 0.8.0 and 0.8.1)
 
 The rules are tested alone and over the real link on one machine; the screens as pictures.
 Only the real phone and PC show:
