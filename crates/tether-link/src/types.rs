@@ -76,6 +76,11 @@ pub enum Command {
     SetMicMuted {
         muted: bool,
     },
+    /// Open one app of the PC's Start menu. `id` must be one the PC listed
+    /// ([`Request::Apps`]). Only to a PC whose [`State::apps`] is true.
+    OpenApp {
+        id: String,
+    },
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -429,6 +434,141 @@ pub const MAX_APP_ID: usize = 200;
 /// short, so that the PC soon stops looking once the menu is closed.
 pub const MAX_MIXER_WAIT_SECS: u32 = 30;
 
+/// One app of the PC's Start menu.
+#[derive(Serialize, Deserialize, Clone, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct AppEntry {
+    /// 16 hex digits, the same after a restart of the PC. Opaque to the phone.
+    pub id: String,
+    pub name: String,
+    /// Another number when the icon may be another one.
+    pub stamp: u32,
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
+pub struct AppList {
+    /// Says whether the list is the same one; never 0.
+    pub rev: u64,
+    pub apps: Vec<AppEntry>,
+}
+
+/// The picture of one app.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
+pub struct AppIcon {
+    pub id: String,
+    /// A PNG of 96 x 96 in base64; `None` for an app without a picture and for an
+    /// id that is not in the list.
+    pub png: Option<String>,
+}
+
+/// Most apps in an [`AppList`].
+pub const MAX_APPS: usize = 400;
+/// Longest name of an app, in characters.
+pub const MAX_APP_NAME: usize = 64;
+/// Most icons a phone may ask for at once.
+pub const MAX_ICONS: usize = 12;
+/// Largest picture, in bytes before base64.
+pub const MAX_ICON_PNG: usize = 40 * 1024;
+/// What the list, or the icons, may take of a frame: the rest is for what is around them.
+const APPS_ROOM: usize = crate::frame::MAX_FRAME - 256;
+
+/// Whether this looks like the id of an app: 16 small hex digits.
+pub fn is_app_id(id: &str) -> bool {
+    id.len() == 16 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// How much room a character takes in JSON, at most.
+fn json_len(c: char) -> usize {
+    match c {
+        '"' | '\\' => 2,
+        c if c.is_control() => 6,
+        c => c.len_utf8(),
+    }
+}
+
+impl AppList {
+    /// Make it fit to send and to show: at most [`MAX_APPS`], clean names, and all of
+    /// it in one message. If it is still too much, the longest names get shorter, all
+    /// to the same length and only as far as needed; no app is left out for it.
+    pub fn fit(&mut self) {
+        self.apps.truncate(MAX_APPS);
+        let mut taken = 0;
+        let mut names = Vec::with_capacity(self.apps.len());
+        for app in &mut self.apps {
+            app.name = crate::store::clean_text(&app.name, MAX_APP_NAME, "App");
+            names.push(app.name.chars().map(json_len).sum::<usize>());
+            // What is around the name, with the longest stamp.
+            taken += r#"{"id":"","name":"","stamp":4294967295},"#.len() + app.id.len();
+        }
+        let room = APPS_ROOM.saturating_sub(taken);
+        if names.iter().sum::<usize>() <= room {
+            return;
+        }
+        // The greatest length a name may have: `low` fits, `high` does not.
+        let fits = |most: usize| names.iter().map(|n| *n.min(&most)).sum::<usize>() <= room;
+        let (mut low, mut high) = (0, names.iter().copied().max().unwrap_or(0));
+        while low + 1 < high {
+            let middle = (low + high) / 2;
+            if fits(middle) {
+                low = middle;
+            } else {
+                high = middle;
+            }
+        }
+        for (app, length) in self.apps.iter_mut().zip(names) {
+            if length > low {
+                let mut left = low;
+                let whole = |c: &char| {
+                    let fits = json_len(*c) <= left;
+                    left -= if fits { json_len(*c) } else { left };
+                    fits
+                };
+                app.name = app.name.chars().take_while(whole).collect::<String>().trim_end().to_string();
+            }
+        }
+    }
+}
+
+/// As many of the first ones as fit in one message, and always at least one: a
+/// picture that never fits is left out of its icon.
+pub fn fit_icons(mut icons: Vec<AppIcon>) -> Vec<AppIcon> {
+    let mut left = APPS_ROOM;
+    let mut fit = 0;
+    for icon in &mut icons {
+        let around = r#"{"id":"","png":null},"#.len() + icon.id.len();
+        if fit == 0 && icon.png.as_ref().is_some_and(|p| p.len() + around > left) {
+            icon.png = None;
+        }
+        let size = around + icon.png.as_ref().map_or(0, String::len);
+        if size > left {
+            break;
+        }
+        left -= size;
+        fit += 1;
+    }
+    icons.truncate(fit);
+    icons
+}
+
+/// Never print which apps the person has.
+impl std::fmt::Debug for AppEntry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "AppEntry {}", self.id)
+    }
+}
+
+impl std::fmt::Debug for AppList {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "AppList of {}", self.apps.len())
+    }
+}
+
+impl std::fmt::Debug for AppIcon {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "AppIcon {} {}", self.id, if self.png.is_some() { "with a picture" } else { "without" })
+    }
+}
+
 /// Longest a phone may ask the PC to hold a [`Request::Wait`], in seconds.
 pub const MAX_WAIT_SECS: u32 = 120;
 
@@ -445,6 +585,7 @@ impl Command {
             Command::SetTvSettings { sound: Some(id), .. } => !id.is_empty() && id.len() <= 512,
             Command::SetAppVolume { id, percent } => !id.is_empty() && id.len() <= MAX_APP_ID && *percent <= 100,
             Command::SetAppMuted { id, .. } => !id.is_empty() && id.len() <= MAX_APP_ID,
+            Command::OpenApp { id } => is_app_id(id),
             Command::SetScale { x, y, percent } => {
                 x.unsigned_abs() <= MAX_DESKTOP && y.unsigned_abs() <= MAX_DESKTOP && (100..=500).contains(percent)
             }
@@ -610,6 +751,9 @@ pub struct State {
     pub scales: Vec<ScreenScale>,
     /// `None` from an older PC and from one without a microphone.
     pub mic: Option<Mic>,
+    /// The phone may list and open the PC's apps ([`Request::Apps`]): the PC can, and
+    /// phones may use its mouse and keyboard.
+    pub apps: bool,
 }
 
 /// How to wake the PC: read by the PC itself and stored on the phone.
@@ -722,6 +866,15 @@ pub enum Request {
         secs: u32,
         seen: u64,
     },
+    /// The apps of the PC's Start menu. Answered at once. See `docs/phone-apps.md`.
+    Apps {
+        /// The list the phone has, 0 for none.
+        seen: u64,
+    },
+    /// Their pictures, at most [`MAX_ICONS`] at once.
+    AppIcons {
+        ids: Vec<String>,
+    },
 }
 
 /// Never print the secret or what is being synced.
@@ -740,6 +893,8 @@ impl std::fmt::Debug for Request {
             Request::MediaReport { .. } => f.write_str("MediaReport"),
             Request::MediaWait { .. } => f.write_str("MediaWait"),
             Request::MixerWait { .. } => f.write_str("MixerWait"),
+            Request::Apps { .. } => f.write_str("Apps"),
+            Request::AppIcons { .. } => f.write_str("AppIcons"),
         }
     }
 }
@@ -785,6 +940,14 @@ pub enum Response {
     Mixer {
         mixer: Option<Mixer>,
     },
+    Apps {
+        /// `None`: still the list the phone has.
+        list: Option<AppList>,
+    },
+    AppIcons {
+        /// In the order asked, as many as fit: ask again for the rest.
+        icons: Vec<AppIcon>,
+    },
 }
 
 /// Never print what is being synced.
@@ -802,6 +965,8 @@ impl std::fmt::Debug for Response {
             Response::Wait { ring, .. } => write!(f, "Wait {ring:?}"),
             Response::Media { actions } => write!(f, "Media {actions:?}"),
             Response::Mixer { .. } => f.write_str("Mixer"),
+            Response::Apps { .. } => f.write_str("Apps"),
+            Response::AppIcons { .. } => f.write_str("AppIcons"),
         }
     }
 }

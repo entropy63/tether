@@ -11,8 +11,8 @@ use tether_link::client::{self, is_away_address, LinkError, Ways};
 use tether_link::screen::{self, End, Packet, Screen, ScreenAsk, ScreenInfo, ScreenNo, ScreenSource};
 use tether_link::server::{Handler, Server, ServerOptions};
 use tether_link::types::{
-    Blocked, InputEvent, Key, MediaAction, Mic, Mixer, MixerApp, MouseButton, PhoneMedia, Request, Response, Stats,
-    MAX_INPUT_EVENTS,
+    AppEntry, AppIcon, AppList, Blocked, InputEvent, Key, MediaAction, Mic, Mixer, MixerApp, MouseButton, PhoneMedia,
+    Request, Response, Stats, MAX_APPS, MAX_APP_NAME, MAX_ICONS, MAX_ICON_PNG, MAX_INPUT_EVENTS,
 };
 use tether_link::{Command, CommandError, Fingerprint, Identity, PairCode, PhoneStore, Session, State, WakeTarget};
 
@@ -33,6 +33,10 @@ struct FakePc {
     stop_screen: Arc<std::sync::atomic::AtomicBool>,
     /// Set when the capture was dropped.
     screen_closed: Arc<std::sync::atomic::AtomicBool>,
+    /// The Start menu; `None`: this phone may not open apps.
+    apps: Mutex<Option<AppList>>,
+    /// How large each app's picture is, in base64 characters.
+    icon_size: Mutex<usize>,
 }
 
 /// One picture for every one the phone says it has shown, two to begin with.
@@ -175,6 +179,15 @@ impl Handler for FakePc {
     ) -> Option<Option<Mixer>> {
         let app = |name: &str| MixerApp { id: "a1".into(), name: name.into(), volume: 80, ..MixerApp::default() };
         Some((seen != 7).then(|| Mixer { rev: 7, apps: vec![app("Spotify\n\u{202e}")] }))
+    }
+    fn apps(&self, _phone: Fingerprint, seen: u64) -> Option<Option<AppList>> {
+        self.apps.lock().unwrap().clone().map(|list| (list.rev != seen).then_some(list))
+    }
+    fn app_icons(&self, _phone: Fingerprint, ids: &[String]) -> Option<Vec<AppIcon>> {
+        let list = self.apps.lock().unwrap().clone()?;
+        let png = "A".repeat(*self.icon_size.lock().unwrap());
+        let icon = |id: &String| list.apps.iter().any(|a| a.id == *id).then(|| png.clone());
+        Some(ids.iter().map(|id| AppIcon { id: id.clone(), png: icon(id) }).collect())
     }
     fn pc_name(&self) -> String {
         "Test-PC".into()
@@ -651,6 +664,143 @@ fn the_microphone_goes_over_under_these_names() {
     assert_eq!(serde_json::from_str::<State>(r#"{"volume":50}"#).unwrap().mic, None);
     assert!(Command::SetMicVolume { percent: 100 }.is_valid());
     assert!(!Command::SetMicVolume { percent: 101 }.is_valid());
+}
+
+fn app(n: usize, name: &str) -> AppEntry {
+    AppEntry { id: format!("{n:016x}"), name: name.into(), stamp: 514_229 }
+}
+
+#[test]
+fn the_apps_go_over_under_these_names() {
+    let request = |r: Request| serde_json::to_value(r).unwrap();
+    assert_eq!(request(Request::Apps { seen: 0 }), json!({"type": "apps", "seen": 0}));
+    let ids = vec!["9f2c51d07a3be846".to_string()];
+    assert_eq!(request(Request::AppIcons { ids }), json!({"type": "app_icons", "ids": ["9f2c51d07a3be846"]}));
+
+    let calculator = AppEntry { id: "9f2c51d07a3be846".into(), name: "Calculator".into(), stamp: 514_229 };
+    let icon = |png: Option<&str>| AppIcon { id: "9f2c51d07a3be846".into(), png: png.map(Into::into) };
+    for (said, response) in [
+        (
+            json!({"type": "apps", "list": {"rev": 8123, "apps": [
+                {"id": "9f2c51d07a3be846", "name": "Calculator", "stamp": 514229}]}}),
+            Response::Apps { list: Some(AppList { rev: 8123, apps: vec![calculator] }) },
+        ),
+        (json!({"type": "apps", "list": null}), Response::Apps { list: None }),
+        (
+            json!({"type": "app_icons", "icons": [{"id": "9f2c51d07a3be846", "png": "AAAA"}]}),
+            Response::AppIcons { icons: vec![icon(Some("AAAA"))] },
+        ),
+        (
+            json!({"type": "app_icons", "icons": [{"id": "9f2c51d07a3be846", "png": null}]}),
+            Response::AppIcons { icons: vec![icon(None)] },
+        ),
+    ] {
+        assert_eq!(serde_json::to_value(&response).unwrap(), said);
+        assert!(serde_json::from_value::<Response>(said).unwrap() == response);
+    }
+
+    let said = json!({"do": "open_app", "id": "9f2c51d07a3be846"});
+    let open = Command::OpenApp { id: "9f2c51d07a3be846".into() };
+    assert_eq!(serde_json::to_value(&open).unwrap(), said);
+    assert_eq!(serde_json::from_value::<Command>(said).unwrap(), open);
+    assert!(open.is_valid());
+    // Never a path, an address or a name: only what an id looks like.
+    for bad in ["", "calc.exe", "9F2C51D07A3BE846", "9f2c51d07a3be84", "9f2c51d07a3be8460", "https://a.test/x"] {
+        assert!(!Command::OpenApp { id: bad.into() }.is_valid(), "{bad}");
+    }
+
+    // An older PC does not speak of it, and an older phone does not mind it.
+    assert!(!serde_json::from_str::<State>(r#"{"volume":50}"#).unwrap().apps);
+    assert_eq!(serde_json::to_value(State { apps: true, ..State::default() }).unwrap()["apps"], json!(true));
+    let newer = json!({"type": "apps", "list": {"rev": 1, "apps": [
+        {"id": "9f2c51d07a3be846", "name": "Calculator", "stamp": 1, "kind": "store"}]}});
+    assert!(serde_json::from_value::<Response>(newer).is_ok());
+}
+
+#[test]
+fn the_names_of_apps_are_never_printed() {
+    let list = AppList { rev: 1, apps: vec![app(1, "Secret Diary")] };
+    let icon = AppIcon { id: "0000000000000001".into(), png: Some("c2VjcmV0".into()) };
+    let printed = format!(
+        "{list:?} {:?} {icon:?} {:?} {:?}",
+        list.apps[0],
+        Response::Apps { list: Some(list.clone()) },
+        Response::AppIcons { icons: vec![icon.clone()] },
+    );
+    assert!(!printed.contains("Diary") && !printed.contains("c2VjcmV0"), "{printed}");
+}
+
+#[test]
+fn the_apps_are_listed_and_opened() {
+    let rig = rig();
+    let mut session = connected(&rig);
+    // Without the right, all three are refused and the connection stays.
+    let unavailable = LinkError::Command(CommandError::Unavailable);
+    assert_eq!(session.apps(0).unwrap_err(), unavailable);
+    assert_eq!(session.app_icons(vec![app(1, "").id]).unwrap_err(), unavailable);
+
+    // A name from the PC is made fit to show.
+    let list = AppList { rev: 7, apps: vec![app(1, "Calculator"), app(2, "Paint\n\u{202e}")] };
+    *rig.pc.apps.lock().unwrap() = Some(list);
+    let got = session.apps(0).unwrap().unwrap();
+    assert_eq!((got.rev, got.apps), (7, vec![app(1, "Calculator"), app(2, "Paint")]));
+    assert_eq!(session.apps(7).unwrap(), None);
+
+    session.run(Command::OpenApp { id: app(1, "").id }).unwrap();
+    let bad = session.run(Command::OpenApp { id: r"C:\Windows\notepad.exe".into() });
+    assert_eq!(bad.unwrap_err(), LinkError::Command(CommandError::Invalid));
+    assert_eq!(rig.pc.ran.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn the_longest_list_fits_in_one_message() {
+    let rig = rig();
+    let mut session = connected(&rig);
+    // The worst names there can be: 64 characters of 4 bytes, and of ones JSON writes as two.
+    for worst in ["\u{1f600}".repeat(64), "\"".repeat(64), "\\\u{1f600}".repeat(40)] {
+        let mut apps: Vec<AppEntry> = (0..500).map(|n| app(n, &worst)).collect();
+        apps.iter_mut().for_each(|a| a.stamp = u32::MAX);
+        apps[3].name = "Calculator".into();
+        *rig.pc.apps.lock().unwrap() = Some(AppList { rev: u64::MAX, apps });
+        let got = session.apps(0).unwrap().unwrap();
+        assert_eq!(got.apps.len(), MAX_APPS, "names get shorter, no app is lost");
+        assert_eq!(got.apps[3].name, "Calculator", "only the long ones get shorter");
+        for (n, a) in got.apps.iter().enumerate().filter(|(n, _)| *n != 3) {
+            assert_eq!(a.id, app(n, "").id);
+            assert!(worst.starts_with(&a.name) && a.name.chars().count() >= 20, "{}", a.name.len());
+        }
+    }
+    // As long as they fit, names stay whole.
+    let whole = "n".repeat(MAX_APP_NAME);
+    *rig.pc.apps.lock().unwrap() = Some(AppList { rev: 1, apps: (0..400).map(|n| app(n, &whole)).collect() });
+    assert!(session.apps(0).unwrap().unwrap().apps.iter().all(|a| a.name == whole));
+}
+
+#[test]
+fn icons_come_as_many_at_a_time_as_fit() {
+    let rig = rig();
+    let mut session = connected(&rig);
+    *rig.pc.apps.lock().unwrap() = Some(AppList { rev: 7, apps: (0..12).map(|n| app(n, "a")).collect() });
+    let ids: Vec<String> = (0..MAX_ICONS).map(|n| app(n, "").id).collect();
+    for (size, fit) in [(1000, 12), (8000, 8), (30_000, 2), (MAX_ICON_PNG.div_ceil(3) * 4, 1)] {
+        *rig.pc.icon_size.lock().unwrap() = size;
+        let got = session.app_icons(ids.clone()).unwrap();
+        assert_eq!(got.len(), fit, "of {size}");
+        for (icon, id) in got.iter().zip(&ids) {
+            assert_eq!((&icon.id, icon.png.as_ref().map(String::len)), (id, Some(size)));
+        }
+    }
+    // One that can never fit is none, so that the phone still gets on.
+    *rig.pc.icon_size.lock().unwrap() = 70_000;
+    assert_eq!(session.app_icons(ids[..1].to_vec()).unwrap(), vec![AppIcon { id: ids[0].clone(), png: None }]);
+    // One that is not there is none, too.
+    *rig.pc.icon_size.lock().unwrap() = 1000;
+    assert_eq!(session.app_icons(vec![app(99, "").id]).unwrap()[0].png, None);
+    assert_eq!(session.app_icons(Vec::new()).unwrap(), Vec::new());
+
+    let refused = LinkError::Command(CommandError::Invalid);
+    assert_eq!(session.app_icons(vec![ids[0].clone(); 13]).unwrap_err(), refused);
+    assert_eq!(session.app_icons(vec![r"C:\secret.txt".into()]).unwrap_err(), refused);
 }
 
 #[test]

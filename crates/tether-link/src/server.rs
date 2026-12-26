@@ -18,8 +18,9 @@ use crate::screen::{self, ScreenAsk, ScreenNo, ScreenSource};
 use crate::store::{clean_name, PairedPhone, PhoneStore};
 use crate::timed::Timed;
 use crate::types::{
-    Battery, Blocked, Command, CommandError, Envelope, InputEvent, MediaAction, Mixer, PcInfo, PhoneMedia, Refusal,
-    Request, Response, State, Stats, WakeTarget, MAX_AWAY, MAX_MIXER_WAIT_SECS, MAX_WAIT_SECS,
+    fit_icons, is_app_id, AppIcon, AppList, Battery, Blocked, Command, CommandError, Envelope, InputEvent, MediaAction,
+    Mixer, PcInfo, PhoneMedia, Refusal, Request, Response, State, Stats, WakeTarget, MAX_AWAY, MAX_ICONS,
+    MAX_MIXER_WAIT_SECS, MAX_WAIT_SECS,
 };
 use crate::{discovery, frame, tls, PROTOCOL};
 
@@ -120,6 +121,17 @@ pub trait Handler: Send + Sync + 'static {
         _timeout: Duration,
         _gone: &dyn Fn() -> bool,
     ) -> Option<Option<Mixer>> {
+        None
+    }
+    /// The PC's apps; `Some(None)` when that is still the list `seen`. Must answer
+    /// within a few seconds. The outer `None`: this phone may not open apps. The link
+    /// makes the list fit.
+    fn apps(&self, _phone: Fingerprint, _seen: u64) -> Option<Option<AppList>> {
+        None
+    }
+    /// The pictures of these apps, in this order; it may stop early, but not before
+    /// the first. `ids` has at most [`MAX_ICONS`] ids. The link sends as many as fit.
+    fn app_icons(&self, _phone: Fingerprint, _ids: &[String]) -> Option<Vec<AppIcon>> {
         None
     }
     /// A phone paired, connected or left.
@@ -532,6 +544,25 @@ fn serve(stream: TcpStream, config: Arc<ServerConfig>, shared: &Shared, id: u64)
                             None => Response::Refused { why: Refusal::Command(CommandError::Unavailable) },
                         }
                     }
+                    Request::Apps { seen } => match shared.handler.apps(phone, seen) {
+                        Some(mut list) => {
+                            if let Some(list) = &mut list {
+                                list.fit();
+                            }
+                            Response::Apps { list }
+                        }
+                        None => Response::Refused { why: Refusal::Command(CommandError::Unavailable) },
+                    },
+                    Request::AppIcons { ids } => {
+                        if ids.len() > MAX_ICONS || !ids.iter().all(|id| is_app_id(id)) {
+                            Response::Refused { why: Refusal::Command(CommandError::Invalid) }
+                        } else {
+                            match shared.handler.app_icons(phone, &ids) {
+                                Some(icons) => Response::AppIcons { icons: fit_icons(icons) },
+                                None => Response::Refused { why: Refusal::Command(CommandError::Unavailable) },
+                            }
+                        }
+                    }
                     Request::Sync { body } => match shared.handler.sync(phone, body) {
                         Some(body) => Response::Sync { body },
                         None => Response::Refused { why: Refusal::Command(CommandError::Unavailable) },
@@ -623,6 +654,7 @@ fn name_of(command: &Command) -> &'static str {
         Command::SetAppMuted { .. } => "app mute",
         Command::SetMicVolume { .. } => "microphone level",
         Command::SetMicMuted { .. } => "microphone mute",
+        Command::OpenApp { .. } => "open an app",
     }
 }
 

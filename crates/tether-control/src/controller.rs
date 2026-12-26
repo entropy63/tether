@@ -494,6 +494,7 @@ impl<M: Machine> Handler for Controller<M> {
             screen: self.inner.hooks.screen_allowed(),
             scales: if input { self.scales() } else { Vec::new() },
             mic: machine.mic(),
+            apps: false,
         }
     }
 
@@ -634,6 +635,7 @@ impl<M: Machine> Handler for Controller<M> {
             Command::SetAppMuted { id, muted } => self.app_sound(id, None, Some(*muted)),
             Command::SetMicVolume { percent } => has_mic().and_then(|()| machine.set_mic_volume(*percent)),
             Command::SetMicMuted { muted } => has_mic().and_then(|()| machine.set_mic_muted(*muted)),
+            Command::OpenApp { .. } => Err(CommandError::Unavailable),
         }
     }
 

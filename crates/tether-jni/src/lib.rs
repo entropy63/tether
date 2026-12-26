@@ -167,6 +167,30 @@ pub extern "system" fn Java_app_tether_phone_core_Native_mixerWait(
 }
 
 #[no_mangle]
+pub extern "system" fn Java_app_tether_phone_core_Native_apps(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    seen: jlong,
+) -> jstring {
+    // As in `mixerWait`: the number may be any 64 bits.
+    let result = api::apps(handle, seen as u64);
+    out(&mut env, result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_app_tether_phone_core_Native_appIcons(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    ids: JString,
+) -> jstring {
+    let ids = text(&mut env, &ids);
+    let result = api::app_icons(handle, &ids);
+    out(&mut env, result)
+}
+
+#[no_mangle]
 pub extern "system" fn Java_app_tether_phone_core_Native_cut(_env: JNIEnv, _class: JClass, handle: jlong) {
     api::cut(handle);
 }

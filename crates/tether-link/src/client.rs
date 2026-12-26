@@ -15,8 +15,8 @@ use crate::pairing::PairCode;
 use crate::store::{clean_name, clean_text};
 use crate::timed::Timed;
 use crate::types::{
-    Battery, Blocked, Envelope, InputEvent, MediaAction, Mixer, PcInfo, PhoneMedia, Refusal, Request, Response, State,
-    Stats, WakeTarget, MAX_APP_ID, MAX_AWAY, MAX_MIXER_APPS,
+    is_app_id, AppIcon, AppList, Battery, Blocked, Envelope, InputEvent, MediaAction, Mixer, PcInfo, PhoneMedia,
+    Refusal, Request, Response, State, Stats, WakeTarget, MAX_APP_ID, MAX_AWAY, MAX_MIXER_APPS,
 };
 use crate::{discovery, frame, tls, Command, DISCOVERY_PORT, PROTOCOL};
 
@@ -418,6 +418,33 @@ impl Session {
                 }
                 mixer
             })),
+            _ => Err(LinkError::Protocol),
+        }
+    }
+
+    /// The PC's apps, or `None` when that is still the list `seen` (0: none). Names are
+    /// made fit to show. Only when its state says `apps`.
+    pub fn apps(&mut self, seen: u64) -> Result<Option<AppList>, LinkError> {
+        match self.request(Request::Apps { seen })? {
+            Response::Apps { list } => Ok(list.map(|mut list| {
+                list.apps.retain(|app| is_app_id(&app.id));
+                list.fit();
+                list
+            })),
+            _ => Err(LinkError::Protocol),
+        }
+    }
+
+    /// The pictures of at most [`MAX_ICONS`] of them, in this order. There may be fewer
+    /// than asked for: ask again for the rest.
+    ///
+    /// [`MAX_ICONS`]: crate::types::MAX_ICONS
+    pub fn app_icons(&mut self, ids: Vec<String>) -> Result<Vec<AppIcon>, LinkError> {
+        match self.request(Request::AppIcons { ids })? {
+            Response::AppIcons { mut icons } => {
+                icons.retain(|icon| is_app_id(&icon.id));
+                Ok(icons)
+            }
             _ => Err(LinkError::Protocol),
         }
     }

@@ -176,6 +176,20 @@ pub fn mixer_wait(handle: i64, secs: u32, seen: u64) -> String {
     with(handle, |s| s.mixer_wait(secs, seen))
 }
 
+/// `ok` is `{"rev":8123,"apps":[{"id":…,"name":…,"stamp":…}]}`, or `null` when that is
+/// still the list `seen`. Only for a PC whose state says `apps`.
+pub fn apps(handle: i64, seen: u64) -> String {
+    with(handle, |s| s.apps(seen))
+}
+
+/// `ids` is such as `["9f2c51d07a3be846"]`, at most 12. `ok` is a list such as
+/// `[{"id":"9f2c51d07a3be846","png":"<base64>"}]`, `png` null without a picture. There may
+/// be fewer than asked for: ask again for the rest.
+pub fn app_icons(handle: i64, ids: &str) -> String {
+    let Ok(ids) = serde_json::from_str::<Vec<String>>(ids) else { return error("invalid") };
+    with(handle, |s| s.app_icons(ids))
+}
+
 pub fn close(handle: i64) {
     lock(sessions()).remove(&handle);
     lock(closers()).remove(&handle);
