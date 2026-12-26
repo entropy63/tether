@@ -38,6 +38,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -51,6 +52,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -350,7 +352,7 @@ private fun HeaderRow(
 ) {
     val colors = LocalColors.current
     Row(
-        Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 4.dp, bottom = 8.dp),
+        Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(HEADER_GAP),
     ) {
@@ -376,7 +378,8 @@ private fun HeaderRow(
                 fill = if (air.on) colors.selected else colors.card,
                 ink = if (air.on) colors.onSelected else colors.text,
                 Modifier.toggleable(value = air.on, role = Role.Switch, onValueChange = air.switch),
-                if (air.on) Modifier.border(1.5.dp, colors.accent, shape) else Modifier,
+                high = 40.dp,
+                edge = if (air.on) Modifier.border(1.5.dp, colors.accent, shape) else Modifier,
             )
         }
         ui.screen?.let { on ->
@@ -385,6 +388,7 @@ private fun HeaderRow(
                 fill = if (on) colors.accent else colors.card,
                 ink = if (on) colors.onAccent else colors.text,
                 Modifier.toggleable(value = on, enabled = !tuning, role = Role.Switch) { toggleScreen() },
+                high = 40.dp,
                 // While tuning there is no picture for it to show or hide.
                 faded = tuning,
             )
@@ -396,6 +400,8 @@ private fun HeaderRow(
             fill = if (lit) colors.accent else colors.card,
             ink = if (lit) colors.onAccent else colors.text,
             Modifier.toggleable(tuning, role = Role.Button) { toggleTuning() },
+            // Alone in a small window it must not cost a row.
+            high = 0.dp,
         )
     }
 }
@@ -407,18 +413,25 @@ private fun HeaderButton(
     description: String,
     fill: Color,
     ink: Color,
-    touch: Modifier,
+    modifier: Modifier,
+    /** What the row gives it of its height; the rest is taken from the margins above and below. */
+    high: Dp,
     edge: Modifier = Modifier,
     faded: Boolean = false,
 ) {
     Box(
         Modifier
+            .layout { measurable, constraints ->
+                val all = measurable.measure(constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity))
+                val given = high.roundToPx()
+                layout(all.width, given) { all.place(0, (given - all.height) / 2) }
+            }
             .alpha(if (faded) FADED else 1f)
             .size(HEADER_BUTTON)
             .clip(RoundedCornerShape(14.dp))
             .background(fill)
             .then(edge)
-            .then(touch)
+            .then(modifier)
             .semantics { contentDescription = description },
         Alignment.Center,
     ) { Glyph(icon, size, ink) }

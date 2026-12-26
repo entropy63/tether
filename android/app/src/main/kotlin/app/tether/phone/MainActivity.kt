@@ -48,9 +48,12 @@ class MainActivity : ComponentActivity(), GivesVolumeKeys {
         }
     }
 
-    // Before anything else has it: Android changes the sound with what nobody took.
-    override fun dispatchKeyEvent(event: KeyEvent) =
-        volumeKeys?.invoke(event) == true || super.dispatchKeyEvent(event)
+    // Android changes the sound with what is not taken here.
+    override fun onKeyDown(keyCode: Int, event: KeyEvent) =
+        volumeKeys?.invoke(event) == true || super.onKeyDown(keyCode, event)
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent) =
+        volumeKeys?.invoke(event) == true || super.onKeyUp(keyCode, event)
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)

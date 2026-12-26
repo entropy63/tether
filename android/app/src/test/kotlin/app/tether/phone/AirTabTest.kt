@@ -220,8 +220,7 @@ class AirTabTest {
     private fun press(code: Int, down: Boolean, repeat: Int = 0) {
         val now = SystemClock.uptimeMillis()
         compose.runOnUiThread {
-            behind?.requestFocus()
-            compose.activity.dispatchKeyEvent(
+            passed = !compose.activity.dispatchKeyEvent(
                 KeyEvent(now, now, if (down) KeyEvent.ACTION_DOWN else KeyEvent.ACTION_UP, code, repeat),
             )
         }
@@ -492,24 +491,11 @@ class AirTabTest {
 
     // The volume buttons.
 
-    private var behind: View? = null
+    /** What was not taken and so is Android's. */
+    private var passed = false
 
-    /** Whether Android itself would have got the key. */
-    private fun reachesAndroid(): () -> Boolean {
-        var reached = false
-        compose.runOnUiThread {
-            // A view that has the focus gets what the activity passes on.
-            behind = View(compose.activity).apply {
-                isFocusableInTouchMode = true
-                setOnKeyListener { _, _, _ ->
-                    reached = true
-                    false
-                }
-                compose.activity.addContentView(this, ViewGroup.LayoutParams(1, 1))
-            }
-        }
-        return { reached.also { reached = false } }
-    }
+    /** Whether Android itself got the last key. */
+    private fun reachesAndroid(): () -> Boolean = { passed.also { passed = false } }
 
     private val both = listOf(
         Triple(KeyEvent.KEYCODE_VOLUME_UP, LEFT_DOWN, LEFT_UP), Triple(KeyEvent.KEYCODE_VOLUME_DOWN, RIGHT_DOWN, RIGHT_UP),
@@ -528,6 +514,15 @@ class AirTabTest {
             assertEquals("[$up]", pc.all())
             assertFalse("no volume bar", android())
         }
+        // Also while one types: then another view has the keys first.
+        compose.onNodeWithText("Show keyboard").performClick()
+        compose.waitForIdle()
+        pc.all()
+        press(KeyEvent.KEYCODE_VOLUME_UP, down = true)
+        assertEquals("[$LEFT_DOWN]", pc.all())
+        press(KeyEvent.KEYCODE_VOLUME_UP, down = false)
+        assertEquals("[$LEFT_UP]", pc.all())
+        assertFalse(android())
         // Holding drags.
         press()
         press(KeyEvent.KEYCODE_VOLUME_UP, down = true)

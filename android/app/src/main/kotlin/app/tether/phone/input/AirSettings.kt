@@ -2,6 +2,7 @@ package app.tether.phone.input
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.core.content.edit
 
 /** When the pointer follows the phone: while a finger rests on the circle, or from one tap to the next. */
 enum class AirMove(val id: String) { Hold("hold"), Toggle("toggle") }
@@ -40,9 +41,9 @@ class AirPrefs(context: Context) {
     /** Something of another type under that name is as good as nothing. */
     private fun <T> get(read: SharedPreferences.() -> T?): T? = runCatching { prefs.read() }.getOrNull()
 
-    fun save(settings: AirSettings) = prefs.edit()
-        .putString("move", settings.move.id)
-        .putString("click", settings.click.id)
-        .putInt("speed", settings.speed)
-        .apply()
+    fun save(settings: AirSettings) = prefs.edit {
+        putString("move", settings.move.id)
+        putString("click", settings.click.id)
+        putInt("speed", settings.speed)
+    }
 }
