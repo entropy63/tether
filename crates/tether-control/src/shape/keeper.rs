@@ -500,6 +500,16 @@ impl Shaper {
             return false;
         }
         let state = &mut *state;
+        if state.hold.is_none() {
+            let Some(left) = &mut state.left else { return true };
+            let key = self.0.display.now().and_then(|all| all.into_iter().find(|m| (m.x, m.y) == at)).map(|m| m.key);
+            if let Some(key) = key {
+                left.beside(&key, percent);
+                state.file.held.clone_from(&state.left);
+                self.0.save(&state.file);
+            }
+            return true;
+        }
         let Some(hold) = &mut state.hold else { return true };
         let key = self.0.display.now().and_then(|all| all.into_iter().find(|m| (m.x, m.y) == at)).map(|m| m.key);
         let Some(key) = key.filter(|key| *key != hold.held.key) else { return true };
@@ -612,9 +622,9 @@ impl Shaper {
         // One that is there again gets what it had, if that can be now.
         self.0.settle(&mut state);
         // One that is there and has to wait would stay as the phone left it, and nothing would say so.
-        let wait = state.here.is_some() || self.0.display.full_screen();
-        let there = self.0.display.now().filter(|_| wait).unwrap_or_default();
-        self.0.drop_notes(&mut state, |h| find(&there, &h.key).is_none());
+        if let Some(there) = self.0.display.now() {
+            self.0.drop_notes(&mut state, |h| find(&there, &h.key).is_none());
+        }
         if state.hold.is_some() || state.here.is_some() || state.left.is_some() {
             // One of them may be in use.
             return false;

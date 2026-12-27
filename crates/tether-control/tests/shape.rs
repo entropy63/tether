@@ -3614,3 +3614,42 @@ fn forgetting_first_puts_back_what_is_there_again() {
     assert_eq!(all_of_it(&rig), before);
     assert!(!rig.shaper.waits());
 }
+
+/// Another program, such as a remote desktop, has given the monitor a size of its own: it is there, but cannot be put right yet.
+#[test]
+fn forgetting_beside_a_remote_desktop_does_not_leave_a_screen_as_the_phone_had_it() {
+    let rig = sized_rig(|_| {});
+    let before = all_of_it(&rig);
+    left_while_away(&rig);
+    plug_in(&rig);
+    rig.screens.world(|w| w.now[1] = Monitor { width: 1280, height: 720, signal: (1280, 720), region: [0, 0, 1280, 720], ..w.now[1].clone() });
+    rig.shaper.look_again();
+    rig.until_quiet();
+    assert!(!rig.shaper.forget());
+    assert!(rig.shaper.waits());
+    rig.screens.world(|w| w.now = w.saved.clone());
+    rig.shaper.look_again();
+    rig.until_quiet();
+    assert_eq!(all_of_it(&rig), before);
+}
+
+/// One monitor's size could not go back yet when the scale tried on another one ended: the button does not bring that scale back.
+#[test]
+fn a_scale_that_was_only_tried_does_not_come_back_with_a_size_that_goes_later() {
+    let rig = sized_rig(|_| {});
+    let before = all_of_it(&rig);
+    let (pc, app) = joined(&rig, 4_000);
+    pc.run(&scale_at(LEFT, 175)).unwrap();
+    app.watch(&pc, MAIN);
+    rig.until_noted();
+    rig.screens.world(|w| w.keeps_hdr = true);
+    *app.lease.lock().unwrap() = None;
+    rig.pass(3_000);
+    rig.until_quiet();
+    rig.until("the tried scale back", || rig.screens.world(|w| w.looks[0].percent) == Some(150));
+    std::thread::sleep(Duration::from_millis(200));
+    rig.screens.world(|w| w.keeps_hdr = false);
+    rig.shaper.back();
+    rig.until_quiet();
+    assert_eq!(all_of_it(&rig), before);
+}
