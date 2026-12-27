@@ -102,6 +102,10 @@ impl Hooks for AppHooks {
         shape::unkept(&self.0, at, percent)
     }
 
+    fn beside(&self, at: (i32, i32), percent: u16, set: &dyn Fn() -> bool) -> bool {
+        shape::beside(&self.0, at, percent, set)
+    }
+
     fn before_power(&self) {
         shape::before_power(&self.0);
     }
@@ -956,7 +960,7 @@ pub fn phones_set_shape(app: AppHandle, on: bool) -> Result<PhonesView, String> 
 #[tauri::command(async)]
 pub fn phones_forget_shapes(app: AppHandle) -> Result<PhonesView, String> {
     if !shape::forget(&app) {
-        return Err("Not all of them could be removed. Turn on every monitor and try again.".into());
+        return Err("Not all of them could be removed. Turn on every monitor, close what fills the screen, and try again.".into());
     }
     Ok(app.state::<Phones>().view(false))
 }

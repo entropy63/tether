@@ -499,12 +499,14 @@ pub struct FakeApp {
     /// That size is over by the time a scale is to be set.
     pub over: Arc<AtomicBool>,
     /// What the app does before the PC sleeps or is turned off.
-    pub before_power: Arc<Mutex<Option<Box<dyn Fn() + Send>>>>,
+    pub before_power: Arc<Mutex<Option<Does>>>,
     /// Why a phone could not be the gamepad.
     pub refused: Arc<Mutex<Vec<PadNo>>>,
     /// Times told that the timer is not as it was.
     pub timers: Arc<AtomicUsize>,
 }
+
+type Does = Box<dyn Fn() + Send>;
 
 impl Hooks for FakeApp {
     fn timer_changed(&self) {

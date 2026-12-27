@@ -170,6 +170,28 @@ fn a_scale_for_a_size_that_is_just_over_is_not_set() {
     assert_eq!(rig.pc.take_input(), ["scale 0 0 125"]);
 }
 
+/// F6: just at its time the size is going back, or whoever has it is busy.
+#[test]
+fn a_scale_that_cannot_go_back_at_its_time_goes_back_a_little_later() {
+    for size_goes in [false, true] {
+        let mut rig = quick();
+        rig.session.run(SET).unwrap();
+        *rig.app.viewing.lock().unwrap() = Some(1);
+        rig.app.over.store(true, Ordering::SeqCst);
+        std::thread::sleep(Duration::from_millis(700));
+        assert_eq!((rig.pc.input(), told(&rig).1), (vec!["scale 0 0 125".to_string()], vec![]));
+        if size_goes {
+            *rig.app.viewing.lock().unwrap() = None;
+            wait_until(|| rig.pc.input().len() == 2);
+            assert_eq!(rig.pc.take_input(), ["scale 0 0 125", "scale 0 0 150"]);
+        } else {
+            rig.app.over.store(false, Ordering::SeqCst);
+            wait_until(|| told(&rig).1 == [150]);
+            assert_eq!(rig.pc.take_input(), ["scale 0 0 125"]);
+        }
+    }
+}
+
 #[test]
 fn another_size_begins_with_the_scale_it_has() {
     let mut rig = rig();

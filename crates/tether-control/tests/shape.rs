@@ -463,6 +463,16 @@ impl Rig {
         *self.now.lock().unwrap() += Duration::from_millis(millis);
         std::thread::sleep(Duration::from_millis(60));
     }
+    /// Hours pass until nothing is tried again any more. How many.
+    fn until_given_up(&self, shaper: &Shaper) -> u32 {
+        for hours in 1..200 {
+            self.pass(3_600_000);
+            if !shaper.asks().1 {
+                return hours;
+            }
+        }
+        panic!("still tried: {:?}", self.done());
+    }
     fn until(&self, what: &str, is: impl Fn() -> bool) {
         let start = Instant::now();
         while !is() {
@@ -489,8 +499,14 @@ impl Rig {
         std::fs::read(self.dir.path().join("launches")).map_or(0, |b| b.len())
     }
     fn record(&self) -> String {
-        let note = std::fs::read_to_string(self.dir.path().join("shape.json")).unwrap_or_default();
-        note.split_whitespace().collect()
+        loop {
+            match std::fs::read_to_string(self.dir.path().join("shape.json")) {
+                Ok(note) => return note.split_whitespace().collect(),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return String::new(),
+                // A virus scanner may have it just then.
+                Err(_) => std::thread::sleep(Duration::from_millis(5)),
+            }
+        }
     }
 }
 
@@ -1392,8 +1408,36 @@ fn a_scale_chosen_after_both_had_ended_is_not_undone_at_the_next_start() {
         rig.screens.world(|w| w.looks[1].percent = Some(is));
         let next = shaper(rig.dir.path(), "next", options(Arc::new(Instant::now)), |_| {});
         rig.until("quiet", || next.runs() == (false, 0));
-        assert_eq!(rig.screens.world(|w| w.looks[1].percent), Some(becomes));
+        assert_eq!(rig.screens.world(|w| w.looks[1].percent), Some(becomes), "{is}: {}", rig.record());
     }
+}
+
+/// A virus scanner or a backup has the note open for itself as Tether starts.
+#[cfg(windows)]
+#[test]
+fn a_note_that_cannot_be_read_at_once_is_not_lost() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let rig = kept_rig();
+    let before = all_of_it(&rig);
+    let lease = rig.want();
+    rig.until_noted();
+    let (note, shaped) = (rig.record(), rig.screens.world(|w| (w.now.clone(), w.looks.clone())));
+    drop(lease);
+    rig.shaper.back();
+    rig.until_back();
+    let path = rig.dir.path().join("shape.json");
+    std::fs::write(&path, note).unwrap();
+    rig.screens.world(|w| (w.now, w.looks) = shaped);
+    let mut alone = std::fs::OpenOptions::new();
+    let held = alone.read(true).share_mode(0).open(&path).unwrap();
+    let free = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(400));
+        drop(held);
+    });
+    let next = shaper(rig.dir.path(), "next", options(Arc::new(Instant::now)), |_| {});
+    rig.until("quiet", || next.runs() == (false, 0));
+    free.join().unwrap();
+    assert_eq!(all_of_it(&rig), before);
 }
 
 /// m4.
@@ -2977,9 +3021,7 @@ fn a_look_that_is_not_told_when_the_monitor_returns_is_not_a_choice() {
     rig.screens.world(|w| (w.looks[1].percent, w.keeps_scale) = (None, true));
     rig.shaper.look_again();
     rig.until_quiet();
-    for _ in 0..20 {
-        rig.pass(3_600_000);
-    }
+    rig.until_given_up(&rig.shaper);
     rig.screens.world(|w| (w.looks[1].percent, w.keeps_scale) = (Some(100), false));
     rig.pass(3_600_000);
     assert_eq!((rig.screens.world(|w| w.looks[1].percent), rig.bar()), (Some(100), Told::Stuck));
@@ -3054,6 +3096,33 @@ fn a_shape_on_trial_goes_back_under_a_game_however_it_ends() {
     rig.until_back();
 }
 
+/// F7: both processes died before the note said that the shape was on.
+#[test]
+fn a_shape_on_trial_does_not_wait_for_a_game_at_the_next_start() {
+    let rig = rig();
+    let lease = rig.want();
+    let note = rig.record().replace("\"on\":true", "\"on\":false");
+    assert!(note.contains("\"trial\":true"));
+    let shaped = rig.screens.world(|w| w.now.clone());
+    drop(lease);
+    rig.shaper.back();
+    rig.until_back();
+    for (trial, waits) in [(true, false), (false, true)] {
+        let note = note.replace("\"trial\":true", &format!("\"trial\":{trial}"));
+        std::fs::write(rig.dir.path().join("shape.json"), note).unwrap();
+        rig.screens.world(|w| (w.now, w.full_screen) = (shaped.clone(), true));
+        let next = shaper(rig.dir.path(), "next", options(Arc::new(Instant::now)), |_| {});
+        if waits {
+            std::thread::sleep(Duration::from_millis(500));
+            assert!(rig.matched());
+        } else {
+            rig.until("back", || !rig.matched());
+        }
+        rig.screens.world(|w| w.full_screen = false);
+        rig.until("back", || !rig.matched() && next.runs() == (false, 0));
+    }
+}
+
 /// N9: pressed twice, and the second time there was nothing left to do.
 #[test]
 fn a_press_too_many_is_not_kept_for_another_time() {
@@ -3086,9 +3155,10 @@ fn put_back_during_the_pause_the_waiting_size_does_not_come() {
         let options = Options { pause: Duration::from_secs(2), ..options(Arc::new(move || *now.lock().unwrap())) };
         let shaper = Arc::new(shaper(rig.dir.path(), "tether", options, |_| {}));
         let _first = shaper.want(MAIN, SIZE);
-        let other = shaper.clone();
+        let (other, asked) = (shaper.clone(), shaper.asks().0);
         let asks = std::thread::spawn(move || other.want(MAIN, PcSize { width: 1280, height: 720 }));
-        std::thread::sleep(Duration::from_millis(300));
+        // It has asked, and from then on it waits: whoever asks later is not to be put off.
+        rig.until("asked", || shaper.asks().0 > asked);
         how(&shaper);
         rig.pass(2_100);
         let second = asks.join().unwrap();
@@ -3110,11 +3180,11 @@ fn put_back_while_the_last_size_goes_the_next_one_does_not_come() {
         rig.screens.world(|w| w.refuses = 1_000);
         drop(first);
         rig.pass(3_000);
-        let other = shaper.clone();
+        let (other, asked) = (shaper.clone(), shaper.asks().0);
         let asks = std::thread::spawn(move || other.want(MAIN, wish));
-        std::thread::sleep(Duration::from_millis(100));
-        rig.screens.world(|w| w.refuses = 0);
+        rig.until("asked", || shaper.asks().0 > asked);
         shaper.back();
+        rig.screens.world(|w| w.refuses = 0);
         let second = asks.join().unwrap();
         assert_eq!((second.0, second.1.is_none()), (word, true));
         rig.until("back", || rig.size("main") == (2560, 1440) && shaper.runs() == (false, 0));
@@ -3143,10 +3213,7 @@ fn a_monitor_that_returned_under_a_game_is_looked_at_a_few_times_more() {
     rig.screens.world(|w| w.full_screen = true);
     plug_in(&rig);
     rig.shaper.look_again();
-    // More than the five, as a busy PC may sleep through one or the other.
-    for _ in 0..20 {
-        rig.pass(3_600_000);
-    }
+    assert!(rig.until_given_up(&rig.shaper) >= 5);
     rig.screens.world(|w| w.full_screen = false);
     rig.pass(3_600_000);
     assert!(rig.shaper.waits() && all_of_it(&rig) != before);
@@ -3189,12 +3256,15 @@ fn what_a_scale_was_before_it_was_tried_comes_back_with_the_size() {
             rig.screens.world(|w| w.looks[1].percent = Some(150));
             let lease = rig.resize(SIZE);
             assert!(!rig.shaper.unkept(LEFT, 125), "another monitor");
+            // Writing the note can hold up a busy disk for seconds. "No" is "not now" then, and
+            // whoever asks does so again, as the controller does.
+            let unkept = || rig.until("noted as not kept", || rig.shaper.unkept(MAIN, 125));
             if early {
-                assert!(rig.shaper.unkept(MAIN, 125));
+                unkept();
             }
             rig.until_noted();
             if !early {
-                assert!(rig.shaper.unkept(MAIN, 125));
+                unkept();
             }
             let note = rig.record();
             match how {
@@ -3327,6 +3397,9 @@ impl tether_control::Hooks for App {
     fn unkept(&self, at: (i32, i32), percent: u16) -> bool {
         self.shaper.unkept(at, percent)
     }
+    fn beside(&self, at: (i32, i32), percent: u16, set: &dyn Fn() -> bool) -> bool {
+        self.shaper.beside(at, percent, set)
+    }
     fn before_power(&self) {
         self.shaper.before_power();
     }
@@ -3412,6 +3485,32 @@ fn a_scale_nobody_kept_goes_back_wherever_its_monitor_is_by_then() {
     }
 }
 
+/// The scale of the one monitor goes back while the other one begins a size, or ends it.
+#[test]
+fn a_scale_and_a_size_that_end_together_do_not_spoil_each_other() {
+    for begins in [true, false] {
+        let rig = sized_rig(|_| {});
+        let before = all_of_it(&rig);
+        let (pc, app) = joined(&rig, if begins { 300 } else { 2_000 });
+        let tried = Instant::now();
+        pc.run(&scale_at(LEFT, 175)).unwrap();
+        rig.screens.world(|w| w.slow = if begins { 600 } else { 0 });
+        app.watch(&pc, MAIN);
+        rig.until_noted();
+        if !begins {
+            // The time of the scale is up in the middle of the change back.
+            rig.screens.world(|w| w.slow = 1_500);
+            std::thread::sleep(Duration::from_millis(1_200).saturating_sub(tried.elapsed()));
+        }
+        *app.lease.lock().unwrap() = None;
+        rig.pass(3_000);
+        rig.until_own();
+        rig.until("as before", || all_of_it(&rig) == before);
+        std::thread::sleep(Duration::from_millis(500));
+        assert_eq!(all_of_it(&rig), before, "begins: {begins}");
+    }
+}
+
 /// F4: also when Windows refuses the size.
 #[test]
 fn a_scale_that_is_kept_while_a_size_begins_is_kept() {
@@ -3470,9 +3569,7 @@ fn a_scale_from_the_phone_is_no_choice_of_the_owner_when_the_monitor_returns() {
             next.look_again();
             rig.until("quiet", || next.runs() == (false, 0));
             // Nobody can tell whose it is: it stays, the bar says so, and a press puts it back.
-            for _ in 0..8 {
-                rig.pass(3_600_000);
-            }
+            rig.until_given_up(&next);
             assert_eq!(rig.screens.world(|w| w.looks[1].percent), Some(200), "phone {phone}, off {off}");
             assert_eq!(rig.record().contains("\"before\""), phone, "phone {phone}, off {off}");
             next.back();
@@ -3480,6 +3577,24 @@ fn a_scale_from_the_phone_is_no_choice_of_the_owner_when_the_monitor_returns() {
             assert_eq!(all_of_it(&rig) == before, phone, "phone {phone}, off {off}");
         }
     }
+}
+
+/// F3: nor what has to wait for the end of a film.
+#[test]
+fn forgetting_during_a_film_does_not_leave_a_screen_as_the_phone_had_it() {
+    let rig = sized_rig(|_| {});
+    let before = all_of_it(&rig);
+    left_while_away(&rig);
+    rig.screens.world(|w| w.full_screen = true);
+    plug_in(&rig);
+    rig.shaper.look_again();
+    assert!(!rig.shaper.forget());
+    assert!(rig.shaper.waits());
+    rig.screens.world(|w| w.full_screen = false);
+    rig.shaper.look_again();
+    rig.until_own();
+    assert_eq!(all_of_it(&rig), before);
+    assert!(rig.shaper.forget() && !rig.shaper.waits());
 }
 
 /// F3: only what is still away is forgotten, not what can be put right now.

@@ -141,6 +141,14 @@ pub fn unkept(app: &AppHandle, at: (i32, i32), percent: u16) -> bool {
     app.try_state::<Shaper>().is_some_and(|s| s.unkept(at, percent))
 }
 
+/// A scale nobody kept goes back on a screen that has its own size.
+pub fn beside(app: &AppHandle, at: (i32, i32), percent: u16, set: &dyn Fn() -> bool) -> bool {
+    match app.try_state::<Shaper>() {
+        Some(shaper) => shaper.beside(at, percent, set),
+        None => set(),
+    }
+}
+
 /// The phone's answer to the trial.
 pub fn keep(app: &AppHandle, keep: bool) -> Result<(), CommandError> {
     let shaper = app.try_state::<Shaper>().ok_or(CommandError::Unavailable)?;

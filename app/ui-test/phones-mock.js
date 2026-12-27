@@ -154,7 +154,7 @@
       return view();
     },
     phones_forget_shapes() {
-      if (config.keepsSizes) throw "Not all of them could be removed. Turn on every monitor and try again.";
+      if (config.keepsSizes) throw "Not all of them could be removed. Turn on every monitor, close what fills the screen, and try again.";
       state.shape_sizes = false;
       return view();
     },

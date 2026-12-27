@@ -447,10 +447,13 @@ pub(super) fn has_others(display: &dyn Display, held: &Held) -> bool {
     if !held.old {
         return false;
     }
+    let now = display.now();
     if display.full_screen() {
-        return true;
+        // Nobody has said that it looks right: the monitor may be black, also under a game.
+        let on_trial = held.trial && held.last.is_none() && now.is_some_and(|now| is_ours(&now, held));
+        return !on_trial;
     }
-    let (Some(now), Some(saved)) = (display.now(), display.saved()) else { return false };
+    let (Some(now), Some(saved)) = (now, display.saved()) else { return false };
     let last = held.last.as_ref();
     // Neither the phone's, unless the last try had ended that, nor as Tether itself had to leave
     // them; and what is there after both
@@ -785,6 +788,8 @@ pub(super) enum Order {
     Kept,
     /// See [`Held::scale`].
     Scaled { percent: Option<u16>, own: Option<u16> },
+    /// See [`Held::beside`].
+    Beside { key: String, percent: u16 },
     /// Take these sizes off the driver's list.
     Forget { sizes: Vec<Size> },
     /// Put this back. Tether could not, and is being closed.
@@ -1023,6 +1028,7 @@ pub fn guard(
         match next {
             Ok(Order::Kept) => held.trial = false,
             Ok(Order::Scaled { percent, own }) => held.scale(percent, own),
+            Ok(Order::Beside { key, percent }) => held.beside(&key, percent),
             Err(RecvTimeoutError::Timeout) => {
                 settled = true;
                 say(Word::Settled { windows: held.settled.clone(), looks: held.settled_looks.clone() });
@@ -1047,6 +1053,7 @@ pub fn guard(
                 return if asked { Said::Back } else { Said::Nothing };
             }
             Ok(Order::Scaled { percent, own }) => held.scale(percent, own),
+            Ok(Order::Beside { key, percent }) => held.beside(&key, percent),
             Ok(Order::Leave) => {
                 leave = true;
                 return Said::Leave;
@@ -1074,6 +1081,13 @@ impl Held {
         let look = self.looks.iter_mut().find(|l| l.key == self.key);
         if let Some((look, own)) = look.zip(own) {
             self.replaced = look.percent.replace(own);
+        }
+    }
+
+    /// Another monitor has this scale again: the one it had when this began was not kept.
+    pub(super) fn beside(&mut self, key: &str, percent: u16) {
+        if let Some(look) = self.looks.iter_mut().find(|l| l.key == key && key != self.key) {
+            look.percent = Some(percent);
         }
     }
 

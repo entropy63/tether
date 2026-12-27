@@ -89,6 +89,12 @@ pub trait Hooks: Send + Sync + 'static {
     fn unkept(&self, _at: (i32, i32), _percent: u16) -> bool {
         false
     }
+    /// `set` gives the screen with its corner at `at`, which no viewing has, this scale back. If
+    /// another screen has a size for a while, or is just going back, neither spoils the other.
+    /// False: it could not be done now.
+    fn beside(&self, _at: (i32, i32), _percent: u16, set: &dyn Fn() -> bool) -> bool {
+        set()
+    }
     /// The PC is about to sleep, restart or shut down because someone asked Tether for it: what a
     /// screen has for a while only goes back first. May take a few seconds.
     fn before_power(&self) {}
@@ -172,6 +178,10 @@ struct Slot {
     timer: Option<Timer>,
 }
 
+/// So often, and with such a pause, is a scale put back that could not be at its time.
+const UNSCALES: u32 = 60;
+const UNSCALE_AGAIN: Duration = Duration::from_millis(500);
+
 /// A display scale that is not kept yet.
 struct Undo {
     /// The screen's corner then.
@@ -228,25 +238,54 @@ impl<M: Machine> Inner<M> {
     }
 
     /// A scale that was not kept goes back, unless the size it was for has gone, and it as well.
-    fn unscale(&self, key: &str, undo: &Undo) {
-        let Some(at) = self.corner_of(key, undo.at) else { return };
-        let goes = match (undo.viewing, self.hooks.viewing(at)) {
-            (None, None) => true,
+    /// False: that could not be done, nor noted for later. It may be just the moment in which the
+    /// screens change.
+    fn unscale(&self, key: &str, undo: &Undo) -> bool {
+        let Some(at) = self.corner_of(key, undo.at) else { return false };
+        match (undo.viewing, self.hooks.viewing(at)) {
+            (None, None) => self.hooks.beside(at, undo.percent, &|| self.rescale(key, undo)),
             // Not now, but with the screen's own size.
-            (None, Some(_)) => {
-                self.hooks.unkept(at, undo.percent);
-                false
-            }
-            (was, is) => was == is && self.hooks.scaled(at, undo.percent),
-        };
-        if goes {
-            let _ = self.machine.set_scale(at.0, at.1, undo.percent);
+            (None, Some(_)) => self.hooks.unkept(at, undo.percent),
+            (was, is) if was != is => true,
+            _ => self.hooks.scaled(at, undo.percent) && self.rescale(key, undo),
         }
+    }
+
+    fn rescale(&self, key: &str, undo: &Undo) -> bool {
+        let at = self.corner_of(key, undo.at);
+        at.is_some_and(|(x, y)| self.machine.set_scale(x, y, undo.percent).is_ok())
+    }
+
+    /// Have the scale go back at `until` if it is still the same one then, and is not kept. False:
+    /// nobody will see to it.
+    fn unscale_at(self: &Arc<Self>, key: String, until: Instant) -> bool {
+        let waiting = self.clone();
+        let wait = move || {
+            std::thread::sleep(until.saturating_duration_since(Instant::now()));
+            for left in (0..UNSCALES).rev() {
+                {
+                    let mut pending = lock(&waiting.scales);
+                    // A later change has its own wait.
+                    let Some(undo) = pending.get(&key).filter(|u| u.until == until) else { return };
+                    let done = waiting.unscale(&key, undo);
+                    if !done && left == 0 {
+                        log::warn!("control: a display scale that nobody kept could not be put back");
+                        waiting.rescale(&key, undo);
+                    }
+                    if done || left == 0 {
+                        pending.remove(&key);
+                        return;
+                    }
+                }
+                std::thread::sleep(UNSCALE_AGAIN);
+            }
+        };
+        std::thread::Builder::new().name("control-scale".into()).spawn(wait).is_ok()
     }
 
     /// Have `begin` give a screen another size. A scale of its own size that is not kept yet must
     /// not count as what that size had: it comes back with it, and nobody is asked any more.
-    fn with_another_size<T>(&self, begin: impl FnOnce() -> T) -> T {
+    fn with_another_size<T>(self: &Arc<Self>, begin: impl FnOnce() -> T) -> T {
         let (aside, keeps): (Vec<_>, _) = {
             let mut pending = lock(&self.scales);
             (pending.extract_if(|_, undo| undo.viewing.is_none()).collect(), self.keeps.load(Ordering::SeqCst))
@@ -266,10 +305,16 @@ impl<M: Machine> Inner<M> {
             let mut pending = lock(&self.scales);
             if let Some(newer) = pending.get_mut(&key) {
                 newer.percent = undo.percent;
-            } else if undo.until > Instant::now() {
-                pending.insert(key, undo);
-            } else {
-                self.unscale(&key, &undo);
+                continue;
+            }
+            // Whoever waited for its time has gone if that is over: it was not there then.
+            let (until, over) = (undo.until, undo.until <= Instant::now());
+            pending.insert(key.clone(), undo);
+            drop(pending);
+            if over && !self.unscale_at(key.clone(), until) {
+                if let Some(undo) = lock(&self.scales).remove(&key) {
+                    self.unscale(&key, &undo);
+                }
             }
         }
         begun
@@ -578,18 +623,7 @@ impl<M: Machine> Controller<M> {
         let until = Instant::now() + inner.options.scale_keep;
         pending.insert(key.clone(), Undo { at, percent: before, until, viewing });
         drop(pending);
-        let (waiting, of) = (inner.clone(), key.clone());
-        let started = std::thread::Builder::new().name("control-scale".into()).spawn(move || {
-            std::thread::sleep(until.saturating_duration_since(Instant::now()));
-            let mut pending = lock(&waiting.scales);
-            // A later change has its own wait.
-            if pending.get(&of).is_some_and(|u| u.until == until) {
-                if let Some(undo) = pending.remove(&of) {
-                    waiting.unscale(&of, &undo);
-                }
-            }
-        });
-        if started.is_err() {
+        if !inner.unscale_at(key.clone(), until) {
             // Nothing would take it back: take it back now.
             lock(&inner.scales).remove(&key);
             let _ = inner.machine.set_scale(at.0, at.1, before);

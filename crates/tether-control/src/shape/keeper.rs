@@ -166,11 +166,24 @@ impl File {
     }
 }
 
+/// What is noted. Without it a monitor would stay as it is, so a file that another program has for
+/// itself just then, such as a virus scanner, is waited for.
+fn read_note(path: &Path) -> Option<File> {
+    for _ in 0..30 {
+        match std::fs::read(path) {
+            Ok(note) => return serde_json::from_slice(&note).ok(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+            Err(_) => std::thread::sleep(Duration::from_millis(100)),
+        }
+    }
+    log::warn!("shape: the note cannot be read");
+    None
+}
+
 /// Out of the note goes what is put back, unless it is about something else by now. For the
 /// second process, when Tether is gone.
 pub(super) fn strike(path: &Path, held: &Held, outcome: Outcome) {
-    let read: Option<File> = std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok());
-    if let Some(mut file) = read.filter(|f| outcome.is_over() && f.held.as_ref().is_some_and(|h| h.mark == held.mark)) {
+    if let Some(mut file) = read_note(path).filter(|f| outcome.is_over() && f.held.as_ref().is_some_and(|h| h.mark == held.mark)) {
         file.held = None;
         if outcome == Outcome::Away {
             file.wait_for(held.clone());
@@ -329,7 +342,7 @@ impl Shaper {
         path: PathBuf,
         options: Options,
     ) -> Self {
-        let mut file: File = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let mut file = read_note(&path).unwrap_or_default();
         file.away.iter_mut().for_each(|h| h.old = true);
         let (left, added, away) = (file.held.clone(), file.sizes.iter().any(|u| u.added), !file.away.is_empty());
         let inner = Arc::new(Inner {
@@ -478,6 +491,27 @@ impl Shaper {
         self.0.scaled(at, None, |_| Some(percent))
     }
 
+    /// `set` gives the monitor whose corner is at `at` this scale back, which a phone had tried and
+    /// nobody has kept. Not in the middle of another one's going back, which would bring back what
+    /// was tried. False: not now.
+    pub fn beside(&self, at: (i32, i32), percent: u16, set: &dyn Fn() -> bool) -> bool {
+        let Some(mut state) = self.0.state_within(Duration::from_secs(2)) else { return false };
+        if state.here == Some(false) || !set() {
+            return false;
+        }
+        let state = &mut *state;
+        let Some(hold) = &mut state.hold else { return true };
+        let key = self.0.display.now().and_then(|all| all.into_iter().find(|m| (m.x, m.y) == at)).map(|m| m.key);
+        let Some(key) = key.filter(|key| *key != hold.held.key) else { return true };
+        hold.held.beside(&key, percent);
+        if let Some(noted) = &mut state.file.held {
+            noted.beside(&key, percent);
+        }
+        hold.guard.tell(&Order::Beside { key, percent });
+        self.0.save(&state.file);
+        true
+    }
+
     /// The person wants what could not be put back to stay as it is, also while it is still tried.
     pub fn leave_it(&self) {
         let mut state = self.0.state();
@@ -577,7 +611,10 @@ impl Shaper {
         self.0.back(&mut state, true);
         // One that is there again gets what it had, if that can be now.
         self.0.settle(&mut state);
-        self.0.drop_notes(&mut state, |_| true);
+        // One that is there and has to wait would stay as the phone left it, and nothing would say so.
+        let wait = state.here.is_some() || self.0.display.full_screen();
+        let there = self.0.display.now().filter(|_| wait).unwrap_or_default();
+        self.0.drop_notes(&mut state, |h| find(&there, &h.key).is_none());
         if state.hold.is_some() || state.here.is_some() || state.left.is_some() {
             // One of them may be in use.
             return false;
@@ -589,13 +626,21 @@ impl Shaper {
             left.contains(&used.size)
         });
         self.0.save(&state.file);
-        left.is_empty()
+        left.is_empty() && state.file.away.is_empty()
     }
 
     /// Whether a monitor has a phone's shape now, and how many threads see to it (for tests).
     #[doc(hidden)]
     pub fn runs(&self) -> (bool, usize) {
         (self.0.state().hold.is_some(), self.0.threads.load(Ordering::SeqCst))
+    }
+
+    /// How many viewings and people have asked for anything so far, and whether anything is still
+    /// tried again now and then (for tests).
+    #[doc(hidden)]
+    pub fn asks(&self) -> (u64, bool) {
+        let state = self.0.state();
+        (state.asks, state.waiting)
     }
 }
 
@@ -676,7 +721,16 @@ impl Inner {
     fn save(&self, file: &File) -> bool {
         self.added.store(file.sizes.iter().any(|u| u.added), Ordering::SeqCst);
         self.away.store(!file.away.is_empty(), Ordering::SeqCst);
-        write_whole(&self.path, file).map_err(|e| log::warn!("shape: not saved: {}", e.kind())).is_ok()
+        // Another program may have the old one just then.
+        let mut tries = (1..=5).rev().map(|left| (left, write_whole(&self.path, file)));
+        tries.any(|(left, saved)| match saved {
+            Ok(()) => true,
+            Err(e) => {
+                log::warn!("shape: not saved: {}", e.kind());
+                std::thread::sleep(Duration::from_millis(if left > 1 { 50 } else { 0 }));
+                false
+            }
+        })
     }
 
     /// It takes no sizes, and will not until there is another driver.
@@ -1357,8 +1411,7 @@ impl Inner {
 /// nothing new may be begun, since this process is ended soon.
 pub fn leave(display: &dyn Display, sizes: &dyn Sizes, path: &Path, late: &dyn Fn() -> bool) {
     const REST: Duration = Duration::from_millis(250);
-    let read: Option<File> = std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok());
-    let Some(mut file) = read else { return };
+    let Some(mut file) = read_note(path) else { return };
     if let Some(held) = &mut file.held {
         (held.old, held.spent) = (true, Spent::default());
         // What was set since stays, also when nobody can tell who did.
