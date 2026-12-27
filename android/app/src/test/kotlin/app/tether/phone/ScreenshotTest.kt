@@ -1,14 +1,36 @@
 package app.tether.phone
 
+import app.tether.phone.screen.PcScreen
+import app.tether.phone.screen.Quality
+import app.tether.phone.screen.ScreenInfo
+import app.tether.phone.screen.ScreenPhase
+import app.tether.phone.screen.ScreenUi
+import app.tether.phone.ui.screen.FullActions
+import app.tether.phone.ui.screen.FullScreenContent
+import app.tether.phone.ui.screen.PaneUi
+import app.tether.phone.ui.screen.PreviewSettings
+import app.tether.phone.ui.screen.ScreenPane
+import app.tether.phone.ui.screen.ScreenPicker
+import app.tether.phone.ui.screen.ScreenPickerSheet
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.padding
+import app.tether.phone.ui.settings.AwayTile
 import app.tether.phone.ui.settings.QuickSettingsTile
+import app.tether.phone.link.ScreenScale
 import app.tether.phone.link.TvSound
 import app.tether.phone.link.TvSettings
 import app.tether.phone.link.GpuStats
 import app.tether.phone.link.DiskStats
 import app.tether.phone.link.AudioOutput
+import android.graphics.Canvas
+import android.graphics.ColorFilter
+import android.graphics.Paint
+import android.graphics.PixelFormat
+import android.graphics.drawable.Drawable
+import android.view.SurfaceView
+import android.view.View
+import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
@@ -32,11 +54,19 @@ import app.tether.phone.link.PcStats
 import app.tether.phone.link.Usage
 import app.tether.phone.ui.WithBottomBar
 import app.tether.phone.ui.Tab
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.performTouchInput
+import app.tether.phone.ui.keys.AirUi
+import app.tether.phone.ui.keys.ArrangeScreen
 import app.tether.phone.ui.keys.KeysScreen
 import app.tether.phone.ui.keys.KeysUi
+import app.tether.phone.ui.keys.PadLayout
+import app.tether.phone.ui.keys.PadRow
+import app.tether.phone.ui.keys.Strip
 import app.tether.phone.ui.stats.StatsScreen
 import app.tether.phone.ui.stats.StatsUi
 import app.tether.phone.link.LinkUi
+import app.tether.phone.link.Mic
 import app.tether.phone.link.MixerApp
 import app.tether.phone.link.MixerUi
 import app.tether.phone.ui.Sheet
@@ -49,15 +79,20 @@ import app.tether.phone.link.TimerState
 import app.tether.phone.ui.home.HomeActions
 import app.tether.phone.ui.home.HomeScreen
 import app.tether.phone.ui.home.homeUi
+import app.tether.phone.ui.home.micUi
 import app.tether.phone.ui.settings.SettingsActions
 import app.tether.phone.ui.settings.SettingsScreen
 import app.tether.phone.ui.settings.SettingsUi
+import app.tether.phone.ui.settings.ThemeTile
 import app.tether.phone.ui.setup.PairScreen
 import app.tether.phone.ui.setup.PairState
 import app.tether.phone.ui.setup.PairingController
 import app.tether.phone.ui.setup.PairingFlow
 import app.tether.phone.ui.setup.Permission
 import app.tether.phone.ui.setup.PermissionsScreen
+import app.tether.phone.ui.theme.BlackColors
+import app.tether.phone.ui.theme.DarkColors
+import app.tether.phone.ui.theme.LightColors
 import app.tether.phone.ui.theme.LocalColors
 import app.tether.phone.ui.theme.TetherTheme
 import app.tether.phone.widget.ConfirmCard
@@ -66,6 +101,7 @@ import app.tether.phone.ui.clip.SyncSetup
 import app.tether.phone.ui.clip.SetupActions
 import app.tether.phone.ui.settings.CopyCheckTile
 import app.tether.phone.clip.CopyCheck
+import app.tether.phone.clip.SyncStatus
 import app.tether.phone.widget.PlacedSmall
 import app.tether.phone.ui.settings.SmallWidgetTile
 import app.tether.phone.widget.SmallKind
@@ -86,7 +122,11 @@ import org.junit.Test
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.runtime.CompositionLocalProvider
+import app.tether.phone.input.AirMouse
+import app.tether.phone.input.AirMove
+import app.tether.phone.input.AirSettings
 import app.tether.phone.input.Latch
+import app.tether.phone.input.PadSettings
 import app.tether.phone.input.PcModifier
 import org.junit.runner.RunWith
 import org.robolectric.ParameterizedRobolectricTestRunner
@@ -111,6 +151,7 @@ class ScreenshotTest(private val theme: String) {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
     private val dark get() = theme == "dark"
+    private var black by mutableStateOf(false)
     private fun file(name: String) = "${System.getProperty("tether.shots")}/$name-$theme.png"
 
     @Before
@@ -124,7 +165,7 @@ class ScreenshotTest(private val theme: String) {
     private fun show(content: @Composable () -> Unit) {
         scene = content
         compose.setContent {
-            TetherTheme(dark) {
+            TetherTheme(if (black) BlackColors else if (dark) DarkColors else LightColors) {
                 Box(Modifier.fillMaxSize().background(LocalColors.current.window)) { scene() }
             }
         }
@@ -136,10 +177,19 @@ class ScreenshotTest(private val theme: String) {
         captureScreenRoboImage(file(name))
     }
 
+    /** Also in Black. */
+    private fun shots(name: String) {
+        shot(name)
+        if (!dark) return
+        black = true
+        compose.waitForIdle()
+        captureScreenRoboImage("${System.getProperty("tether.shots")}/$name-black.png")
+    }
+
     @Composable
-    private fun Home(phase: Phase, state: PcState? = SampleState, last: PcState? = SampleState) {
+    private fun Home(phase: Phase, state: PcState? = SampleState, last: PcState? = SampleState, pc: String = "My-PC") {
         HomeScreen(
-            homeUi(LinkUi(phase, "Ali-PC", state.takeIf { phase == Phase.Online }, last)),
+            homeUi(LinkUi(phase, pc, state.takeIf { phase == Phase.Online }, last)),
             HomeActions(),
             phoneName = "Galaxy S23 Ultra",
             // 14:05 UTC, 108 seconds after the timer in the sample began.
@@ -150,20 +200,20 @@ class ScreenshotTest(private val theme: String) {
     @Test
     fun home_on() {
         show { Home(Phase.Online) }
-        shot("home-on")
+        shots("home-on")
     }
 
     @Test
     fun home_off() {
         show { Home(Phase.Off) }
-        shot("home-off")
+        shots("home-off")
     }
 
     @Test
     fun home_tv_mode() {
         val tv = SampleState.copy(tvMode = true, lights = false, projection = Projection.SecondOnly)
         show { Home(Phase.Online, tv, tv) }
-        shot("home-tv")
+        shots("home-tv")
     }
 
     // A shorter window, so the page really scrolls and the small header shows.
@@ -180,7 +230,7 @@ class ScreenshotTest(private val theme: String) {
         val waiting = SampleState.copy(timer = TimerState(TimerAction.Sleep, 3600, 3492))
         show { Home(Phase.Online, waiting) }
         compose.onNodeWithText("Cancel").performScrollTo()
-        shot("home-timer-wait")
+        shots("home-timer-wait")
     }
 
     @Test
@@ -188,7 +238,7 @@ class ScreenshotTest(private val theme: String) {
         show { Home(Phase.Online) }
         // The first is the power button; the second belongs to the timer.
         compose.onAllNodesWithText("Shut down")[0].performClick()
-        shot("home-confirm")
+        shots("home-confirm")
     }
 
     @Test
@@ -207,7 +257,7 @@ class ScreenshotTest(private val theme: String) {
     @Test
     fun pairing() {
         show { PairScreen(PairState.Scanning, Permission.Allowed, Permission.Allowed, {}, {}, {}, {}) }
-        shot("pairing")
+        shots("pairing")
     }
 
     @Test
@@ -225,20 +275,20 @@ class ScreenshotTest(private val theme: String) {
 
     @Test
     fun pairing_confirm() {
-        asked(null, "Ali-PC")
+        asked(null, "My-PC")
         shot("pairing-confirm")
     }
 
     @Test
     fun pairing_replace() {
-        asked("Ali-PC", "Office-PC")
+        asked("My-PC", "Office-PC")
         shot("pairing-replace")
     }
 
     @Test
     fun pairing_waiting() {
         show {
-            PairScreen(PairState.Waiting("Ali-PC"), Permission.Allowed, Permission.Allowed, {}, {}, {}, {})
+            PairScreen(PairState.Waiting("My-PC"), Permission.Allowed, Permission.Allowed, {}, {}, {}, {})
         }
         shot("pairing-waiting")
     }
@@ -256,7 +306,7 @@ class ScreenshotTest(private val theme: String) {
                 SettingsUi(
                     theme = ThemeChoice.Dark,
                     widgetButtons = WidgetButtons.DEFAULT,
-                    pcName = "Ali-PC",
+                    pcName = "My-PC",
                     phase = Phase.Online,
                     pairedAt = 1_798_070_400_000, // 24 Dec 2026
                     version = "0.1.0",
@@ -266,7 +316,51 @@ class ScreenshotTest(private val theme: String) {
                 SettingsActions(),
             )
         }
-        shot("settings")
+        shots("settings")
+    }
+
+    /** The four themes, in the theme they are in. */
+    @Composable
+    private fun Themes(chosen: ThemeChoice) {
+        Column(Modifier.padding(14.dp)) { ThemeTile(chosen) {} }
+    }
+
+    @Test
+    fun the_four_themes() {
+        show { Themes(if (black) ThemeChoice.Black else if (dark) ThemeChoice.Dark else ThemeChoice.Light) }
+        shots("settings-theme")
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h711dp-xhdpi")
+    fun themes_on_a_narrow_phone() {
+        var text by mutableStateOf(1f)
+        show { sized(text) { Themes(ThemeChoice.Black) } }
+        shot("settings-theme-narrow")
+        text = 2f
+        shot("settings-theme-narrow-large")
+    }
+
+    @Test
+    fun away_from_home() {
+        show {
+            Box(Modifier.padding(14.dp)) {
+                AwayTile(listOf("100.64.0.7"), "") {}
+            }
+        }
+        shot("away")
+    }
+
+    @Test
+    fun home_away_states() {
+        show { Home(Phase.NoNetwork) }
+        shot("home-no-network")
+    }
+
+    @Test
+    fun home_no_away_address() {
+        show { Home(Phase.NoAway) }
+        shot("home-no-away")
     }
 
     /** A tab as it sits in the app, with the bar under it. */
@@ -375,28 +469,488 @@ class ScreenshotTest(private val theme: String) {
         )
         show {
             Home(Phase.Online, SampleState.copy(mixer = true))
-            Sheet({}) { MixerContent("Ali-PC", MixerUi(apps, 1), {}) }
+            Sheet({}) { MixerContent("My-PC", MixerUi(apps, 1), {}) }
         }
-        shot("mixer-menu")
+        shots("mixer-menu")
+    }
+
+    private val sounds = SampleState.copy(
+        mixer = true, mic = Mic(70, muted = false),
+        outputs = listOf("Speakers", "Headphones", "TV", "Monitor", "Earbuds")
+            .mapIndexed { i, name -> AudioOutput(name, name, i == 0) },
+    )
+    private val hushed = sounds.copy(mic = Mic(70, muted = true))
+
+    @Composable
+    private fun Sounds(state: PcState = sounds, phase: Phase = Phase.Online) = Home(phase, state, state, "My-PC")
+
+    @Test
+    fun home_with_a_microphone_and_five_outputs() {
+        show { Sounds() }
+        shots("home-sound")
     }
 
     @Test
-    fun keys() {
-        show { WithBar(Tab.Keys) { KeysScreen(KeysUi("Ali-PC", enabled = true, modifiers = true), {}) } }
-        shot("keys")
+    fun home_with_the_microphone_muted() {
+        show { Sounds(hushed) }
+        shots("home-mic-muted")
     }
+
+    @Test
+    fun home_with_a_microphone_out_of_reach() {
+        show { Sounds(hushed, Phase.Off) }
+        shots("home-sound-off")
+    }
+
+    @Test
+    fun home_connecting() {
+        show { Sounds(phase = Phase.Connecting) }
+        shots("home-connecting")
+    }
+
+    private val longNames = hushed.copy(
+        outputs = listOf(
+            AudioOutput("a", "Speakers (High Definition Audio Device)", false),
+            AudioOutput("b", "Headset (Wireless Headset Audio Device)", false),
+            AudioOutput("c", "Living room TV (High Definition Audio)", true),
+        ),
+    )
+
+    @Test
+    fun home_with_long_names() {
+        show { Sounds(longNames) }
+        shot("home-outputs-long")
+    }
+
+    @Test
+    fun home_with_large_text() {
+        show { sized(2f) { Sounds(hushed) } }
+        shots("home-large")
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h711dp-xhdpi")
+    fun home_on_a_narrow_phone() {
+        var text by mutableStateOf(1f)
+        show { sized(text) { Sounds(longNames) } }
+        shot("home-narrow")
+        text = 2f
+        shot("home-narrow-large")
+    }
+
+    private fun outputSheet(name: String, state: PcState, text: Float = 1f) {
+        // A sheet is a window of its own and takes the size of its text from the phone.
+        RuntimeEnvironment.setFontScale(text)
+        show { Sounds(state) }
+        compose.onNodeWithTag("all outputs").performScrollTo().performClick()
+        shots(name)
+    }
+
+    @Test
+    fun output_sheet() = outputSheet("output-sheet", sounds)
+
+    @Test
+    fun output_sheet_with_long_names_and_large_text() = outputSheet("output-sheet-large", longNames, text = 2f)
+
+    private fun micSheet(name: String, state: PcState, ui: MixerUi, notice: String? = null) {
+        show {
+            Sounds(state)
+            Sheet({}) { MixerContent("My-PC", ui, {}, micUi(LinkUi(Phase.Online, "My-PC", state)), notice = notice) }
+        }
+        shots(name)
+    }
+
+    private val playing = MixerUi(listOf(MixerApp("a1", "Spotify", 80, playing = true), MixerApp("a2", "Discord", 100, muted = true)), 1)
+
+    @Test
+    fun mixer_menu_with_the_microphone() = micSheet("mic-sheet", sounds, playing)
+
+    @Test
+    fun mixer_menu_with_the_microphone_muted_and_refused() =
+        micSheet("mic-sheet-refused", hushed, playing, "The PC could not do that.")
+
+    @Test
+    fun mixer_menu_with_the_microphone_and_no_apps_yet() = micSheet("mic-sheet-asking", sounds, MixerUi())
+
+    @Test
+    fun keys() {
+        show { WithBar(Tab.Keys) { KeysScreen(KeysUi("My-PC", enabled = true, modifiers = true), {}) } }
+        shots("keys")
+    }
+
+    private val twoScreens = listOf(PcScreen(0, "Main screen", true), PcScreen(1, "Screen 2", false))
+
+    private val pane: @Composable () -> Unit = { Pane(twoScreens) }
+
+    @Composable
+    private fun Pane(screens: List<PcScreen>) {
+        val info = ScreenInfo(screens, 0, 1280, 720)
+        val scale = trial.copy(percent = 150, undo = null)
+        ScreenPane(
+            PaneUi(ScreenUi(ScreenPhase.Showing, info, 0.5f to 0.5f), Quality.WIFI, scale = scale),
+            { _, _ -> }, {}, {},
+        )
+    }
+
+    private val previewing = KeysUi("My-PC", enabled = true, modifiers = true, screen = true)
+
+    private val trial = ScreenScale(0, 0, 125, 150, listOf(100, 125, 150, 175, 200, 225), undo = 150)
+
+    @Test
+    fun keys_preview() {
+        show { WithBar(Tab.Keys) { KeysScreen(previewing, {}, preview = { pane() }) } }
+        shot("keys-preview")
+    }
+
+    @Test
+    fun keys_preview_with_large_text() {
+        show { large { WithBar(Tab.Keys) { KeysScreen(previewing, {}, preview = { pane() }) } }() }
+        shot("keys-preview-large")
+    }
+
+    @Test
+    fun keys_preview_with_one_screen() {
+        show { WithBar(Tab.Keys) { KeysScreen(previewing, {}, preview = { Pane(twoScreens.take(1)) }) } }
+        shot("keys-preview-one-screen")
+    }
+
+    // The same phone with everything drawn larger, and large text.
+    @Test
+    @Config(qualifiers = "w320dp-h711dp-xhdpi")
+    fun keys_preview_on_a_narrow_phone() {
+        show { large { WithBar(Tab.Keys) { KeysScreen(previewing, {}, preview = { pane() }) } }() }
+        shot("keys-preview-narrow")
+    }
+
+    // The most common size of a phone, with the sizes of text next to the normal one.
+    @Test
+    @Config(qualifiers = "w360dp-h780dp-xhdpi")
+    fun keys_preview_on_a_smaller_phone() {
+        var text by mutableStateOf(1f)
+        show { sized(text) { WithBar(Tab.Keys) { KeysScreen(previewing, {}, preview = { pane() }) } } }
+        shot("keys-preview-360")
+        text = 1.1f
+        shot("keys-preview-360-text-110")
+        text = 1.3f
+        shot("keys-preview-360-text-130")
+    }
+
+    @Composable
+    private fun sized(text: Float, content: @Composable () -> Unit) {
+        val density = LocalDensity.current.density
+        CompositionLocalProvider(LocalDensity provides Density(density, text), content = content)
+    }
+
+    private fun picker(name: String, screens: List<PcScreen>, text: Float = 1f) {
+        show { sized(text) { Column(Modifier.padding(18.dp)) { ScreenPicker(screens, 0) {} } } }
+        shot(name)
+    }
+
+    @Test
+    fun screen_picker_without_sizes() = picker("screen-picker-no-sizes", twoScreens)
+
+    @Test
+    fun screen_picker_with_an_upright_screen_on_the_left() = picker(
+        "screen-picker-upright",
+        listOf(PcScreen(0, "Main screen", true, 0, 0, 2560, 1440), PcScreen(1, "Screen 2", false, -1080, -240, 1080, 1920)),
+    )
+
+    private val sideBySide = listOf(
+        PcScreen(0, "Main screen", true, 0, 0, 2560, 1440), PcScreen(1, "Screen 2", false, 2560, 0, 2560, 1440),
+    )
+
+    @Test
+    fun screen_picker() = picker("screen-picker", sideBySide)
+
+    @Test
+    fun screen_picker_with_large_text() = picker("screen-picker-large", sideBySide, text = 2f)
+
+    @Test
+    fun screen_picker_with_uneven_screens() {
+        val small = PcScreen(1, "Screen 2", false, 7680, 0, 800, 480)
+        picker("screen-picker-uneven", listOf(PcScreen(0, "Main screen", true, 0, 0, 7680, 2160), small))
+    }
+
+    // As small as they get: six in a row, on a narrow phone with large text.
+    @Test
+    @Config(qualifiers = "w320dp-h711dp-xhdpi")
+    fun screen_picker_with_many_screens() {
+        val six = (0..5).map { PcScreen(it, "Screen ${it + 1}", it == 0, it * 1920, 0, 1920, 1080) }
+        picker("screen-picker-many", six, text = 2f)
+    }
+
+    /** As it is opened: over the page. */
+    @Test
+    fun screen_picker_sheet() {
+        show {
+            WithBar(Tab.Keys) { KeysScreen(previewing, {}, preview = { pane() }) }
+            ScreenPickerSheet(sideBySide.map { if (it.primary) it else it.copy(y = 360, width = 1920, height = 1080) }, 0, {}) {}
+        }
+        shot("screen-picker-sheet")
+    }
+
+    private var first = true
+
+    /** The page as it stands on a phone; with a picture there is something to see in it. */
+    private fun page(
+        name: String,
+        size: Pair<Int, Int> = 1280 to 720,
+        phase: ScreenPhase = ScreenPhase.Showing,
+        waiting: Boolean = false,
+        keyboard: Int = 0,
+        text: Float = 1f,
+        scale: ScreenScale = trial.copy(percent = 150, undo = null),
+        page: KeysUi = previewing,
+        layout: PadLayout = PadLayout(),
+        air: AirUi? = null,
+    ) {
+        val screens = listOf(
+            PcScreen(0, "Main screen", true, 0, 0, size.first, size.second), PcScreen(1, "Screen 2", false, 2560, 0, 2560, 1440),
+        )
+        val info = ScreenInfo(screens, 0, size.first, size.second).takeIf { phase == ScreenPhase.Showing && !waiting }
+        val ui = PaneUi(
+            ScreenUi(phase, info, 0.25f to 0.5f), Quality.WIFI, waiting, scale,
+            screens, screens[0],
+        )
+        black = false
+        val content = @Composable {
+            sized(text) {
+                Phone {
+                    KeysScreen(
+                        page, {}, settings = PadSettings(layout), air = air,
+                        preview = { inline -> if (inline) ScreenPane(ui, { _, _ -> }, {}, {}) },
+                    )
+                }
+            }
+        }
+        if (first) show(content) else scene = content
+        first = false
+        compose.insets(compose.activity, navigation = 16, keyboard = keyboard, status = 30)
+        surface(compose.activity.window.decorView)?.foreground = Desktop
+        shots(name)
+    }
+
+    /** Every state of the small picture on a phone of [wide] dp. */
+    private fun pages(wide: Int) {
+        page("page-$wide-picture")
+        page("page-$wide-connecting", phase = ScreenPhase.Connecting)
+        page("page-$wide-tap", waiting = true)
+        page("page-$wide-switched-off", phase = ScreenPhase.SwitchedOff)
+        page("page-$wide-typing", keyboard = 290)
+        page("page-$wide-typing-words", phase = ScreenPhase.SwitchedOff, keyboard = 290)
+        page("page-$wide-upright", size = 720 to 1280)
+        page("page-$wide-upright-typing", size = 720 to 1280, keyboard = 290)
+        page("page-$wide-16-10", size = 1152 to 720)
+        page("page-$wide-large-text", text = 1.5f)
+    }
+
+    // The owner's phone, and the most common narrow one.
+    @Test
+    @Config(qualifiers = "w384dp-h824dp-xhdpi")
+    fun the_page_with_the_picture() = pages(384)
+
+    @Test
+    @Config(qualifiers = "w360dp-h780dp-xhdpi")
+    fun the_page_with_the_picture_on_a_narrow_phone() = pages(360)
+
+    /** Every state of the page while the phone's keyboard is open. */
+    private fun typing(name: String, keyboard: Int) {
+        page("typing-$name-picture", keyboard = keyboard)
+        page("typing-$name-trial", keyboard = keyboard, scale = trial)
+        page("typing-$name-words", phase = ScreenPhase.SwitchedOff, keyboard = keyboard)
+        page("typing-$name-without", keyboard = keyboard, page = toggled)
+        page("typing-$name-text-130", keyboard = keyboard, text = 1.3f)
+        page("typing-$name-text-200", keyboard = keyboard, text = 2f, page = toggled)
+        page("typing-$name-no-keys", keyboard = keyboard, text = 1.3f, page = toggled, layout = PadLayout(hidden = setOf(PadRow.Keys)))
+        val clicks = PadLayout(hidden = setOf(PadRow.Keys, PadRow.Modifiers))
+        page("typing-$name-only-clicks", keyboard = keyboard, text = 2f, layout = clicks)
+        val none = PadLayout(hidden = setOf(PadRow.Keys, PadRow.Modifiers, PadRow.Clicks))
+        page("typing-$name-no-rows", keyboard = keyboard, layout = none)
+        val moving = AirSettings(AirMove.Toggle)
+        val mouse = AirMouse(FakeMotion()) { 0L }.apply { settings = moving; on = true; start() }
+        page("typing-$name-air-picture", keyboard = keyboard, air = AirUi(mouse, true, moving))
+        page("typing-$name-air", keyboard = keyboard, page = toggled, air = AirUi(mouse, true, moving))
+    }
+
+    @Test
+    @Config(qualifiers = "w384dp-h824dp-xhdpi")
+    fun typing_on_an_s23_ultra() = typing("384", 330)
+
+    @Test
+    @Config(qualifiers = "w360dp-h780dp-xhdpi")
+    fun typing_on_a_narrow_phone() = typing("360", 290)
+
+    @Test
+    @Config(qualifiers = "w360dp-h640dp-xhdpi")
+    fun typing_on_a_low_phone() = page("typing-low", keyboard = 290)
+
+    @Test
+    @Config(qualifiers = "w824dp-h384dp-land-xhdpi")
+    fun typing_lying_down() {
+        page("typing-lying", keyboard = 200)
+        page("typing-lying-text-130", keyboard = 200, text = 1.3f, page = toggled)
+    }
+
+    // Beside another app, say.
+    @Test
+    @Config(qualifiers = "w412dp-h560dp-xhdpi")
+    fun keys_preview_in_a_low_window() {
+        show { KeysScreen(previewing, {}, preview = { pane() }) }
+        shot("keys-preview-low")
+    }
+
+    @Test
+    fun preview_switched_off() {
+        show {
+            WithBar(Tab.Keys) {
+                KeysScreen(previewing, {}, preview = {
+                    ScreenPane(PaneUi(ScreenUi(ScreenPhase.SwitchedOff), Quality.METERED), { _, _ -> }, {}, {})
+                })
+            }
+        }
+        shots("keys-preview-off")
+    }
+
+    @Test
+    fun preview_settings() {
+        show { Column(Modifier.padding(18.dp)) { PreviewSettings(Quality.WIFI, false, {}) } }
+        shots("preview-settings")
+    }
+
+    // The narrowest common phone, with the four resolutions and large text.
+    @Test
+    @Config(qualifiers = "w360dp-h780dp-xhdpi")
+    fun preview_settings_with_1440p() {
+        var text by mutableStateOf(1f)
+        show {
+            sized(text) {
+                Column(Modifier.padding(18.dp)) { PreviewSettings(Quality(1440, 30), false, {}, p1440 = true) }
+            }
+        }
+        for (size in listOf(1f, 1.3f, 2f)) {
+            text = size
+            black = false
+            shots("preview-settings-1440-${(size * 100).toInt()}")
+        }
+    }
+
+    @Test
+    fun preview_settings_with_scale() {
+        show {
+            Column(Modifier.padding(18.dp)) {
+                PreviewSettings(Quality.WIFI, false, {}, trial.copy(undo = null))
+            }
+        }
+        shot("preview-settings-scale")
+    }
+
+    @Test
+    fun a_scale_on_trial() {
+        show {
+            WithBar(Tab.Keys) {
+                KeysScreen(previewing, {}, preview = {
+                    val info = ScreenInfo(listOf(PcScreen(0, "Screen 1", true)), 0, 1280, 720)
+                    val ui = ScreenUi(ScreenPhase.Showing, info)
+                    ScreenPane(PaneUi(ui, Quality.WIFI, scale = trial), { _, _ -> }, {}, {})
+                })
+            }
+        }
+        shot("keys-preview-scale-trial")
+    }
+
+    private fun surface(view: View): SurfaceView? = view as? SurfaceView
+        ?: (view as? ViewGroup)?.let { group -> (0 until group.childCount).firstNotNullOfOrNull { surface(group.getChildAt(it)) } }
+
+    /** A window that nearly touches the edges of the PC's screen, and its taskbar. */
+    private object Desktop : Drawable() {
+        override fun draw(canvas: Canvas) {
+            val paint = Paint()
+            fun box(color: Long, left: Float, top: Float, right: Float, bottom: Float) {
+                paint.color = color.toInt()
+                val (wide, high) = bounds.width() to bounds.height()
+                canvas.drawRect(left * wide, top * high, right * wide, bottom * high, paint)
+            }
+            box(0xFF2C6E85, 0f, 0f, 1f, 1f)
+            box(0xFFFFFFFF, 0.02f, 0.03f, 0.98f, 0.9f)
+            box(0xFFE4E9F2, 0.02f, 0.03f, 0.98f, 0.08f)
+            box(0xFFE4E9F2, 0f, 0.94f, 1f, 1f)
+            for (i in 0..4) box(0xFF8B7CFF, 0.44f + i * 0.025f, 0.955f, 0.455f + i * 0.025f, 0.985f)
+        }
+
+        override fun setAlpha(alpha: Int) = Unit
+        override fun setColorFilter(filter: ColorFilter?) = Unit
+        @Deprecated("Deprecated in Java")
+        override fun getOpacity() = PixelFormat.OPAQUE
+    }
+
+    private fun full(
+        name: String,
+        touch: Boolean,
+        menu: Boolean,
+        fill: Boolean = false,
+        text: Float = 1f,
+        screens: List<PcScreen> = listOf(PcScreen(0, "Main screen", true), PcScreen(1, "TV", false)),
+        pointer: Pair<Float, Float> = 0.5f to 0.5f,
+        act: () -> Unit = {},
+    ) {
+        val ui = ScreenUi(ScreenPhase.Showing, ScreenInfo(screens, 0, 1280, 720), pointer)
+        show { sized(text) { FullScreenContent(PaneUi(ui, Quality.WIFI), touch, { _, _ -> }, FullActions(), menu, fill) } }
+        // There is no video here: something to see what is cut off by.
+        if (fill) surface(compose.activity.window.decorView)!!.foreground = Desktop
+        act()
+        shot(name)
+    }
+
+    @Test
+    @Config(qualifiers = "w824dp-h384dp-land-xhdpi")
+    fun full_screen() = full("full-screen", touch = false, menu = false)
+
+    @Test
+    @Config(qualifiers = "w824dp-h384dp-land-xhdpi")
+    fun full_screen_menu() = full("full-screen-menu", touch = true, menu = true)
+
+    @Test
+    @Config(qualifiers = "w824dp-h384dp-land-xhdpi")
+    fun full_screen_menu_with_large_text() = full("full-screen-menu-large", touch = true, menu = true, fill = true, text = 2f)
+
+    @Test
+    @Config(qualifiers = "w824dp-h384dp-land-xhdpi")
+    fun full_screen_menu_with_many_screens() {
+        val five = (0..4).map { PcScreen(it, if (it == 0) "Main screen" else "Screen ${it + 1}", it == 0) }
+        full("full-screen-menu-many", touch = false, menu = true, fill = true, screens = five)
+    }
+
+    @Test
+    @Config(qualifiers = "w824dp-h384dp-land-xhdpi")
+    fun full_screen_fill() = full("full-screen-fill", touch = false, menu = false, fill = true, pointer = 0.7f to 0.96f)
+
+    /** After three seconds the buttons are no more than hinted at. */
+    @Test
+    @Config(qualifiers = "w824dp-h384dp-land-xhdpi")
+    fun full_screen_fill_faded() = full("full-screen-fill-faded", touch = false, menu = false, fill = true) {
+        compose.mainClock.advanceTimeBy(4_000)
+    }
+
+    @Test
+    @Config(qualifiers = "w824dp-h384dp-land-xhdpi")
+    fun full_screen_fill_by_touch() = full("full-screen-fill-touch", touch = true, menu = false, fill = true)
+
+    // About the room that is left above the phone's keyboard.
+    @Test
+    @Config(qualifiers = "w824dp-h150dp-land-xhdpi")
+    fun full_screen_fill_while_typing() = full("full-screen-fill-typing", touch = true, menu = false, fill = true)
 
     @Test
     fun keys_toggles() {
         val mods = mapOf(PcModifier.Ctrl to Latch.Once, PcModifier.Alt to Latch.Locked)
         show {
-            WithBar(Tab.Keys) { KeysScreen(KeysUi("Ali-PC", enabled = true, modifiers = true, mods = mods), {}) }
+            WithBar(Tab.Keys) { KeysScreen(KeysUi("My-PC", enabled = true, modifiers = true, mods = mods), {}) }
         }
-        shot("keys-toggles")
+        shots("keys-toggles")
     }
 
     private val toggled = KeysUi(
-        "Ali-PC", enabled = true, modifiers = true,
+        "My-PC", enabled = true, modifiers = true,
         mods = mapOf(PcModifier.Ctrl to Latch.Once, PcModifier.Alt to Latch.Locked),
     )
 
@@ -411,19 +965,19 @@ class ScreenshotTest(private val theme: String) {
         shot("keys-toggles-large")
     }
 
-    // About the room that is left above the phone's keyboard.
+    // Beside another app, say.
     @Test
     @Config(qualifiers = "w412dp-h560dp-xhdpi")
-    fun keys_while_typing() {
+    fun keys_in_a_low_window() {
         show { KeysScreen(toggled, {}) }
-        shot("keys-typing")
+        shot("keys-low")
     }
 
     @Test
     fun keys_blocked() {
         show {
             WithBar(Tab.Keys) {
-                KeysScreen(KeysUi("Ali-PC", enabled = true, blocked = Blocked.AdminWindow), {})
+                KeysScreen(KeysUi("My-PC", enabled = true, blocked = Blocked.AdminWindow), {})
             }
         }
         shot("keys-blocked")
@@ -431,9 +985,110 @@ class ScreenshotTest(private val theme: String) {
 
     @Test
     fun keys_old_pc() {
-        show { WithBar(Tab.Keys) { KeysScreen(KeysUi("Ali-PC", enabled = false, needsUpdate = true), {}) } }
+        show { WithBar(Tab.Keys) { KeysScreen(KeysUi("My-PC", enabled = false, needsUpdate = true), {}) } }
         shot("keys-update")
     }
+
+    private val mine = PadSettings(
+        PadLayout(
+            listOf(PadRow.Keys, PadRow.Pad, PadRow.Keyboard, PadRow.Clicks, PadRow.Modifiers),
+            hidden = setOf(PadRow.Modifiers), padHeight = 400, strip = Strip.Left,
+        ),
+    )
+
+    @Test
+    fun keys_rearranged() {
+        show { WithBar(Tab.Keys) { KeysScreen(KeysUi("My-PC", enabled = true, modifiers = true), {}, settings = mine) } }
+        shot("keys-rearranged")
+    }
+
+    @Test
+    @Config(qualifiers = "w824dp-h384dp-land-xhdpi")
+    fun keys_rearranged_lying_down() {
+        show { KeysScreen(KeysUi("My-PC", enabled = true, modifiers = true), {}, settings = mine) }
+        shot("keys-rearranged-land")
+    }
+
+    private fun tuning(name: String, ui: KeysUi = previewing, text: Float = 1f, percent: Int = 120) {
+        show {
+            val density = LocalDensity.current.density
+            CompositionLocalProvider(LocalDensity provides Density(density, text)) {
+                WithBar(Tab.Keys) {
+                    KeysScreen(
+                        ui, {}, tuning = true, preview = { inline -> if (inline) pane() },
+                        settings = PadSettings(sensitivity = percent, smooth = true),
+                    )
+                }
+            }
+        }
+        shot(name)
+    }
+
+    @Test
+    fun keys_tuning() = tuning("keys-tuning")
+
+    @Test
+    @Config(qualifiers = "w384dp-h824dp-xhdpi")
+    fun keys_tuning_as_fast_as_it_goes() = tuning("keys-tuning-most", percent = 400)
+
+    @Test
+    fun keys_tuning_with_large_text() = tuning("keys-tuning-large", text = 2f)
+
+    @Test
+    @Config(qualifiers = "w824dp-h384dp-land-xhdpi")
+    fun keys_tuning_lying_down() = tuning("keys-tuning-land")
+
+    @Test
+    fun keys_tuning_with_an_old_pc() = tuning("keys-tuning-old-pc", previewing.copy(oldForSmooth = true))
+
+    @Test
+    @Config(qualifiers = "w360dp-h640dp-xhdpi")
+    fun keys_tuning_on_a_small_phone() = tuning("keys-tuning-small")
+
+    @Test
+    @Config(qualifiers = "w320dp-h711dp-xhdpi")
+    fun keys_tuning_on_a_narrow_phone() = tuning("keys-tuning-narrow", previewing.copy(enabled = false), text = 2f)
+
+    private fun arrange(name: String, layout: PadLayout = PadLayout(), text: Float = 1f, before: () -> Unit = {}) {
+        show { sized(text) { ArrangeScreen(layout, 613f, {}, {}) } }
+        before()
+        shot(name)
+    }
+
+    @Test
+    fun arrange() = arrange("arrange")
+
+    @Test
+    fun arrange_changed() = arrange("arrange-changed", mine.layout)
+
+    @Test
+    fun arrange_with_large_text() = arrange("arrange-large", text = 2f)
+
+    @Test
+    @Config(qualifiers = "w824dp-h384dp-land-xhdpi")
+    fun arrange_lying_down() = arrange("arrange-land")
+
+    @Test
+    @Config(qualifiers = "w320dp-h711dp-xhdpi")
+    fun arrange_on_a_narrow_phone() = arrange("arrange-narrow", text = 2f)
+
+    @Test
+    @Config(qualifiers = "w360dp-h640dp-xhdpi")
+    fun arrange_on_a_small_phone() = arrange("arrange-small")
+
+    private fun lifted(name: String, row: PadRow, by: Int) =
+        arrange(name, PadLayout(hidden = setOf(PadRow.Keys), padHeight = 300)) {
+            compose.onNodeWithTag("grip ${row.id}").performTouchInput {
+                down(center)
+                moveBy(Offset(0f, by.dp.toPx()))
+            }
+        }
+
+    @Test
+    fun arrange_dragging() = lifted("arrange-dragging", PadRow.Modifiers, -63)
+
+    @Test
+    fun arrange_dragging_the_area() = lifted("arrange-dragging-area", PadRow.Pad, 90)
 
     @Test
     fun stats() {
@@ -446,13 +1101,13 @@ class ScreenshotTest(private val theme: String) {
         // Read at 14:05 UTC.
         val ui = StatsUi(stats = stats, readAt = 14 * 3_600_000L + 5 * 60_000L, fresh = true)
         show { WithBar(Tab.Stats) { StatsScreen(ui, online = true, needsUpdate = false) } }
-        shot("stats")
+        shots("stats")
     }
 
     @Test
     fun find() {
-        show { RingScreen("Ali-PC", {}) }
-        shot("find")
+        show { RingScreen("My-PC", {}) }
+        shots("find")
     }
 
     @Test
@@ -460,12 +1115,12 @@ class ScreenshotTest(private val theme: String) {
         show {
             Box(Modifier.fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.Center) {
                 ConfirmCard(
-                    app.tether.phone.ui.home.confirmationFor(app.tether.phone.link.Command.Restart, "Ali-PC")!!,
+                    app.tether.phone.ui.home.confirmationFor(app.tether.phone.link.Command.Restart, "My-PC")!!,
                     {}, {},
                 )
             }
         }
-        shot("widget-confirm")
+        shots("widget-confirm")
     }
 
     private fun widget(name: String, phase: Phase, state: PcState?, buttons: List<WidgetButton> = WidgetButtons.DEFAULT) {
@@ -474,7 +1129,7 @@ class ScreenshotTest(private val theme: String) {
         compose.runOnUiThread {
             val density = activity.resources.displayMetrics.density
             val frame = FrameLayout(activity)
-            val model = WidgetModel(true, "Ali-PC", phase, state, buttons, ThemeChoice.System)
+            val model = WidgetModel(true, "My-PC", phase, state, buttons, ThemeChoice.System)
             val view = widgetViews(activity, model).apply(activity, frame)
             activity.setContentView(
                 frame.apply {
@@ -488,6 +1143,75 @@ class ScreenshotTest(private val theme: String) {
             frame.getChildAt(0).captureRoboImage(file(name))
         }
     }
+
+    /** The running notice in Android's own frame, on a phone of 384 and of 360 dp. */
+    private fun notice(name: String, wide: Int, open: Boolean, vararg shown: Pair<android.app.Notification, Float>) {
+        val activity = compose.activity
+        compose.runOnUiThread {
+            val density = activity.resources.displayMetrics.density
+            fun px(dp: Int) = (dp * density).toInt()
+            val list = android.widget.LinearLayout(activity).apply {
+                orientation = android.widget.LinearLayout.VERTICAL
+                setBackgroundColor(if (dark) 0xFF000000.toInt() else 0xFFC9CDD8.toInt())
+                setPadding(px(12), px(12), px(12), px(2))
+            }
+            for ((notification, text) in shown) {
+                val view = noticeView(activity.application, notification, open, night = dark, text = text, wide = wide - 24)
+                view.background = android.graphics.drawable.GradientDrawable().apply {
+                    setColor(if (dark) 0xFF26272B.toInt() else 0xFFFCFCFF.toInt())
+                    cornerRadius = 24 * density
+                }
+                list.addView(view, android.widget.LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = px(10) })
+            }
+            activity.setContentView(
+                FrameLayout(activity).apply { addView(list, FrameLayout.LayoutParams(px(wide), -2)) },
+            )
+        }
+        compose.waitForIdle()
+        compose.runOnUiThread {
+            val frame = activity.findViewById<FrameLayout>(android.R.id.content).getChildAt(0) as FrameLayout
+            frame.getChildAt(0).captureRoboImage(file(name))
+        }
+    }
+
+    private fun notices(wide: Int) {
+        val notices = app.tether.phone.clip.Notices(compose.activity)
+        fun one(status: SyncStatus, sound: Boolean?, locked: Boolean = false, swipe: Boolean = false, text: Float = 1f) =
+            notices.service(status, sound, locked, swipe) to text
+        val (synced, waiting) = SyncStatus.Synced to SyncStatus.Waiting
+        notice(
+            "notice-folded-$wide", wide, open = false,
+            one(synced, true), one(synced, false), one(waiting, null), one(synced, true, locked = true),
+            one(synced, true, swipe = true), one(waiting, null, swipe = true),
+        )
+        notice(
+            "notice-locked-$wide", wide, open = false,
+            one(synced, true, locked = true), one(synced, true, locked = true, swipe = true),
+            one(synced, true, locked = true, swipe = true, text = 1.3f), one(synced, true, locked = true, swipe = true, text = 2f),
+        )
+        notice(
+            "notice-locked-unfolded-$wide", wide, open = true,
+            one(synced, true, locked = true, swipe = true), one(synced, true, locked = true, swipe = true, text = 1.3f),
+        )
+        notice(
+            "notice-folded-more-$wide", wide, open = false,
+            one(SyncStatus.NotPaired, null), one(SyncStatus.OffOnPc, true), one(SyncStatus.NoLocalNetwork, null),
+            one(synced, true, text = 1.3f), one(synced, true, swipe = true, text = 1.3f), one(synced, true, text = 2f),
+        )
+        notice(
+            "notice-unfolded-$wide", wide, open = true,
+            one(synced, true), one(waiting, null), one(synced, true, swipe = true),
+            one(SyncStatus.NotPaired, null, text = 1.3f),
+        )
+    }
+
+    @Test
+    @Config(qualifiers = "w384dp-h824dp-xhdpi")
+    fun running_notice() = notices(384)
+
+    @Test
+    @Config(qualifiers = "w360dp-h780dp-xhdpi")
+    fun running_notice_on_a_narrow_phone() = notices(360)
 
     /** The 1×1 and 2×1 widgets at about the size of a cell of a Galaxy home screen. */
     private fun small(name: String, fontScale: Float = 1f) {
@@ -506,11 +1230,11 @@ class ScreenshotTest(private val theme: String) {
                 Triple(Phase.Online, null, listOf(WidgetButton.Lock, WidgetButton.TvMode)),
                 Triple(Phase.Off, null, listOf(WidgetButton.Wake, WidgetButton.Sleep)),
                 Triple(Phase.Online, "Done", listOf(WidgetButton.ShutDown, WidgetButton.Restart)),
-                Triple(Phase.NoWifi, null, listOf(WidgetButton.PhoneSound, WidgetButton.PlayPause)),
+                Triple(Phase.NoNetwork, null, listOf(WidgetButton.PhoneSound, WidgetButton.PlayPause)),
                 Triple(Phase.Online, "Can't reach PC", listOf(WidgetButton.Lights, WidgetButton.Mute)),
             )
             scenes.forEach { (phase, note, buttons) ->
-                val model = WidgetModel(true, "Ali-PC", phase, SampleState.copy(tvMode = true), buttons, ThemeChoice.System, note)
+                val model = WidgetModel(true, "My-PC", phase, SampleState.copy(tvMode = true), buttons, ThemeChoice.System, note)
                 val row = android.widget.LinearLayout(activity)
                 listOf(SmallKind.One to 76, SmallKind.Two to 164).forEach { (kind, width) ->
                     val frame = FrameLayout(activity)

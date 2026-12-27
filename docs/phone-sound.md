@@ -129,3 +129,26 @@ most about ten a second.
 `types::{Mixer, MixerApp}`, `Request::MixerWait`, `Response::Mixer`,
 `Command::{SetAppVolume, SetAppMuted}`, `State::mixer`, and on the phone's
 `Session`: `mixer_wait(secs, seen) -> Option<Mixer>`.
+
+# The PC's microphone: mute and level
+
+For PC 0.11.0 and phone 0.8.0.
+
+`State` gets `"mic":{"volume":70,"muted":false}`, or `null` on a PC without a
+microphone. An older PC does not send it. **The phone shows the microphone, and
+sends the two commands below, only when it is there.**
+
+```json
+{"type":"run","command":{"do":"set_mic_volume","percent":40}}
+{"type":"run","command":{"do":"set_mic_muted","muted":true}}
+```
+
+- It is Windows' default microphone, and the default one for calls when that is
+  another. Both are muted and set together. `muted` is true only when all of them
+  are; `volume` is the default one's.
+- Answered with the state. `percent` over 100 is refused as `invalid`, without a
+  microphone both are `unavailable`, and `failed` means that at least one microphone
+  refused: the others were changed. Ask for the state again after `failed`.
+- Tether never listens and never logs the microphone's name.
+
+In Rust: `types::Mic`, `State::mic`, `Command::{SetMicVolume, SetMicMuted}`.

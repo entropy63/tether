@@ -14,10 +14,7 @@ import android.widget.RemoteViews
 import app.tether.phone.MainActivity
 import app.tether.phone.R
 import app.tether.phone.TetherApp
-import app.tether.phone.data.ThemeChoice
 import app.tether.phone.link.Phase
-import app.tether.phone.ui.theme.DarkColors
-import app.tether.phone.ui.theme.LightColors
 import app.tether.phone.ui.theme.TetherColors
 import androidx.compose.ui.graphics.toArgb
 
@@ -55,9 +52,10 @@ fun shortLabel(button: WidgetButton, on: Boolean): String = when (button) {
 
 /** Why the PC cannot be told anything now, in a word or two; `null` while it can. */
 fun shortStatus(phase: Phase?): String? = when (phase) {
-    Phase.Off -> "PC off"
+    Phase.Off -> "Can't reach"
     Phase.Waking -> "Waking"
-    Phase.NoWifi -> "No Wi-Fi"
+    Phase.NoNetwork -> "No network"
+    Phase.NoAway -> "Not home"
     Phase.Forgotten -> "Pair again"
     Phase.NoPermission, Phase.WrongPc, Phase.Mismatch -> "Open app"
     Phase.Online, Phase.Connecting, Phase.NotPaired, null -> null
@@ -77,8 +75,7 @@ private val labels = intArrayOf(R.id.label0, R.id.label1)
 
 fun smallViews(context: Context, model: WidgetModel, kind: SmallKind, id: Int, room: SmallRoom): RemoteViews {
     val views = RemoteViews(context.packageName, if (kind == SmallKind.One) R.layout.widget_one else R.layout.widget_two)
-    val day = if (model.theme == ThemeChoice.Dark) DarkColors else LightColors
-    val night = if (model.theme == ThemeChoice.Light) LightColors else DarkColors
+    val (day, night) = widgetColors(model.theme)
     fun colour(view: Int, method: String, pick: (TetherColors) -> androidx.compose.ui.graphics.Color) =
         views.setColorInt(view, method, pick(day).toArgb(), pick(night).toArgb())
 

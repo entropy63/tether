@@ -13,4 +13,4 @@ pub mod settings;
 pub use audio::{AudioEvent, Command, Controller, Outcome, Status, StatusKind, Timing};
 pub use repair::{Heard, PhoneSound, RepairHandle, RepairTiming};
 pub use runner::{AudioBackend, AudioHandle, AudioRunner};
-pub use settings::{AudioSettings, ClipboardSettings, PhoneRef, Settings, SettingsStore, Shortcut};
+pub use settings::{AudioSettings, ClipboardSettings, PhoneRef, Settings, SettingsStore, Shortcut, Theme};

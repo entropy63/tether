@@ -47,6 +47,9 @@ import app.tether.phone.ui.settings.CopyCheckTile
 import app.tether.phone.ui.settings.SettingsActions
 import app.tether.phone.ui.settings.SettingsScreen
 import app.tether.phone.ui.settings.SettingsUi
+import app.tether.phone.ui.theme.BlackColors
+import app.tether.phone.ui.theme.DarkColors
+import app.tether.phone.ui.theme.LightColors
 import app.tether.phone.ui.theme.LocalColors
 import app.tether.phone.ui.theme.TetherTheme
 import app.tether.phone.widget.WidgetButtons
@@ -83,12 +86,13 @@ class ClipScreenshotTest(private val theme: String) {
         TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
     }
 
+    private var black by mutableStateOf(false)
     private var scene by mutableStateOf<@Composable () -> Unit>({})
 
     private fun show(tab: Tab?, content: @Composable () -> Unit) {
         scene = content
         compose.setContent {
-            TetherTheme(theme == "dark") {
+            TetherTheme(if (black) BlackColors else if (theme == "dark") DarkColors else LightColors) {
                 Box(Modifier.fillMaxSize().background(LocalColors.current.window)) {
                     WithBottomBar(tab, {}) { scene() }
                 }
@@ -125,6 +129,10 @@ class ClipScreenshotTest(private val theme: String) {
     fun history() {
         clipboard()
         shot("clip")
+        if (theme != "dark") return
+        black = true
+        compose.waitForIdle()
+        captureScreenRoboImage("${System.getProperty("tether.shots")}/clip-black.png")
     }
 
     private fun received() = SampleClips.filter { it.id in listOf("invoice", "video") } + listOf(
@@ -281,7 +289,7 @@ class ClipScreenshotTest(private val theme: String) {
             SettingsUi(
                 theme = ThemeChoice.Dark,
                 widgetButtons = WidgetButtons.DEFAULT,
-                pcName = "Ali-PC",
+                pcName = "My-PC",
                 phase = Phase.Online,
                 pairedAt = 1_798_070_400_000,
                 version = "0.1.0",
@@ -308,7 +316,7 @@ class ClipScreenshotTest(private val theme: String) {
     fun home_with_bar() {
         show(Tab.Home) {
             HomeScreen(
-                homeUi(LinkUi(Phase.Online, "Ali-PC", SampleState, SampleState)),
+                homeUi(LinkUi(Phase.Online, "My-PC", SampleState, SampleState)),
                 HomeActions(),
                 phoneName = "Galaxy S23 Ultra",
             )
@@ -318,7 +326,7 @@ class ClipScreenshotTest(private val theme: String) {
 
     private fun home(scrolledTo: Int) = show(Tab.Home) {
         HomeScreen(
-            homeUi(LinkUi(Phase.Online, "Ali-PC", SampleState, SampleState)),
+            homeUi(LinkUi(Phase.Online, "My-PC", SampleState, SampleState)),
             HomeActions(),
             phoneName = "Galaxy S23 Ultra",
             scroll = ScrollState(scrolledTo),

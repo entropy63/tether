@@ -7,6 +7,11 @@ interface Link {
     fun newIdentity(): ByteArray
     fun pair(identity: ByteArray, qr: String, phoneName: String): String
     fun open(identity: ByteArray, record: String): String
+
+    /** As [open], over the ways given. Only [Dialer] calls this. */
+    fun dial(identity: ByteArray, record: String, home: Boolean, away: Boolean, typed: String): String =
+        open(identity, record)
+
     fun state(handle: Long): String
     fun run(handle: Long, command: String): String
     fun input(handle: Long, events: String): String
@@ -18,6 +23,11 @@ interface Link {
     fun mediaReport(handle: Long, media: String): String
     fun mediaWait(handle: Long, secs: Int): String
     fun mixerWait(handle: Long, secs: Int, seen: Long): String
+    fun apps(handle: Long, seen: Long): String
+    fun appIcons(handle: Long, ids: String): String
+    fun screenStart(handle: Long, ask: String): String = """{"error":"protocol"}"""
+    fun screenNext(handle: Long): ByteArray = ByteArray(0)
+    fun screenKey(handle: Long) {}
     fun close(handle: Long)
     /** [close], even while another thread waits on this connection. */
     fun cut(handle: Long)
@@ -27,7 +37,9 @@ interface Link {
 class NativeLink : Link {
     override fun newIdentity(): ByteArray = Native.newIdentity()
     override fun pair(identity: ByteArray, qr: String, phoneName: String) = Native.pair(identity, qr, phoneName)
-    override fun open(identity: ByteArray, record: String) = Native.open(identity, record)
+    override fun open(identity: ByteArray, record: String) = dial(identity, record, true, false, "")
+    override fun dial(identity: ByteArray, record: String, home: Boolean, away: Boolean, typed: String) =
+        Native.open(identity, record, home, away, typed)
     override fun state(handle: Long) = Native.state(handle)
     override fun run(handle: Long, command: String) = Native.run(handle, command)
     override fun input(handle: Long, events: String) = Native.input(handle, events)
@@ -38,6 +50,11 @@ class NativeLink : Link {
     override fun mediaReport(handle: Long, media: String) = Native.mediaReport(handle, media)
     override fun mediaWait(handle: Long, secs: Int) = Native.mediaWait(handle, secs)
     override fun mixerWait(handle: Long, secs: Int, seen: Long) = Native.mixerWait(handle, secs, seen)
+    override fun apps(handle: Long, seen: Long) = Native.apps(handle, seen)
+    override fun appIcons(handle: Long, ids: String) = Native.appIcons(handle, ids)
+    override fun screenStart(handle: Long, ask: String) = Native.screenStart(handle, ask)
+    override fun screenNext(handle: Long) = Native.screenNext(handle) ?: ByteArray(0)
+    override fun screenKey(handle: Long) = Native.screenKey(handle)
     override fun close(handle: Long) = Native.close(handle)
     override fun cut(handle: Long) = Native.cut(handle)
     override fun wake(record: String) = Native.wake(record)

@@ -788,8 +788,7 @@
     const tell = () => {
       if (told) return;
       told = true;
-      // For the log: whether keys pressed now would reach this page.
-      invoke("popup_ready", { keyboard: document.hasFocus() }).catch(() => {});
+      invoke("popup_ready").catch(() => {});
     };
     requestAnimationFrame(() => requestAnimationFrame(tell));
     setTimeout(tell, 100);
@@ -897,7 +896,10 @@
     else if (id !== null) paste([id], plain);
   }
 
-  document.addEventListener("keydown", onKey);
+  // With the phone controls showing, keys belong to them.
+  document.addEventListener("keydown", (e) => {
+    if (!document.body.classList.contains("tray-mode")) onKey(e);
+  });
   document.addEventListener("keyup", (e) => {
     if (e.key !== "Enter" || !lone) return;
     lone = false;

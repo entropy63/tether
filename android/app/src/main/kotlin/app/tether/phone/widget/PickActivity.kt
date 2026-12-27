@@ -5,10 +5,9 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.isSystemInDarkTheme
 import app.tether.phone.TetherApp
-import app.tether.phone.data.ThemeChoice
 import app.tether.phone.ui.theme.TetherTheme
+import app.tether.phone.ui.theme.colors
 
 /**
  * The home screen opens this when a small widget is added, and to change one. It is
@@ -31,12 +30,7 @@ class PickActivity : ComponentActivity() {
         window.decorView.filterTouchesWhenObscured = true
         val theme = app.settings.prefs.value.theme
         setContent {
-            val dark = when (theme) {
-                ThemeChoice.System -> isSystemInDarkTheme()
-                ThemeChoice.Dark -> true
-                ThemeChoice.Light -> false
-            }
-            TetherTheme(dark) {
+            TetherTheme(theme.colors()) {
                 PickCard(kind, SmallWidgets.buttons(app, id, kind), "Save", onCancel = ::finish) { chosen ->
                     SmallWidgets.choose(app, id, chosen)
                     setResult(RESULT_OK, result)

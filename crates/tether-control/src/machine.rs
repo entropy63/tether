@@ -1,7 +1,27 @@
-use tether_link::types::{AudioOutput, Blocked, Key, Modifier, MouseButton, Stats};
+use tether_link::types::{AudioOutput, Blocked, Key, Mic, Modifier, MouseButton, Stats, TouchPhase};
 use tether_link::{CommandError, Projection};
 
 use crate::net::Adapter;
+
+/// The display scale of one screen, by its corner on the desktop.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Scale {
+    pub x: i32,
+    pub y: i32,
+    pub percent: u16,
+    pub recommended: u16,
+    pub choices: Vec<u16>,
+}
+
+/// One finger in a frame of [`Machine::touch`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Contact {
+    /// 0 to 9; the same one as long as the finger is down.
+    pub slot: u8,
+    pub phase: TouchPhase,
+    pub x: i32,
+    pub y: i32,
+}
 
 /// One sound session on the output in use, as Windows lists it.
 #[derive(Clone, Debug, PartialEq)]
@@ -15,6 +35,37 @@ pub struct SoundSession {
     pub playing: bool,
     /// Windows' own sounds.
     pub system: bool,
+}
+
+/// One entry of the PC's Start menu. Only its name leaves the PC, and nothing of it is
+/// logged.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct StartApp {
+    /// What Windows calls it (its AppUserModelID): unique, and the same after a restart.
+    pub key: String,
+    pub name: String,
+    /// The file or address it opens; `None` when Windows does not say, as for apps from
+    /// the Store.
+    pub target: Option<String>,
+    pub arguments: Option<String>,
+    /// From the Store, or installed as if it were.
+    pub store: bool,
+    /// Another text when the icon may be another one, such as a version.
+    pub look: String,
+}
+
+/// The PC's Start menu as Windows' shell shows it. Made, used and dropped on one thread.
+/// Any of these calls may hang, by the doing of whoever made the entry.
+pub trait AppShell {
+    /// What Windows calls each entry; empty when it does not tell.
+    fn keys(&mut self) -> Vec<String>;
+    /// `None`: this one cannot be read.
+    fn read(&mut self, key: &str) -> Option<StartApp>;
+    /// Its icon as a PNG of 96 x 96.
+    fn icon(&mut self, key: &str) -> Option<Vec<u8>>;
+    /// Start it as the Start menu does. `Invalid`: it is no longer there. `key` is one
+    /// that this PC listed.
+    fn open(&mut self, key: &str) -> Result<(), CommandError>;
 }
 
 /// Everything that depends on the system. A reading that is `None` or empty means
@@ -40,6 +91,10 @@ pub trait Machine: Send + Sync + 'static {
     fn outputs(&self) -> Vec<AudioOutput>;
     /// `id` is one that [`Machine::outputs`] has just listed.
     fn set_output(&self, id: &str) -> Result<(), CommandError>;
+    /// Level (0 to 100) and mute of the microphone in use; `None` without one.
+    fn mic(&self) -> Option<Mic>;
+    fn set_mic_volume(&self, percent: u8) -> Result<(), CommandError>;
+    fn set_mic_muted(&self, muted: bool) -> Result<(), CommandError>;
 
     /// `None` with only one screen connected, or when Windows cannot tell.
     fn projection(&self) -> Option<Projection>;
@@ -58,6 +113,13 @@ pub trait Machine: Send + Sync + 'static {
     fn buttons_swapped(&self) -> bool;
     /// Press or let go of one of the keys that are held.
     fn modifier(&self, modifier: Modifier, down: bool) -> Result<(), CommandError>;
+    /// The display scale of each screen in use; empty when Windows does not tell.
+    fn scales(&self) -> Vec<Scale>;
+    /// `percent` is one of that screen's choices.
+    fn set_scale(&self, x: i32, y: i32, percent: u16) -> Result<(), CommandError>;
+    /// One frame of the touch screen: every finger that is down or has just been
+    /// lifted, in desktop pixels.
+    fn touch(&self, contacts: &[Contact]) -> Result<(), CommandError>;
     /// Press and let go of a key that means nothing, so that letting go of Win or
     /// Alt next opens nothing.
     fn mask_tap(&self) -> Result<(), CommandError>;
@@ -82,6 +144,14 @@ pub trait Machine: Send + Sync + 'static {
     /// Whether this PC can list and change each app's volume.
     fn has_mixer(&self) -> bool {
         false
+    }
+    /// Whether this PC can list and open its apps.
+    fn has_apps(&self) -> bool {
+        false
+    }
+    /// Its Start menu, for the thread this is called on.
+    fn app_shell(&self) -> Option<Box<dyn AppShell>> {
+        None
     }
     /// Every session that has not ended.
     fn sound_sessions(&self) -> Vec<SoundSession> {

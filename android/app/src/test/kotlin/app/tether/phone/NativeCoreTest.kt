@@ -5,6 +5,7 @@ import app.tether.phone.link.Answer
 import app.tether.phone.link.Command
 import app.tether.phone.link.LinkCode
 import app.tether.phone.link.LinkMixerPort
+import app.tether.phone.link.Mic
 import app.tether.phone.link.MixerFeed
 import app.tether.phone.link.NativeLink
 import app.tether.phone.link.Network
@@ -20,6 +21,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -82,6 +84,9 @@ class NativeCoreTest {
                 assertEquals("headphones", run(Command.SetOutput("headphones")).outputs.first { it.current }.id)
                 assertEquals(Projection.Duplicate, run(Command.SetProjection(Projection.Duplicate)).projection)
                 assertEquals(false, run(Command.SetLights(false)).lights)
+                val scaled = run(Command.SetScale(0, 0, 125)).scales.single()
+                assertEquals(true, 125 in scaled.choices)
+                run(Command.KeepScale)
                 assertEquals(true, run(Command.SetTvMode(true)).tvMode)
                 assertEquals(true, run(Command.SetPhoneAudioPaused(true)).phoneAudioPaused)
                 val timer = run(Command.StartTimer(30, TimerAction.ShutDown)).timer
@@ -120,9 +125,47 @@ class NativeCoreTest {
             val log = File(pcFolder, "commands.log").readText()
             listOf(
                 "set_volume", "set_muted", "set_output", "set_projection", "set_lights", "set_tv_mode",
+                "set_scale", "keep_scale",
                 "set_phone_audio_paused", "start_timer", "cancel_timer", "play_pause", "next_track",
                 "lock", "sleep", "restart", "shut_down", "set_app_volume", "set_app_muted",
             ).forEach { check("\"do\":\"$it\"" in log) { "$it missing from the PC's log" } }
+        } finally {
+            scope.cancel()
+            fake.destroy()
+        }
+    }
+
+    @Test
+    fun the_microphone_through_the_real_core() {
+        val program = System.getProperty("tether.fakePc")
+        assumeNotNull(program)
+        val pcFolder = folder.newFolder("mic pc")
+        val fake = ProcessBuilder(program, "127.0.0.1", pcFolder.path).inheritIO().start()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val qr = File(pcFolder, "qr.txt")
+            val wifi = object : Network {
+                override fun useWifi() = true
+                override fun watch(onChange: () -> Unit) {}
+                override fun stopWatching() {}
+            }
+            val store = PcStore(folder.newFolder("mic phone"), FlipBox())
+            val repository = PcRepository(
+                NativeLink(), store, wifi, scope, Dispatchers.IO, System::currentTimeMillis,
+            ) { true }
+            runBlocking {
+                withTimeout(10_000) { while (qr.length() == 0L) delay(100) }
+                assertEquals(Answer.Ok(Unit), repository.pair(qr.readText(), "Test phone"))
+                repository.setVisible(true)
+                val mic = withTimeout(10_000) { repository.ui.first { it.phase == Phase.Online } }.state?.mic
+                assertNotNull(mic)
+                suspend fun run(command: Command) = (repository.run(command) as Answer.Ok).value.mic
+                val other = !mic!!.muted
+                assertEquals(Mic(mic.volume, other), run(Command.SetMicMuted(other)))
+                assertEquals(Mic(40, other), run(Command.SetMicVolume(40)))
+                assertEquals(Mic(40, mic.muted), run(Command.SetMicMuted(mic.muted)))
+                repository.setVisible(false)
+            }
         } finally {
             scope.cancel()
             fake.destroy()

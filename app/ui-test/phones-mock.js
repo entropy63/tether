@@ -38,8 +38,10 @@
       outputs: [{ id: "spk", name: "Speakers (Realtek)" }, { id: "tv", name: "Living room TV" }],
       color: { effect: "Solid Color", color: "#F6000F" }, missing: false,
     }, config.tv),
+    screen: !!config.screen,
     key_lost: !!config.keyLost,
     public_network: !!config.publicNetwork,
+    away_missing: !!config.awayMissing,
     question: null,
     refuse: !!config.refuse,
     // "Find my phone": whether a rung phone picks up, and what the tray left to say.
@@ -52,11 +54,13 @@
     code: state.code,
     lights: state.lights,
     tv: state.tv,
+    screen: state.screen,
     key_lost: state.key_lost,
     need_rule: needRule,
     rule_missing: state.phones.length > 0 && !state.rule,
     rule_left: !state.phones.length && !state.code && state.rule,
     public_network: state.public_network,
+    away_missing: !!state.away_missing,
     question: state.question,
   });
 
@@ -76,6 +80,10 @@
       if (state.refuse) throw "Windows did not get permission to add the rule, so no code is shown.";
       state.rule = true;
       show();
+      return view();
+    },
+    phones_allow_away() {
+      state.away_missing = false;
       return view();
     },
     phones_cancel() {
@@ -119,6 +127,10 @@
     phones_set_tv_color({ effect, color }) {
       if (!effect.trim()) throw "Type the name of an effect.";
       state.tv.color = { effect: effect.trim(), color };
+      return view();
+    },
+    phones_set_screen({ on }) {
+      state.screen = on;
       return view();
     },
     phones_set_lights({ effect, color }) {

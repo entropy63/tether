@@ -291,6 +291,16 @@ test("TV mode offers no lights without SignalRGB", { noLights: true, tv: { light
   assert.ok(!(await shows(page, "ph-tv-color-row")));
 });
 
+test("the phone may see the screen only once it is switched on", {}, async (page) => {
+  await go(page);
+  const on = () => page.getAttribute("#ph-screen", "aria-checked");
+  assert.equal(await on(), "false");
+  await click(page, "#ph-screen");
+  await page.waitForFunction(() => document.getElementById("ph-screen").getAttribute("aria-checked") === "true");
+  await click(page, "#ph-screen");
+  await page.waitForFunction(() => document.getElementById("ph-screen").getAttribute("aria-checked") === "false");
+});
+
 test("other pages still switch", {}, async (page) => {
   await go(page);
   await click(page, '[data-page="general"]');
@@ -315,7 +325,7 @@ test("other pages still switch", {}, async (page) => {
     if (page) await page.context().close();
   }
   // Pictures: the page with one paired phone and a code showing.
-  for (const scheme of ["dark", "light"]) {
+  for (const scheme of ["dark", "black", "light"]) {
     fs.mkdirSync(path.join(OUT, scheme), { recursive: true });
     for (const [name, config, show, viewport] of [
       ["pc-set-phones", { rule: true, phones: [{}] }, "#ph-show", { width: 780, height: 600 }],
@@ -339,7 +349,7 @@ test("other pages still switch", {}, async (page) => {
       await page.context().close();
     }
   }
-  for (const scheme of ["dark", "light"]) {
+  for (const scheme of ["dark", "black", "light"]) {
     const page = await open(browser, "index.html", { config: { phones: { rule: true } }, scheme, scale: 1.5,
       viewport: { width: 780, height: 600 } });
     await asked(page, "Galaxy S23 Ultra");

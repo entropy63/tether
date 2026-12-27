@@ -2,7 +2,7 @@
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
-use tether_core::{AudioEvent, PhoneRef, Settings, Status, StatusKind};
+use tether_core::{AudioEvent, PhoneRef, Settings, Status, StatusKind, Theme};
 
 use crate::history::{Clip, Problem};
 use crate::{window, App};
@@ -105,6 +105,13 @@ pub fn set_option(handle: AppHandle, app: State<'_, App>, name: String, value: b
         "paused" => s.audio.paused = value,
         _ => s.start_with_windows = value,
     })?;
+    Ok(current(&handle, &app))
+}
+
+/// Async: the main thread must be free to change the windows.
+#[tauri::command(async)]
+pub fn set_theme(handle: AppHandle, app: State<'_, App>, theme: Theme) -> Result<StateView, String> {
+    app.update(&handle, |s| s.theme = theme)?;
     Ok(current(&handle, &app))
 }
 

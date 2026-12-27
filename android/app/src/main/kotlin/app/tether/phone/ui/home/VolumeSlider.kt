@@ -46,7 +46,7 @@ fun VolumeSlider(
     volume: Int?,
     enabled: Boolean,
     description: String = "Volume",
-    /** A new value means the PC has spoken again, even if [volume] is the same. */
+    /** Another value means: show [volume] again, even if it is the same as before. */
     heard: Any? = null,
     onSet: (Int) -> Unit,
 ) {
@@ -55,8 +55,9 @@ fun VolumeSlider(
     val send by rememberUpdatedState(onSet)
     var moved by remember { mutableStateOf(false) }
     var held by remember { mutableFloatStateOf(0f) }
-    // Keep showing where the finger left it until the PC says otherwise.
-    LaunchedEffect(volume, heard) { moved = false }
+    var dragging by remember { mutableStateOf(false) }
+    // Keep showing where the finger is, and where it left it until the PC says otherwise.
+    LaunchedEffect(volume, heard) { if (!dragging) moved = false }
     val fraction = if (moved) held else (volume ?: 0) / 100f
 
     fun set(to: Float) {
@@ -96,8 +97,14 @@ fun VolumeSlider(
                 state = drag,
                 orientation = Orientation.Horizontal,
                 enabled = live,
-                onDragStarted = { at -> set(at.x / width) },
-                onDragStopped = { done() },
+                onDragStarted = { at ->
+                    dragging = true
+                    set(at.x / width)
+                },
+                onDragStopped = {
+                    dragging = false
+                    done()
+                },
             ),
         contentAlignment = Alignment.CenterStart,
     ) {

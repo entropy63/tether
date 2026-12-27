@@ -7,19 +7,21 @@ mod com;
 mod display;
 pub mod firewall;
 mod input;
+mod scale;
 mod mixer;
 mod policy;
 mod power;
 mod shell;
 mod signal_window;
+mod start_menu;
 mod stats;
 
 pub use stats::report as stats_report;
 
-use tether_link::types::{AudioOutput, Blocked, Key, Modifier, MouseButton, Stats};
+use tether_link::types::{AudioOutput, Blocked, Key, Mic, Modifier, MouseButton, Stats};
 use tether_link::{CommandError, Projection};
 
-use crate::machine::{Machine, SoundSession};
+use crate::machine::{AppShell, Contact, Machine, Scale, SoundSession};
 use crate::net::Adapter;
 
 pub use adapters::public_network;
@@ -75,6 +77,15 @@ impl Machine for SystemMachine {
     fn set_output(&self, id: &str) -> Result<(), CommandError> {
         policy::set_default(id).map_err(|e| refused("changing the sound output", e))
     }
+    fn mic(&self) -> Option<Mic> {
+        audio::mic()
+    }
+    fn set_mic_volume(&self, percent: u8) -> Result<(), CommandError> {
+        audio::set_mic_volume(percent)
+    }
+    fn set_mic_muted(&self, muted: bool) -> Result<(), CommandError> {
+        audio::set_mic_muted(muted)
+    }
     fn projection(&self) -> Option<Projection> {
         display::current()
     }
@@ -102,6 +113,15 @@ impl Machine for SystemMachine {
     fn modifier(&self, modifier: Modifier, down: bool) -> Result<(), CommandError> {
         input::modifier(modifier, down)
     }
+    fn scales(&self) -> Vec<Scale> {
+        scale::all()
+    }
+    fn set_scale(&self, x: i32, y: i32, percent: u16) -> Result<(), CommandError> {
+        scale::set(x, y, percent)
+    }
+    fn touch(&self, contacts: &[Contact]) -> Result<(), CommandError> {
+        input::touch(contacts)
+    }
     fn mask_tap(&self) -> Result<(), CommandError> {
         input::mask_tap()
     }
@@ -128,6 +148,12 @@ impl Machine for SystemMachine {
     }
     fn has_mixer(&self) -> bool {
         true
+    }
+    fn has_apps(&self) -> bool {
+        true
+    }
+    fn app_shell(&self) -> Option<Box<dyn AppShell>> {
+        Some(Box::new(start_menu::StartMenu::new()))
     }
     fn sound_sessions(&self) -> Vec<SoundSession> {
         mixer::sessions()

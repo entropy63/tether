@@ -50,7 +50,7 @@ fn win_or_alt_let_go_later_and_unused_opens_nothing() {
     for modifier in [Modifier::Win, Modifier::Alt] {
         rig.session.input(vec![hold(modifier)]).unwrap();
         // Moving the pointer is not using it.
-        rig.session.input(vec![InputEvent::Move { dx: 1, dy: 1 }]).unwrap();
+        rig.session.input(vec![InputEvent::Move { dx: 1, dy: 1, over: None }]).unwrap();
         rig.session.input(vec![release(modifier)]).unwrap();
         let name = format!("{modifier:?}");
         assert_eq!(

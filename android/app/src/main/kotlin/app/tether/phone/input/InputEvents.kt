@@ -13,9 +13,13 @@ object Limits {
     const val TEXT = 512
     const val MOVE = 5_000
     const val SCROLL = 2_400
+    /** Milliseconds one move may have taken. */
+    const val OVER = 1_000
 }
 
-enum class MouseButton(val wire: String) { Left("left"), Right("right") }
+enum class MouseButton(val wire: String) { Left("left"), Right("right"), Middle("middle") }
+
+enum class TouchPhase(val wire: String) { Down("down"), Move("move"), Up("up") }
 
 /**
  * A key the PC presses as a key. Only the ones named here can be asked for, by the name
@@ -70,7 +74,8 @@ value class PcKey private constructor(val wire: String) {
 
 /** One thing the touchpad or keyboard did. */
 sealed interface InputEvent {
-    data class Move(val dx: Int, val dy: Int) : InputEvent
+    /** [over]: how many milliseconds the finger took. 0 says nothing of it. */
+    data class Move(val dx: Int, val dy: Int, val over: Int = 0) : InputEvent
     /** 120 is one notch of the wheel; positive is away from the person (up). */
     data class Scroll(val dy: Int) : InputEvent
     data class Button(val button: MouseButton, val down: Boolean) : InputEvent
@@ -83,6 +88,9 @@ sealed interface InputEvent {
 
     /** Hold or let go of Ctrl, Win, Alt or Shift. */
     data class Hold(val modifier: PcModifier, val down: Boolean) : InputEvent
+
+    /** One finger of the PC's touch screen; [x] and [y] are pixels of its desktop. */
+    data class Touch(val id: Int, val phase: TouchPhase, val x: Int, val y: Int) : InputEvent
 
     /** What was typed. It must never reach a log, so it does not print itself. */
     class Text(val text: String) : InputEvent {
@@ -98,6 +106,7 @@ private fun JsonObjectBuilder.event(event: InputEvent) {
             put("do", "move")
             put("dx", event.dx)
             put("dy", event.dy)
+            if (event.over > 0) put("over", event.over)
         }
         is InputEvent.Scroll -> {
             put("do", "scroll")
@@ -120,6 +129,13 @@ private fun JsonObjectBuilder.event(event: InputEvent) {
             put("do", "hold")
             put("modifier", event.modifier.wire)
             put("down", event.down)
+        }
+        is InputEvent.Touch -> {
+            put("do", "touch")
+            put("id", event.id)
+            put("phase", event.phase.wire)
+            put("x", event.x)
+            put("y", event.y)
         }
         is InputEvent.Text -> {
             put("do", "text")
@@ -148,13 +164,22 @@ class InputQueue {
         val last = events.lastOrNull()
         when (event) {
             is InputEvent.Move -> {
-                val dx = event.dx.coerceIn(-Limits.MOVE, Limits.MOVE)
-                val dy = event.dy.coerceIn(-Limits.MOVE, Limits.MOVE)
+                val dx = event.dx.coerceIn(-FAR, FAR)
+                val dy = event.dy.coerceIn(-FAR, FAR)
+                val over = event.over.coerceIn(0, Limits.OVER)
                 if (last is InputEvent.Move && fits(last.dx + dx, Limits.MOVE) && fits(last.dy + dy, Limits.MOVE)) {
                     events.removeLast()
-                    put(InputEvent.Move(last.dx + dx, last.dy + dy))
+                    put(InputEvent.Move(last.dx + dx, last.dy + dy, (last.over + over).coerceAtMost(Limits.OVER)))
                 } else {
-                    put(InputEvent.Move(dx, dy))
+                    // The PC spreads all it has not made yet over the time it heard last, so that is the
+                    // time of what waits before this too. One flick can be more than a message lets one
+                    // move be: each part of it says the same time.
+                    val all = ((last as? InputEvent.Move)?.over ?: 0).plus(over).coerceAtMost(Limits.OVER)
+                    val parts = (maxOf(abs(dx), abs(dy)) + Limits.MOVE - 1) / Limits.MOVE
+                    for (i in 1..parts) {
+                        fun part(of: Int) = of * i / parts - of * (i - 1) / parts
+                        put(InputEvent.Move(part(dx), part(dy), all))
+                    }
                 }
             }
             is InputEvent.Scroll -> {
@@ -174,6 +199,19 @@ class InputQueue {
                     events.addLast(event)
                 }
             }
+            is InputEvent.Touch -> {
+                // Only where a finger is now matters: a waiting move of the same one is replaced.
+                val at = if (event.phase == TouchPhase.Move) {
+                    events.indexOfLast { it is InputEvent.Touch && it.id == event.id }
+                } else {
+                    -1
+                }
+                if (at >= 0 && (events[at] as InputEvent.Touch).phase == TouchPhase.Move) {
+                    events[at] = event
+                } else {
+                    events.addLast(event)
+                }
+            }
             else -> events.addLast(event)
         }
     }
@@ -183,6 +221,11 @@ class InputQueue {
     }
 
     private fun fits(value: Int, most: Int) = abs(value) <= most
+
+    private companion object {
+        /** Farther than any finger goes at once; it keeps the parts of a move few. */
+        const val FAR = 20 * Limits.MOVE
+    }
 
     /** The next message: as much from the front as one may hold. Long texts are cut. */
     fun take(): List<InputEvent> {

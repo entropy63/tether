@@ -37,7 +37,6 @@ import app.tether.phone.ui.theme.inter
 enum class Tab(val label: String, val icon: Int) {
     Home("Home", R.drawable.ic_home),
     Clipboard("Clipboard", R.drawable.ic_clipboard),
-    // "Keys & mouse" is the page's own title; five tabs have no room for it.
     Keys("Keys", R.drawable.ic_keyboard),
     Stats("Stats", R.drawable.ic_chart),
     Settings("Settings", R.drawable.ic_settings),
@@ -66,7 +65,8 @@ fun WithBottomBar(
     bar: Boolean = true,
     content: @Composable () -> Unit,
 ) {
-    val navigation = with(LocalDensity.current) { WindowInsets.safeDrawing.getBottom(this).toDp() }
+    // Without the bar the keyboard may be sliding, and nothing here depends on how far it is.
+    val navigation = if (bar) with(LocalDensity.current) { WindowInsets.safeDrawing.getBottom(this).toDp() } else 0.dp
     val cover = if (bar) BarTop + BarHeight + BarBottom + navigation else 0.dp
     Box(modifier.fillMaxSize()) {
         CompositionLocalProvider(LocalBottomCover provides cover, content = content)

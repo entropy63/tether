@@ -92,7 +92,9 @@ fun buttonOf(intent: Intent): WidgetButton? =
 fun widgetMessage(button: WidgetButton, result: OnceResult, pc: String): String? = when (result) {
     OnceResult.Done -> if (button == WidgetButton.Wake) "Wake signal sent to $pc" else null
     OnceResult.NotPaired -> "Open Tether to pair"
-    OnceResult.NoWifi -> "Not on Wi-Fi"
+    OnceResult.NoNetwork -> "No network"
+    OnceResult.NoAway -> "Not on your home Wi-Fi, and no away address for $pc"
+    OnceResult.NotHome -> "Wake only works on your home Wi-Fi"
     OnceResult.NoPermission -> "Open Tether to allow local network access"
     OnceResult.Forgotten -> "$pc no longer knows this phone"
     OnceResult.CannotDo -> "$pc can't do that"
@@ -103,7 +105,9 @@ fun widgetMessage(button: WidgetButton, result: OnceResult, pc: String): String?
 fun widgetNote(button: WidgetButton, result: OnceResult): String? = when (result) {
     OnceResult.Done -> if (button == WidgetButton.Wake) "Wake sent" else null
     OnceResult.NotPaired -> "Open Tether to pair"
-    OnceResult.NoWifi -> "Not on Wi-Fi"
+    OnceResult.NoNetwork -> "No network"
+    OnceResult.NoAway -> "Not at home"
+    OnceResult.NotHome -> "Wake: home only"
     OnceResult.NoPermission -> "Open Tether"
     OnceResult.Forgotten -> "Pair again"
     OnceResult.CannotDo -> "PC can't do that"

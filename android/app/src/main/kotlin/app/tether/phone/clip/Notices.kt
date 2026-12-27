@@ -8,6 +8,8 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.graphics.drawable.Icon
+import android.view.View
+import android.widget.RemoteViews
 import app.tether.phone.MainActivity
 import app.tether.phone.R
 import app.tether.phone.quick.SwitchReceiver
@@ -43,20 +45,86 @@ class Notices(private val context: Context) {
             .setContentIntent(open())
     }
 
-    /** [audioOn] is what the PC last said of the phone's sound; `null` shows no button for it. */
-    fun service(status: SyncStatus, audioOn: Boolean? = null): Notification {
-        val connected = status == SyncStatus.Synced || status == SyncStatus.OffOnPc
+    /**
+     * That sync runs. [audioOn] is what the PC last said of the phone's sound; `null` shows no
+     * button for it. [locked]: the phone is. [swipe]: Hide was pressed, and Android left it there.
+     */
+    fun service(
+        status: SyncStatus, audioOn: Boolean? = null, locked: Boolean = false, swipe: Boolean = false,
+    ): Notification {
+        val title = context.getString(R.string.clip_channel)
+        val line = context.getString(
+            when {
+                !swipe -> line(status)
+                // Android lets nobody swipe it away while the phone is locked.
+                locked -> R.string.quick_unlock_to_hide
+                else -> R.string.quick_swipe_to_hide
+            },
+        )
+        val sound = audioOn?.takeIf { connected(status) }
         return builder()
-            .setContentTitle(context.getString(R.string.clip_channel))
-            .setContentText(context.getString(line(status)))
+            .setContentTitle(title)
+            .setContentText(line)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
+            .setDeleteIntent(tell(SwitchReceiver.CLEARED))
+            // Android shows the labelled buttons only once the notice is unfolded.
+            .setStyle(Notification.DecoratedCustomViewStyle())
+            .setCustomContentView(folded(title, line, sound, locked))
+            .setCustomBigContentView(unfolded(title, line))
+            // Hiding changes nothing but this notice, so it needs no unlocking.
+            .addAction(button(R.drawable.ic_close, R.string.quick_hide, SwitchReceiver.HIDE, unlock = false))
             .addAction(button(R.drawable.ic_sync_off, R.string.quick_sync_off, SwitchReceiver.SYNC_OFF))
-            .apply { if (connected) audioButton(audioOn)?.let(::addAction) }
+            .apply { audioButton(sound)?.let(::addAction) }
             .build()
     }
 
-    fun update(status: SyncStatus, audioOn: Boolean? = null) = post(SERVICE_ID, service(status, audioOn))
+    private fun words(title: String, line: String) = RemoteViews(context.packageName, R.layout.notice).apply {
+        setTextViewText(R.id.notice_title, title)
+        setTextViewText(R.id.notice_line, line)
+    }
+
+    private fun folded(title: String, line: String, sound: Boolean?, locked: Boolean) = words(title, line).apply {
+        // Android asks for no unlocking when one of these is pressed.
+        show(R.id.notice_sound, sound != null && !locked)
+        show(R.id.notice_sync, !locked)
+        if (sound != null) {
+            val (icon, name) = if (sound) R.drawable.ic_mute to R.string.quick_audio_off
+            else R.drawable.ic_headphones to R.string.quick_audio_on
+            setImageViewResource(R.id.notice_sound, icon)
+            setContentDescription(R.id.notice_sound, context.getString(name))
+        }
+        val turn = if (sound == true) SwitchReceiver.AUDIO_OFF else SwitchReceiver.AUDIO_ON
+        setOnClickPendingIntent(R.id.notice_sound, tell(turn, icon = true))
+        setOnClickPendingIntent(R.id.notice_sync, tell(SwitchReceiver.SYNC_OFF, icon = true))
+        setOnClickPendingIntent(R.id.notice_hide, tell(SwitchReceiver.HIDE))
+    }
+
+    /** Only the words: its buttons are Android's own, below them. */
+    private fun unfolded(title: String, line: String) = words(title, line).apply {
+        for (icon in listOf(R.id.notice_sound, R.id.notice_sync, R.id.notice_hide)) show(icon, false)
+    }
+
+    private fun RemoteViews.show(id: Int, shown: Boolean) =
+        setViewVisibility(id, if (shown) View.VISIBLE else View.GONE)
+
+    fun update(status: SyncStatus, audioOn: Boolean? = null, locked: Boolean = false, swipe: Boolean = false) =
+        post(SERVICE_ID, service(status, audioOn, locked, swipe))
+
+    fun serviceShown() = shown(SERVICE_ID)
+
+    fun returnedShown() = shown(RETURNED_ID)
+
+    private fun shown(id: Int) = manager.activeNotifications.any { it.id == id }
+
+    /** Android is said not to do this while the service runs. */
+    fun cancelService() = manager.cancel(SERVICE_ID)
+
+    /** In place of the service's own, once that was cleared. */
+    fun returned(status: SyncStatus, audioOn: Boolean?, locked: Boolean = false) =
+        post(RETURNED_ID, service(status, audioOn, locked))
+
+    fun cancelReturned() = manager.cancel(RETURNED_ID)
 
     /** Left behind when sync is switched off from the notification; it can be swiped away. */
     fun syncOff(audioOn: Boolean?) = post(
@@ -77,17 +145,20 @@ class Notices(private val context: Context) {
         null -> null
     }
 
-    /** Asks for the phone to be unlocked first. */
-    private fun button(icon: Int, label: Int, what: String) = Notification.Action.Builder(
+    /** Asks for the phone to be unlocked first, unless [unlock] says it need not be. */
+    private fun button(icon: Int, label: Int, what: String, unlock: Boolean = true) = Notification.Action.Builder(
         Icon.createWithResource(context, icon),
         context.getString(label),
-        PendingIntent.getBroadcast(
-            context,
-            0,
-            Intent(context, SwitchReceiver::class.java).setAction(what),
-            PendingIntent.FLAG_IMMUTABLE,
-        ),
-    ).setAuthenticationRequired(true).build()
+        tell(what),
+    ).setAuthenticationRequired(unlock).build()
+
+    /** One from an [icon] is another one to Android, also by its number: what is put in it does not count. */
+    private fun tell(what: String, icon: Boolean = false) = PendingIntent.getBroadcast(
+        context,
+        if (icon) 1 else 0,
+        Intent(context, SwitchReceiver::class.java).setAction(what).putExtra(SwitchReceiver.EXTRA_ICON, icon),
+        PendingIntent.FLAG_IMMUTABLE,
+    )
 
     /** After a restart Android asks again before it shows the app the logs, and only in front. */
     fun resume() = post(
@@ -123,6 +194,60 @@ class Notices(private val context: Context) {
 
     fun cancelResume() = manager.cancel(RESUME_ID)
 
+    /** A file the PC sent is on its way. It is not named: a name can say a lot. */
+    fun incoming(id: String, percent: Int, failed: Boolean) {
+        val notice = builder(fileChannel()).setOnlyAlertOnce(true)
+        if (failed) {
+            notice.setContentTitle(context.getString(R.string.file_failed)).setAutoCancel(true)
+        } else {
+            val cancel = PendingIntent.getBroadcast(
+                context,
+                id.hashCode(),
+                Intent(context, SwitchReceiver::class.java).setAction(SwitchReceiver.CANCEL_FILE)
+                    .putExtra(SwitchReceiver.EXTRA_ID, id),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            notice.setContentTitle(context.getString(R.string.file_coming))
+                .setOngoing(true)
+                .setProgress(100, percent, false)
+                .addAction(
+                    Notification.Action.Builder(
+                        Icon.createWithResource(context, R.drawable.ic_close),
+                        context.getString(R.string.file_cancel),
+                        cancel,
+                    ).build(),
+                )
+        }
+        postFile(id, notice.build())
+    }
+
+    fun received(id: String, saved: Boolean) = postFile(
+        id,
+        builder(fileChannel())
+            .setContentTitle(context.getString(if (saved) R.string.file_saved else R.string.file_not_saved))
+            .setContentText(context.getString(R.string.file_open))
+            .setAutoCancel(true)
+            .build(),
+    )
+
+    fun cancelIncoming(id: String) = manager.cancel(id, FILE_ID)
+
+    private fun fileChannel(): String {
+        manager.createNotificationChannel(
+            NotificationChannel(
+                FILE_CHANNEL,
+                context.getString(R.string.file_channel),
+                NotificationManager.IMPORTANCE_DEFAULT,
+            ).apply { setShowBadge(false) },
+        )
+        return FILE_CHANNEL
+    }
+
+    @SuppressLint("MissingPermission", "NotificationPermission")
+    private fun postFile(id: String, notification: Notification) {
+        if (manager.areNotificationsEnabled()) manager.notify(id, FILE_ID, notification)
+    }
+
     // Checked just above the call, which lint does not see through.
     @SuppressLint("MissingPermission", "NotificationPermission")
     private fun post(id: Int, notification: Notification) {
@@ -142,6 +267,9 @@ class Notices(private val context: Context) {
     }
 
     companion object {
+        /** Whether the PC can be asked for anything just now. */
+        fun connected(status: SyncStatus) = status == SyncStatus.Synced || status == SyncStatus.OffOnPc
+
         /** "Tap to resume clipboard sync" was tapped. */
         const val ACTION_RESUME = "app.tether.phone.RESUME_SYNC"
 
@@ -154,5 +282,8 @@ class Notices(private val context: Context) {
         const val SERVICE_ID = 41
         private const val RESUME_ID = 42
         const val OFF_ID = 43
+        private const val FILE_CHANNEL = "files"
+        private const val FILE_ID = 44
+        const val RETURNED_ID = 45
     }
 }

@@ -3,10 +3,12 @@
 
 pub mod api;
 pub mod clip;
+pub mod screen;
 
 use jni::objects::{JByteArray, JClass, JString};
 use jni::sys::{jboolean, jbyteArray, jint, jlong, jstring};
 use jni::JNIEnv;
+use tether_link::client::Ways;
 
 fn text(env: &mut JNIEnv, s: &JString) -> String {
     env.get_string(s).map(Into::into).unwrap_or_default()
@@ -48,10 +50,14 @@ pub extern "system" fn Java_app_tether_phone_core_Native_open(
     _class: JClass,
     identity: JByteArray,
     record: JString,
+    home: jboolean,
+    away: jboolean,
+    typed: JString,
 ) -> jstring {
     let identity = bytes(&mut env, &identity);
-    let record = text(&mut env, &record);
-    let result = api::open(&identity, &record);
+    let (record, typed) = (text(&mut env, &record), text(&mut env, &typed));
+    let ways = Ways { home: home != 0, away: away != 0, typed: &typed };
+    let result = api::open_ways(&identity, &record, ways);
     out(&mut env, result)
 }
 
@@ -161,6 +167,30 @@ pub extern "system" fn Java_app_tether_phone_core_Native_mixerWait(
 }
 
 #[no_mangle]
+pub extern "system" fn Java_app_tether_phone_core_Native_apps(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    seen: jlong,
+) -> jstring {
+    // As in `mixerWait`: the number may be any 64 bits.
+    let result = api::apps(handle, seen as u64);
+    out(&mut env, result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_app_tether_phone_core_Native_appIcons(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    ids: JString,
+) -> jstring {
+    let ids = text(&mut env, &ids);
+    let result = api::app_icons(handle, &ids);
+    out(&mut env, result)
+}
+
+#[no_mangle]
 pub extern "system" fn Java_app_tether_phone_core_Native_cut(_env: JNIEnv, _class: JClass, handle: jlong) {
     api::cut(handle);
 }
@@ -251,4 +281,31 @@ pub extern "system" fn Java_app_tether_phone_core_Native_clipThumb(
     let id = text(&mut env, &id);
     let data = clip::thumb(&id);
     env.byte_array_from_slice(&data).map(|a| a.into_raw()).unwrap_or(std::ptr::null_mut())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_app_tether_phone_core_Native_screenStart(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    ask: JString,
+) -> jstring {
+    let ask = text(&mut env, &ask);
+    let result = screen::start(handle, &ask);
+    out(&mut env, result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_app_tether_phone_core_Native_screenNext(
+    env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) -> jbyteArray {
+    let packet = screen::next(handle);
+    env.byte_array_from_slice(&packet).map(|a| a.into_raw()).unwrap_or(std::ptr::null_mut())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_app_tether_phone_core_Native_screenKey(_env: JNIEnv, _class: JClass, handle: jlong) {
+    screen::want_key(handle);
 }

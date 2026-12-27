@@ -1,6 +1,7 @@
 package app.tether.phone
 
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.media.AudioManager
 import android.provider.Settings
 import androidx.compose.runtime.Composable
@@ -83,7 +84,7 @@ class SmallWindowTest {
         Settings.Global.putFloat(
             RuntimeEnvironment.getApplication().contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 0f,
         )
-        show(fontScale) { RingScreen("Ali-PC", {}) }
+        show(fontScale) { RingScreen("My-PC", {}) }
         pressable("Stop ringing", 56)
     }
 
@@ -96,7 +97,7 @@ class SmallWindowTest {
     fun stop_ringing_is_there_in_split_screen_at_large_font() = ringing(2f)
 
     private fun keys() {
-        show { KeysScreen(KeysUi("Ali-PC", enabled = true, modifiers = true), {}) }
+        show { KeysScreen(KeysUi("My-PC", enabled = true, modifiers = true), {}) }
         pressable("Show keyboard")
         compose.onNodeWithText("Esc").assertIsDisplayed()
     }
@@ -104,7 +105,7 @@ class SmallWindowTest {
     @Test
     @Config(qualifiers = "w384dp-h400dp-xhdpi")
     fun the_toggles_stay_in_a_small_window() {
-        show { KeysScreen(KeysUi("Ali-PC", enabled = true, modifiers = true), {}) }
+        show { KeysScreen(KeysUi("My-PC", enabled = true, modifiers = true), {}) }
         listOf("Ctrl", "Win", "Alt", "Shift").forEach { pressable(it) }
         pressable("Show keyboard")
     }
@@ -121,7 +122,7 @@ class SmallWindowTest {
     fun the_keyboard_button_is_there_in_split_screen() = keys()
 
     private fun widgetQuestion() = show(2f) {
-        ConfirmCard(confirmationFor(Command.ShutDown, "Ali-PC")!!, {}, {})
+        ConfirmCard(confirmationFor(Command.ShutDown, "My-PC")!!, {}, {})
     }
 
     @Test
@@ -201,6 +202,19 @@ class RoughEdgesTest {
         app.ringer.stop()
     }
 
+    /** Android keeps what was asked for the screen's direction when it ends the app behind another. */
+    @Test
+    fun only_the_first_activity_of_the_app_frees_a_direction_that_was_left() {
+        fun begun(): Int {
+            val it = Robolectric.buildActivity(MainActivity::class.java)
+            it.get().requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            return it.create().get().requestedOrientation
+        }
+        assertEquals("the app was ended", ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED, begun())
+        // Made anew by the turn that the full preview asked for: freed, it would turn back.
+        assertEquals("the app goes on", ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE, begun())
+    }
+
     @Test
     fun a_full_phone_keeps_the_old_copy_instead_of_closing_the_app() {
         val place = folder.newFolder()
@@ -210,7 +224,7 @@ class RoughEdgesTest {
         }
         val store = PcStore(place, FlipBox())
         store.saveStatus(Phase.Online)
-        store.saveRecord("""{"pc":"ab","name":"Ali-PC"}""")
+        store.saveRecord("""{"pc":"ab","name":"My-PC"}""")
         assertNull(store.status())
         assertNull(store.record())
         // The pairing itself must not be lost without a word.
@@ -220,7 +234,7 @@ class RoughEdgesTest {
     @Test
     fun taken_away_network_access_is_not_shown_as_waiting() {
         val now = Conditions(
-            sync = true, historyOpen = true, paired = true, localNetwork = false, wifi = true, interactive = true,
+            sync = true, historyOpen = true, paired = true, localNetwork = false, online = true, interactive = true,
         )
         assertEquals(SyncStatus.NoLocalNetwork, idleStatus(now, transferring = false))
     }

@@ -1,6 +1,8 @@
 package app.tether.phone.link
 
 import app.tether.phone.sound.MediaAction
+import java.nio.ByteBuffer
+import java.util.Base64
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -31,6 +33,12 @@ enum class LinkCode(val wire: String) {
     Invalid("invalid"),
     Unavailable("unavailable"),
     Failed("failed"),
+    /** No network at all. */
+    NoNetwork("no_network"),
+    /** Not on the home Wi-Fi, and no away address is known. */
+    NoAway("no_away"),
+    /** Only the home network will do. */
+    NotHome("not_home"),
     ;
 
     companion object {
@@ -44,6 +52,9 @@ sealed interface Answer<out T> {
 }
 
 data class AudioOutput(val id: String, val name: String, val current: Boolean)
+
+/** The PC's microphone. [muted] only when Windows' default one and the one for calls both are. */
+data class Mic(val volume: Int, val muted: Boolean)
 
 data class TimerState(val then: TimerAction, val totalSecs: Long, val remainingSecs: Long)
 
@@ -59,6 +70,59 @@ data class MixerApp(
 
 /** The PC's volume mixer. [rev] only says which list this is. */
 data class Mixer(val rev: Long, val apps: List<MixerApp>)
+
+/** One app of the PC's Start menu. [id] is opaque; with another [stamp] its icon may be another one. */
+data class PcApp(val id: String, val name: String, val stamp: Long)
+
+/** The PC's Start menu, in the PC's order. [rev] only says which list this is. */
+data class PcApps(val rev: Long, val apps: List<PcApp>) {
+    /** The same JSON the core sends, for keeping the list. */
+    fun toJson(): String = buildJsonObject {
+        put("rev", rev.toULong().toString())
+        putJsonArray("apps") {
+            apps.forEach {
+                addJsonObject {
+                    put("id", it.id)
+                    put("name", it.name)
+                    put("stamp", it.stamp)
+                }
+            }
+        }
+    }.toString()
+
+    companion object {
+        /** More is no Start menu. */
+        const val MOST = 400
+        const val NAME_LENGTH = 64
+        /** Icons in one request. */
+        const val ICONS_AT_ONCE = 12
+        private val ID = Regex("[0-9a-fA-F]{16}")
+
+        /** Icons are stored under this name, so it is never anything else. */
+        fun isId(text: String) = ID.matches(text)
+    }
+}
+
+/** An app's icon as the PC sends it, before any of it is decoded: a small PNG, with its end. */
+fun isIcon(png: ByteArray): Boolean {
+    if (png.size !in PNG_HEAD.size + 8 + PNG_END.size..ICON_BYTES) return false
+    if (PNG_HEAD.indices.any { png[it] != PNG_HEAD[it] }) return false
+    val end = png.size - PNG_END.size
+    if (PNG_END.indices.any { png[end + it] != PNG_END[it] }) return false
+    val sizes = ByteBuffer.wrap(png, PNG_HEAD.size, 8)
+    return sizes.getInt() in 1..ICON_SIDE && sizes.getInt() in 1..ICON_SIDE
+}
+
+private const val ICON_SIDE = 96
+private const val ICON_BYTES = 40 * 1024
+
+/** What every PNG begins with, up to its width. */
+private val PNG_HEAD =
+    byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13) + "IHDR".encodeToByteArray()
+
+/** And its last chunk, which is always the same. */
+private val PNG_END =
+    ByteArray(4) + "IEND".encodeToByteArray() + byteArrayOf(0xAE.toByte(), 0x42, 0x60, 0x82.toByte())
 
 /** What the PC is like now. `null` means the PC cannot do or tell that. */
 data class PcState(
@@ -80,12 +144,26 @@ data class PcState(
     val mixer: Boolean = false,
     /** The PC can hold Ctrl, Win, Alt and Shift, and press letters as keys. */
     val modifiers: Boolean = false,
+    /** The PC can spread a pointer move over the time it took. */
+    val smooth: Boolean = false,
+    /** The PC has a middle mouse button. */
+    val middle: Boolean = false,
+    /** The PC can be asked for its screen in 1440 lines; an older one refuses that. */
+    val p1440: Boolean = false,
     /** What TV mode does; `null` from a PC that cannot be told. */
     val tvSettings: TvSettings? = null,
     /** TV mode is on and its sound output did not appear. */
     val tvSoundMissing: Boolean = false,
     /** A wait can also tell when the phone-audio pause changes on the PC. */
     val audioWatch: Boolean = false,
+    /** Whether the screen may be watched; `null` when this PC cannot show it. */
+    val screen: Boolean? = null,
+    /** Each screen's Windows display scale; empty when it may not be changed. */
+    val scales: List<ScreenScale> = emptyList(),
+    /** `null` from a PC without a microphone, and from an older one. */
+    val mic: Mic? = null,
+    /** This phone may list the PC's apps and open one. */
+    val apps: Boolean = false,
 ) {
     /** The same JSON the core sends, for remembering the last state. */
     fun toJson(): String = buildJsonObject {
@@ -116,6 +194,9 @@ data class PcState(
         put("ring", ring)
         put("mixer", mixer)
         put("modifiers", modifiers)
+        put("smooth", smooth)
+        put("middle", middle)
+        put("p1440", p1440)
         tvSettings?.let { tv ->
             putJsonObject("tv_settings") {
                 put("screen", tv.screen.wire)
@@ -125,8 +206,36 @@ data class PcState(
         }
         put("tv_note", if (tvSoundMissing) "sound_missing" else null)
         put("audio_watch", audioWatch)
+        put("screen", screen)
+        putJsonArray("scales") {
+            scales.forEach {
+                addJsonObject {
+                    put("x", it.x)
+                    put("y", it.y)
+                    put("percent", it.percent)
+                    put("recommended", it.recommended)
+                    putJsonArray("choices") { it.choices.forEach { choice -> add(choice) } }
+                    it.undo?.let { back -> putJsonObject("undo") { put("percent", back) } }
+                }
+            }
+        }
+        put("mic", mic?.let { buildJsonObject { put("volume", it.volume); put("muted", it.muted) } } ?: JsonNull)
+        put("apps", apps)
     }.toString()
 }
+
+/**
+ * The Windows display scale of one screen, by its corner on the PC's desktop. [undo]
+ * is what it goes back to by itself unless the new one is kept.
+ */
+data class ScreenScale(
+    val x: Int,
+    val y: Int,
+    val percent: Int,
+    val recommended: Int,
+    val choices: List<Int>,
+    val undo: Int? = null,
+)
 
 /** What TV mode does to the screen. */
 enum class TvScreen(val wire: String, val label: String) {
@@ -263,6 +372,51 @@ object Answers {
         )
     }
 
+    /** The PC's Start menu, or `null` when it is still the list named. */
+    fun apps(text: String): Answer<PcApps?> = read(text) { if (it is JsonNull) null else appsOf(it as JsonObject) }
+
+    fun storedApps(json: String): PcApps? = runCatching { appsOf(Json.parseToJsonElement(json) as JsonObject) }.getOrNull()
+
+    private fun appsOf(o: JsonObject): PcApps {
+        val list = o.getValue("apps") as JsonArray
+        require(list.size <= PcApps.MOST)
+        return PcApps(
+            // All 64 bits of it, as with the mixer.
+            rev = o.primitive("rev")!!.content.toULong().toLong(),
+            // One that cannot be shown or opened does not cost the others.
+            apps = list.mapNotNull { app(it as? JsonObject) }.distinctBy { it.id },
+        )
+    }
+
+    private fun app(o: JsonObject?): PcApp? {
+        val id = o?.text("id")?.takeIf(PcApps::isId) ?: return null
+        val stamp = o.number("stamp")?.takeIf { it in 0..0xFFFF_FFFF } ?: return null
+        val line = o.text("name").orEmpty().map { if (it.isISOControl()) ' ' else it }.joinToString("").trim()
+        if (line.isEmpty()) return null
+        val end = if (line.codePointCount(0, line.length) <= PcApps.NAME_LENGTH) line.length
+        else line.offsetByCodePoints(0, PcApps.NAME_LENGTH)
+        return PcApp(id, line.substring(0, end), stamp)
+    }
+
+    /**
+     * The icons for some of the apps [asked] about. `null` for one that has none, or none
+     * that can be shown. One that is not there must be asked for again.
+     */
+    fun appIcons(text: String, asked: List<String>): Answer<Map<String, ByteArray?>> = read(text) { ok ->
+        val list = ok as JsonArray
+        require(list.size <= PcApps.ICONS_AT_ONCE)
+        val icons = list.mapNotNull { it as? JsonObject }
+            .mapNotNull { one -> one.text("id")?.takeIf { it in asked }?.let { it to picture(one["png"]) } }
+            .toMap()
+        // Else the same question would be asked for ever.
+        require(icons.isNotEmpty())
+        icons
+    }
+
+    private fun picture(png: JsonElement?): ByteArray? = runCatching {
+        Base64.getDecoder().decode((png as JsonPrimitive).contentOrNull!!)
+    }.getOrNull()?.takeIf(::isIcon)
+
     fun stats(text: String): Answer<PcStats> = read(text) { statsOf(it as JsonObject) }
 
     /** The record to store. */
@@ -320,6 +474,9 @@ object Answers {
         ring = o.number("ring"),
         mixer = o.flag("mixer") == true,
         modifiers = o.flag("modifiers") == true,
+        smooth = o.flag("smooth") == true,
+        middle = o.flag("middle") == true,
+        p1440 = o.flag("p1440") == true,
         tvSettings = (o["tv_settings"] as? JsonObject)?.let { tv ->
             TvSettings(
                 // Something newer than this app knows is shown as left alone.
@@ -330,6 +487,23 @@ object Answers {
         },
         tvSoundMissing = o.text("tv_note") == "sound_missing",
         audioWatch = o.flag("audio_watch") == true,
+        screen = o.flag("screen"),
+        scales = (o["scales"] as? JsonArray).orEmpty().mapNotNull { each ->
+            val scale = each as? JsonObject ?: return@mapNotNull null
+            ScreenScale(
+                x = scale.number("x")?.toInt() ?: return@mapNotNull null,
+                y = scale.number("y")?.toInt() ?: return@mapNotNull null,
+                percent = scale.number("percent")?.toInt() ?: return@mapNotNull null,
+                recommended = scale.number("recommended")?.toInt() ?: return@mapNotNull null,
+                choices = (scale["choices"] as? JsonArray).orEmpty()
+                    .mapNotNull { (it as? JsonPrimitive)?.content?.toIntOrNull() },
+                undo = (scale["undo"] as? JsonObject)?.number("percent")?.toInt(),
+            )
+        },
+        mic = (o["mic"] as? JsonObject)?.let { mic ->
+            mic.percent("volume")?.let { Mic(it, muted = mic.flag("muted") == true) }
+        },
+        apps = o.flag("apps") == true,
     )
 
     private fun JsonObject.percent(key: String) = number(key)?.coerceIn(0, 100)?.toInt()

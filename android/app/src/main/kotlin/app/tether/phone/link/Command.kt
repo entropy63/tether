@@ -75,6 +75,34 @@ sealed class Command(private val name: String) {
             put("muted", muted)
         }
     }
+    /** The PC's microphone; only for a PC that tells of one ([PcState.mic]). */
+    data class SetMicVolume(val percent: Int) : Command("set_mic_volume") {
+        override fun JsonObjectBuilder.arguments() {
+            put("percent", percent)
+        }
+    }
+    data class SetMicMuted(val muted: Boolean) : Command("set_mic_muted") {
+        override fun JsonObjectBuilder.arguments() {
+            put("muted", muted)
+        }
+    }
+
+    /** A new display scale; it goes back by itself unless [KeepScale] follows. */
+    data class SetScale(val x: Int, val y: Int, val percent: Int) : Command("set_scale") {
+        override fun JsonObjectBuilder.arguments() {
+            put("x", x)
+            put("y", y)
+            put("percent", percent)
+        }
+    }
+    data object KeepScale : Command("keep_scale")
+
+    /** An app of the PC's Start menu; `id` is one the PC listed. Only while [PcState.apps]. */
+    data class OpenApp(val id: String) : Command("open_app") {
+        override fun JsonObjectBuilder.arguments() {
+            put("id", id)
+        }
+    }
 
     protected open fun JsonObjectBuilder.arguments() {}
 

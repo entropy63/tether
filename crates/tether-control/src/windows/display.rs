@@ -12,12 +12,13 @@ use windows::Win32::Devices::Display::{
 };
 use windows::Win32::Foundation::{ERROR_INSUFFICIENT_BUFFER, ERROR_SUCCESS};
 
-struct Query {
-    paths: Vec<DISPLAYCONFIG_PATH_INFO>,
+pub(super) struct Query {
+    pub paths: Vec<DISPLAYCONFIG_PATH_INFO>,
+    pub modes: Vec<DISPLAYCONFIG_MODE_INFO>,
     topology: DISPLAYCONFIG_TOPOLOGY_ID,
 }
 
-fn query(flags: QUERY_DISPLAY_CONFIG_FLAGS) -> Option<Query> {
+pub(super) fn query(flags: QUERY_DISPLAY_CONFIG_FLAGS) -> Option<Query> {
     // The screens can change between asking for the size and reading: try again.
     for _ in 0..3 {
         let (mut path_count, mut mode_count) = (0u32, 0u32);
@@ -36,7 +37,8 @@ fn query(flags: QUERY_DISPLAY_CONFIG_FLAGS) -> Option<Query> {
         };
         if got == ERROR_SUCCESS {
             paths.truncate(path_count as usize);
-            return Some(Query { paths, topology });
+            modes.truncate(mode_count as usize);
+            return Some(Query { paths, modes, topology });
         }
         if got != ERROR_INSUFFICIENT_BUFFER {
             return None;

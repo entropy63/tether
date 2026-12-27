@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -26,8 +27,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import app.tether.phone.R
 import app.tether.phone.clip.ClipAccess
@@ -44,6 +47,9 @@ import app.tether.phone.ui.Dot
 import app.tether.phone.ui.Glyph
 import app.tether.phone.ui.Label
 import app.tether.phone.ui.LocalBottomCover
+import app.tether.phone.ui.HEADER_UNDER_TEXT
+import app.tether.phone.ui.PAGE_TITLE
+import app.tether.phone.ui.PageHeader
 import app.tether.phone.ui.SwitchKnob
 import app.tether.phone.ui.Tile
 import app.tether.phone.ui.TileTitle
@@ -80,6 +86,9 @@ data class SettingsUi(
     val pcSound: Boolean = true,
     /** What Android answered to the last "Add". */
     val tileSaid: String? = null,
+    /** Away addresses the PC has named, and one entered by hand. */
+    val awayFromPc: List<String> = emptyList(),
+    val awayByHand: String = "",
 )
 
 class SettingsActions(
@@ -99,6 +108,7 @@ class SettingsActions(
     val changeSmall: (Int, List<WidgetButton>) -> Unit = { _, _ -> },
     val pcSound: (Boolean) -> Unit = {},
     val addTile: (QuickTile) -> Unit = {},
+    val saveAway: (String) -> Unit = {},
 )
 
 @Composable
@@ -113,7 +123,7 @@ fun SettingsScreen(ui: SettingsUi, actions: SettingsActions, modifier: Modifier 
                 .padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 20.dp + LocalBottomCover.current),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Label("Settings", inter(22f, 750), Modifier.padding(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 2.dp))
+            PageHeader(under = HEADER_UNDER_TEXT, spaced = 10.dp) { Label("Settings", PAGE_TITLE) }
 
             if (ui.localNetworkMissing) {
                 Tile(Modifier.fillMaxWidth()) {
@@ -145,24 +155,15 @@ fun SettingsScreen(ui: SettingsUi, actions: SettingsActions, modifier: Modifier 
                 )
             }
 
+            AwayTile(ui.awayFromPc, ui.awayByHand, actions.saveAway)
+
             QuickSettingsTile(ui.tileSaid, actions.addTile)
 
             SyncSetup(ui.access, actions.setup, folding = false)
 
             CopyCheckTile(ui.copy, actions.checkCopies, actions.tryOtherWays, noticer = actions.setup.noticer)
 
-            Tile(Modifier.fillMaxWidth()) {
-                TileTitle("Theme")
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    ThemeChoice.entries.forEach { choice ->
-                        Choice(
-                            selected = ui.theme == choice,
-                            onClick = { actions.theme(choice) },
-                            modifier = Modifier.weight(1f),
-                        ) { Label(choice.name, inter(13f, 600)) }
-                    }
-                }
-            }
+            ThemeTile(ui.theme, actions.theme)
 
             Tile(Modifier.fillMaxWidth()) {
                 TileTitle("Paired PC")
@@ -219,6 +220,37 @@ fun SettingsScreen(ui: SettingsUi, actions: SettingsActions, modifier: Modifier 
                 actions.removePc()
             },
         )
+    }
+}
+
+@Composable
+internal fun ThemeTile(chosen: ThemeChoice, choose: (ThemeChoice) -> Unit) {
+    val names = inter(13f, 600)
+    val measurer = rememberTextMeasurer()
+    val widest = with(LocalDensity.current) {
+        ThemeChoice.entries.maxOf { measurer.measure(it.name, names).size.width }.toDp()
+    }
+    val (gap, side) = 6.dp to 4.dp
+    Tile(Modifier.fillMaxWidth()) {
+        TileTitle("Theme")
+        BoxWithConstraints {
+            // Two and two where the longest name would not fit into a fourth.
+            val across = if (widest + side * 2 <= (maxWidth - gap * 3) / 4) 4 else 2
+            Column(verticalArrangement = Arrangement.spacedBy(gap)) {
+                ThemeChoice.entries.chunked(across).forEach { row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
+                        row.forEach { choice ->
+                            Choice(
+                                selected = chosen == choice,
+                                onClick = { choose(choice) },
+                                modifier = Modifier.weight(1f),
+                                padding = PaddingValues(horizontal = side, vertical = 9.dp),
+                            ) { Label(choice.name, names) }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

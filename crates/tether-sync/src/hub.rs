@@ -54,6 +54,48 @@ pub struct Transfer {
     pub state: TransferState,
 }
 
+/// How far a file the person pressed "Send" for has got.
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Sending {
+    /// The phone has not started.
+    Waiting,
+    Moving,
+    /// The phone has the whole file.
+    Done,
+    /// Stopped on the PC or on the phone.
+    Cancelled,
+    /// The file cannot be read here any more.
+    Failed,
+}
+
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Sent {
+    pub done: u64,
+    pub total: u64,
+    pub state: Sending,
+}
+
+/// A phone that has not asked for a piece this long is told again.
+const OFFER_AGAIN: Duration = Duration::from_secs(30);
+
+struct Offer {
+    sent: Sent,
+    told: Option<Instant>,
+    asked: Option<Instant>,
+}
+
+impl Offer {
+    fn open(&self) -> bool {
+        matches!(self.sent.state, Sending::Waiting | Sending::Moving)
+    }
+
+    fn due(&self) -> bool {
+        let quiet = |at: Option<Instant>| at.is_none_or(|at| at.elapsed() >= OFFER_AGAIN);
+        self.open() && quiet(self.told) && quiet(self.asked)
+    }
+}
+
 #[derive(Default)]
 struct Want {
     total: u64,
@@ -81,6 +123,9 @@ struct State {
     /// The content last sent to the phone, so that each piece does not read it again.
     serving: Option<(PartKey, Arc<Vec<u8>>)>,
     wanted: BTreeMap<String, Want>,
+    offers: BTreeMap<String, Offer>,
+    /// The phone's last wait said it fetches what is offered.
+    takes_files: bool,
     /// Goes up with everything a waiting phone should look at.
     news: u64,
 }
@@ -136,6 +181,7 @@ impl<L: Library> Hub<L> {
         if !on {
             state.parts.clear();
             state.serving = None;
+            state.offers.clear();
             for id in std::mem::take(&mut state.wanted).into_keys() {
                 files::discard(&self.folder, &id);
             }
@@ -155,6 +201,35 @@ impl<L: Library> Hub<L> {
         (want.total, want.failed) = (total, false);
         self.wake(&mut state);
         true
+    }
+
+    /// "Send a file": have the phone fetch this one-file item now. `false` when the
+    /// phone app cannot do that (it then shows the item with a Transfer button).
+    pub fn offer(&self, id: &str) -> bool {
+        let total = self.store(|s| s.item(id).filter(|i| i.file_count == 1).map(|i| i.file_bytes)).flatten();
+        let Some(total) = total else { return false };
+        let mut state = self.state();
+        if state.off || !state.takes_files {
+            return false;
+        }
+        let sent = Sent { done: 0, total, state: Sending::Waiting };
+        state.offers.insert(id.to_owned(), Offer { sent, told: None, asked: None });
+        self.wake(&mut state);
+        true
+    }
+
+    /// The person at the PC stopped a send.
+    pub fn withdraw(&self, id: &str) {
+        let mut state = self.state();
+        if let Some(offer) = state.offers.get_mut(id).filter(|o| o.open()) {
+            offer.sent.state = Sending::Cancelled;
+        }
+        self.wake(&mut state);
+    }
+
+    /// How a send is going.
+    pub fn sending(&self, id: &str) -> Option<Sent> {
+        self.state().offers.get(id).map(|o| o.sent)
     }
 
     /// The person stopped a transfer. What had arrived is removed.
@@ -197,7 +272,8 @@ impl<L: Library> Hub<L> {
     }
 
     fn answer(&self, ask: Ask, theirs: u64, clock: &impl Fn() -> u64, effects: &mut Effects) -> Reply {
-        if let Ask::Wait { epoch, cursor, secs } = ask {
+        if let Ask::Wait { epoch, cursor, secs, takes_files } = ask {
+            self.state().takes_files = takes_files;
             return self.wait(&epoch, cursor, secs);
         }
         if self.state().off {
@@ -207,10 +283,14 @@ impl<L: Library> Hub<L> {
             Ask::Hello => self.store(|s| Reply::Hello { epoch: s.epoch().to_owned() }).unwrap_or(no(Why::Off)),
             Ask::Push { changes } => self.push(changes, theirs, clock(), effects),
             Ask::Pull { epoch, cursor } => self.pull(&epoch, cursor),
-            Ask::Get { id, part, offset } => self.get(&id, part, offset),
+            Ask::Get { id, part, offset } => self.serve(&id, part, offset, effects),
             Ask::Put { id, part, offset, total, tag, data } => self.put(&id, part, offset, total, tag, &data, effects),
             Ask::Cancel { id } => {
                 let mut state = self.state();
+                if let Some(offer) = state.offers.get_mut(&id).filter(|o| o.open()) {
+                    offer.sent.state = Sending::Cancelled;
+                    effects.transfers = true;
+                }
                 if let Some(want) = state.wanted.get_mut(&id) {
                     want.failed = true;
                     want.files.clear();
@@ -226,24 +306,35 @@ impl<L: Library> Hub<L> {
     fn wait(&self, epoch: &str, cursor: u64, secs: u32) -> Reply {
         let until = Instant::now() + Duration::from_secs(u64::from(secs.min(wire::MAX_WAIT_SECS)));
         loop {
-            let (seen, off, wanted) = {
+            let (seen, off, wanted, due) = {
                 let state = self.state();
                 let wanted: Vec<String> =
                     state.wanted.iter().filter(|(_, w)| !w.failed).map(|(id, _)| id.clone()).take(20).collect();
-                (state.news, state.off, wanted)
+                let due: Vec<String> = match state.takes_files {
+                    true => state.offers.iter().filter(|(_, o)| o.due()).map(|(id, _)| id.clone()).take(20).collect(),
+                    false => Vec::new(),
+                };
+                (state.news, state.off, wanted, due)
             };
             if !off {
                 let changes = self.store(|s| s.epoch() != epoch || !s.changes_after(cursor).is_empty());
                 let Some(changes) = changes else { return no(Why::Off) };
-                if changes || !wanted.is_empty() {
-                    return Reply::News { changes, wanted };
+                if changes || !wanted.is_empty() || !due.is_empty() {
+                    let mut state = self.state();
+                    for id in &due {
+                        if let Some(offer) = state.offers.get_mut(id) {
+                            offer.told = Some(Instant::now());
+                        }
+                    }
+                    return Reply::News { changes, wanted, offered: due };
                 }
             }
             let mut state = self.state();
             while state.news == seen {
                 let left = until.saturating_duration_since(Instant::now());
                 if left.is_zero() {
-                    return if off { no(Why::Off) } else { Reply::News { changes: false, wanted: Vec::new() } };
+                    let nothing = Reply::News { changes: false, wanted: Vec::new(), offered: Vec::new() };
+                    return if off { no(Why::Off) } else { nothing };
                 }
                 state = self.news.wait_timeout(state, left).unwrap_or_else(|p| p.into_inner()).0;
             }
@@ -373,6 +464,35 @@ impl<L: Library> Hub<L> {
             Reply::Page { epoch: store.epoch().to_owned(), changes, cursor: upto, more }
         })
         .unwrap_or(no(Why::Off))
+    }
+
+    /// [`Self::get`], keeping count of a file that was sent from here.
+    fn serve(&self, id: &str, part: Part, offset: u64, effects: &mut Effects) -> Reply {
+        let offered = part == Part::File(0) && self.state().offers.contains_key(id);
+        if !offered {
+            return self.get(id, part, offset);
+        }
+        if self.state().offers.get(id).is_some_and(|o| o.sent.state == Sending::Cancelled) {
+            // Said once: a later Transfer on the phone works again.
+            self.state().offers.remove(id);
+            return no(Why::Cancelled);
+        }
+        let reply = self.get(id, part, offset);
+        if let Some(offer) = self.state().offers.get_mut(id).filter(|o| o.open()) {
+            offer.asked = Some(Instant::now());
+            match &reply {
+                Reply::Data { total, data, .. } => {
+                    let end = offset + wire::decode(data).map_or(0, |d| d.len() as u64);
+                    offer.sent = Sent { done: end, total: *total, state: Sending::Moving };
+                    if end >= *total {
+                        offer.sent.state = Sending::Done;
+                    }
+                }
+                _ => offer.sent.state = Sending::Failed,
+            }
+            effects.transfers = true;
+        }
+        reply
     }
 
     fn get(&self, id: &str, part: Part, offset: u64) -> Reply {

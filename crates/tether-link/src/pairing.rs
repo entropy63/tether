@@ -162,7 +162,7 @@ mod tests {
             secret: new_secret().unwrap(),
             port: 47820,
             addresses: vec![Ipv4Addr::new(192, 168, 1, 10)],
-            pc_name: "Ali-PC".into(),
+            pc_name: "My-PC".into(),
         };
         let back = PairCode::parse(&code.to_text()).unwrap();
         assert_eq!((back.pc, back.secret, back.port), (code.pc, code.secret, code.port));

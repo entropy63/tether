@@ -7,7 +7,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-enum class ThemeChoice { System, Dark, Light }
+enum class ThemeChoice { System, Dark, Black, Light }
 
 data class Prefs(
     val theme: ThemeChoice = ThemeChoice.System,

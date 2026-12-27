@@ -42,7 +42,7 @@
   function savedSample() {
     return [
       ["Home address", "Flat 12, Al Olaya Street, Riyadh"],
-      ["Email signature", "Best regards, Ali"],
+      ["Email signature", "Best regards, Sam"],
       ["IBAN", "SA03 8000 0000 6080 1016 7519"],
       ["Wi-Fi name", "Home-5G"],
     ].map(([title, text]) => item({ title, text, saved: true, copied_ms: now - DAY }));
@@ -66,7 +66,7 @@
     sync: true, phone_clipboard: true,
   };
   const settings = {
-    version: 1, start_with_windows: true,
+    version: 1, start_with_windows: true, theme: config.theme || "system",
     audio: { phone: { id: "p1", name: "Galaxy S23 Ultra" }, auto_connect: true, paused: false },
     clipboard,
   };
@@ -96,6 +96,8 @@
     calls: [],
     fail: {}, // command -> message to throw
     delay: config.delay || 0,
+    slow: {}, // command -> how long its next replies take, one by one
+    sending: null, // the file being sent from the phone controls
     emit(name, payload) {
       (listeners[name] || []).forEach((f) => f({ event: name, payload }));
     },
@@ -137,6 +139,26 @@
 
   const commands = {
     reconnect_now: () => null,
+    tray_state: () => copy({ paired: phone.paired, connected: phone.connected, id: "p1",
+      name: phone.paired ? settings.audio.phone.name : "", battery: config.battery ?? null, charging: false,
+      media: sound && sound.connected ? { volume: sound.volume, muted: sound.muted, playing: sound.playing } : null,
+      audio: { chosen: !!settings.audio.phone, paused: settings.audio.paused,
+        can_reconnect: !!settings.audio.phone && !settings.audio.paused,
+        text: settings.audio.paused ? "Paused" : "Connected" },
+      sync: clipboard.sync, send: mock.sending }),
+    tray_settings: () => null,
+    tray_fit: () => null,
+    tray_history: () => null,
+    tray_send_file() {
+      if (config.oldPhone) return "transfer";
+      mock.sending = { name: "holiday.jpg", done: 0, total: 1000, state: "waiting" };
+      return "sending";
+    },
+    tray_stop_send() {
+      mock.sending = mock.sending && ["waiting", "moving"].includes(mock.sending.state)
+        ? { ...mock.sending, state: "cancelled" } : null;
+      return null;
+    },
     phone_sound: () => copy(sound),
     phone_sound_do: () => !!(sound && sound.connected),
     clip_list({ tab, query, offset, limit }) {
@@ -173,7 +195,7 @@
       saved.unshift(item({ title: title || null, text, saved: true, copied_ms: Date.now() }));
       return null;
     },
-    clip_save_image: () => "C:\\Users\\Ali\\Pictures\\Tether\\clipboard-2026-12-24-1312.png",
+    clip_save_image: () => "C:\\Users\\Sam\\Pictures\\Tether\\clipboard-2026-12-24-1312.png",
     clip_start_fresh() {
       info.problem = null;
       return null;
@@ -187,6 +209,13 @@
     set_option({ name, value }) {
       if (name === "start_with_windows") settings.start_with_windows = value;
       else settings.audio[name] = value;
+      return state();
+    },
+    // Dark and Light reach the page through the window itself, which a test plays with
+    // emulateMedia; Black through this call into every open page.
+    set_theme({ theme }) {
+      settings.theme = theme;
+      window.setBlack(theme === "black");
       return state();
     },
     set_clipboard_option({ name, value }) {
@@ -218,6 +247,8 @@
       async invoke(cmd, args) {
         mock.calls.push({ cmd, args: args === undefined ? undefined : copy(args), at: performance.now() });
         if (mock.delay && cmd === "clip_list") await new Promise((r) => setTimeout(r, mock.delay));
+        const wait = mock.slow[cmd]?.shift();
+        if (wait) await new Promise((r) => setTimeout(r, wait));
         if (mock.fail[cmd]) throw mock.fail[cmd];
         if (!commands[cmd]) throw "Unknown command " + cmd;
         return commands[cmd](args || {});

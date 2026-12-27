@@ -10,6 +10,7 @@ import app.tether.phone.link.Opened
 import java.util.concurrent.Semaphore
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
@@ -38,6 +39,12 @@ class LinkSoundPort(private val link: Link) : SoundPort {
                 put("volume", media.volume)
                 put("muted", media.muted)
                 put("playing", media.playing)
+                media.battery?.let { percent ->
+                    putJsonObject("battery") {
+                        put("percent", percent)
+                        put("charging", media.charging)
+                    }
+                }
             }.toString(),
         ),
     )
@@ -54,7 +61,7 @@ class LinkSoundPort(private val link: Link) : SoundPort {
 class SoundLoop(
     private val port: SoundPort,
     private val device: SoundDevice,
-    /** `null`: not paired, or not on the home Wi-Fi. */
+    /** `null`: not paired, no network, or on mobile data with the screen off. */
     private val target: () -> RingTarget?,
     /** Changes with every new pairing; `null` without one. */
     private val stamp: () -> String?,

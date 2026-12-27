@@ -139,6 +139,21 @@ class SoundTest {
     }
 
     @Test
+    fun the_battery_goes_with_the_sound_and_only_when_it_changes() {
+        sound.now = sound.now.copy(battery = 80)
+        loop.start()
+        until("waiting") { pc.waits == 1 }
+        assertEquals(80, pc.reports.single().second.battery)
+        sound.changed!!()
+        Thread.sleep(150)
+        assertEquals("the same battery is no news", 1, pc.reports.size)
+        sound.now = sound.now.copy(charging = true)
+        sound.changed!!()
+        until("told") { pc.reports.size == 2 }
+        assertTrue(pc.reports[1].second.charging)
+    }
+
+    @Test
     fun a_late_change_of_playing_is_caught_by_one_more_look() {
         loop.start()
         until("waiting") { pc.waits == 1 }

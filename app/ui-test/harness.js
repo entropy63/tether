@@ -8,11 +8,15 @@ const { chromium } = require("playwright");
 const UI = path.join(__dirname, "..", "ui");
 const CSP = require("../tauri.conf.json").app.security.csp;
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".woff2": "font/woff2" };
-const SIZES = { "popup.html": { width: 400, height: 600 }, "index.html": { width: 780, height: 500 } };
+const SIZES = { "popup.html": { width: 400, height: 600 }, "index.html": { width: 780, height: 500 },
+  "screenbar.html": { width: 340, height: 48 } };
+const READY = { "popup.html": "popup_ready", "index.html": "window_ready" };
 
+// The scheme "black" is Dark as src/theme.rs opens a window in it.
 async function open(browser, file, { config = {}, scheme = "dark", viewport, scale = 1 } = {}) {
+  const black = scheme === "black";
   const context = await browser.newContext({
-    viewport: viewport || SIZES[file], colorScheme: scheme, deviceScaleFactor: scale,
+    viewport: viewport || SIZES[file], colorScheme: black ? "dark" : scheme, deviceScaleFactor: scale,
   });
   const page = await context.newPage();
   page.problems = [];
@@ -33,12 +37,12 @@ async function open(browser, file, { config = {}, scheme = "dark", viewport, sca
       headers: { "content-type": TYPES[path.extname(name)] || "text/plain", "content-security-policy": CSP },
     });
   });
-  await page.addInitScript((c) => { window.__MOCK_CONFIG = c; }, config);
+  await page.addInitScript((c) => { window.__MOCK_CONFIG = c; }, black ? { theme: "black", ...config } : config);
+  if (black) await page.addInitScript(() => { window.startBlack = true; });
   await page.addInitScript({ path: path.join(__dirname, "mock.js") });
   await page.addInitScript({ path: path.join(__dirname, "phones-mock.js") });
   await page.goto("http://tether.test/" + file);
-  const readyCall = file === "popup.html" ? "popup_ready" : "window_ready";
-  await page.waitForFunction((c) => window.__mock.named(c).length > 0, readyCall);
+  if (READY[file]) await page.waitForFunction((c) => window.__mock.named(c).length > 0, READY[file]);
   await page.evaluate(() => document.fonts.ready);
   return page;
 }

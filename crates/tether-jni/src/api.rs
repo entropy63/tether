@@ -11,8 +11,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use serde::Serialize;
 use serde_json::json;
-use tether_link::client::{self, Closer, LinkError, PcRecord};
-use tether_link::types::{InputEvent, PhoneMedia};
+use tether_link::client::{self, Closer, LinkError, PcRecord, Ways};
+use tether_link::types::{Battery, InputEvent, PhoneMedia};
 use tether_link::{wol, Command, Identity, Session};
 
 type Sessions = Mutex<HashMap<i64, Arc<Mutex<Session>>>>;
@@ -26,7 +26,7 @@ fn ok(value: impl Serialize) -> String {
     json!({ "ok": value }).to_string()
 }
 
-fn error(code: &str) -> String {
+pub(crate) fn error(code: &str) -> String {
     json!({ "error": code }).to_string()
 }
 
@@ -51,16 +51,25 @@ pub fn pair(identity: &[u8], qr: &str, phone_name: &str) -> String {
 /// Connect. `ok` is `{handle, record}`: store the record again, it may have a new
 /// address, name or network card.
 pub fn open(identity: &[u8], record: &str) -> String {
+    open_ways(identity, record, Ways::HOME)
+}
+
+/// As [`open`], over the ways the phone's networks allow.
+pub fn open_ways(identity: &[u8], record: &str, ways: Ways) -> String {
     let (Some(identity), Ok(mut record)) = (Identity::from_bytes(identity), serde_json::from_str::<PcRecord>(record))
     else {
         return error("protocol");
     };
     let connect = || -> Result<(Session, PcRecord), LinkError> {
-        let mut session = Session::open(&identity, &record)?;
+        let mut session = Session::open_ways(&identity, &record, ways)?;
         let info = session.info()?;
         record.name = info.pc_name;
         if !info.wake.is_empty() {
             record.wake = info.wake;
+        }
+        // An empty list may only mean Tailscale is off for now: the last one is kept.
+        if !info.away.is_empty() {
+            record.away = info.away;
         }
         record.last = Some(session.address);
         Ok((session, record))
@@ -136,14 +145,24 @@ pub fn wait(handle: i64, secs: u32, seen: u64) -> String {
 /// As [`wait`], answered also when the PC's phone audio pause is no longer `paused`.
 /// Only for a PC whose state says `audio_watch`.
 pub fn wait_watching(handle: i64, secs: u32, seen: u64, paused: bool) -> String {
-    with(handle, |s| s.wait_watching(secs, seen, paused).map(|(ring, paused)| json!({ "ring": ring, "paused": paused })))
+    with(handle, |s| {
+        s.wait_watching(secs, seen, paused).map(|(ring, paused)| json!({ "ring": ring, "paused": paused }))
+    })
 }
 
 /// Tell the PC what the phone's media is doing. `media` is
-/// `{"volume":40,"muted":false,"playing":true}`; `ok` is `null`.
+/// `{"volume":40,"muted":false,"playing":true}`, with the battery in it if known:
+/// `"battery":{"percent":80,"charging":false}`. `ok` is `null`.
 pub fn media_report(handle: i64, media: &str) -> String {
-    let Ok(media) = serde_json::from_str::<PhoneMedia>(media) else { return error("invalid") };
-    with(handle, |s| s.media_report(media))
+    #[derive(serde::Deserialize)]
+    struct Report {
+        battery: Option<Battery>,
+    }
+    let (Ok(sound), Ok(report)) = (serde_json::from_str::<PhoneMedia>(media), serde_json::from_str::<Report>(media))
+    else {
+        return error("invalid");
+    };
+    with(handle, |s| s.report(sound, report.battery))
 }
 
 /// Blocks up to `secs` seconds. `ok` is a list such as `[{"do":"play_pause"}]`.
@@ -157,9 +176,31 @@ pub fn mixer_wait(handle: i64, secs: u32, seen: u64) -> String {
     with(handle, |s| s.mixer_wait(secs, seen))
 }
 
+/// `ok` is `{"rev":8123,"apps":[{"id":…,"name":…,"stamp":…}]}`, or `null` when that is
+/// still the list `seen`. Only for a PC whose state says `apps`.
+pub fn apps(handle: i64, seen: u64) -> String {
+    with(handle, |s| s.apps(seen))
+}
+
+/// `ids` is such as `["9f2c51d07a3be846"]`, at most 12. `ok` is a list such as
+/// `[{"id":"9f2c51d07a3be846","png":"<base64>"}]`, `png` null without a picture. There may
+/// be fewer than asked for: ask again for the rest.
+pub fn app_icons(handle: i64, ids: &str) -> String {
+    let Ok(ids) = serde_json::from_str::<Vec<String>>(ids) else { return error("invalid") };
+    with(handle, |s| s.app_icons(ids))
+}
+
 pub fn close(handle: i64) {
     lock(sessions()).remove(&handle);
     lock(closers()).remove(&handle);
+    crate::screen::forget(handle);
+}
+
+/// The session itself, when nothing else is using it, to make something else of. Its
+/// closer stays, so that `cut` still ends it.
+pub(crate) fn take(handle: i64) -> Option<Session> {
+    let session = lock(sessions()).remove(&handle)?;
+    Arc::try_unwrap(session).ok().map(|s| s.into_inner().unwrap_or_else(|p| p.into_inner()))
 }
 
 /// As [`close`], but also from under a call that is still waiting for the PC: the

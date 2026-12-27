@@ -106,5 +106,19 @@ pub fn foreground_window() -> isize {
     0
 }
 
+pub fn watch_foreground(_popup: isize) {}
+
+pub fn last_program() -> isize {
+    0
+}
+
+pub fn screen_at(_x: i32, _y: i32) -> (Rect, f64) {
+    (Rect::default(), 1.0)
+}
+
+pub fn pick_file(_owner: isize) -> Option<std::path::PathBuf> {
+    None
+}
+
 /// No text reader outside Windows: the pipe just closes.
 pub fn serve_pictures() {}

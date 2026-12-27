@@ -10,10 +10,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -24,7 +24,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -32,8 +31,10 @@ import app.tether.phone.BuildConfig
 import app.tether.phone.TetherApp
 import app.tether.phone.clip.Clipboard
 import app.tether.phone.link.LinkCode
+import app.tether.phone.link.awayAddresses
 import app.tether.phone.link.Phase
 import app.tether.phone.quick.addTile
+import app.tether.phone.ui.apps.AppsTab
 import app.tether.phone.ui.clip.CheckResult
 import app.tether.phone.ui.clip.ClipboardTab
 import app.tether.phone.ui.clip.PhoneCheck
@@ -43,6 +44,7 @@ import app.tether.phone.ui.home.MixerMenu
 import app.tether.phone.ui.home.HomeActions
 import app.tether.phone.ui.home.HomeScreen
 import app.tether.phone.ui.home.homeUi
+import app.tether.phone.ui.home.micUi
 import app.tether.phone.ui.keys.KeysTab
 import app.tether.phone.ui.settings.SettingsActions
 import app.tether.phone.ui.settings.SettingsScreen
@@ -66,7 +68,7 @@ fun phoneName(context: Context): String =
     Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME)
         ?.takeIf { it.isNotBlank() } ?: Build.MODEL
 
-private enum class Screen { Home, Clipboard, Keys, Stats, Settings, PairAgain }
+private enum class Screen { Home, Apps, Clipboard, Keys, Stats, Settings, PairAgain }
 
 @Composable
 fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCheck = rememberPhoneCheck()) {
@@ -93,6 +95,11 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
     }
     var screen by rememberSaveable { mutableStateOf(Screen.Home) }
     var mixerOpen by rememberSaveable { mutableStateOf(false) }
+    val homeScroll = rememberScrollState()
+    /** The rows of "Keys" are being arranged. */
+    var arranging by rememberSaveable { mutableStateOf(false) }
+    /** The screen's direction when the air mouse was switched on; `null` while it is off, as each time the app starts. */
+    var airMouse by remember { mutableStateOf<Int?>(null) }
 
     // Here and not on the pairing screen: the first pairing takes that screen away.
     val pairState by app.pairing.state.collectAsStateWithLifecycle()
@@ -104,9 +111,15 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
     }
 
     var notice by remember { mutableStateOf<String?>(null) }
+    var awayByHand by remember { mutableStateOf(app.store.awayByHand()) }
     LaunchedEffect(repository) {
         repository.problems.collect {
-            notice = if (it == LinkCode.Unreachable) "Cannot reach the PC." else "The PC could not do that."
+            notice = when (it) {
+                LinkCode.Unreachable -> "Cannot reach the PC."
+                LinkCode.NotHome -> "Wake only works on your home Wi-Fi. A sleeping PC can't be woken from outside."
+                LinkCode.NoNetwork -> "No network."
+                else -> "The PC could not do that."
+            }
         }
     }
     LaunchedEffect(notice) {
@@ -117,9 +130,19 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
     }
 
     val unpaired = link.phase == Phase.NotPaired
-    val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    val typing = keyboardOpen()
+    val onKeys = !unpaired && screen == Screen.Keys
+    // Leaving the tab ends it; turning the phone or coming back to the app does not.
+    LaunchedEffect(onKeys) { if (!onKeys) arranging = false }
+    // Back from the apps, Home is where their row is; from anywhere else it begins at its top.
+    LaunchedEffect(screen) { if (screen != Screen.Home && screen != Screen.Apps) homeScroll.scrollTo(0) }
+    // Not for this phone, or not any more: another PC, or its right was taken away.
+    if (screen == Screen.Apps && (unpaired || link.state?.apps == false)) {
+        LaunchedEffect(Unit) { screen = Screen.Home }
+    }
+    val bare = typing || arranging && onKeys
     // The pages under the bar run to the bottom edge; everything else stays clear of it.
-    val underBar = !unpaired && screen != Screen.PairAgain && !typing
+    val underBar = !unpaired && screen != Screen.PairAgain && !bare
     val sides = if (underBar) WindowInsetsSides.Horizontal + WindowInsetsSides.Top
     else WindowInsetsSides.Horizontal + WindowInsetsSides.Vertical
     Box(
@@ -184,7 +207,7 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
 
                 WithBottomBar(
                     selected = when (screen) {
-                        Screen.Home -> Tab.Home
+                        Screen.Home, Screen.Apps -> Tab.Home
                         Screen.Clipboard -> Tab.Clipboard
                         Screen.Keys -> Tab.Keys
                         Screen.Stats -> Tab.Stats
@@ -200,12 +223,14 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
                             Tab.Settings -> Screen.Settings
                         }
                     },
-                    // The keyboard needs the room.
-                    bar = !typing,
+                    // The keyboard needs the room, and so does arranging.
+                    bar = !bare,
                 ) {
                     when (screen) {
                         Screen.Settings -> SettingsScreen(
                             SettingsUi(
+                                awayFromPc = app.store.record()?.let(::awayAddresses).orEmpty(),
+                                awayByHand = awayByHand,
                                 theme = prefs.theme,
                                 widgetButtons = prefs.widgetButtons,
                                 pcName = link.pcName,
@@ -252,6 +277,12 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
                                 lockHistory = { on -> unlessOff("Turn off the lock", on, app.settings::setLockHistory) },
                                 setup = setup,
                                 addTile = { tile -> addTile(context, tile) { tileSaid = it } },
+                                saveAway = { address ->
+                                    app.store.saveAwayByHand(address)
+                                    awayByHand = address
+                                    repository.refresh()
+                                    clipboard.networkChanged()
+                                },
                             ),
                         )
 
@@ -263,9 +294,18 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
                             setup = setup,
                         )
 
-                        Screen.Keys -> KeysTab(link, app::inputSession, lostLink = repository::refresh)
+                        Screen.Keys -> KeysTab(
+                            link, app::inputSession, lostLink = repository::refresh, screen = app.screenTools,
+                            run = repository::send,
+                            arranging = arranging,
+                            arrange = { arranging = it },
+                            airDirection = airMouse,
+                            switchAir = { airMouse = it },
+                        )
 
                         Screen.Stats -> StatsTab(link, repository::stats)
+
+                        Screen.Apps -> AppsTab(link, app::appsFeed) { screen = Screen.Home }
 
                         else -> HomeScreen(
                             ui = homeUi(link),
@@ -275,10 +315,12 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
                                 pairAgain = { ownerFirst("Pair again") { screen = Screen.PairAgain } },
                                 allowLocalNetwork = localNetwork.allow,
                                 mixer = { mixerOpen = true },
+                                apps = { screen = Screen.Apps },
                             ),
                             clock = SystemClock::elapsedRealtime,
                             phoneName = remember { phoneName(context) },
                             notice = notice,
+                            scroll = homeScroll,
                         )
                     }
                 }
@@ -290,7 +332,10 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
         if (screen != Screen.Home || link.phase == Phase.NotPaired || link.state?.mixer == false) {
             LaunchedEffect(Unit) { mixerOpen = false }
         } else {
-            MixerMenu(link.pcName, app::mixerFeed, repository::sendQuietly) { mixerOpen = false }
+            MixerMenu(
+                link.pcName, app::mixerFeed, repository::sendQuietly,
+                micUi(link), repository::send, notice, link.failures,
+            ) { mixerOpen = false }
         }
     }
 }

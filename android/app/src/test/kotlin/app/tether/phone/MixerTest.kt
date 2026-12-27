@@ -143,7 +143,7 @@ class MixerTest {
     fun each_app_can_be_muted_and_set() {
         val run = mutableListOf<Command>()
         compose.setContent {
-            TetherTheme(true) { Column { MixerContent("Ali-PC", MixerUi(list.apps, 7), run::add) } }
+            TetherTheme(true) { Column { MixerContent("My-PC", MixerUi(list.apps, 7), run::add) } }
         }
         compose.onNodeWithText("Playing · 80%").assertIsDisplayed()
         compose.onNodeWithText("Muted · 100%").assertIsDisplayed()
@@ -159,7 +159,7 @@ class MixerTest {
 
     @Test
     fun the_menu_says_when_it_has_nothing_to_show() {
-        compose.setContent { TetherTheme(true) { Column { MixerContent("Ali-PC", MixerUi(emptyList(), 1), {}) } } }
+        compose.setContent { TetherTheme(true) { Column { MixerContent("My-PC", MixerUi(emptyList(), 1), {}) } } }
         compose.onNodeWithText("Nothing on the PC is using sound.").assertIsDisplayed()
     }
 
@@ -170,7 +170,7 @@ class MixerTest {
         compose.setContent {
             val state = PcState(volume = 30, muted = false, mixer = has.value)
             TetherTheme(true) {
-                HomeScreen(homeUi(LinkUi(Phase.Online, "Ali-PC", state)), HomeActions(mixer = { opened++ }))
+                HomeScreen(homeUi(LinkUi(Phase.Online, "My-PC", state)), HomeActions(mixer = { opened++ }))
             }
         }
         compose.onNodeWithTag("mixer").assertDoesNotExist()

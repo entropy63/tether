@@ -7,11 +7,12 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::{json, Value};
-use tether_link::client::{self, LinkError};
+use tether_link::client::{self, is_away_address, LinkError, Ways};
+use tether_link::screen::{self, End, Packet, Screen, ScreenAsk, ScreenInfo, ScreenNo, ScreenSource};
 use tether_link::server::{Handler, Server, ServerOptions};
 use tether_link::types::{
-    Blocked, InputEvent, Key, MediaAction, Mixer, MixerApp, MouseButton, PhoneMedia, Request, Response, Stats,
-    MAX_INPUT_EVENTS,
+    AppEntry, AppIcon, AppList, Blocked, InputEvent, Key, MediaAction, Mic, Mixer, MixerApp, MouseButton, PhoneMedia,
+    Request, Response, Stats, MAX_APPS, MAX_APP_NAME, MAX_ICONS, MAX_ICON_PNG, MAX_INPUT_EVENTS,
 };
 use tether_link::{Command, CommandError, Fingerprint, Identity, PairCode, PhoneStore, Session, State, WakeTarget};
 
@@ -26,9 +27,71 @@ struct FakePc {
     media: Mutex<Vec<PhoneMedia>>,
     /// Set when a held media wait sees that its phone has closed.
     left: std::sync::atomic::AtomicBool,
+    /// What the watching phone sent back.
+    told: Arc<Mutex<Vec<u8>>>,
+    /// "Stop" at the PC.
+    stop_screen: Arc<std::sync::atomic::AtomicBool>,
+    /// Set when the capture was dropped.
+    screen_closed: Arc<std::sync::atomic::AtomicBool>,
+    /// The Start menu; `None`: this phone may not open apps.
+    apps: Mutex<Option<AppList>>,
+    /// How large each app's picture is, in base64 characters.
+    icon_size: Mutex<usize>,
+}
+
+/// One picture for every one the phone says it has shown, two to begin with.
+struct FakeScreen {
+    credit: u32,
+    n: u8,
+    told: Arc<Mutex<Vec<u8>>>,
+    stop: Arc<std::sync::atomic::AtomicBool>,
+    closed: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl ScreenSource for FakeScreen {
+    fn info(&self) -> ScreenInfo {
+        let main = Screen { id: 0, name: "Main screen".into(), width: 2560, height: 1440, primary: true, x: 0, y: 0 };
+        ScreenInfo { screens: vec![main], screen: 0, width: 1280, height: 720, fps: 30 }
+    }
+    fn next(&mut self, wait: Duration) -> Option<Packet> {
+        if self.stop.load(std::sync::atomic::Ordering::SeqCst) {
+            return Some(Packet::End(End::Stopped));
+        }
+        if self.credit == 0 {
+            std::thread::sleep(wait);
+            return None;
+        }
+        self.credit -= 1;
+        self.n += 1;
+        Some(Packet::Video { key: self.n == 1, data: vec![self.n; 70_000] })
+    }
+    fn told(&mut self, byte: u8) {
+        self.told.lock().unwrap().push(byte);
+        if byte == screen::SHOWN {
+            self.credit += 1;
+        }
+    }
+}
+
+impl Drop for FakeScreen {
+    fn drop(&mut self) {
+        self.closed.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
 }
 
 impl Handler for FakePc {
+    fn screen(&self, _phone: Fingerprint, ask: &ScreenAsk) -> Result<Box<dyn ScreenSource>, ScreenNo> {
+        if ask.height == 1080 {
+            return Err(ScreenNo::Off);
+        }
+        Ok(Box::new(FakeScreen {
+            credit: 2,
+            n: 0,
+            told: self.told.clone(),
+            stop: self.stop_screen.clone(),
+            closed: self.screen_closed.clone(),
+        }))
+    }
     fn state(&self) -> State {
         let volume = self.ran.lock().unwrap().iter().rev().find_map(|c| match c {
             Command::SetVolume { percent } => Some(*percent),
@@ -116,6 +179,15 @@ impl Handler for FakePc {
     ) -> Option<Option<Mixer>> {
         let app = |name: &str| MixerApp { id: "a1".into(), name: name.into(), volume: 80, ..MixerApp::default() };
         Some((seen != 7).then(|| Mixer { rev: 7, apps: vec![app("Spotify\n\u{202e}")] }))
+    }
+    fn apps(&self, _phone: Fingerprint, seen: u64) -> Option<Option<AppList>> {
+        self.apps.lock().unwrap().clone().map(|list| (list.rev != seen).then_some(list))
+    }
+    fn app_icons(&self, _phone: Fingerprint, ids: &[String]) -> Option<Vec<AppIcon>> {
+        let list = self.apps.lock().unwrap().clone()?;
+        let png = "A".repeat(*self.icon_size.lock().unwrap());
+        let icon = |id: &String| list.apps.iter().any(|a| a.id == *id).then(|| png.clone());
+        Some(ids.iter().map(|id| AppIcon { id: id.clone(), png: icon(id) }).collect())
     }
     fn pc_name(&self) -> String {
         "Test-PC".into()
@@ -271,6 +343,7 @@ fn out_of_range_and_unavailable_commands_are_refused() {
     let mut session = Session::open(&phone, &record).unwrap();
     let invalid = LinkError::Command(CommandError::Invalid);
     assert_eq!(session.run(Command::SetVolume { percent: 101 }).unwrap_err(), invalid);
+    assert_eq!(session.run(Command::SetMicVolume { percent: 101 }).unwrap_err(), invalid);
     let zero = Command::StartTimer { minutes: 0, then: tether_link::TimerAction::Sleep };
     assert_eq!(session.run(zero).unwrap_err(), invalid);
     assert_eq!(
@@ -320,7 +393,7 @@ fn discovery_finds_a_pc_that_moved() {
     // The stored address and port are now wrong.
     record.port = 1;
     record.last = Some(SocketAddr::from((Ipv4Addr::LOCALHOST, 1)));
-    let mut session = Session::open_via(&phone, &record, &[Ipv4Addr::LOCALHOST], discovery_port).unwrap();
+    let mut session = Session::open_via(&phone, &record, Ways::HOME, &[Ipv4Addr::LOCALHOST], discovery_port).unwrap();
     assert_eq!(session.address.port(), server.port());
     session.state().unwrap();
 }
@@ -402,7 +475,7 @@ fn input_reaches_the_pc_and_ends_with_the_connection() {
     other.info().unwrap();
     let mut session = Session::open(&phone, &record).unwrap();
     let events = vec![
-        InputEvent::Move { dx: 4, dy: -2 },
+        InputEvent::Move { dx: 4, dy: -2, over: None },
         InputEvent::Button { button: MouseButton::Left, down: true },
         InputEvent::Text { text: "Sample ١٢ مرحبا 👋".into() },
     ];
@@ -441,15 +514,16 @@ fn bad_replayed_and_unpaired_input_is_refused() {
     let (phone, record) = paired(&rig);
     let mut session = Session::open(&phone, &record).unwrap();
     for bad in [
-        vec![InputEvent::Move { dx: 100_000, dy: 0 }],
-        vec![InputEvent::Move { dx: i32::MIN, dy: 0 }],
+        vec![InputEvent::Move { dx: 100_000, dy: 0, over: None }],
+        vec![InputEvent::Move { dx: i32::MIN, dy: 0, over: None }],
+        vec![InputEvent::Move { dx: 1, dy: 0, over: Some(1_001) }],
         vec![InputEvent::Scroll { dy: -100_000 }],
         vec![InputEvent::Text { text: "a\nb".into() }],
         vec![InputEvent::Text { text: "\u{1b}[2J".into() }],
         vec![InputEvent::Text { text: String::new() }],
         vec![InputEvent::Text { text: "x".repeat(600) }],
         vec![InputEvent::Text { text: "x".repeat(300) }, InputEvent::Text { text: "y".repeat(300) }],
-        vec![InputEvent::Move { dx: 1, dy: 1 }; MAX_INPUT_EVENTS + 1],
+        vec![InputEvent::Move { dx: 1, dy: 1, over: None }; MAX_INPUT_EVENTS + 1],
     ] {
         assert_eq!(session.input(bad).unwrap_err(), LinkError::Command(CommandError::Invalid));
     }
@@ -551,11 +625,182 @@ fn the_mixer_is_listed_and_changed() {
 fn old_and_new_understand_each_other() {
     // An older PC says nothing about the new things, which reads as "cannot".
     let old: State = serde_json::from_str(r#"{"volume":50,"input":true}"#).unwrap();
-    assert!(!old.phone_sound && !old.mixer);
+    assert!(!old.phone_sound && !old.mixer && !old.smooth && !old.middle && !old.p1440);
+    let new = serde_json::to_value(State { smooth: true, middle: true, p1440: true, ..State::default() }).unwrap();
+    assert!([&new["smooth"], &new["middle"], &new["p1440"]].iter().all(|v| **v == json!(true)));
+    // A move says how long it took only when it is asked to; the names are the phone's too.
+    for (said, event) in [
+        (json!({"do": "move", "dx": 1, "dy": 2}), InputEvent::Move { dx: 1, dy: 2, over: None }),
+        (json!({"do": "move", "dx": 1, "dy": 2, "over": 180}), InputEvent::Move { dx: 1, dy: 2, over: Some(180) }),
+        (json!({"do": "click", "button": "middle"}), InputEvent::Click { button: MouseButton::Middle }),
+    ] {
+        assert_eq!(serde_json::to_value(&event).unwrap(), said);
+        assert!(serde_json::from_value::<InputEvent>(said).unwrap() == event);
+    }
     // A newer PC may know actions this phone does not: they are passed over.
     let newer: Response =
         serde_json::from_str(r#"{"type":"media","actions":[{"do":"seek","secs":5},{"do":"next"}]}"#).unwrap();
     assert_eq!(newer, Response::Media { actions: vec![MediaAction::Unknown, MediaAction::Next] });
+}
+
+#[test]
+fn the_microphone_goes_over_under_these_names() {
+    for (said, command) in [
+        (json!({"do": "set_mic_volume", "percent": 40}), Command::SetMicVolume { percent: 40 }),
+        (json!({"do": "set_mic_muted", "muted": true}), Command::SetMicMuted { muted: true }),
+    ] {
+        assert_eq!(serde_json::to_value(&command).unwrap(), said);
+        assert_eq!(serde_json::from_value::<Command>(said).unwrap(), command);
+    }
+    for (said, mic) in
+        [(json!({"volume": 70, "muted": false}), Some(Mic { volume: 70, muted: false })), (json!(null), None)]
+    {
+        let state = State { mic, ..State::default() };
+        let sent = serde_json::to_value(&state).unwrap();
+        assert_eq!(sent["mic"], said);
+        assert_eq!(serde_json::from_value::<State>(sent).unwrap(), state);
+    }
+    // An older PC does not speak of it.
+    assert_eq!(serde_json::from_str::<State>(r#"{"volume":50}"#).unwrap().mic, None);
+    assert!(Command::SetMicVolume { percent: 100 }.is_valid());
+    assert!(!Command::SetMicVolume { percent: 101 }.is_valid());
+}
+
+fn app(n: usize, name: &str) -> AppEntry {
+    AppEntry { id: format!("{n:016x}"), name: name.into(), stamp: 514_229 }
+}
+
+#[test]
+fn the_apps_go_over_under_these_names() {
+    let request = |r: Request| serde_json::to_value(r).unwrap();
+    assert_eq!(request(Request::Apps { seen: 0 }), json!({"type": "apps", "seen": 0}));
+    let ids = vec!["9f2c51d07a3be846".to_string()];
+    assert_eq!(request(Request::AppIcons { ids }), json!({"type": "app_icons", "ids": ["9f2c51d07a3be846"]}));
+
+    let calculator = AppEntry { id: "9f2c51d07a3be846".into(), name: "Calculator".into(), stamp: 514_229 };
+    let icon = |png: Option<&str>| AppIcon { id: "9f2c51d07a3be846".into(), png: png.map(Into::into) };
+    for (said, response) in [
+        (
+            json!({"type": "apps", "list": {"rev": 8123, "apps": [
+                {"id": "9f2c51d07a3be846", "name": "Calculator", "stamp": 514229}]}}),
+            Response::Apps { list: Some(AppList { rev: 8123, apps: vec![calculator] }) },
+        ),
+        (json!({"type": "apps", "list": null}), Response::Apps { list: None }),
+        (
+            json!({"type": "app_icons", "icons": [{"id": "9f2c51d07a3be846", "png": "AAAA"}]}),
+            Response::AppIcons { icons: vec![icon(Some("AAAA"))] },
+        ),
+        (
+            json!({"type": "app_icons", "icons": [{"id": "9f2c51d07a3be846", "png": null}]}),
+            Response::AppIcons { icons: vec![icon(None)] },
+        ),
+    ] {
+        assert_eq!(serde_json::to_value(&response).unwrap(), said);
+        assert!(serde_json::from_value::<Response>(said).unwrap() == response);
+    }
+
+    let said = json!({"do": "open_app", "id": "9f2c51d07a3be846"});
+    let open = Command::OpenApp { id: "9f2c51d07a3be846".into() };
+    assert_eq!(serde_json::to_value(&open).unwrap(), said);
+    assert_eq!(serde_json::from_value::<Command>(said).unwrap(), open);
+    assert!(open.is_valid());
+    // Never a path, an address or a name: only what an id looks like.
+    for bad in ["", "calc.exe", "9F2C51D07A3BE846", "9f2c51d07a3be84", "9f2c51d07a3be8460", "https://a.test/x"] {
+        assert!(!Command::OpenApp { id: bad.into() }.is_valid(), "{bad}");
+    }
+
+    // An older PC does not speak of it, and an older phone does not mind it.
+    assert!(!serde_json::from_str::<State>(r#"{"volume":50}"#).unwrap().apps);
+    assert_eq!(serde_json::to_value(State { apps: true, ..State::default() }).unwrap()["apps"], json!(true));
+    let newer = json!({"type": "apps", "list": {"rev": 1, "apps": [
+        {"id": "9f2c51d07a3be846", "name": "Calculator", "stamp": 1, "kind": "store"}]}});
+    assert!(serde_json::from_value::<Response>(newer).is_ok());
+}
+
+#[test]
+fn the_names_of_apps_are_never_printed() {
+    let list = AppList { rev: 1, apps: vec![app(1, "Secret Diary")] };
+    let icon = AppIcon { id: "0000000000000001".into(), png: Some("c2VjcmV0".into()) };
+    let printed = format!(
+        "{list:?} {:?} {icon:?} {:?} {:?}",
+        list.apps[0],
+        Response::Apps { list: Some(list.clone()) },
+        Response::AppIcons { icons: vec![icon.clone()] },
+    );
+    assert!(!printed.contains("Diary") && !printed.contains("c2VjcmV0"), "{printed}");
+}
+
+#[test]
+fn the_apps_are_listed_and_opened() {
+    let rig = rig();
+    let mut session = connected(&rig);
+    // Without the right, all three are refused and the connection stays.
+    let unavailable = LinkError::Command(CommandError::Unavailable);
+    assert_eq!(session.apps(0).unwrap_err(), unavailable);
+    assert_eq!(session.app_icons(vec![app(1, "").id]).unwrap_err(), unavailable);
+
+    // A name from the PC is made fit to show.
+    let list = AppList { rev: 7, apps: vec![app(1, "Calculator"), app(2, "Paint\n\u{202e}")] };
+    *rig.pc.apps.lock().unwrap() = Some(list);
+    let got = session.apps(0).unwrap().unwrap();
+    assert_eq!((got.rev, got.apps), (7, vec![app(1, "Calculator"), app(2, "Paint")]));
+    assert_eq!(session.apps(7).unwrap(), None);
+
+    session.run(Command::OpenApp { id: app(1, "").id }).unwrap();
+    let bad = session.run(Command::OpenApp { id: r"C:\Windows\notepad.exe".into() });
+    assert_eq!(bad.unwrap_err(), LinkError::Command(CommandError::Invalid));
+    assert_eq!(rig.pc.ran.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn the_longest_list_fits_in_one_message() {
+    let rig = rig();
+    let mut session = connected(&rig);
+    // The worst names there can be: 64 characters of 4 bytes, and of ones JSON writes as two.
+    for worst in ["\u{1f600}".repeat(64), "\"".repeat(64), "\\\u{1f600}".repeat(40)] {
+        let mut apps: Vec<AppEntry> = (0..500).map(|n| app(n, &worst)).collect();
+        apps.iter_mut().for_each(|a| a.stamp = u32::MAX);
+        apps[3].name = "Calculator".into();
+        *rig.pc.apps.lock().unwrap() = Some(AppList { rev: u64::MAX, apps });
+        let got = session.apps(0).unwrap().unwrap();
+        assert_eq!(got.apps.len(), MAX_APPS, "names get shorter, no app is lost");
+        assert_eq!(got.apps[3].name, "Calculator", "only the long ones get shorter");
+        for (n, a) in got.apps.iter().enumerate().filter(|(n, _)| *n != 3) {
+            assert_eq!(a.id, app(n, "").id);
+            assert!(worst.starts_with(&a.name) && a.name.chars().count() >= 20, "{}", a.name.len());
+        }
+    }
+    // As long as they fit, names stay whole.
+    let whole = "n".repeat(MAX_APP_NAME);
+    *rig.pc.apps.lock().unwrap() = Some(AppList { rev: 1, apps: (0..400).map(|n| app(n, &whole)).collect() });
+    assert!(session.apps(0).unwrap().unwrap().apps.iter().all(|a| a.name == whole));
+}
+
+#[test]
+fn icons_come_as_many_at_a_time_as_fit() {
+    let rig = rig();
+    let mut session = connected(&rig);
+    *rig.pc.apps.lock().unwrap() = Some(AppList { rev: 7, apps: (0..12).map(|n| app(n, "a")).collect() });
+    let ids: Vec<String> = (0..MAX_ICONS).map(|n| app(n, "").id).collect();
+    for (size, fit) in [(1000, 12), (8000, 8), (30_000, 2), (MAX_ICON_PNG.div_ceil(3) * 4, 1)] {
+        *rig.pc.icon_size.lock().unwrap() = size;
+        let got = session.app_icons(ids.clone()).unwrap();
+        assert_eq!(got.len(), fit, "of {size}");
+        for (icon, id) in got.iter().zip(&ids) {
+            assert_eq!((&icon.id, icon.png.as_ref().map(String::len)), (id, Some(size)));
+        }
+    }
+    // One that can never fit is none, so that the phone still gets on.
+    *rig.pc.icon_size.lock().unwrap() = 70_000;
+    assert_eq!(session.app_icons(ids[..1].to_vec()).unwrap(), vec![AppIcon { id: ids[0].clone(), png: None }]);
+    // One that is not there is none, too.
+    *rig.pc.icon_size.lock().unwrap() = 1000;
+    assert_eq!(session.app_icons(vec![app(99, "").id]).unwrap()[0].png, None);
+    assert_eq!(session.app_icons(Vec::new()).unwrap(), Vec::new());
+
+    let refused = LinkError::Command(CommandError::Invalid);
+    assert_eq!(session.app_icons(vec![ids[0].clone(); 13]).unwrap_err(), refused);
+    assert_eq!(session.app_icons(vec![r"C:\secret.txt".into()]).unwrap_err(), refused);
 }
 
 #[test]
@@ -568,9 +813,195 @@ fn a_held_wait_notices_that_the_phone_closed() {
     assert!(!rig.pc.left.load(std::sync::atomic::Ordering::SeqCst), "still there");
     let started = std::time::Instant::now();
     closer.close();
-    assert!(waiting.join().unwrap().is_err(), "the phone's own wait ends too");
     while !rig.pc.left.load(std::sync::atomic::Ordering::SeqCst) {
         assert!(started.elapsed() < Duration::from_secs(3), "the PC did not notice");
         std::thread::sleep(Duration::from_millis(10));
+    }
+    // The phone runs Android, where closing ends its own wait at once. Windows does not wake
+    // a read that is already waiting, so there it ends with the PC's last answer instead.
+    let ended = waiting.join().unwrap();
+    assert!(cfg!(windows) || ended.is_err(), "the phone's own wait ends too");
+}
+
+#[test]
+fn the_screen_is_sent_as_fast_as_the_phone_shows_it() {
+    use std::sync::atomic::Ordering;
+    let rig = rig();
+    let phone = Identity::generate().unwrap();
+    let record = client::pair(&phone, &rig.code().to_text(), "Phone").unwrap();
+    let ask = ScreenAsk { screen: None, height: 720, fps: 30 };
+
+    let off = Session::open(&phone, &record).unwrap().watch(ScreenAsk { height: 1080, ..ask }).unwrap();
+    assert!(matches!(off, Err(ScreenNo::Off)));
+    let tall = Session::open(&phone, &record).unwrap().watch(ScreenAsk { height: 1440, ..ask }).unwrap();
+    assert!(tall.is_ok());
+
+    let mut video = Session::open(&phone, &record).unwrap().watch(ask).unwrap().ok().unwrap();
+    assert_eq!(video.info.width, 1280);
+    let picture = |video: &mut client::ScreenStream| loop {
+        match video.next_packet().unwrap() {
+            Packet::Video { data, .. } => break data[0],
+            Packet::Beat => video.tell(screen::HERE).unwrap(),
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(picture(&mut video), 1);
+    assert_eq!(picture(&mut video), 2);
+    // Nothing more until one has been shown: then only a sign of life.
+    assert_eq!(video.next_packet().unwrap(), Packet::Beat);
+    video.tell(screen::SHOWN).unwrap();
+    assert_eq!(picture(&mut video), 3);
+    assert_eq!(*rig.pc.told.lock().unwrap(), vec![screen::SHOWN]);
+
+    rig.pc.stop_screen.store(true, Ordering::SeqCst);
+    loop {
+        match video.next_packet().unwrap() {
+            Packet::End(End::Stopped) => break,
+            Packet::Beat => {}
+            other => panic!("{other:?}"),
+        }
+    }
+    for _ in 0..100 {
+        if rig.pc.screen_closed.load(Ordering::SeqCst) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    panic!("the capture was left running");
+}
+
+#[test]
+fn a_phone_that_leaves_ends_the_capture() {
+    use std::sync::atomic::Ordering;
+    let rig = rig();
+    let phone = Identity::generate().unwrap();
+    let record = client::pair(&phone, &rig.code().to_text(), "Phone").unwrap();
+    let ask = ScreenAsk { screen: None, height: 720, fps: 30 };
+    let video = Session::open(&phone, &record).unwrap().watch(ask).unwrap().ok().unwrap();
+    drop(video);
+    for _ in 0..200 {
+        if rig.pc.screen_closed.load(Ordering::SeqCst) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    panic!("the capture was left running");
+}
+
+/// The same pretend PC at a second address, which can be taken away: it passes
+/// bytes on to the real one.
+struct SecondAddress {
+    stop: Arc<std::sync::atomic::AtomicBool>,
+    open: Arc<Mutex<Vec<TcpStream>>>,
+}
+
+impl SecondAddress {
+    const IP: Ipv4Addr = Ipv4Addr::new(127, 0, 0, 2);
+
+    fn up(port: u16) -> Self {
+        let listener = std::net::TcpListener::bind((Self::IP, port)).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let open: Arc<Mutex<Vec<TcpStream>>> = Arc::default();
+        let (stopped, held) = (stop.clone(), open.clone());
+        std::thread::spawn(move || {
+            while !stopped.load(std::sync::atomic::Ordering::SeqCst) {
+                let Ok((near, _)) = listener.accept() else {
+                    std::thread::sleep(Duration::from_millis(10));
+                    continue;
+                };
+                near.set_nonblocking(false).unwrap();
+                let far = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+                for (mut from, mut to) in [
+                    (near.try_clone().unwrap(), far.try_clone().unwrap()),
+                    (far.try_clone().unwrap(), near.try_clone().unwrap()),
+                ] {
+                    std::thread::spawn(move || {
+                        let _ = std::io::copy(&mut from, &mut to);
+                        let _ = to.shutdown(std::net::Shutdown::Both);
+                    });
+                }
+                held.lock().unwrap().extend([near, far]);
+            }
+        });
+        Self { stop, open }
+    }
+
+    /// The network goes: nothing answers, and what was open is cut.
+    fn down(self) {
+        self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        for s in self.open.lock().unwrap().iter() {
+            let _ = s.shutdown(std::net::Shutdown::Both);
+        }
+        // Let the listener close.
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+#[test]
+fn the_away_address_is_used_when_home_does_not_answer_and_left_when_it_does() {
+    let rig = rig();
+    let phone = Identity::generate().unwrap();
+    let mut record = client::pair(&phone, &rig.code().to_text(), "p").unwrap();
+    let port = record.port;
+    let second = SecondAddress::up(port);
+    // No discovery in these: the ask list is empty.
+    let open = |record: &tether_link::client::PcRecord, home, away, typed: &str| {
+        Session::open_via(&phone, record, Ways { home, away, typed }, &[], 1)
+    };
+
+    // Both answer: home comes first.
+    record.away = vec![SecondAddress::IP.to_string()];
+    let session = open(&record, true, true, "").unwrap();
+    assert_eq!(session.address.ip(), Ipv4Addr::LOCALHOST);
+
+    // Away from home the home address is not tried at all. (Loopback passes for
+    // both kinds here, so what was reached last is forgotten first.)
+    record.last = None;
+    let session = open(&record, false, true, "").unwrap();
+    assert_eq!(session.address.ip(), SecondAddress::IP);
+
+    // The home address has gone dead: the away one takes over.
+    record.addresses = vec![Ipv4Addr::new(127, 0, 0, 3)];
+    record.last = None;
+    let mut session = open(&record, true, true, "").unwrap();
+    assert_eq!(session.address.ip(), SecondAddress::IP);
+    session.state().unwrap();
+    assert_eq!(open(&record, true, false, "").err(), Some(LinkError::Unreachable));
+
+    // An address entered by hand works like one the PC named.
+    record.away = Vec::new();
+    assert_eq!(open(&record, false, true, "").err(), Some(LinkError::Unreachable));
+    let session_typed = open(&record, false, true, " 127.0.0.2 ").unwrap();
+    assert_eq!(session_typed.address.ip(), SecondAddress::IP);
+
+    // That network vanishes under an open connection, and then comes back.
+    second.down();
+    assert_eq!(session.state().unwrap_err(), LinkError::Unreachable);
+    assert_eq!(open(&record, false, true, "127.0.0.2").err(), Some(LinkError::Unreachable));
+    let _second = SecondAddress::up(port);
+    open(&record, false, true, "127.0.0.2").unwrap().state().unwrap();
+}
+
+#[test]
+fn another_pc_at_the_away_address_is_refused() {
+    let (mine, other) = (rig(), rig());
+    let phone = Identity::generate().unwrap();
+    let mut record = client::pair(&phone, &mine.code().to_text(), "p").unwrap();
+    record.port = other.address().port();
+    record.last = None;
+    let ways = Ways { home: false, away: true, typed: "127.0.0.1" };
+    assert_eq!(Session::open_via(&phone, &record, ways, &[], 1).err(), Some(LinkError::WrongPc));
+}
+
+#[test]
+fn only_tailscale_addresses_and_host_names_are_taken() {
+    for ok in ["100.64.0.1", "100.101.102.103", "my-pc", "my-pc.tail1234.ts.net", "my-pc.tail1234.ts.net."] {
+        assert!(is_away_address(ok), "{ok}");
+    }
+    for bad in
+        ["", "192.168.1.2", "8.8.8.8", "100.200.0.1", "100.64.0", "12345", "a b", "pc:80", "http://pc", "-pc", "a..b"]
+    {
+        assert!(!is_away_address(bad), "{bad}");
     }
 }

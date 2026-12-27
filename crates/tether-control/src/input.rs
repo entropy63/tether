@@ -1,7 +1,7 @@
 //! Mouse and keyboard from a phone.
 //!
-//! A mouse button and Ctrl, Alt, Shift and Win can be held down, and every one is
-//! let go again: by the phone, when its connection ends, when it falls silent, when
+//! A mouse button, Ctrl, Alt, Shift, Win and fingers on the touch screen can be
+//! held down, and every one is let go again: by the phone, when its connection ends, when it falls silent, when
 //! it is removed or when Tether stops. Other keys and text are pressed and let go
 //! in one call.
 //!
@@ -16,10 +16,14 @@ use std::collections::HashMap;
 use std::sync::{Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use tether_link::types::{Blocked, InputEvent, Key, Modifier, MouseButton};
+use tether_link::types::{Blocked, InputEvent, Key, Modifier, MouseButton, TouchPhase, MAX_FINGERS};
 use tether_link::{CommandError, Fingerprint};
 
-use crate::machine::Machine;
+use crate::glide::{Glide, STEP};
+use crate::machine::{Contact, Machine};
+
+/// Windows lifts a finger it hears nothing about, so a still one is said again.
+const TOUCH_REFRESH: Duration = Duration::from_millis(80);
 
 struct Hold {
     phone: Fingerprint,
@@ -40,6 +44,30 @@ struct KeyHold {
     used: bool,
 }
 
+struct Finger {
+    phone: Fingerprint,
+    connection: u64,
+    /// As the phone numbers it.
+    id: u8,
+    /// As Windows is told it: fingers of two phones must not share one.
+    slot: u8,
+    x: i32,
+    y: i32,
+}
+
+impl Finger {
+    fn contact(&self, phase: TouchPhase) -> Contact {
+        Contact { slot: self.slot, phase, x: self.x, y: self.y }
+    }
+}
+
+/// A move on its way.
+struct Gliding {
+    phone: Fingerprint,
+    connection: u64,
+    glide: Glide,
+}
+
 /// A release Windows did not take.
 #[derive(Clone, Copy, PartialEq)]
 enum Release {
@@ -51,16 +79,22 @@ enum Release {
 struct State {
     held: Vec<Hold>,
     keys: Vec<KeyHold>,
+    fingers: Vec<Finger>,
+    /// When the fingers were last said to Windows.
+    touched: Option<Instant>,
     heard: HashMap<Fingerprint, Instant>,
     /// Let go while Windows was not taking input: sent again once it does.
     unsent: Vec<Release>,
     watching: bool,
+    glide: Option<Gliding>,
+    /// A thread is making it.
+    gliding: bool,
     closed: bool,
 }
 
 impl State {
     fn idle(&self) -> bool {
-        self.held.is_empty() && self.keys.is_empty() && self.unsent.is_empty()
+        self.held.is_empty() && self.keys.is_empty() && self.fingers.is_empty() && self.unsent.is_empty()
     }
 
     fn release<M: Machine>(&mut self, machine: &M, physical: MouseButton) {
@@ -109,9 +143,103 @@ impl State {
         }
     }
 
+    /// Say every finger that is down to Windows, and `changed`, whose finger is
+    /// new or gone. A frame Windows refuses takes all its fingers with it.
+    fn frame<M: Machine>(&mut self, machine: &M, changed: Option<Contact>) -> Result<(), CommandError> {
+        let mut contacts: Vec<Contact> = self
+            .fingers
+            .iter()
+            .filter(|f| changed.is_none_or(|c| c.slot != f.slot))
+            .map(|f| f.contact(TouchPhase::Move))
+            .collect();
+        contacts.extend(changed);
+        if contacts.is_empty() {
+            return Ok(());
+        }
+        let sent = machine.touch(&contacts);
+        self.touched = Some(Instant::now());
+        if sent.is_err() {
+            self.fingers.clear();
+        }
+        sent
+    }
+
+    fn lift<M: Machine>(&mut self, machine: &M, which: impl Fn(&Finger) -> bool) {
+        while let Some(i) = self.fingers.iter().position(&which) {
+            let finger = self.fingers.remove(i);
+            let _ = self.frame(machine, Some(finger.contact(TouchPhase::Up)));
+        }
+    }
+
+    /// What one [`InputEvent::Touch`] says.
+    fn touch<M: Machine>(
+        &mut self,
+        machine: &M,
+        phone: Fingerprint,
+        connection: u64,
+        (id, phase, x, y): (u8, TouchPhase, i32, i32),
+    ) -> Result<(), CommandError> {
+        let at = self.fingers.iter().position(|f| f.phone == phone && f.id == id);
+        match (phase, at) {
+            (TouchPhase::Down, None) => {
+                let Some(slot) = (0..MAX_FINGERS).find(|s| self.fingers.iter().all(|f| f.slot != *s)) else {
+                    return Ok(());
+                };
+                let finger = Finger { phone, connection, id, slot, x, y };
+                self.used();
+                let sent = self.frame(machine, Some(finger.contact(TouchPhase::Down)));
+                if sent.is_ok() {
+                    self.fingers.push(finger);
+                }
+                sent
+            }
+            (TouchPhase::Move, Some(i)) => {
+                (self.fingers[i].x, self.fingers[i].y) = (x, y);
+                self.frame(machine, None)
+            }
+            // Lifted where it was last said to be, as Windows wants.
+            (TouchPhase::Up, Some(i)) => {
+                let finger = self.fingers.remove(i);
+                self.frame(machine, Some(finger.contact(TouchPhase::Up)))
+            }
+            // Down twice, or about a finger that is not there.
+            _ => Ok(()),
+        }
+    }
+
+    /// Make the rest of the move now: what comes next happens where it leads.
+    fn finish<M: Machine>(&mut self, machine: &M) -> Result<(), CommandError> {
+        match self.glide.take().map(|g| g.glide.rest()) {
+            None | Some((0, 0)) => Ok(()),
+            Some((x, y)) => machine.mouse_move(x, y),
+        }
+    }
+
+    /// Fails when the rest of another's move was refused; this one is on its way all the same.
+    fn spread<M: Machine>(
+        &mut self,
+        machine: &M,
+        phone: Fingerprint,
+        connection: u64,
+        by: (i32, i32),
+        over: u16,
+    ) -> Result<(), CommandError> {
+        let now = Instant::now();
+        if let Some(g) = self.glide.as_mut().filter(|g| g.phone == phone && g.connection == connection) {
+            g.glide.add(by, over, now);
+            return Ok(());
+        }
+        let finished = self.finish(machine);
+        self.glide = Some(Gliding { phone, connection, glide: Glide::new(by, over, now) });
+        finished
+    }
+
     /// Everything one set of connections holds, keys first so that a drag ends
     /// without them.
     fn let_go_all<M: Machine>(&mut self, machine: &M, which: impl Fn(Fingerprint, u64) -> bool) {
+        // Dropped, not finished: whoever sent it has no more say.
+        self.glide.take_if(|g| which(g.phone, g.connection));
+        self.lift(machine, |f| which(f.phone, f.connection));
         self.let_go(machine, |h| which(h.phone, h.connection));
         self.let_go_keys(machine, |h| which(h.phone, h.connection), &[]);
     }
@@ -146,7 +274,8 @@ fn again<M: Machine>(machine: &M, release: Release) -> Result<(), CommandError> 
 
 /// Every phone that holds something.
 fn holders(state: &State) -> impl Iterator<Item = Fingerprint> + '_ {
-    state.held.iter().map(|h| h.phone).chain(state.keys.iter().map(|h| h.phone))
+    let fingers = state.fingers.iter().map(|f| f.phone);
+    state.held.iter().map(|h| h.phone).chain(state.keys.iter().map(|h| h.phone)).chain(fingers)
 }
 
 /// The button of the mouse that does what the phone means.
@@ -154,7 +283,8 @@ fn physical<M: Machine>(machine: &M, button: MouseButton) -> MouseButton {
     match (button, machine.buttons_swapped()) {
         (MouseButton::Left, true) => MouseButton::Right,
         (MouseButton::Right, true) => MouseButton::Left,
-        (button, false) => button,
+        // Windows swaps only the outer two.
+        (button, _) => button,
     }
 }
 
@@ -168,6 +298,8 @@ pub struct Applied {
     pub result: Result<Option<Blocked>, CommandError>,
     /// Something is now held and nothing watches it: the caller starts [`Input::watch`].
     pub watch: bool,
+    /// A move is on its way and nothing makes it: the caller starts [`Input::glide`].
+    pub glide: bool,
 }
 
 impl Input {
@@ -185,7 +317,7 @@ impl Input {
     ) -> Applied {
         let mut state = self.state();
         if state.closed {
-            return Applied { result: Err(CommandError::Unavailable), watch: false };
+            return Applied { result: Err(CommandError::Unavailable), watch: false, glide: false };
         }
         // A newer connection means the phone has given up on the older one and
         // no longer thinks it holds anything.
@@ -198,6 +330,16 @@ impl Input {
             // Nothing is typed or clicked behind a lock screen. Letting go is
             // still tried.
             let locked = blocked == Some(Blocked::LockScreen);
+            // Set for a move that is spread.
+            let spread = match event {
+                InputEvent::Move { over, .. } => over.filter(|over| Glide::spreads(*over)),
+                _ => None,
+            };
+            if locked {
+                state.glide = None;
+            } else if spread.is_none() {
+                failed |= state.finish(machine).is_err();
+            }
             let done = match event {
                 InputEvent::Button { button, down: false } => {
                     state.let_go(machine, |h| h.phone == phone && h.button == *button);
@@ -212,7 +354,14 @@ impl Input {
                     state.let_go_keys(machine, |h| h.phone == phone && h.modifier == *modifier, &tapped);
                     Ok(())
                 }
+                InputEvent::Touch { id, phase: TouchPhase::Up, x, y } => {
+                    state.touch(machine, phone, connection, (*id, TouchPhase::Up, *x, *y))
+                }
                 _ if locked => Ok(()),
+                InputEvent::Touch { id, phase, x, y } => {
+                    blocked = blocked.or_else(|| machine.input_blocked(false));
+                    state.touch(machine, phone, connection, (*id, *phase, *x, *y))
+                }
                 InputEvent::Hold { modifier, down: true } => {
                     if state.keys.iter().any(|h| h.phone == phone && h.modifier == *modifier) {
                         continue;
@@ -236,7 +385,10 @@ impl Input {
                     blocked = Some(Blocked::LockScreen);
                     machine.lock()
                 }
-                InputEvent::Move { dx, dy } => machine.mouse_move(*dx, *dy),
+                InputEvent::Move { dx, dy, .. } => match spread {
+                    Some(over) => state.spread(machine, phone, connection, (*dx, *dy), over),
+                    None => machine.mouse_move(*dx, *dy),
+                },
                 InputEvent::Scroll { dy } => {
                     // Ctrl and the wheel zoom.
                     state.used();
@@ -280,10 +432,12 @@ impl Input {
         state.heard.insert(phone, Instant::now());
         let watch = !state.idle() && !state.watching;
         state.watching |= watch;
+        let glide = state.glide.is_some() && !state.gliding;
+        state.gliding |= glide;
         self.changed.notify_all();
         // Windows refusing because something is in the way is told as that.
         let result = if failed && blocked.is_none() { Err(CommandError::Failed) } else { Ok(blocked) };
-        Applied { result, watch }
+        Applied { result, watch, glide }
     }
 
     /// Let go of everything `phone` holds: it was removed.
@@ -307,6 +461,40 @@ impl Input {
             let _ = again(machine, release);
         }
         self.changed.notify_all();
+    }
+
+    pub fn gliding(&self) -> bool {
+        self.state().gliding
+    }
+
+    /// Make the move that is on its way, a little at a time. Returns when it is made.
+    pub fn glide<M: Machine>(&self, machine: &M) {
+        loop {
+            // Not under the lock, and precise: a wait on `changed` is late by up to 16 ms on Windows.
+            std::thread::sleep(STEP);
+            let mut state = self.state();
+            if machine.input_blocked(false) == Some(Blocked::LockScreen) {
+                state.glide = None;
+            }
+            let step = state.glide.as_mut().map(|g| (g.glide.step(Instant::now()), g.glide.done()));
+            let sent = match step {
+                Some(((0, 0), _)) | None => Ok(()),
+                Some(((x, y), _)) => machine.mouse_move(x, y),
+            };
+            if sent.is_err() || step.is_none_or(|(_, done)| done) {
+                state.glide = None;
+                state.gliding = false;
+                return;
+            }
+        }
+    }
+
+    /// The gliding thread could not be started: the move is made at once.
+    pub fn unglided<M: Machine>(&self, machine: &M) {
+        let mut state = self.state();
+        // Refused or not: what the phone is told is settled already.
+        let _ = state.finish(machine);
+        state.gliding = false;
     }
 
     pub fn watching(&self) -> bool {
@@ -334,11 +522,21 @@ impl Input {
                 break;
             }
             let next = holders(&state).map(|p| silence.saturating_sub(quiet_for(&state, p))).min();
-            let next = match next {
+            let mut next = match next {
                 Some(left) if state.unsent.is_empty() => left,
                 Some(left) => left.min(retry),
                 None => retry,
             };
+            if !state.fingers.is_empty() {
+                let still = state.touched.map_or(TOUCH_REFRESH, |at| at.elapsed());
+                if still >= TOUCH_REFRESH {
+                    let _ = state.frame(machine, None);
+                    if state.idle() {
+                        break;
+                    }
+                }
+                next = next.min(TOUCH_REFRESH.saturating_sub(state.touched.map_or(still, |at| at.elapsed())));
+            }
             state = self.changed.wait_timeout(state, next).unwrap_or_else(|p| p.into_inner()).0;
         }
         state.watching = false;

@@ -35,7 +35,6 @@ import app.tether.phone.find.RingTarget
 import app.tether.phone.find.Ringer
 import app.tether.phone.link.AndroidNetwork
 import app.tether.phone.link.Link
-import app.tether.phone.link.NativeLink
 import app.tether.phone.link.Network
 import app.tether.phone.ui.hasLocalNetwork
 import app.tether.phone.sound.AndroidSoundDevice
@@ -64,6 +63,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -85,16 +85,16 @@ enum class Read {
 class ClipboardEngine(
     private val app: TetherApp,
     box: SecretBox = KeystoreBox("tether.clipboard"),
-    native: ClipNative = RealClipNative,
+    native: ClipNative? = null,
     /** The pairing, shared with the rest of the app. */
     private val pcs: PcStore = app.store,
-    private val wifi: Network = AndroidNetwork(app),
-    link: Link = NativeLink(),
+    private val network: Network = AndroidNetwork(app),
+    link: Link = app.link,
     ringer: Ringer = app.ringer,
     sound: SoundDevice = AndroidSoundDevice(app),
 ) : Clipboard, NoticedCopies {
     private val folder = File(app.noBackupFilesDir, "clip")
-    private val store = ClipStore(folder, box, native) { app.settings.prefs.value.sync }
+    private val store = ClipStore(folder, box, native ?: DialledClipNative(link)) { app.settings.prefs.value.sync }
     private val files = CopiedFiles(File(folder, "files"))
     /** Where transfers arrive before they move to Download/Tether. */
     private val incoming = File(folder, "incoming")
@@ -103,6 +103,7 @@ class ClipboardEngine(
     private val intake = Intake(app, store, files)
     private val writer = ClipWriter(app)
     private val notices = Notices(app)
+    private val notice = SyncNotice(notices)
     private val clipboard = app.getSystemService(ClipboardManager::class.java)
 
     private val prefs = app.getSharedPreferences("clipboard", Context.MODE_PRIVATE)
@@ -124,6 +125,8 @@ class ClipboardEngine(
     override val status: StateFlow<SyncStatus> = _status.asStateFlow()
     private val _transfers = MutableStateFlow<Map<String, Transfer>>(emptyMap())
     override val transfers: StateFlow<Map<String, Transfer>> = _transfers.asStateFlow()
+    /** Files the PC sent that are on their way, with the percent last shown. */
+    private val arriving = ConcurrentHashMap<String, Int>()
     private val _access = MutableStateFlow(ClipAccess(false, false, false, false, false))
     override val access: StateFlow<ClipAccess> = _access.asStateFlow()
     private val _copyCheck = MutableStateFlow(CopyCheck())
@@ -205,7 +208,10 @@ class ClipboardEngine(
             }
             loop.poke()
             rings.poke()
+            sounds.poke()
             if (intent.action == Intent.ACTION_USER_PRESENT && _status.value == SyncStatus.Synced) lookAtAudio()
+            // What a locked phone offers is not the same.
+            showStatus()
             // The service may run for weeks without the app being opened.
             tidy()
         }
@@ -372,6 +378,8 @@ class ClipboardEngine(
 
     override fun cancelTransfer(id: String) {
         _transfers.update { it - id }
+        arriving.remove(id)
+        notices.cancelIncoming(id)
         loop.cancel(id)
         if (!loop.running()) io.launch { if (store.ensureOpen()) store.cancelDownload(id, File(incoming, id)) }
     }
@@ -458,7 +466,8 @@ class ClipboardEngine(
                 seen.forget()
                 R.string.clip_status_locked
             } else {
-                when (intake.keep(opened, at)) {
+                // What is announced was shared or sent by hand.
+                when (intake.keep(opened, at, asked = announce)) {
                     Kept.Added -> R.string.clip_added.also {
                         unsent = true
                         unsentFromWindow = byWindow
@@ -607,9 +616,15 @@ class ClipboardEngine(
         if (!serving && app.settings.prefs.value.sync) ClipService.start(app)
     }
 
-    fun serviceNotification() = notices.service(_status.value, app.audioOn())
+    private fun locked() = app.getSystemService(KeyguardManager::class.java).isDeviceLocked
 
-    private fun showStatus() = notices.update(_status.value, app.audioOn())
+    fun serviceNotification() = notices.service(_status.value, app.audioOn(), locked())
+
+    private fun showStatus() = notice.show(_status.value, app.audioOn(), locked())
+
+    override fun noticeCleared() = notice.cleared(_status.value, app.audioOn(), locked())
+
+    override fun hideNotice() = notice.hide()
 
     /** Ask the PC about the phone's sound, so that the notification's button is right. */
     private fun lookAtAudio() {
@@ -619,6 +634,8 @@ class ClipboardEngine(
     private var audioWatch: Job? = null
 
     fun serviceStarted() {
+        // The service has just shown its own, also when it was already running.
+        notice.started(_status.value, app.audioOn(), locked())
         if (serving) return
         serving = true
         resumeMoves()
@@ -632,11 +649,7 @@ class ClipboardEngine(
         } else {
             app.registerReceiver(screen, filter)
         }
-        wifi.watch {
-            loop.poke()
-            rings.restart()
-            sounds.restart()
-        }
+        network.watch(::networkChanged)
         loop.start()
         rings.start()
         sounds.start()
@@ -657,15 +670,18 @@ class ClipboardEngine(
     fun serviceStopped() {
         if (!serving) return
         serving = false
+        notice.stopped()
         audioWatch?.cancel()
         app.unregisterReceiver(screen)
-        wifi.stopWatching()
+        network.stopWatching()
         loop.stop()
         rings.stop()
         sounds.stop()
         logs.stop()
         notices.cancelResume()
         failTransfers()
+        // Nothing fetches them now; the PC offers them again when sync is back.
+        arriving.keys.toList().forEach { arriving.remove(it); notices.cancelIncoming(it) }
         refreshAccess()
         refreshStatus()
     }
@@ -702,6 +718,13 @@ class ClipboardEngine(
             app.stopService(Intent(app, ClipService::class.java))
         }
         refreshStatus()
+    }
+
+    override fun networkChanged() {
+        if (!serving) return
+        loop.moved()
+        rings.restart()
+        sounds.restart()
     }
 
     override fun setPcSound(on: Boolean) {
@@ -770,21 +793,13 @@ class ClipboardEngine(
 
     /** As for sync, except that the screen may be off: that is when a phone gets lost. */
     private fun ringTarget(): RingTarget? {
-        if (!app.settings.prefs.value.sync || !hasLocalNetwork(app) || !(wifi.useWifi() && atHome())) return null
+        if (!app.settings.prefs.value.sync || !hasLocalNetwork(app) || !network.online()) return null
+        // On mobile data these waiting connections are only held while the screen is on.
+        if (network.metered() && !app.getSystemService(PowerManager::class.java).isInteractive) return null
         if (pcs.forgotten) return null
         val record = pcs.record() ?: return null
         val identity = runCatching { pcs.identity() }.getOrNull() ?: return null
         return RingTarget(identity, record)
-    }
-
-    /**
-     * With Tether closed, only the network the PC was last reached on will do: on
-     * any other Wi-Fi the service neither calls out nor looks for the PC.
-     */
-    private fun atHome(): Boolean {
-        if (inFront()) return true
-        val addresses = pcs.record()?.let(::pcAddresses)
-        return addresses.isNullOrEmpty() || wifi.near(addresses)
     }
 
     // Housekeeping.
@@ -829,11 +844,13 @@ class ClipboardEngine(
             historyOpen = store.ensureOpen(),
             paired = pcs.record() != null && !pcs.forgotten,
             localNetwork = hasLocalNetwork(app),
-            wifi = wifi.useWifi() && atHome(),
+            online = network.online(),
             interactive = app.getSystemService(PowerManager::class.java).isInteractive,
         )
 
         override fun pairing() = paired()
+
+        override fun metered() = network.metered()
 
         override fun connected(pairing: Pairing, record: String) {
             // Not over a pairing made meanwhile.
@@ -887,9 +904,31 @@ class ClipboardEngine(
             }
         }
 
+        override fun receiving(id: String, transfer: Transfer?) {
+            if (transfer == null) {
+                arriving.remove(id)
+                _transfers.update { it - id }
+                notices.cancelIncoming(id)
+                return
+            }
+            var shown: Transfer = transfer
+            _transfers.update {
+                // A failure keeps the figures it had got to.
+                shown = if (transfer.failed) it[id]?.copy(failed = true) ?: transfer else transfer
+                it + (id to shown)
+            }
+            val percent = if (shown.total > 0) (shown.done * 100 / shown.total).toInt() else 0
+            val step = if (shown.failed) -1 else percent
+            // Only a new percent is worth telling Android.
+            if (arriving.put(id, step) != step) notices.incoming(id, percent, shown.failed)
+        }
+
         // Off the sync thread: moving a big file takes a while.
         override fun downloaded(id: String) {
-            io.launch { finishDownload(id) }
+            io.launch {
+                finishDownload(id)
+                if (arriving.remove(id) != null) notices.received(id, saved = id !in _transfers.value)
+            }
         }
     }
 

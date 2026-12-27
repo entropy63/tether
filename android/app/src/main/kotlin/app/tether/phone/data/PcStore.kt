@@ -2,10 +2,17 @@ package app.tether.phone.data
 
 import android.util.AtomicFile
 import app.tether.phone.link.Answers
+import app.tether.phone.link.OutputUse
 import app.tether.phone.link.PcState
 import app.tether.phone.link.Phase
 import java.io.File
 import java.io.IOException
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 
 /**
  * What the phone keeps about its PC, all in app-private files: the identity (sealed),
@@ -22,8 +29,10 @@ class PcStore(
     private val identityFile = AtomicFile(File(folder, "identity.bin"))
     private val recordFile = AtomicFile(File(folder, "pc.json"))
     private val stateFile = AtomicFile(File(folder, "state.json"))
+    private val outputsFile = AtomicFile(File(folder, "outputs.json"))
     private val statusFile = AtomicFile(File(folder, "status"))
     private val pairedFile = AtomicFile(File(folder, "paired_at"))
+    private val awayFile = AtomicFile(File(folder, "away"))
     private val forgottenFile = File(folder, "forgotten")
 
     @Synchronized
@@ -45,11 +54,19 @@ class PcStore(
     fun savePaired(record: String) {
         forgottenFile.delete()
         stateFile.delete()
+        outputsFile.delete()
         statusFile.delete()
         write(pairedFile, clock().toString().encodeToByteArray())
         write(recordFile, record.encodeToByteArray())
         onStatusChanged()
     }
+
+    /** The away address entered by hand in Settings, or empty. */
+    @Synchronized
+    fun awayByHand(): String = read(awayFile)?.decodeToString().orEmpty()
+
+    @Synchronized
+    fun saveAwayByHand(address: String) = write(awayFile, address.trim().encodeToByteArray())
 
     @Synchronized
     fun pairedAt(): Long? = read(pairedFile)?.decodeToString()?.toLongOrNull()
@@ -78,6 +95,25 @@ class PcStore(
         if (rebuildable(stateFile, json)) onStatusChanged()
     }
 
+    /** Which sound outputs this PC used last. */
+    @Synchronized
+    fun outputUse(): OutputUse = read(outputsFile)?.decodeToString()?.let { text ->
+        runCatching {
+            val ids = Json.parseToJsonElement(text).jsonObject
+            fun id(key: String) = ids[key]?.jsonPrimitive?.contentOrNull
+            OutputUse(id("now"), id("before"))
+        }.getOrNull()
+    } ?: OutputUse()
+
+    @Synchronized
+    fun saveOutputUse(use: OutputUse) {
+        val ids = buildJsonObject {
+            put("now", use.now)
+            put("before", use.before)
+        }
+        rebuildable(outputsFile, ids.toString())
+    }
+
     @Synchronized
     fun status(): Phase? = read(statusFile)?.decodeToString()?.let { name ->
         Phase.entries.firstOrNull { it.name == name }
@@ -91,7 +127,7 @@ class PcStore(
 
     @Synchronized
     fun clear() {
-        listOf(identityFile, recordFile, stateFile, statusFile, pairedFile).forEach { it.delete() }
+        listOf(identityFile, recordFile, stateFile, outputsFile, statusFile, pairedFile, awayFile).forEach { it.delete() }
         forgottenFile.delete()
         onStatusChanged()
     }

@@ -4,7 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Tether settings</title>
+<script src="theme.js"></script>
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="black.css">
 <link rel="stylesheet" href="phones.css">
 </head>
 <body>
@@ -143,6 +145,7 @@
       <p class="banner-note" id="ph-key" role="status" hidden>The pairing key cannot be opened on this PC, so phones paired before cannot connect. Show a new code and pair your phone again.</p>
       <p class="banner-note" id="ph-public" role="status" hidden>Windows treats this network as Public, so the phone cannot connect. Set the network to Private in Windows network settings.</p>
       <p class="banner-note" id="ph-norule" hidden>Windows Firewall has no rule for Tether, so paired phones cannot reach this PC and Tether is not listening for them.</p>
+      <p class="banner-note" id="ph-tail" role="status" hidden>To reach this PC from away with Tailscale, Windows Firewall has to allow it once. <button type="button" class="bt" id="ph-tail-allow">Allow</button></p>
       <ul class="set ph-list" id="ph-list" aria-label="Paired phones" hidden></ul>
       <p class="note ph-empty" id="ph-none" hidden>No phone is paired.</p>
       <p class="note" id="ph-away" hidden>A phone can be rung only while its clipboard sync is on or Tether is open on it.</p>
@@ -168,6 +171,13 @@
       <p class="links" id="ph-rule" hidden>The firewall rule for the phone is still there.
         <button type="button" class="link" id="ph-remove-rule">Remove the firewall rule</button>
       </p>
+      <h2>Screen</h2>
+      <div class="set">
+        <div class="fr">
+          <span id="l-screen">Let the phone see this screen<small>Only the paired phone, and only while you watch on it. A bar with Stop shows here meanwhile.</small></span>
+          <div class="r"><button type="button" class="sw" role="switch" id="ph-screen" aria-labelledby="l-screen"></button></div>
+        </div>
+      </div>
       <div id="ph-lights" hidden>
         <h2>Lights</h2>
         <div class="set">
@@ -255,6 +265,15 @@
     <section id="page-general" hidden>
       <h1>General</h1>
       <div class="set">
+        <div class="fr">
+          <div><span id="l-theme">Theme</span><small id="theme-help">System follows Windows.</small></div>
+          <div class="r pick" role="radiogroup" aria-labelledby="l-theme" aria-describedby="theme-help">
+            <label class="bt"><input type="radio" name="theme" value="system">System</label>
+            <label class="bt"><input type="radio" name="theme" value="dark">Dark</label>
+            <label class="bt"><input type="radio" name="theme" value="black">Black</label>
+            <label class="bt"><input type="radio" name="theme" value="light">Light</label>
+          </div>
+        </div>
         <div class="fr">
           <span id="l-start">Start with Windows<small>Tether waits by the clock, ready to connect.</small></span>
           <div class="r"><button type="button" class="sw" role="switch" id="start" aria-labelledby="l-start"></button></div>

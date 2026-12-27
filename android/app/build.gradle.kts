@@ -27,8 +27,8 @@ android {
         applicationId = "app.tether.phone"
         minSdk = 31
         targetSdk = 37
-        versionCode = 15
-        versionName = "0.6.2"
+        versionCode = 20
+        versionName = "0.9.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
             abiFilters += "arm64-v8a"
@@ -168,6 +168,11 @@ if (providers.gradleProperty("hostNativeTest").map { it.toBoolean() }.getOrElse(
     tasks.withType<Test>().configureEach {
         dependsOn(cargoHost)
         systemProperty("java.library.path", File(hostTarget, "debug").path)
+        // The Android plugin puts Gradle's own library path before that folder. On Windows this
+        // is the PATH, where one stray quote hides every folder after it: ours is given again, alone.
+        if (File.separatorChar == '\\') {
+            jvmArgumentProviders.add { listOf("-Djava.library.path=${File(hostTarget, "debug").path}") }
+        }
         systemProperty("tether.fakePc", File(hostTarget, "debug/examples/fake-pc").path)
         systemProperty("tether.fakeSyncPc", File(hostTarget, "debug/examples/fake-sync-pc").path)
     }

@@ -146,7 +146,7 @@ mod tests {
 
     #[test]
     fn names_are_cleaned() {
-        assert_eq!(clean_name("  Ali\u{202e}\n S23 "), "Ali S23");
+        assert_eq!(clean_name("  My\u{202e}\n S23 "), "My S23");
         assert_eq!(clean_name(""), "Phone");
         assert_eq!(clean_name(&"x".repeat(100)).len(), 40);
     }

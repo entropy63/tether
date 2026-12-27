@@ -6,7 +6,8 @@ use std::sync::{Arc, Mutex};
 use serde_json::Value;
 use tether_jni::api;
 use tether_link::server::{Handler, Server, ServerOptions};
-use tether_link::{Command, CommandError, PhoneStore, Projection, State, TimerAction, WakeTarget};
+use tether_link::types::{AppEntry, AppIcon, AppList};
+use tether_link::{Command, CommandError, Fingerprint, PhoneStore, Projection, State, TimerAction, WakeTarget};
 
 #[derive(Default)]
 struct Fake(Mutex<Vec<Command>>);
@@ -18,6 +19,13 @@ impl Handler for Fake {
     fn run(&self, c: &Command) -> Result<(), CommandError> {
         self.0.lock().unwrap().push(c.clone());
         Ok(())
+    }
+    fn apps(&self, _phone: Fingerprint, seen: u64) -> Option<Option<AppList>> {
+        let app = AppEntry { id: "9f2c51d07a3be846".into(), name: "Calculator".into(), stamp: 514_229 };
+        Some((seen != 8123).then(|| AppList { rev: 8123, apps: vec![app] }))
+    }
+    fn app_icons(&self, _phone: Fingerprint, ids: &[String]) -> Option<Vec<AppIcon>> {
+        Some(ids.iter().map(|id| AppIcon { id: id.clone(), png: Some("AAAA".into()) }).collect())
     }
     fn approve_pairing(&self, _name: &str) -> bool {
         true
@@ -70,6 +78,7 @@ fn pair_open_run_close() {
         r#"{"do":"set_lights","on":false}"#,
         r#"{"do":"set_tv_mode","on":true}"#,
         r#"{"do":"set_phone_audio_paused","paused":true}"#,
+        r#"{"do":"open_app","id":"9f2c51d07a3be846"}"#,
     ];
     for command in commands {
         let answer = parse(api::run(handle, command));
@@ -81,6 +90,20 @@ fn pair_open_run_close() {
         assert_eq!(ran[4], Command::StartTimer { minutes: 30, then: TimerAction::ShutDown });
     }
     assert_eq!(parse(api::run(handle, r#"{"do":"run","text":"calc.exe"}"#))["error"], "invalid");
+
+    assert_eq!(
+        parse(api::apps(handle, 0)),
+        serde_json::json!({"ok": {"rev": 8123, "apps": [
+            {"id": "9f2c51d07a3be846", "name": "Calculator", "stamp": 514229}]}})
+    );
+    assert_eq!(parse(api::apps(handle, 8123)), serde_json::json!({ "ok": null }));
+    assert_eq!(
+        parse(api::app_icons(handle, r#"["9f2c51d07a3be846"]"#)),
+        serde_json::json!({"ok": [{"id": "9f2c51d07a3be846", "png": "AAAA"}]})
+    );
+    assert_eq!(parse(api::app_icons(handle, "nonsense"))["error"], "invalid");
+    assert_eq!(parse(api::app_icons(handle, r#"["calc.exe"]"#))["error"], "invalid");
+
     api::close(handle);
     assert_eq!(parse(api::state(handle))["error"], "unreachable");
 }

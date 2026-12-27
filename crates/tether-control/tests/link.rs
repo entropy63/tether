@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use common::*;
 use tether_link::client::{self, LinkError};
-use tether_link::types::Request;
+use tether_link::types::{Mic, Request};
 use tether_link::{Command, CommandError, Identity, Projection, Session, TimerAction};
 
 #[test]
@@ -41,6 +41,21 @@ fn sound_and_media() {
         assert_eq!(rig.refused(Command::SetOutput { id: id.into() }), CommandError::Invalid);
     }
     assert_eq!(rig.pc.done(), ["play/pause", "next", "output headphones"]);
+}
+
+#[test]
+fn the_microphone_is_told_muted_and_set() {
+    let mut rig = rig();
+    assert_eq!(rig.session.state().unwrap().mic, Some(Mic { volume: 70, muted: false }));
+    let state = rig.session.run(Command::SetMicMuted { muted: true }).unwrap();
+    assert_eq!(state.mic, Some(Mic { volume: 70, muted: true }));
+    let state = rig.session.run(Command::SetMicVolume { percent: 55 }).unwrap();
+    assert_eq!(state.mic, Some(Mic { volume: 55, muted: true }));
+    // The sound output is another matter.
+    assert_eq!((state.volume, state.muted), (Some(40), Some(false)));
+    assert_eq!(rig.pc.done(), ["mic muted true", "mic 55"]);
+    assert_eq!(rig.refused(Command::SetMicVolume { percent: 101 }), CommandError::Invalid);
+    assert_eq!(rig.pc.done().len(), 2);
 }
 
 #[test]
@@ -195,17 +210,21 @@ fn what_the_pc_cannot_do_is_hidden_and_refused() {
     {
         let mut inner = pc.pc();
         inner.volume = None;
+        inner.mic = None;
         inner.projection = None;
         inner.signalrgb = false;
     }
     let mut rig = rig_with(pc);
     let state = rig.session.state().unwrap();
     assert_eq!((state.volume, state.muted, state.projection), (None, None, None));
+    assert_eq!(state.mic, None);
     assert_eq!((state.lights, state.tv_mode, state.phone_audio_paused), (None, None, None));
     assert!(rig.controller.lights_setting().is_none());
     for command in [
         Command::SetVolume { percent: 1 },
         Command::SetMuted { muted: true },
+        Command::SetMicVolume { percent: 1 },
+        Command::SetMicMuted { muted: true },
         Command::SetProjection { mode: Projection::Extend },
         Command::SetLights { on: false },
         Command::SetTvMode { on: true },

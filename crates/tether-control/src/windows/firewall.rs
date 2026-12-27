@@ -1,5 +1,5 @@
-//! The one Windows Firewall rule the phone link needs: incoming, this program only,
-//! private networks only, devices on the same network only.
+//! The Windows Firewall rules the phone link needs: incoming and this program only;
+//! from the same network on private networks, or from Tailscale to Tailscale.
 //!
 //! Reading needs no rights. Changing needs administrator rights, so Windows asks
 //! the person each time; nothing here is done unless they pressed a button for it.
@@ -20,7 +20,7 @@ use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOASYNC, SEE_MASK_NOCL
 use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
 
 use super::com::Com;
-use crate::rules::{self, RULE};
+use crate::rules::{self, AWAY_RULE, RULE};
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Error {
@@ -31,12 +31,21 @@ pub enum Error {
 
 /// Is there a rule of ours that lets this program be reached on private networks?
 pub fn allows(exe: &Path) -> bool {
+    has(RULE, exe)
+}
+
+/// Is the rule for Tailscale there too? Installs from before 0.10.0 lack it.
+pub fn allows_away(exe: &Path) -> bool {
+    has(AWAY_RULE, exe)
+}
+
+fn has(name: &str, exe: &Path) -> bool {
     let _com = Com::new(COINIT_MULTITHREADED);
     let read = || -> windows::core::Result<bool> {
         // SAFETY: plain COM reads.
         unsafe {
             let policy: INetFwPolicy2 = CoCreateInstance(&NetFwPolicy2, None, CLSCTX_ALL)?;
-            let rule = policy.Rules()?.Item(&BSTR::from(RULE))?;
+            let rule = policy.Rules()?.Item(&BSTR::from(name))?;
             let program = String::try_from(rule.ApplicationName()?).unwrap_or_default();
             Ok(program.to_lowercase() == exe.to_string_lossy().to_lowercase()
                 && rule.Enabled()?.as_bool()
@@ -98,7 +107,7 @@ fn elevated(program: &Path, arguments: &str) -> Result<u32, Error> {
     }
 }
 
-/// Add the rule (TCP and UDP) for this program. Older rules of this program,
+/// Add the rules for this program. Older rules of this program,
 /// including a "block" one made by Windows' own pop-up, are removed first.
 pub fn add(exe: &Path) -> Result<(), Error> {
     let system = system_folder()?;
@@ -115,7 +124,9 @@ pub fn add(exe: &Path) -> Result<(), Error> {
 
 /// Remove the rules with our name.
 pub fn remove() -> Result<(), Error> {
-    let code = elevated(&system_folder()?.join("netsh.exe"), &rules::remove_arguments())?;
+    let system = system_folder()?;
+    let arguments = rules::remove_arguments(&system.join("netsh.exe")).ok_or(Error::Failed)?;
+    let code = elevated(&system.join("cmd.exe"), &arguments)?;
     if code == 0 {
         log::info!("firewall: rule removed");
         Ok(())

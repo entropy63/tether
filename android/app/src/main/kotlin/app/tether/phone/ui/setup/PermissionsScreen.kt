@@ -77,7 +77,7 @@ fun PermissionsScreen(
                 Modifier.padding(start = 4.dp, end = 4.dp, bottom = 16.dp), colors.muted,
             )
             PermissionRow(
-                R.drawable.ic_wifi, "Local network", "To find your PC on the home Wi-Fi.",
+                R.drawable.ic_wifi, "Local network", "To find and reach your PC.",
                 localNetwork, allowLocalNetwork,
             )
             PermissionRow(

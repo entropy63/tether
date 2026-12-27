@@ -172,12 +172,15 @@ class Intake(private val context: Context, private val store: ClipStore, private
     }
 
     /** [at] is when the copy was made, 0 for just now. */
-    fun keep(opened: Opened, at: Long = 0): Kept = when (opened) {
+    /** [asked]: the person sent it on purpose, so a picture does not wait for Wi-Fi. */
+    fun keep(opened: Opened, at: Long = 0, asked: Boolean = false): Kept = when (opened) {
         is Opened.Text -> text(opened, at)
         is Opened.Image -> {
             val picture = Images.prepare(opened.bytes)
             if (picture != null) {
-                kept(store.addImage(picture.png, picture.thumb, opened.private, at))
+                val added = store.addImage(picture.png, picture.thumb, opened.private, at)
+                if (asked && added is Reply.Ok) store.sendNow(added.value)
+                kept(added)
             } else {
                 // Not a picture after all (or not one Android reads): keep the file.
                 files(listOf(Source(opened.name) { ByteArrayInputStream(opened.bytes) }), null, opened.private, at)

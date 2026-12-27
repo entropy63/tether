@@ -6,21 +6,33 @@
 //! It writes the QR text to `<folder>/qr.txt`, a new one whenever the last was used,
 //! every command to `<folder>/commands.log` and every report of the phone's sound to
 //! `<folder>/media.log`. It asks each phone's media to do three things, once.
+//!
+//! It lists made-up apps with made-up icons. Three of them cannot be opened: "Locked App"
+//! answers as a locked PC, "Removed App" as one that is gone, "Broken App" as Windows
+//! saying no. "Plain App" has no icon.
+//!
+//! Its two screens show bands of colour that move up, in every size the phone may ask for.
+//! The mouse and the keyboard are taken and do nothing.
 
 use std::io::Write;
 use std::net::Ipv4Addr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use tether_link::screen::{self, Packet, Screen, ScreenAsk, ScreenInfo, ScreenNo, ScreenSource};
 use tether_link::server::{Handler, Server, ServerOptions};
 use tether_link::types::AudioOutput;
 use tether_link::types::{
-    DiskStats, GpuStats, MediaAction, Mixer, MixerApp, PhoneMedia, Stats, TvSettings, TvSound, Usage,
+    AppEntry, AppIcon, AppList, Blocked, DiskStats, GpuStats, InputEvent, MediaAction, Mic, Mixer, MixerApp,
+    PhoneMedia, Stats, TvSettings, TvSound, Usage,
 };
 use tether_link::Fingerprint;
 use tether_link::{Command, CommandError, Identity, PhoneStore, Projection, State, WakeTarget};
+
+#[path = "fake-pc-screen/bands.rs"]
+mod bands;
 
 struct Fake {
     state: Mutex<State>,
@@ -43,6 +55,89 @@ fn apps() -> Mixer {
     Mixer {
         rev: u64::MAX - 10,
         apps: vec![app("a1", "Spotify", 80, true, false), app("s", "System sounds", 100, false, true)],
+    }
+}
+
+const APPS: [&str; 26] = [
+    "Accounts",
+    "Broken App",
+    "Calculator",
+    "Calendar",
+    "Camera",
+    "Chess",
+    "Clock",
+    "Drawing Board",
+    "File Finder",
+    "Garden Planner",
+    "Locked App",
+    "Mail",
+    "Maps",
+    "Music Box",
+    "Notes",
+    "Orbit Video Editor Professional 2026 with a very long name indeed",
+    "Paint",
+    "Photo Album",
+    "Plain App",
+    "Recipes",
+    "Removed App",
+    "Sheet Music",
+    "Task List",
+    "Télé",
+    "Weather",
+    "حاسبة",
+];
+
+fn app_id(n: usize) -> String {
+    format!("{:016x}", 0x9f2c_51d0_7a3b_0000_u64 + n as u64)
+}
+
+/// A coloured disc on nothing, another colour for each app.
+fn disc(n: usize) -> Option<Vec<u8>> {
+    const SIDE: usize = 96;
+    let color = [40 + (n * 67 % 180) as u8, 40 + (n * 101 % 180) as u8, 40 + (n * 149 % 180) as u8];
+    let mut pixels = Vec::with_capacity(SIDE * SIDE * 4);
+    for at in 0..SIDE * SIDE {
+        let (x, y) = ((at % SIDE) as f32 - 47.5, (at / SIDE) as f32 - 47.5);
+        let alpha = ((46.0 - x.hypot(y)).clamp(0.0, 1.0) * 255.0) as u8;
+        pixels.extend_from_slice(&[color[0], color[1], color[2], alpha]);
+    }
+    let mut png = Vec::new();
+    let mut encoder = png::Encoder::new(&mut png, SIDE as u32, SIDE as u32);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.write_header().ok()?.write_image_data(&pixels).ok()?;
+    Some(png)
+}
+
+/// Two pictures a second, each once the phone has shown those before it.
+struct Bands {
+    info: ScreenInfo,
+    on_the_way: u32,
+    n: u32,
+    next: Instant,
+}
+
+impl ScreenSource for Bands {
+    fn info(&self) -> ScreenInfo {
+        self.info.clone()
+    }
+
+    fn next(&mut self, wait: Duration) -> Option<Packet> {
+        if self.on_the_way > 1 || Instant::now() < self.next {
+            std::thread::sleep(wait);
+            return None;
+        }
+        self.on_the_way += 1;
+        self.n += 1;
+        self.next = Instant::now() + Duration::from_millis(500);
+        Some(Packet::Video { key: true, data: bands::picture(self.info.width, self.info.height, self.n) })
+    }
+
+    fn told(&mut self, byte: u8) {
+        match byte {
+            screen::SHOWN => self.on_the_way = self.on_the_way.saturating_sub(1),
+            // Its decoder begins anew: what was on the way is not shown any more.
+            _ => self.on_the_way = 0,
+        }
     }
 }
 
@@ -88,6 +183,29 @@ impl Handler for Fake {
         self.state.lock().unwrap().clone()
     }
 
+    fn input(
+        &self,
+        _phone: Fingerprint,
+        _connection: u64,
+        _events: &[InputEvent],
+    ) -> Result<Option<Blocked>, CommandError> {
+        Ok(None)
+    }
+
+    fn screen(&self, _phone: Fingerprint, ask: &ScreenAsk) -> Result<Box<dyn ScreenSource>, ScreenNo> {
+        let screen =
+            |id, name: &str, x, primary| Screen { id, name: name.into(), width: 2560, height: 1440, primary, x, y: 0 };
+        let height = u32::from(ask.height);
+        let info = ScreenInfo {
+            screens: vec![screen(0, "Main screen", 0, true), screen(1, "Screen 2", 2560, false)],
+            screen: ask.screen.unwrap_or(0).min(1),
+            width: height * 16 / 9,
+            height,
+            fps: ask.fps,
+        };
+        Ok(Box::new(Bands { info, on_the_way: 0, n: 0, next: Instant::now() }))
+    }
+
     fn run(&self, command: &Command) -> Result<(), CommandError> {
         let mut file =
             std::fs::OpenOptions::new().create(true).append(true).open(&self.log).map_err(|_| CommandError::Failed)?;
@@ -126,6 +244,17 @@ impl Handler for Fake {
             Command::SetPhoneAudioPaused { paused } => s.phone_audio_paused = Some(*paused),
             Command::SetAppVolume { id, percent } => self.change_app(id, |a| a.volume = *percent)?,
             Command::SetAppMuted { id, muted } => self.change_app(id, |a| a.muted = *muted)?,
+            Command::SetMicVolume { percent } => s.mic.as_mut().ok_or(CommandError::Unavailable)?.volume = *percent,
+            Command::SetMicMuted { muted } => s.mic.as_mut().ok_or(CommandError::Unavailable)?.muted = *muted,
+            Command::OpenApp { id } => {
+                let n = (0..APPS.len()).find(|n| app_id(*n) == *id).ok_or(CommandError::Invalid)?;
+                match APPS[n] {
+                    "Locked App" => return Err(CommandError::Unavailable),
+                    "Removed App" => return Err(CommandError::Invalid),
+                    "Broken App" => return Err(CommandError::Failed),
+                    _ => {}
+                }
+            }
             _ => {}
         }
         Ok(())
@@ -149,6 +278,19 @@ impl Handler for Fake {
             }
             std::thread::sleep(Duration::from_millis(100));
         }
+    }
+
+    fn apps(&self, _phone: Fingerprint, seen: u64) -> Option<Option<AppList>> {
+        let app = |(n, name): (usize, &&str)| AppEntry { id: app_id(n), name: (*name).into(), stamp: n as u32 };
+        Some((seen != 8123).then(|| AppList { rev: 8123, apps: APPS.iter().enumerate().map(app).collect() }))
+    }
+
+    fn app_icons(&self, _phone: Fingerprint, ids: &[String]) -> Option<Vec<AppIcon>> {
+        let icon = |id: &String| {
+            let n = (0..APPS.len()).find(|n| app_id(*n) == *id).filter(|n| APPS[*n] != "Plain App");
+            AppIcon::new(id, n.and_then(disc).as_deref())
+        };
+        Some(ids.iter().map(icon).collect())
     }
 
     fn media_report(&self, _phone: Fingerprint, media: PhoneMedia) -> bool {
@@ -215,9 +357,23 @@ fn main() {
         phone_sound: true,
         mixer: true,
         modifiers: true,
+        smooth: true,
+        middle: true,
+        p1440: true,
         tv_settings: Some(TvSettings::default()),
         tv_note: None,
         audio_watch: false,
+        screen: Some(true),
+        scales: vec![tether_link::types::ScreenScale {
+            x: 0,
+            y: 0,
+            percent: 150,
+            recommended: 150,
+            choices: vec![100, 125, 150, 175],
+            undo: None,
+        }],
+        mic: Some(Mic { volume: 70, muted: false }),
+        apps: true,
     };
     let handler = Arc::new(Fake {
         state: Mutex::new(state),

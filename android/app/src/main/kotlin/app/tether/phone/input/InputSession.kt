@@ -38,7 +38,7 @@ class LinkInputPort(
         val record = store.record()
         val identity = store.identity()
         if (record == null || identity == null || store.forgotten) return Answer.Error(LinkCode.NotPaired)
-        if (!localNetworkAllowed() || !network.useWifi()) return Answer.Error(LinkCode.Unreachable)
+        if (!localNetworkAllowed() || !network.online()) return Answer.Error(LinkCode.Unreachable)
         return when (val opened = Answers.open(link.open(identity, record))) {
             is Answer.Ok -> Answer.Ok(opened.value.handle)
             is Answer.Error -> opened
@@ -76,8 +76,20 @@ class InputSession(
     /** Buttons that are down, as far as what was queued says. */
     private val held = LinkedHashSet<MouseButton>()
     private val modifiers = Modifiers(clock)
+    /** Fingers that are down on the PC's touch screen, where each was last said to be. */
+    private val fingers = LinkedHashMap<Int, InputEvent.Touch>()
     @Volatile private var closed = false
     private val signal = Channel<Unit>(Channel.CONFLATED)
+
+    /** Tell the PC how long moves took. Only for a PC that knows it. */
+    @Volatile var smooth = false
+
+    /** Two fingers that spread or close. */
+    val zoom: Zoom = object : Zoom {
+        override fun allowed() = synchronized(lock) { !closed && modifiers.canZoom }
+        override fun by(notches: Int) = change { modifiers.zoom(notches) }
+        override fun done() = change { modifiers.zoomDone() }
+    }
 
     private val _ui = MutableStateFlow(InputUi())
     val ui: StateFlow<InputUi> = _ui.asStateFlow()
@@ -94,11 +106,16 @@ class InputSession(
     fun send(events: List<InputEvent>) {
         synchronized(lock) {
             if (closed) return
-            events.forEach { event ->
+            events.forEach { each ->
+                val event = if (each is InputEvent.Move && each.over != 0 && !smooth) each.copy(over = 0) else each
                 if (event is InputEvent.Button) {
                     // No second "down", and no "up" for a button that is not held.
                     val changes = if (event.down) held.add(event.button) else held.remove(event.button)
                     if (!changes) return@forEach
+                }
+                if (event is InputEvent.Touch) {
+                    if ((event.phase == TouchPhase.Down) == (event.id in fingers)) return@forEach
+                    if (event.phase == TouchPhase.Up) fingers.remove(event.id) else fingers[event.id] = event
                 }
                 modifiers.apply(event, held.isNotEmpty()).forEach(queue::add)
             }
@@ -109,6 +126,9 @@ class InputSession(
 
     /** A tap on the Ctrl, Win, Alt or Shift toggle. */
     fun tap(modifier: PcModifier) = change { modifiers.tap(modifier) }
+
+    /** Turn every toggle off; what the fingers are doing goes on. */
+    fun togglesOff() = change { modifiers.off() }
 
     /** The fingers left the pad or the scroll strip. */
     fun lifted() = change { modifiers.lifted(held.isNotEmpty()) }
@@ -145,6 +165,8 @@ class InputSession(
     }
 
     private fun release() {
+        fingers.values.forEach { queue.add(it.copy(phase = TouchPhase.Up)) }
+        fingers.clear()
         held.forEach { queue.add(InputEvent.Button(it, false)) }
         held.clear()
         modifiers.release().forEach(queue::add)
@@ -177,7 +199,7 @@ class InputSession(
             var holding = false
             var ending = false
             val batch = synchronized(lock) {
-                holding = held.isNotEmpty() || modifiers.holding
+                holding = held.isNotEmpty() || modifiers.holding || fingers.isNotEmpty()
                 ending = closed
                 queue.take()
             }

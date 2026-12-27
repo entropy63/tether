@@ -242,6 +242,35 @@ class ModifierTest {
     }
 
     @Test
+    fun the_toggles_can_be_turned_off_without_ending_a_drag() = test { session ->
+        twice(session, Ctrl)
+        session.tap(Shift)
+        session.send(listOf(Button(Left, true)))
+        assertEquals(json(Hold(Ctrl, true), Hold(Shift, true), Button(Left, true)), sent())
+        session.togglesOff()
+        assertEquals(json(Hold(Shift, false), Hold(Ctrl, false)), sent())
+        assertEquals(emptyMap<Any, Any>(), session.ui.value.mods)
+        session.send(listOf(Move(3, 0), Button(Left, false)))
+        assertEquals(json(Move(3, 0), Button(Left, false)), sent())
+        // Nothing on: nothing to say.
+        session.togglesOff()
+        assertEquals("", sent())
+    }
+
+    @Test
+    fun turning_the_toggles_off_leaves_a_pinch_its_ctrl() = test { session ->
+        session.zoom.by(1)
+        twice(session, Ctrl)
+        sent()
+        session.togglesOff()
+        assertEquals("", sent())
+        assertEquals(Latch.Off, session.latch(Ctrl))
+        session.zoom.by(1)
+        session.zoom.done()
+        assertEquals(json(Scroll(120), Hold(Ctrl, false)), sent())
+    }
+
+    @Test
     fun a_dropped_connection_turns_the_toggles_off() = test { session ->
         twice(session, Ctrl)
         session.tap(Win)
@@ -262,5 +291,114 @@ class ModifierTest {
         wire.fail = null
         assertEquals(json(Hold(Ctrl, false)), wire.messages.last())
         assertEquals(Latch.Off, session.latch(Ctrl))
+    }
+
+    @Test
+    fun a_pinch_holds_ctrl_only_while_it_lasts() = test { session ->
+        session.zoom.by(1)
+        session.zoom.by(1)
+        session.zoom.done()
+        runCurrent()
+        assertEquals(json(Hold(Ctrl, true), Scroll(240), Hold(Ctrl, false)), wire.messages.single())
+        // Not zoomed at all: nothing to let go.
+        session.zoom.done()
+        runCurrent()
+        assertEquals(1, wire.messages.size)
+    }
+
+    @Test
+    fun a_ctrl_that_is_on_is_used_and_not_taken_away() = test { session ->
+        session.tap(Ctrl); session.tap(Ctrl) // locked
+        session.zoom.by(1)
+        session.zoom.done()
+        session.lifted()
+        runCurrent()
+        assertEquals(json(Hold(Ctrl, true), Scroll(120)), wire.messages.single())
+        assertEquals(Latch.Locked, session.ui.value.mods[Ctrl])
+    }
+
+    @Test
+    fun a_once_is_used_up_by_a_pinch() = test { session ->
+        session.tap(Ctrl)
+        session.zoom.by(-1)
+        session.zoom.done()
+        session.lifted()
+        runCurrent()
+        assertEquals(json(Hold(Ctrl, true), Scroll(-120), Hold(Ctrl, false)), wire.messages.single())
+    }
+
+    @Test
+    fun another_toggle_leaves_two_fingers_to_scrolling() = test { session ->
+        assertEquals(true, session.zoom.allowed())
+        session.tap(Alt)
+        assertEquals(false, session.zoom.allowed())
+    }
+
+    @Test
+    fun a_link_lost_while_pinching_leaves_no_ctrl_behind() = test { session ->
+        wire.fail = LinkCode.Unreachable
+        session.zoom.by(1)
+        runCurrent()
+        wire.fail = null
+        wire.messages.clear()
+        advanceTimeBy(5_000)
+        session.zoom.by(1)
+        session.zoom.done()
+        runCurrent()
+        assertEquals(json(Hold(Ctrl, true), Scroll(120), Hold(Ctrl, false)), wire.messages.single())
+    }
+
+    @Test
+    fun a_pinch_that_rests_keeps_its_ctrl_alive_and_lets_go_at_the_end() = test { session ->
+        session.zoom.by(1)
+        assertEquals(json(Hold(Ctrl, true), Scroll(120)), sent())
+        // It is no toggle, so none is shown.
+        assertEquals(Latch.Off, session.latch(Ctrl))
+        advanceTimeBy(3_500)
+        assertEquals(listOf("[]", "[]", "[]"), wire.messages)
+        session.zoom.done()
+        assertEquals(json(Hold(Ctrl, false)), sent())
+    }
+
+    @Test
+    fun a_pinch_is_let_go_when_the_app_goes_or_the_session_closes() = test { session ->
+        session.zoom.by(1)
+        sent()
+        session.releaseAll()
+        assertEquals(json(Hold(Ctrl, false)), sent())
+        // The fingers lifting afterwards release nothing twice.
+        session.zoom.done()
+        assertEquals("", sent())
+        session.zoom.by(1)
+        sent()
+        session.close()
+        session.zoom.by(1)
+        session.zoom.done()
+        assertEquals(json(Hold(Ctrl, false)), sent())
+        assertEquals(false, session.zoom.allowed())
+        assertEquals(1, wire.closes)
+    }
+
+    @Test
+    fun a_pinch_that_was_refused_is_let_go_on_the_line_that_is_still_there() = test { session ->
+        wire.fail = LinkCode.Invalid
+        session.zoom.by(1)
+        runCurrent()
+        wire.fail = null
+        assertEquals(json(Hold(Ctrl, false)), wire.messages.last())
+        session.zoom.done()
+        runCurrent()
+        assertEquals(json(Hold(Ctrl, false)), wire.messages.last())
+    }
+
+    @Test
+    fun a_ctrl_turned_on_during_a_pinch_stays_for_the_next_key() = test { session ->
+        session.zoom.by(1)
+        session.tap(Ctrl)
+        session.zoom.done()
+        assertEquals(json(Hold(Ctrl, true), Scroll(120)), sent())
+        assertEquals(Latch.Once, session.latch(Ctrl))
+        session.lifted()
+        assertEquals(json(Hold(Ctrl, false)), sent())
     }
 }

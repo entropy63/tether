@@ -13,17 +13,20 @@ import app.tether.phone.input.InputPort
 import app.tether.phone.input.InputQueue
 import app.tether.phone.input.InputSession
 import app.tether.phone.input.Limits
+import app.tether.phone.input.MouseButton
 import app.tether.phone.input.MouseButton.Left
 import app.tether.phone.input.MouseButton.Right
 import app.tether.phone.input.PcKey
 import app.tether.phone.input.PointerSpeed
 import app.tether.phone.input.Touchpad
 import app.tether.phone.input.Typing
+import app.tether.phone.input.Zoom
 import app.tether.phone.input.toJson
 import app.tether.phone.link.Answer
 import app.tether.phone.link.Answers
 import app.tether.phone.link.Blocked
 import app.tether.phone.link.LinkCode
+import app.tether.phone.link.PcState
 import app.tether.phone.ui.keys.blockedMessage
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
@@ -37,10 +40,11 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.abs
+
+private fun queue(vararg events: InputEvent) = InputQueue().apply { events.forEach(::add) }
 
 class QueueTest {
-    private fun queue(vararg events: InputEvent) = InputQueue().apply { events.forEach(::add) }
-
     @Test
     fun moves_and_scrolls_that_pile_up_become_one() {
         val queue = queue(Move(1, 2), Move(3, -1), Move(-1, 4), Scroll(40), Scroll(30))
@@ -68,11 +72,11 @@ class QueueTest {
 
     @Test
     fun a_move_never_goes_past_the_limit() {
-        val queue = queue(Move(Limits.MOVE, 0), Move(10, 0), Scroll(Limits.SCROLL), Scroll(1), Move(99_999, -99_999))
+        val queue = queue(Move(Limits.MOVE, 0), Move(10, 0), Scroll(Limits.SCROLL), Scroll(1), Move(Limits.MOVE, -1), Move(1, 0))
         assertEquals(
             listOf(
                 Move(Limits.MOVE, 0), Move(10, 0), Scroll(Limits.SCROLL), Scroll(1),
-                Move(Limits.MOVE, -Limits.MOVE),
+                Move(Limits.MOVE, -1), Move(1, 0),
             ),
             queue.take(),
         )
@@ -120,6 +124,15 @@ class QueueTest {
     @Test
     fun typed_text_does_not_print_itself() {
         assertFalse(listOf(Text("secret words")).toString().contains("secret"))
+    }
+
+    @Test
+    fun the_time_of_moves_that_become_one_adds_up_to_a_limit() {
+        assertEquals(listOf<InputEvent>(Move(3, 0, 24)), queue(Move(1, 0, 8), Move(2, 0, 16)).take())
+        val long = InputQueue().apply { repeat(100) { add(Move(1, 0, 40)) } }
+        assertEquals(listOf<InputEvent>(Move(100, 0, Limits.OVER)), long.take())
+        assertEquals("""[{"do":"move","dx":1,"dy":2,"over":8}]""", listOf(Move(1, 2, 8)).toJson())
+        assertEquals("""[{"do":"move","dx":1,"dy":2}]""", listOf(Move(1, 2)).toJson())
     }
 }
 
@@ -316,6 +329,290 @@ class TouchpadTest {
         assertEquals(Button(Left, false), sent.last())
         assertNull(timer)
     }
+
+    private class Zooms(var can: Boolean = true) : Zoom {
+        val said = mutableListOf<Int>()
+        var ended = 0
+        override fun allowed() = can
+        override fun by(notches: Int) { said += notches }
+        override fun done() { ended++ }
+    }
+
+    private fun zooming(zooms: Zoom?) = Touchpad({ sent.add(it) }, { _, _ -> ({}) }, zoom = { zooms })
+
+    /** Two fingers 100 dp apart; in each step the second goes by [dx] and both by [dy]. */
+    private fun Touchpad.two(steps: Int, dx: Float, dy: Float) {
+        down(1, 100f, 100f, 0)
+        down(2, 200f, 100f, 10)
+        for (step in 1..steps) {
+            move(1, 100f, 100f + dy * step, 10L + step * 16)
+            move(2, 200f + dx * step, 100f + dy * step, 10L + step * 16)
+        }
+    }
+
+    @Test
+    fun spreading_two_fingers_zooms_in_and_closing_them_zooms_out() {
+        val zooms = Zooms()
+        // One finger rests; the other goes 60 dp away: two notches of 24 dp, and a rest.
+        zooming(zooms).run { two(6, dx = 10f, dy = 0f); up(1, 200); up(2, 210) }
+        assertEquals(2, zooms.said.sum())
+        assertEquals(1, zooms.ended)
+        zooming(zooms.apply { said.clear() }).two(6, dx = -10f, dy = 0f)
+        assertEquals(-2, zooms.said.sum())
+        assertTrue("neither scrolls nor clicks", sent.isEmpty())
+    }
+
+    @Test
+    fun a_scroll_starts_as_early_as_before_and_never_turns_into_a_zoom() {
+        val zooms = Zooms()
+        val pad = zooming(zooms)
+        pad.two(1, dx = 0f, dy = 7f)
+        assertTrue(sent.single() is Scroll)
+        pad.move(1, 100f, 107f, 50)
+        pad.move(2, 300f, 107f, 50)
+        assertTrue(zooms.said.isEmpty())
+    }
+
+    @Test
+    fun fingers_one_above_the_other_scroll_even_when_fast() {
+        // The first of the two is told first: their distance changes only for that moment.
+        val zooms = Zooms()
+        zooming(zooms).run {
+            down(1, 100f, 100f, 0); down(2, 100f, 200f, 10)
+            move(1, 100f, 140f, 26); move(2, 100f, 240f, 26)
+        }
+        assertTrue(zooms.said.isEmpty())
+        assertTrue(sent.all { it is Scroll } && sent.isNotEmpty())
+    }
+
+    @Test
+    fun a_zoom_stays_a_zoom_and_ends_with_the_first_finger_a_third_one_or_a_cancel() {
+        val ends = listOf<Touchpad.() -> Unit>({ up(1, 300) }, { down(3, 0f, 0f, 300) }, { cancel() })
+        ends.forEach { end ->
+            val zooms = Zooms()
+            zooming(zooms).run {
+                two(3, dx = 10f, dy = 0f)
+                move(1, 100f, 190f, 250); move(2, 230f, 190f, 250)
+                end()
+            }
+            assertEquals(1, zooms.ended)
+        }
+        assertTrue(sent.none { it is Scroll })
+    }
+
+    @Test
+    fun where_zooming_is_not_possible_two_fingers_only_scroll() {
+        for (zooms in listOf(null, Zooms(can = false))) {
+            sent.clear()
+            zooming(zooms).two(6, dx = 0f, dy = 10f)
+            assertTrue(sent.isNotEmpty() && sent.all { it is Scroll })
+            assertTrue(zooms?.said.orEmpty().isEmpty())
+        }
+    }
+
+    /** Three fingers down one after the other; the last slides by [slide]; all up at [end]. */
+    private fun three(can: Boolean = true, slide: Float = 0f, end: Long = 200, before: Touchpad.() -> Unit = {}) {
+        sent.clear()
+        Touchpad({ sent.add(it) }, { _, _ -> ({}) }, middle = { can }).run {
+            down(1, 100f, 100f, 0)
+            down(2, 200f, 100f, 15)
+            before()
+            down(3, 300f, 100f, 30)
+            move(3, 300f + slide, 100f, 60)
+            listOf(1L, 3L, 2L).forEach { up(it, end) }
+        }
+    }
+
+    @Test
+    fun three_fingers_tapped_are_a_middle_click() {
+        three()
+        assertEquals(listOf<InputEvent>(Click(MouseButton.Middle)), sent)
+        three(slide = 5f)
+        assertEquals(listOf<InputEvent>(Click(MouseButton.Middle)), sent)
+    }
+
+    @Test
+    fun three_fingers_that_slide_stay_are_joined_or_came_late_click_nothing() {
+        three(slide = 10f)
+        assertTrue("slid", sent.isEmpty())
+        three(end = 301)
+        assertTrue("stayed", sent.isEmpty())
+        three { down(4, 10f, 10f, 20) }
+        assertTrue("a fourth", sent.isEmpty())
+        three { move(1, 100f, 120f, 25); move(2, 200f, 120f, 25) }
+        assertTrue("scrolling already", sent.all { it is Scroll })
+        three(can = false)
+        assertTrue("an older PC", sent.isEmpty())
+    }
+
+    @Test
+    fun sensitivity_multiplies_the_way_and_loses_no_slow_step() {
+        fun far(of: Float) = PointerSpeed { of }.let { s -> (1..100).sumOf { s.move(0.3f, 0f, 16)?.dx ?: 0 } }
+        assertTrue(far(1f) in 34..37)
+        assertTrue(far(0.5f) in 17..18)
+        assertTrue(far(2f) in 70..73)
+    }
+
+    /** 16 is what the fastest finger gets from 100%, times 4. */
+    @Test
+    fun at_400_percent_everything_goes_four_times_as_far() {
+        fun far(of: Float, step: Float, times: Int, millis: Long) =
+            PointerSpeed { of }.let { s -> (1..times).sumOf { s.move(step, -step, millis)?.dx ?: 0 } }
+        for ((step, times, millis) in listOf(Triple(0.05f, 1_000, 16L), Triple(0.3f, 1_000, 8L), Triple(3f, 200, 8L), Triple(40f, 20, 8L))) {
+            val (usual, most) = far(1f, step, times, millis) to far(4f, step, times, millis)
+            assertTrue("$step dp: $usual, then $most", usual > 0 && most in usual * 4..usual * 4 + 4)
+        }
+        assertEquals(400 * 16, PointerSpeed { 4f }.move(400f, 0f, 8)!!.dx)
+    }
+
+    @Test
+    fun a_drag_goes_four_times_as_far_too_and_the_wheel_does_not() {
+        fun all(of: Float, act: Touchpad.() -> Unit) = mutableListOf<InputEvent>().also { out ->
+            Touchpad({ out += it }, { _, _ -> {} }, sensitivity = { of }).act()
+        }
+        fun Touchpad.drag() {
+            down(1, 0f, 0f, 0); up(1, 40)
+            down(1, 0f, 0f, 90); move(1, 50f, 0f, 100); move(1, 100f, 0f, 110); up(1, 120)
+        }
+        val (usual, most) = listOf(1f, 4f).map { of -> all(of) { drag() } }
+        assertTrue(most.contains(Button(MouseButton.Left, true)))
+        assertEquals(usual.filterIsInstance<Move>().sumOf { it.dx } * 4, most.filterIsInstance<Move>().sumOf { it.dx })
+        fun Touchpad.wheel() {
+            down(1, 0f, 0f, 0); down(2, 90f, 0f, 5)
+            move(1, 0f, 60f, 20); move(2, 90f, 60f, 20); up(1, 30); up(2, 30)
+        }
+        assertEquals(all(1f) { wheel() }, all(4f) { wheel() })
+    }
+
+    /** The whole of a big phone in one frame, corner to corner. */
+    @Test
+    fun the_biggest_move_goes_in_parts_and_nothing_of_it_is_cut_off() {
+        val move = PointerSpeed { 4f }.move(1_000f, -450f, 16)!!
+        assertEquals(Move(16_000, -7_200, 16), move)
+        val parts = queue(move).take().map { it as Move }
+        assertTrue(parts.all { abs(it.dx) <= Limits.MOVE && abs(it.dy) <= Limits.MOVE })
+        assertEquals(16_000 to -7_200, parts.sumOf { it.dx } to parts.sumOf { it.dy })
+        // Straight, not first along one side: each part goes the same way.
+        assertEquals(List(4) { Move(4_000, -1_800, 16) }, parts)
+    }
+
+    /**
+     * The PC puts what it has not made yet and the next move together, and spreads both over the
+     * time that the next one names. So one that does not fit in the one before names the time of both.
+     */
+    @Test
+    fun a_move_that_goes_alone_says_how_long_all_that_waits_took() {
+        assertEquals(
+            listOf<InputEvent>(Move(4_000, 0, 60), Move(4_000, 1, 68)),
+            queue(Move(4_000, 0, 60), Move(4_000, 1, 8)).take(),
+        )
+        assertEquals(
+            listOf<InputEvent>(Move(4_000, 0, 60), Move(4_000, 0, 68), Move(-500, 0, 76)),
+            queue(Move(4_000, 0, 60), Move(8_000, 0, 8), Move(-4_500, 0, 8)).take(),
+        )
+        assertEquals(
+            listOf<InputEvent>(Move(4_000, 0, 990), Move(4_000, 0, Limits.OVER)),
+            queue(Move(4_000, 0, 990), Move(4_000, 0, 40)).take(),
+        )
+        // Something else between them, and the time before it does not count.
+        assertEquals(Move(4_000, 0, 8), queue(Move(4_000, 0, 60), Click(MouseButton.Left), Move(4_000, 0, 8)).take().last())
+        // Without smoothing no time is told, nor made up.
+        assertEquals(listOf<InputEvent>(Move(4_000, 0), Move(4_000, 0)), queue(Move(4_000, 0), Move(4_000, 0)).take())
+    }
+
+    @Test
+    fun a_drag_in_parts_stays_between_the_button_s_down_and_up() {
+        val (down, up) = Button(MouseButton.Left, true) to Button(MouseButton.Left, false)
+        val part = Move(4_000, 0, 16)
+        assertEquals(
+            listOf(Move(5, 0, 8), down, part, part, part, part, up, Move(5, 0, 8)),
+            queue(Move(5, 0, 8), down, Move(16_000, 0, 16), up, Move(5, 0, 8)).take(),
+        )
+    }
+
+    @Test
+    fun a_rest_before_a_move_does_not_count() {
+        val speed = PointerSpeed()
+        assertEquals(16, speed.move(10f, 0f, 16)!!.over)
+        assertEquals(PointerSpeed.LONGEST, speed.move(10f, 0f, 2_000)!!.over.toLong())
+    }
+
+    /** With a zoom to tell it from, two fingers wait for each other; the rest stays as it was. */
+    @Test
+    fun a_finger_left_alone_still_scrolls_where_zooming_is_possible() {
+        zooming(Zooms()).run {
+            down(1, 100f, 100f, 0); down(2, 200f, 100f, 10)
+            up(1, 60)
+            move(2, 200f, 130f, 100)
+            up(2, 120)
+        }
+        assertEquals(listOf<InputEvent>(Scroll(60)), sent)
+    }
+
+    @Test
+    fun one_finger_that_slid_a_little_is_no_right_click_where_zooming_is_possible() {
+        zooming(Zooms()).run {
+            down(1, 100f, 100f, 0); down(2, 200f, 100f, 10)
+            // The middle has gone 4 dp: not a scroll yet, but not a tap any more either.
+            move(1, 100f, 100f, 30); move(2, 200f, 108f, 30)
+            up(1, 60); up(2, 70)
+        }
+        assertTrue(sent.isEmpty())
+    }
+
+    @Test
+    fun a_tap_and_a_small_pinch_are_a_right_click_as_before() {
+        val zooms = Zooms()
+        zooming(zooms).run { two(1, dx = 5f, dy = 0f); up(1, 60); up(2, 70) }
+        assertEquals(listOf<InputEvent>(Click(Right)), sent)
+        assertEquals(0, zooms.ended)
+    }
+
+    @Test
+    fun slow_steps_keep_their_time_until_there_is_a_pixel_to_say_it_with() {
+        val speed = PointerSpeed()
+        val told = (1..100).sumOf { speed.move(0.3f, 0f, 16)?.over ?: 0 }
+        // What is missing belongs to the part of a pixel still waiting.
+        assertTrue("$told", told in 1_550..1_600)
+    }
+
+    @Test
+    fun a_finger_that_trembled_in_place_does_not_make_its_flick_trail() {
+        val speed = PointerSpeed()
+        repeat(60) { assertNull(speed.move(0.001f, 0f, 16)) }
+        assertEquals(100, speed.move(20f, 0f, 16)!!.over)
+        assertEquals("told once", 16, speed.move(20f, 0f, 16)!!.over)
+        repeat(5) { speed.move(0.001f, 0f, 16) }
+        speed.reset()
+        assertEquals("a new touch", 16, speed.move(20f, 0f, 16)!!.over)
+    }
+
+    /** 4 dp before the second finger came and 3 after: a scroll since 0.7.0, never a tap. */
+    @Test
+    fun what_the_first_finger_moved_before_the_second_came_counts() {
+        fun slide(zooms: Zoom?) = zooming(zooms).run {
+            down(1, 100f, 100f, 0)
+            move(1, 100f, 104f, 5)
+            down(2, 200f, 100f, 10)
+            move(1, 100f, 107f, 30); move(2, 200f, 100f, 30)
+            up(1, 60); up(2, 70)
+        }
+        slide(null)
+        assertTrue(sent.isNotEmpty() && sent.all { it is Scroll })
+        sent.clear()
+        slide(Zooms())
+        assertTrue(sent.isEmpty())
+        // And of three fingers none has moved more than 6 dp.
+        Touchpad({ sent.add(it) }, { _, _ -> ({}) }, zoom = { Zooms() }, middle = { true }).run {
+            down(1, 100f, 100f, 0)
+            move(1, 100f, 104f, 5)
+            down(2, 200f, 100f, 10)
+            down(3, 300f, 100f, 20)
+            move(1, 100f, 107f, 30)
+            listOf(1L, 2L, 3L).forEach { up(it, 60) }
+        }
+        assertTrue(sent.isEmpty())
+    }
 }
 
 /** The pretend session: what was sent, and what goes wrong. */
@@ -508,5 +805,34 @@ class InputSessionTest {
             blockedMessage((Answers.input("""{"ok":{"blocked":"admin_window"}}""") as Answer.Ok).value!!),
         )
         assertEquals("Windows doesn't allow this on the lock screen", blockedMessage(Blocked.LockScreen))
+    }
+
+    @Test
+    fun the_time_of_a_move_is_told_only_when_smooth_is_on() = test { session ->
+        session.send(listOf(Move(5, 0, 16)))
+        runCurrent()
+        session.smooth = true
+        session.send(listOf(Move(5, 0, 16)))
+        runCurrent()
+        assertEquals(listOf(json(Move(5, 0)), json(Move(5, 0, 16))), port.messages)
+    }
+}
+
+class OlderPcTest {
+    @Test
+    fun a_pc_that_does_not_say_so_can_neither_smooth_nor_middle_click_nor_1440p() {
+        assertEquals(false to false, PcState().smooth to PcState().middle)
+        assertEquals(false, PcState().p1440)
+        val kept = Answers.storedState(PcState(smooth = true, middle = true, p1440 = true).toJson())!!
+        assertEquals(true to true, kept.smooth to kept.middle)
+        assertEquals(true, kept.p1440)
+    }
+
+    @Test
+    fun a_state_kept_by_an_older_app_can_neither() {
+        val kept = Answers.storedState("""{"input":true,"modifiers":true}""")!!
+        assertEquals(true, kept.modifiers)
+        assertEquals(false to false, kept.smooth to kept.middle)
+        assertEquals(false, kept.p1440)
     }
 }

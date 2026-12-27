@@ -6,14 +6,25 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.media.AudioManager
 import android.media.AudioPlaybackConfiguration
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.view.KeyEvent
 
-/** What the PC is told: the media volume in percent, and whether something plays. No names. */
-data class PhoneMedia(val volume: Int, val muted: Boolean, val playing: Boolean)
+/**
+ * What the PC is told: the media volume in percent, whether something plays, and the
+ * battery, which travels with it. No names.
+ */
+data class PhoneMedia(
+    val volume: Int,
+    val muted: Boolean,
+    val playing: Boolean,
+    /** In percent; `null` if the phone does not say. */
+    val battery: Int? = null,
+    val charging: Boolean = false,
+)
 
 /** Everything the PC can ask of the phone's sound. The list is fixed. */
 sealed interface MediaAction {
@@ -47,11 +58,20 @@ class AndroidSoundDevice(private val context: Context) : SoundDevice {
     private val lowest get() = audio.getStreamMinVolume(STREAM)
     private val range get() = (audio.getStreamMaxVolume(STREAM) - lowest).coerceAtLeast(1)
 
-    override fun read() = PhoneMedia(
-        volume = (((audio.getStreamVolume(STREAM) - lowest) * 100 + range / 2) / range).coerceIn(0, 100),
-        muted = audio.isStreamMute(STREAM),
-        playing = audio.isMusicActive,
-    )
+    override fun read(): PhoneMedia {
+        // The last word of the system on the battery; asking costs nothing.
+        val power = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val level = power?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+        val scale = power?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
+        val status = power?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+        return PhoneMedia(
+            volume = (((audio.getStreamVolume(STREAM) - lowest) * 100 + range / 2) / range).coerceIn(0, 100),
+            muted = audio.isStreamMute(STREAM),
+            playing = audio.isMusicActive,
+            battery = if (level >= 0 && scale > 0) (level * 100 / scale).coerceIn(0, 100) else null,
+            charging = status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL,
+        )
+    }
 
     override fun apply(action: MediaAction) {
         // A phone may refuse (a volume limit, Do Not Disturb): that must not end the link.
@@ -85,6 +105,8 @@ class AndroidSoundDevice(private val context: Context) : SoundDevice {
         val filter = IntentFilter().apply {
             addAction("android.media.VOLUME_CHANGED_ACTION")
             addAction("android.media.STREAM_MUTE_CHANGED_ACTION")
+            // Comes often; only a new percentage or charging state is sent on.
+            addAction(Intent.ACTION_BATTERY_CHANGED)
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             context.registerReceiver(heard, filter, Context.RECEIVER_NOT_EXPORTED)

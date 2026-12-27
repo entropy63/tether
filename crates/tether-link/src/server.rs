@@ -14,11 +14,13 @@ use serde_json::Value;
 
 use crate::identity::{Fingerprint, Identity};
 use crate::pairing::{self, Claim, PairCode, Window};
+use crate::screen::{self, ScreenAsk, ScreenNo, ScreenSource};
 use crate::store::{clean_name, PairedPhone, PhoneStore};
 use crate::timed::Timed;
 use crate::types::{
-    Blocked, Command, CommandError, Envelope, InputEvent, MediaAction, Mixer, PcInfo, PhoneMedia, Refusal, Request,
-    Response, State, Stats, WakeTarget, MAX_MIXER_WAIT_SECS, MAX_WAIT_SECS,
+    fit_icons, is_app_id, AppIcon, AppList, Battery, Blocked, Command, CommandError, Envelope, InputEvent, MediaAction,
+    Mixer, PcInfo, PhoneMedia, Refusal, Request, Response, State, Stats, WakeTarget, MAX_AWAY, MAX_ICONS,
+    MAX_MIXER_WAIT_SECS, MAX_WAIT_SECS,
 };
 use crate::{discovery, frame, tls, PROTOCOL};
 
@@ -41,6 +43,10 @@ pub trait Handler: Send + Sync + 'static {
     fn pc_name(&self) -> String;
     /// Network cards to wake, preferably the one the phone reached (`reached`).
     fn wake_targets(&self, reached: Ipv4Addr) -> Vec<WakeTarget>;
+    /// Where a paired phone can reach this PC away from home: see [`PcInfo::away`].
+    fn away_addresses(&self) -> Vec<String> {
+        Vec::new()
+    }
     /// Ask the person at the PC whether the phone calling itself `name`, which has
     /// shown the right code, may pair. Blocks until answered, at most about a
     /// minute. No default: forgetting it must not mean "yes".
@@ -92,6 +98,8 @@ pub trait Handler: Send + Sync + 'static {
     fn media_report(&self, _phone: Fingerprint, _media: PhoneMedia) -> bool {
         false
     }
+    /// The battery as last reported; `None` from an older phone app.
+    fn battery(&self, _phone: Fingerprint, _battery: Option<Battery>) {}
     /// Block until there is something for the phone's media to do, or `timeout`
     /// has passed (then the list is empty). `None`: this PC does not control it.
     /// `gone` says that the phone has closed the connection; ask it now and then.
@@ -115,8 +123,36 @@ pub trait Handler: Send + Sync + 'static {
     ) -> Option<Option<Mixer>> {
         None
     }
+    /// The PC's apps; `Some(None)` when that is still the list `seen`. Must answer
+    /// within a few seconds. The outer `None`: this phone may not open apps. The link
+    /// makes the list fit.
+    fn apps(&self, _phone: Fingerprint, _seen: u64) -> Option<Option<AppList>> {
+        None
+    }
+    /// The pictures of these apps, in this order; it may stop early, but not before
+    /// the first. `ids` has at most [`MAX_ICONS`] ids. The link sends as many as fit.
+    fn app_icons(&self, _phone: Fingerprint, _ids: &[String]) -> Option<Vec<AppIcon>> {
+        None
+    }
     /// A phone paired, connected or left.
+    /// Start showing the screen to this phone.
+    fn screen(&self, _phone: Fingerprint, _ask: &ScreenAsk) -> Result<Box<dyn ScreenSource>, ScreenNo> {
+        Err(ScreenNo::Unavailable)
+    }
     fn phones_changed(&self) {}
+}
+
+/// Whether `from`, calling `to`, is this PC's Tailscale network.
+fn over_tailscale(from: IpAddr, to: IpAddr, away: &[String]) -> bool {
+    matches!(from, IpAddr::V4(v4) if discovery::is_tailscale(v4)) && away.contains(&to.to_string())
+}
+
+/// A caller from Tailscale that reached this PC's own Tailscale address. The range
+/// alone is not enough: internet providers use it too.
+fn came_by_tailscale(stream: &TcpStream, from: IpAddr, shared: &Shared) -> bool {
+    // Asked for only when the range fits: reading the adapters is not free.
+    matches!(from, IpAddr::V4(v4) if discovery::is_tailscale(v4))
+        && stream.local_addr().is_ok_and(|to| over_tailscale(from, to.ip(), &shared.handler.away_addresses()))
 }
 
 /// Tells the handler when a connection that sent input is over, however it ends.
@@ -335,7 +371,7 @@ fn accept_loop(listener: TcpListener, config: Arc<ServerConfig>, shared: Arc<Sha
             std::thread::sleep(Duration::from_millis(200));
             continue;
         };
-        if !discovery::is_local(from.ip()) {
+        if !discovery::is_local(from.ip()) && !came_by_tailscale(&stream, from.ip(), &shared) {
             log::warn!("link: refused a caller from outside the home network");
             continue;
         }
@@ -381,6 +417,8 @@ fn serve(stream: TcpStream, config: Arc<ServerConfig>, shared: &Shared, id: u64)
         SocketAddr::V4(a) => *a.ip(),
         SocketAddr::V6(_) => Ipv4Addr::UNSPECIFIED,
     };
+    // The accept loop has checked it already: this is only for what differs.
+    let away = stream.peer_addr().is_ok_and(|a| !discovery::is_local(a.ip()));
     let connection = ServerConnection::new(config).map_err(io::Error::other)?;
     let mut tls = StreamOwned::new(connection, Timed::new(stream));
 
@@ -411,7 +449,8 @@ fn serve(stream: TcpStream, config: Arc<ServerConfig>, shared: &Shared, id: u64)
         let paired = lock(&shared.store).is_paired(phone);
         let response = match message.body {
             Request::Pair { secret, name } => {
-                let result = pair(shared, id, phone, &secret, &name);
+                // A new phone pairs at home only.
+                let result = if away { Err(Refusal::CodeExpired) } else { pair(shared, id, phone, &secret, &name) };
                 // The person may have taken a while to answer.
                 tls.sock.within(FIRST_TIMEOUT);
                 match result {
@@ -449,6 +488,23 @@ fn serve(stream: TcpStream, config: Arc<ServerConfig>, shared: &Shared, id: u64)
                             }
                         }
                     }
+                    Request::Screen { ask } => {
+                        let source = if ask.is_valid() {
+                            shared.handler.screen(phone, &ask)
+                        } else {
+                            Err(ScreenNo::Unavailable)
+                        };
+                        match source {
+                            Ok(mut source) => {
+                                reply(&mut tls, message.seq, Response::Screen { info: source.info() })?;
+                                // Taken off the list ("Remove"), the socket is shut and this ends.
+                                return screen::serve(&mut tls, source.as_mut(), &|| {
+                                    shared.stop.load(Ordering::SeqCst)
+                                });
+                            }
+                            Err(why) => Response::NoScreen { why },
+                        }
+                    }
                     Request::Stats => match shared.handler.stats() {
                         Some(stats) => Response::Stats { stats },
                         None => Response::Refused { why: Refusal::Command(CommandError::Unavailable) },
@@ -464,7 +520,8 @@ fn serve(stream: TcpStream, config: Arc<ServerConfig>, shared: &Shared, id: u64)
                             None => Response::Refused { why: Refusal::Command(CommandError::Unavailable) },
                         }
                     }
-                    Request::MediaReport { media } => {
+                    Request::MediaReport { media, battery } => {
+                        shared.handler.battery(phone, battery.filter(|b| b.percent <= 100));
                         if media.volume > 100 {
                             Response::Refused { why: Refusal::Command(CommandError::Invalid) }
                         } else if shared.handler.media_report(phone, media) {
@@ -485,6 +542,25 @@ fn serve(stream: TcpStream, config: Arc<ServerConfig>, shared: &Shared, id: u64)
                         match shared.handler.mixer_wait(phone, seen, timeout, &|| tls.sock.gone()) {
                             Some(mixer) => Response::Mixer { mixer },
                             None => Response::Refused { why: Refusal::Command(CommandError::Unavailable) },
+                        }
+                    }
+                    Request::Apps { seen } => match shared.handler.apps(phone, seen) {
+                        Some(mut list) => {
+                            if let Some(list) = &mut list {
+                                list.fit();
+                            }
+                            Response::Apps { list }
+                        }
+                        None => Response::Refused { why: Refusal::Command(CommandError::Unavailable) },
+                    },
+                    Request::AppIcons { ids } => {
+                        if ids.len() > MAX_ICONS || !ids.iter().all(|id| is_app_id(id)) {
+                            Response::Refused { why: Refusal::Command(CommandError::Invalid) }
+                        } else {
+                            match shared.handler.app_icons(phone, &ids) {
+                                Some(icons) => Response::AppIcons { icons: fit_icons(icons) },
+                                None => Response::Refused { why: Refusal::Command(CommandError::Unavailable) },
+                            }
                         }
                     }
                     Request::Sync { body } => match shared.handler.sync(phone, body) {
@@ -569,16 +645,23 @@ fn name_of(command: &Command) -> &'static str {
         Command::SetOutput { .. } => "sound output",
         Command::SetProjection { .. } => "projection",
         Command::SetLights { .. } => "lights",
+        Command::SetScale { .. } => "display scale",
+        Command::KeepScale => "keep display scale",
         Command::SetTvMode { .. } => "TV mode",
         Command::SetTvSettings { .. } => "TV mode settings",
         Command::SetPhoneAudioPaused { .. } => "phone audio",
         Command::SetAppVolume { .. } => "app volume",
         Command::SetAppMuted { .. } => "app mute",
+        Command::SetMicVolume { .. } => "microphone level",
+        Command::SetMicMuted { .. } => "microphone mute",
+        Command::OpenApp { .. } => "open an app",
     }
 }
 
 fn info(shared: &Shared, reached: Ipv4Addr) -> PcInfo {
-    PcInfo { protocol: PROTOCOL, pc_name: shared.handler.pc_name(), wake: shared.handler.wake_targets(reached) }
+    let mut away = shared.handler.away_addresses();
+    away.truncate(MAX_AWAY);
+    PcInfo { protocol: PROTOCOL, pc_name: shared.handler.pc_name(), wake: shared.handler.wake_targets(reached), away }
 }
 
 fn pair(shared: &Shared, id: u64, phone: Fingerprint, secret: &str, name: &str) -> Result<(), Refusal> {
@@ -621,6 +704,17 @@ mod tests {
 
     fn ip(n: u8) -> IpAddr {
         IpAddr::from([192, 168, 1, n])
+    }
+
+    #[test]
+    fn only_tailscale_to_our_own_tailscale_address() {
+        let ours = vec!["100.101.102.103".to_string(), "pc.example.ts.net".to_string()];
+        let ip = |a: &str| a.parse::<IpAddr>().unwrap();
+        assert!(over_tailscale(ip("100.64.1.2"), ip("100.101.102.103"), &ours));
+        // A carrier's address, or one reaching another of the PC's addresses.
+        assert!(!over_tailscale(ip("100.64.1.2"), ip("192.168.1.10"), &ours));
+        assert!(!over_tailscale(ip("100.64.1.2"), ip("100.101.102.103"), &[]));
+        assert!(!over_tailscale(ip("8.8.8.8"), ip("100.101.102.103"), &ours));
     }
 
     #[test]

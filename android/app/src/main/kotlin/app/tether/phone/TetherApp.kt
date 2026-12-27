@@ -1,8 +1,12 @@
 package app.tether.phone
 
+import android.app.ActivityManager
 import android.app.Application
 import android.app.UiModeManager
 import android.os.SystemClock
+import app.tether.phone.apps.AppShelf
+import app.tether.phone.apps.AppsFeed
+import app.tether.phone.apps.LinkAppsPort
 import app.tether.phone.clip.Clipboard
 import app.tether.phone.clip.ClipboardEngine
 import app.tether.phone.data.KeystoreBox
@@ -11,12 +15,17 @@ import app.tether.phone.find.PrefsRingMemory
 import app.tether.phone.find.Ringer
 import app.tether.phone.input.InputSession
 import app.tether.phone.input.LinkInputPort
+import app.tether.phone.screen.LinkScreenPort
+import app.tether.phone.screen.ScreenPrefs
+import app.tether.phone.screen.ScreenSession
+import app.tether.phone.ui.screen.ScreenTools
 import app.tether.phone.data.PcStore
 import app.tether.phone.data.Settings
 import app.tether.phone.data.ThemeChoice
 import app.tether.phone.link.LinkMixerPort
 import app.tether.phone.link.MixerFeed
 import app.tether.phone.link.AndroidNetwork
+import app.tether.phone.link.Dialer
 import app.tether.phone.link.Answer
 import app.tether.phone.link.NativeLink
 import app.tether.phone.link.PcRepository
@@ -30,6 +39,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
@@ -44,9 +54,16 @@ class TetherApp : Application() {
             onStatusChanged = { TetherWidget.update(this@TetherApp) }
         }
     }
+    /** Whether the app's own screen was made since the app started. */
+    var opened = false
+
+    /** Every connection to the PC is made here. */
+    val link by lazy {
+        Dialer(NativeLink(), AndroidNetwork(this), typed = { store.awayByHand() }, inFront = ::isInFront)
+    }
     val repository by lazy {
         PcRepository(
-            link = NativeLink(),
+            link = link,
             store = store,
             network = AndroidNetwork(this),
             scope = scope,
@@ -62,12 +79,33 @@ class TetherApp : Application() {
 
     /** For one opening of the PC's volume mixer. */
     fun mixerFeed() = MixerFeed(
-        LinkMixerPort(NativeLink(), store, AndroidNetwork(this)) { hasLocalNetwork(this) },
+        LinkMixerPort(link, store, AndroidNetwork(this)) { hasLocalNetwork(this) },
     )
 
-    /** For one visit to "Keys & mouse": input has a session of its own. */
+    /** What is kept of the PC's apps: their names and icons, and which are pinned. */
+    private val appShelf by lazy { AppShelf(File(noBackupFilesDir, "apps"), File(cacheDir, "apps"), store::record) }
+
+    /** For one visit to "Open an app": all it asks the PC goes over a connection of its own. */
+    fun appsFeed() = AppsFeed(
+        LinkAppsPort(link, store, AndroidNetwork(this)) { hasLocalNetwork(this) },
+        appShelf,
+        scope,
+        Dispatchers.IO,
+        SystemClock::elapsedRealtime,
+    )
+
+    /** The preview of the PC's screen in "Keys": the video has a connection of its own. */
+    val screenTools by lazy {
+        val network = AndroidNetwork(this)
+        val port = LinkScreenPort(link, store, network) { hasLocalNetwork(this) }
+        ScreenTools(ScreenPrefs(this), network::metered) { decoder, ask ->
+            ScreenSession(port, decoder, ask, scope, Dispatchers.IO)
+        }
+    }
+
+    /** For one visit to "Keys": input has a session of its own. */
     fun inputSession() = InputSession(
-        LinkInputPort(NativeLink(), store, AndroidNetwork(this)) { hasLocalNetwork(this) },
+        LinkInputPort(link, store, AndroidNetwork(this)) { hasLocalNetwork(this) },
         scope,
         Dispatchers.IO,
         SystemClock::elapsedRealtime,
@@ -81,6 +119,7 @@ class TetherApp : Application() {
                     if (it is Answer.Ok) {
                         ringer.forget()
                         clipboard.pairingChanged()
+                        scope.launch(Dispatchers.IO) { appShelf.tidy() }
                     }
                 }
             },
@@ -114,6 +153,7 @@ class TetherApp : Application() {
             ringer.forget()
             repository.forget()
             clipboard.pairingChanged()
+            withContext(Dispatchers.IO) { appShelf.tidy() }
         }
     }
 
@@ -123,10 +163,17 @@ class TetherApp : Application() {
         getSystemService(UiModeManager::class.java).setApplicationNightMode(
             when (theme) {
                 ThemeChoice.System -> UiModeManager.MODE_NIGHT_AUTO
-                ThemeChoice.Dark -> UiModeManager.MODE_NIGHT_YES
+                ThemeChoice.Dark, ThemeChoice.Black -> UiModeManager.MODE_NIGHT_YES
                 ThemeChoice.Light -> UiModeManager.MODE_NIGHT_NO
             },
         )
         TetherWidget.update(this)
     }
+}
+
+/** Whether a screen of Tether is in front. */
+private fun isInFront(): Boolean {
+    val process = ActivityManager.RunningAppProcessInfo()
+    ActivityManager.getMyMemoryState(process)
+    return process.importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
 }

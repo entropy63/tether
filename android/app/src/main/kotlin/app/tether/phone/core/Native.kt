@@ -14,7 +14,8 @@ object Native {
 
     external fun pair(identity: ByteArray, qr: String, phoneName: String): String
 
-    external fun open(identity: ByteArray, record: String): String
+    /** `home` and `away` say which of the PC's addresses may be tried; `typed` is one entered by hand. */
+    external fun open(identity: ByteArray, record: String, home: Boolean, away: Boolean, typed: String): String
 
     external fun state(handle: Long): String
 
@@ -37,6 +38,24 @@ object Native {
 
     /** Blocks. The PC's volume mixer once it differs from the list `seen`. */
     external fun mixerWait(handle: Long, secs: Int, seen: Long): String
+
+    /** The apps of the PC's Start menu, or `null` when it is still the list `seen`. */
+    external fun apps(handle: Long, seen: Long): String
+
+    /** `ids` is a JSON list of at most 12. The PC answers with as many icons as fit. */
+    external fun appIcons(handle: Long, ids: String): String
+
+    /**
+     * Turns the connection into the PC's screen. [ask] is `{"screen":null,"height":720,"fps":30}`.
+     * After this the handle takes only [screenNext], [screenKey] and [cut].
+     */
+    external fun screenStart(handle: Long, ask: String): String
+
+    /** Blocks. One byte of kind and the body; empty once it is over (crates/tether-jni/src/screen.rs). */
+    external fun screenNext(handle: Long): ByteArray?
+
+    /** The video decoder needs a picture it can start from. */
+    external fun screenKey(handle: Long)
 
     external fun close(handle: Long)
 

@@ -42,7 +42,7 @@ class TvOptionsTest {
     private fun show(state: PcState) {
         compose.setContent {
             TetherTheme(dark = true) {
-                HomeScreen(homeUi(LinkUi(Phase.Online, "Ali-PC", state, state)), HomeActions(run = { sent += it }))
+                HomeScreen(homeUi(LinkUi(Phase.Online, "My-PC", state, state)), HomeActions(run = { sent += it }))
             }
         }
     }

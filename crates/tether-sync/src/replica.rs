@@ -4,7 +4,7 @@
 //! All calls block on the network: call them off the UI thread. A broken connection
 //! is an error; calling again later carries on where it stopped.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -65,6 +65,9 @@ pub struct News {
     pub changes: bool,
     /// Call [`Replica::upload_step`] for each until it is done.
     pub wanted: Vec<String>,
+    /// Sent from the PC: after [`Replica::sync`], call
+    /// [`Replica::download_again_step`] for each until it is done.
+    pub offered: Vec<String>,
 }
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
@@ -97,17 +100,24 @@ struct Moving {
 pub struct Waiter {
     epoch: String,
     cursor: u64,
+    takes_files: bool,
 }
 
 impl Waiter {
+    /// Say that this app fetches what [`News::offered`] lists.
+    pub fn taking_files(self) -> Self {
+        Self { takes_files: true, ..self }
+    }
+
     /// Wait up to `secs` for the PC to have something.
     pub fn wait(&self, link: &mut dyn Channel, secs: u32, now: &dyn Fn() -> u64) -> Result<News, SyncError> {
         let secs = secs.min(wire::MAX_WAIT_SECS);
-        let ask = Ask::Wait { epoch: self.epoch.clone(), cursor: self.cursor, secs };
+        let ask = Ask::Wait { epoch: self.epoch.clone(), cursor: self.cursor, secs, takes_files: self.takes_files };
         match ask_on(link, ask, Duration::from_secs(u64::from(secs)), now)?.0 {
-            Reply::News { changes, mut wanted } => {
+            Reply::News { changes, mut wanted, mut offered } => {
                 wanted.retain(|id| wire::is_id(id));
-                Ok(News { changes, wanted })
+                offered.retain(|id| wire::is_id(id));
+                Ok(News { changes, wanted, offered })
             }
             _ => Err(SyncError::Protocol),
         }
@@ -135,6 +145,10 @@ pub struct Replica {
     path: PathBuf,
     saved: Saved,
     moving: HashMap<String, Moving>,
+    /// On mobile data: pictures wait, both ways.
+    hold_pictures: bool,
+    /// Items the person sent on purpose, which do not wait.
+    asked: HashSet<String>,
 }
 
 type Clock<'a> = &'a dyn Fn() -> u64;
@@ -145,7 +159,7 @@ impl Replica {
     /// `path` is a small file for how far this phone has got.
     pub fn open(path: &Path) -> Self {
         let saved = std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        Self { path: path.to_owned(), saved, moving: HashMap::new() }
+        Self { path: path.to_owned(), saved, moving: HashMap::new(), hold_pictures: false, asked: HashSet::new() }
     }
 
     /// Forget the PC, as after pairing anew: everything is offered to the next one.
@@ -153,6 +167,17 @@ impl Replica {
         self.saved = Saved::default();
         self.moving.clear();
         self.save()
+    }
+
+    /// Where data counts: a picture from the PC arrives as its preview, to be fetched
+    /// with Transfer, and one copied on the phone is not sent until this is off.
+    pub fn hold_pictures(&mut self, hold: bool) {
+        self.hold_pictures = hold;
+    }
+
+    /// The person sent this one on purpose: it goes even while pictures wait.
+    pub fn send_now(&mut self, id: &str) {
+        self.asked.insert(id.to_owned());
     }
 
     fn save(&self) -> std::io::Result<()> {
@@ -167,7 +192,7 @@ impl Replica {
 
     /// How far this phone has got, for waiting on another thread.
     pub fn waiter(&self) -> Waiter {
-        Waiter { epoch: self.saved.epoch.clone(), cursor: self.saved.cursor }
+        Waiter { epoch: self.saved.epoch.clone(), cursor: self.saved.cursor, takes_files: false }
     }
 
     /// One full round: send, then receive.
@@ -207,6 +232,14 @@ impl Replica {
                     break;
                 }
                 let change = store.unsent_change(&id).ok().flatten();
+                // Left unsent: it goes with the next round that may carry pictures.
+                let waits = self.hold_pictures
+                    && !self.asked.contains(&id)
+                    && change.as_ref().is_some_and(|(_, c)| matches!(c.body, Some(ChangeBody::Image { .. })));
+                if waits {
+                    queue.next();
+                    continue;
+                }
                 match change.and_then(|(_, mut change)| wire::check(&mut change).then_some(change)) {
                     Some(change) => {
                         let size = serde_json::to_vec(&change).map_or(0, |j| j.len());
@@ -376,7 +409,7 @@ impl Replica {
                     0 => Vec::new(),
                     _ => self.get_whole(link, id, Part::Thumb, now)?,
                 };
-                if *len > wire::AUTO_IMAGE {
+                if *len > wire::AUTO_IMAGE || self.hold_pictures {
                     let thumb = if wire::is_thumb(&small) { small } else { Vec::new() };
                     Some(Arrived::Away { thumb })
                 } else {
@@ -506,6 +539,18 @@ impl Replica {
         self.stop_upload(link, id, now)
     }
 
+    /// Stop fetching a file the PC sent, and tell the PC.
+    pub fn refuse_offer(
+        &mut self,
+        link: &mut dyn Channel,
+        id: &str,
+        folder: &Path,
+        now: Clock,
+    ) -> Result<(), SyncError> {
+        self.cancel_download(id, folder);
+        self.ask(link, Ask::Cancel { id: id.to_owned() }, Duration::ZERO, now).map(|_| ())
+    }
+
     /// Fetch the next piece of an item whose content is on the PC (Transfer on the
     /// phone). Files go into `folder` and get their names when all are complete.
     pub fn download_step(
@@ -564,6 +609,10 @@ impl Replica {
             Err(SyncError::Refused(Why::Gone)) => {
                 files::discard(folder, id);
                 return Ok(Progress::Gone);
+            }
+            Err(SyncError::Refused(Why::Cancelled)) => {
+                files::discard(folder, id);
+                return Ok(Progress::Cancelled);
             }
             Err(e) => {
                 self.moving.insert(id.to_owned(), moving);

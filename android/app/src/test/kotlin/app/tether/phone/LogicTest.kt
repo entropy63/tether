@@ -1,5 +1,6 @@
 package app.tether.phone
 
+import app.tether.phone.link.ScreenScale
 import app.tether.phone.link.TvSettings
 import app.tether.phone.link.Answer
 import app.tether.phone.link.Answers
@@ -7,6 +8,7 @@ import app.tether.phone.link.AudioOutput
 import app.tether.phone.link.Command
 import app.tether.phone.link.LinkCode
 import app.tether.phone.link.LinkUi
+import app.tether.phone.link.Mic
 import app.tether.phone.link.PcState
 import app.tether.phone.link.Phase
 import app.tether.phone.link.Projection
@@ -64,12 +66,17 @@ class CommandTest {
         Command.SetOutput("""{0.0.0}."a\b""") to """{"do":"set_output","id":"{0.0.0}.\"a\\b"}""",
         Command.SetProjection(Projection.SecondOnly) to """{"do":"set_projection","mode":"second_only"}""",
         Command.SetLights(false) to """{"do":"set_lights","on":false}""",
+        Command.SetScale(-1920, 0, 125) to """{"do":"set_scale","x":-1920,"y":0,"percent":125}""",
+        Command.KeepScale to """{"do":"keep_scale"}""",
         Command.SetTvMode(true) to """{"do":"set_tv_mode","on":true}""",
         Command.SetTvSettings(TvSettings()) to
             """{"do":"set_tv_settings","screen":"second_only","lights":"off","sound":null}""",
         Command.SetPhoneAudioPaused(true) to """{"do":"set_phone_audio_paused","paused":true}""",
         Command.SetAppVolume("a1", 40) to """{"do":"set_app_volume","id":"a1","percent":40}""",
         Command.SetAppMuted("a1", true) to """{"do":"set_app_muted","id":"a1","muted":true}""",
+        Command.SetMicVolume(40) to """{"do":"set_mic_volume","percent":40}""",
+        Command.SetMicMuted(true) to """{"do":"set_mic_muted","muted":true}""",
+        Command.OpenApp("9f2c51d07a3be846") to """{"do":"open_app","id":"9f2c51d07a3be846"}""",
     )
 
     @Test
@@ -94,6 +101,16 @@ class CommandTest {
 
 class AnswersTest {
     @Test
+    fun a_display_scale_on_trial() {
+        val text = """{"ok":{"scales":[{"x":-1920,"y":0,"percent":125,"recommended":150,
+            "choices":[100,125,150],"undo":{"percent":150,"secs":12}},{"x":0,"y":0}]}}"""
+        val state = (Answers.state(text) as Answer.Ok).value
+        val scale = ScreenScale(-1920, 0, 125, 150, listOf(100, 125, 150), undo = 150)
+        // One that says too little is left out.
+        assertEquals(listOf(scale), state.scales)
+    }
+
+    @Test
     fun a_full_state() {
         val text = """{"ok":{"volume":42,"muted":false,"outputs":[{"id":"speakers","name":"Speakers","current":true}],
             "projection":"pc_only","lights":null,"tv_mode":true,
@@ -108,6 +125,19 @@ class AnswersTest {
         assertEquals(TimerState(TimerAction.ShutDown, 3600, 3492), state.timer)
         assertNull(state.phoneAudioPaused)
         assertEquals(state, Answers.storedState(state.toJson()))
+    }
+
+    @Test
+    fun the_microphone() {
+        fun mic(json: String) = (Answers.state("""{"ok":{$json}}""") as Answer.Ok).value.mic
+        assertEquals(Mic(70, muted = false), mic(""""mic":{"volume":70,"muted":false}"""))
+        assertEquals(Mic(5, muted = true), mic(""""mic":{"volume":5,"muted":true}"""))
+        // A PC without one, and one that knows nothing of it.
+        assertNull(mic(""""mic":null"""))
+        assertNull(mic(""""volume":3"""))
+        listOf(null, Mic(70, muted = false), Mic(5, muted = true)).forEach {
+            assertEquals(it, Answers.storedState(PcState(mic = it).toJson())?.mic)
+        }
     }
 
     @Test
@@ -127,11 +157,11 @@ class AnswersTest {
 
     @Test
     fun open_gives_the_handle_and_the_record_to_store() {
-        val opened = Answers.open("""{"ok":{"handle":7,"record":{"pc":"ab","name":"Ali-PC","port":47820}}}""")
+        val opened = Answers.open("""{"ok":{"handle":7,"record":{"pc":"ab","name":"My-PC","port":47820}}}""")
         val value = (opened as Answer.Ok).value
         assertEquals(7L, value.handle)
-        assertEquals("""{"pc":"ab","name":"Ali-PC","port":47820}""", value.record)
-        assertEquals("Ali-PC", Answers.pcName(value.record))
+        assertEquals("""{"pc":"ab","name":"My-PC","port":47820}""", value.record)
+        assertEquals("My-PC", Answers.pcName(value.record))
     }
 
     @Test
@@ -181,24 +211,24 @@ class WidgetButtonsTest {
     fun only_restart_and_shut_down_ask_first() {
         val asking = setOf(WidgetButton.Restart, WidgetButton.ShutDown)
         WidgetButton.entries.forEach { assertEquals(it in asking, WidgetButtons.needsConfirm(it)) }
-        assertEquals("Shut down Ali-PC?", confirmationFor(Command.ShutDown, "Ali-PC")?.question)
-        assertEquals("Restart Ali-PC?", confirmationFor(Command.Restart, "Ali-PC")?.question)
+        assertEquals("Shut down My-PC?", confirmationFor(Command.ShutDown, "My-PC")?.question)
+        assertEquals("Restart My-PC?", confirmationFor(Command.Restart, "My-PC")?.question)
         listOf(Command.Sleep, Command.Lock, Command.CancelTimer, Command.PlayPause)
-            .forEach { assertNull(confirmationFor(it, "Ali-PC")) }
+            .forEach { assertNull(confirmationFor(it, "My-PC")) }
     }
 }
 
 class HomeModelTest {
     private fun ui(phase: Phase, state: PcState? = null, last: PcState? = null) =
-        homeUi(LinkUi(phase, "Ali-PC", state, last))
+        homeUi(LinkUi(phase, "My-PC", state, last))
 
     @Test
-    fun online_shows_the_state_with_a_quiet_wake() {
+    fun online_shows_the_state_and_no_wake() {
         val ui = ui(Phase.Online, SampleState, SampleState)
         assertTrue(ui.enabled)
         assertEquals("On", ui.status)
         assertEquals(StatusDot.Ok, ui.dot)
-        assertEquals(WakeStyle.Quiet, ui.wake)
+        assertNull(ui.wake)
         assertEquals(42, ui.volume)
         assertEquals(Switch(true), ui.lights)
         assertEquals(Projection.Extend, ui.projection)
@@ -220,7 +250,7 @@ class HomeModelTest {
     fun off_keeps_the_controls_disabled_with_dashes_and_a_solid_wake() {
         val ui = ui(Phase.Off, last = SampleState)
         assertFalse(ui.enabled)
-        assertEquals("Off or asleep", ui.status)
+        assertEquals("Can't reach PC", ui.status)
         assertEquals(WakeStyle.Solid, ui.wake)
         assertEquals(Switch(null), ui.lights)
         assertEquals(Switch(null), ui.tvMode)
@@ -240,12 +270,27 @@ class HomeModelTest {
 
     @Test
     fun the_status_texts() {
-        assertEquals("Not on Wi-Fi", ui(Phase.NoWifi).status)
-        assertEquals(WakeStyle.Disabled, ui(Phase.NoWifi).wake)
+        assertEquals("No network", ui(Phase.NoNetwork).status)
+        assertEquals(WakeStyle.Disabled, ui(Phase.NoNetwork).wake)
         assertEquals("Waking…", ui(Phase.Waking).status)
         assertEquals("This PC no longer knows this phone", ui(Phase.Forgotten).status)
         assertTrue(ui(Phase.Forgotten).offerPairAgain)
         assertTrue(ui(Phase.NoPermission).offerLocalNetwork)
+    }
+
+    @Test
+    fun wake_is_there_in_every_phase_but_online() {
+        val quiet = setOf(Phase.Connecting)
+        val dead = setOf(Phase.NoNetwork, Phase.NoPermission, Phase.NotPaired, Phase.Forgotten, Phase.Mismatch)
+        Phase.entries.forEach {
+            val expected = when (it) {
+                Phase.Online -> null
+                in quiet -> WakeStyle.Quiet
+                in dead -> WakeStyle.Disabled
+                else -> WakeStyle.Solid
+            }
+            assertEquals("$it", expected, ui(it, SampleState.takeIf { _ -> it == Phase.Online }, SampleState).wake)
+        }
     }
 
     @Test
@@ -284,9 +329,9 @@ class PairingTest {
 
     @Test
     fun the_name_in_a_code_is_cleaned_before_it_is_shown() {
-        assertEquals("Ali-PC", pcNameInCode(codeFor("Ali-PC")))
+        assertEquals("My-PC", pcNameInCode(codeFor("My-PC")))
         // Line breaks, a bell, a direction override and a zero width space.
-        assertEquals("Ali PC evil", pcNameInCode(codeFor("  Ali\\n\\tPC\\u0007 \\u202eevil\\u200b  ")))
+        assertEquals("My PC evil", pcNameInCode(codeFor("  My\\n\\tPC\\u0007 \\u202eevil\\u200b  ")))
         assertEquals(40, pcNameInCode(codeFor("x".repeat(500)))?.length)
         // Never half of a character that takes two.
         assertEquals("\uD83D\uDE00".repeat(40), cleanName("\uD83D\uDE00".repeat(60)))

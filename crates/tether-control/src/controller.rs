@@ -1,12 +1,17 @@
 //! The rules behind every command.
 
+use std::collections::HashMap;
 use std::net::Ipv4Addr;
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::Value;
-use tether_link::types::{Blocked, InputEvent, MediaAction, Mixer, PhoneMedia, Stats, TimerState, TvScreen};
+use tether_link::screen::{ScreenAsk, ScreenNo, ScreenSource};
+use tether_link::types::{
+    AppIcon, AppList, Battery, Blocked, InputEvent, MediaAction, Mixer, PhoneMedia, ScaleUndo, ScreenScale, Stats,
+    TimerState, TvScreen,
+};
 use tether_link::{Command, CommandError, Fingerprint, Handler, Projection, State, TimerAction, WakeTarget};
 
 use crate::input::Input;
@@ -17,6 +22,7 @@ use crate::net;
 use crate::phone_media::{Media, PhoneSound};
 use crate::ring::Calls;
 use crate::saved::{Saved, SavedFile};
+use crate::start_menu::{AppTimes, Shell, StartMenu};
 use crate::stats;
 use crate::timer::{Check, Timer};
 
@@ -41,6 +47,14 @@ pub trait Hooks: Send + Sync + 'static {
     /// `None`: this app does not sync.
     fn sync(&self, _body: Value) -> Option<Value> {
         None
+    }
+    /// Whether phones may watch the screen now; `None` when this app cannot show it.
+    fn screen_allowed(&self) -> Option<bool> {
+        None
+    }
+    /// Start showing the screen. Refuses by itself when not allowed.
+    fn screen(&self, _ask: &ScreenAsk) -> Result<Box<dyn ScreenSource>, ScreenNo> {
+        Err(ScreenNo::Unavailable)
     }
     /// A phone paired, connected or left.
     fn phones_changed(&self) {}
@@ -72,6 +86,10 @@ pub struct Options {
     pub tv_sound_step: Duration,
     /// How often the mixer is read while a phone waits for it to change.
     pub mixer_look: Duration,
+    /// A display scale set from a phone goes back after this unless it is kept.
+    pub scale_keep: Duration,
+    /// Reading the Start menu and opening apps.
+    pub apps: AppTimes,
     pub clock: Arc<dyn Fn() -> SystemTime + Send + Sync>,
 }
 
@@ -88,7 +106,9 @@ impl Default for Options {
             action_valid: Duration::from_secs(5),
             tv_sound_wait: Duration::from_secs(10),
             tv_sound_step: Duration::from_millis(500),
+            scale_keep: Duration::from_secs(15),
             mixer_look: Duration::from_millis(500),
+            apps: AppTimes::default(),
             clock: Arc::new(SystemTime::now),
         }
     }
@@ -101,6 +121,13 @@ struct Slot {
     timer: Option<Timer>,
 }
 
+/// A display scale that is not kept yet.
+struct Undo {
+    /// What it was before the phone touched it.
+    percent: u16,
+    until: Instant,
+}
+
 struct Inner<M> {
     machine: M,
     hooks: Box<dyn Hooks>,
@@ -110,15 +137,33 @@ struct Inner<M> {
     saved: Mutex<Saved>,
     slot: Mutex<Slot>,
     slot_changed: Condvar,
+    /// By the screen's corner.
+    scales: Mutex<HashMap<(i32, i32), Undo>>,
     /// Apart from `saved`, so input never waits for a reading of the state.
     input: Input,
     calls: Calls,
     media: Media,
+    /// Each phone's battery as last reported, while Tether runs.
+    batteries: Mutex<HashMap<Fingerprint, Battery>>,
     /// Phones whose media can be shown; a copy of the saved list, so that asking
     /// never waits for a reading of the PC.
     able: Mutex<Vec<Fingerprint>>,
     /// Held while the PC is read, so there is one reading at a time.
     reading: Mutex<()>,
+    start_menu: StartMenu,
+}
+
+impl<M: Machine> Inner<M> {
+    /// Whoever may use the mouse and keyboard can open anything, so opening apps goes
+    /// with them.
+    fn may_open(&self) -> bool {
+        self.machine.has_apps() && self.machine.has_input() && self.hooks.input_allowed()
+    }
+
+    /// Behind the lock screen nobody sees what starts.
+    fn may_start(&self) -> bool {
+        self.may_open() && self.machine.input_blocked(false) != Some(Blocked::LockScreen)
+    }
 }
 
 pub struct Controller<M: Machine> {
@@ -148,11 +193,14 @@ impl<M: Machine> Controller<M> {
             saved,
             slot: Mutex::default(),
             slot_changed: Condvar::new(),
+            scales: Mutex::default(),
             input: Input::default(),
             calls: Calls::default(),
             media: Media::default(),
+            batteries: Mutex::default(),
             able,
             reading: Mutex::default(),
+            start_menu: StartMenu::default(),
         };
         Self { inner: Arc::new(inner) }
     }
@@ -199,6 +247,11 @@ impl<M: Machine> Controller<M> {
     }
 
     /// Have that phone do something. `false` if it is not there to do it.
+    /// The battery as the phone last said; `None` from an older phone app.
+    pub fn phone_battery(&self, phone: Fingerprint) -> Option<Battery> {
+        lock(&self.inner.batteries).get(&phone).copied()
+    }
+
     pub fn phone_media_do(&self, action: MediaAction) -> bool {
         self.phone_sound().is_some_and(|s| self.inner.media.push(s.phone, action, self.inner.options.media_linger))
     }
@@ -220,8 +273,106 @@ impl<M: Machine> Controller<M> {
     /// input is taken after this.
     pub fn stop(&self) {
         self.inner.input.close(&self.inner.machine);
+        // Nobody would be left to take it back.
+        for ((x, y), undo) in lock(&self.inner.scales).drain() {
+            let _ = self.inner.machine.set_scale(x, y, undo.percent);
+        }
         self.inner.calls.close();
         self.inner.media.close();
+    }
+
+    /// It changes what the person at the PC sees, so it goes with the mouse and keyboard.
+    fn may_scale(&self) -> Result<(), CommandError> {
+        (self.inner.machine.has_input() && self.inner.hooks.input_allowed())
+            .then_some(())
+            .ok_or(CommandError::Unavailable)
+    }
+
+    fn scales(&self) -> Vec<ScreenScale> {
+        let now = self.inner.machine.scales();
+        let undo = lock(&self.inner.scales);
+        now.into_iter()
+            .map(|s| ScreenScale {
+                undo: undo.get(&(s.x, s.y)).map(|u| ScaleUndo {
+                    percent: u.percent,
+                    secs: u.until.saturating_duration_since(Instant::now()).as_secs_f32().ceil() as u8,
+                }),
+                x: s.x,
+                y: s.y,
+                percent: s.percent,
+                recommended: s.recommended,
+                choices: s.choices,
+            })
+            .collect()
+    }
+
+    fn set_scale(&self, at: (i32, i32), percent: u16) -> Result<(), CommandError> {
+        self.may_scale()?;
+        let inner = &self.inner;
+        let now = inner.machine.scales();
+        let screen = now.iter().find(|s| (s.x, s.y) == at).ok_or(CommandError::Invalid)?;
+        if !screen.choices.contains(&percent) {
+            return Err(CommandError::Invalid);
+        }
+        if screen.percent == percent {
+            return Ok(());
+        }
+        let mut pending = lock(&inner.scales);
+        // What it goes back to is what it was before the first of several changes.
+        let before = pending.get(&at).map_or(screen.percent, |u| u.percent);
+        inner.machine.set_scale(at.0, at.1, percent)?;
+        if percent == before {
+            pending.remove(&at);
+            return Ok(());
+        }
+        let until = Instant::now() + inner.options.scale_keep;
+        pending.insert(at, Undo { percent: before, until });
+        drop(pending);
+        let waiting = inner.clone();
+        let started = std::thread::Builder::new().name("control-scale".into()).spawn(move || {
+            std::thread::sleep(until.saturating_duration_since(Instant::now()));
+            let mut pending = lock(&waiting.scales);
+            // A later change has its own wait.
+            if pending.get(&at).is_some_and(|u| u.until == until) {
+                pending.remove(&at);
+                let _ = waiting.machine.set_scale(at.0, at.1, before);
+            }
+        });
+        if started.is_err() {
+            // Nothing would take it back: take it back now.
+            lock(&inner.scales).remove(&at);
+            let _ = inner.machine.set_scale(at.0, at.1, before);
+            return Err(CommandError::Failed);
+        }
+        Ok(())
+    }
+
+    fn app_shell(&self) -> Shell {
+        let inner = self.inner.clone();
+        Arc::new(move || inner.machine.app_shell())
+    }
+
+    /// It can take seconds, so it holds no lock that another command needs. On its own
+    /// connection nothing else is answered meanwhile: the phone sends it over that of the
+    /// page with the apps, not over Home's.
+    fn open_app(&self, id: &str) -> Result<(), CommandError> {
+        if !self.inner.may_start() {
+            return Err(CommandError::Unavailable);
+        }
+        let inner = self.inner.clone();
+        self.inner.start_menu.open(&self.app_shell(), &self.inner.options.apps, id, move || inner.may_start())
+    }
+
+    /// Whether anything of the Start menu is kept, and how many threads read it (for tests).
+    #[doc(hidden)]
+    pub fn start_menu_holds(&self) -> (bool, usize) {
+        self.inner.start_menu.holds()
+    }
+
+    /// Whether a pointer move is being spread now (for tests).
+    #[doc(hidden)]
+    pub fn gliding(&self) -> bool {
+        self.inner.input.gliding()
     }
 
     /// Whether a thread is watching a held button (for tests).
@@ -359,6 +510,7 @@ impl<M: Machine> Handler for Controller<M> {
             self.tv_screen_changed(&mut saved, now);
         }
         let input = machine.has_input() && self.inner.hooks.input_allowed();
+        let screen = self.inner.hooks.screen_allowed();
         State {
             volume: volume.map(|v| v.0),
             muted: volume.map(|v| v.1),
@@ -377,10 +529,21 @@ impl<M: Machine> Handler for Controller<M> {
             phone_sound: true,
             mixer: machine.has_mixer(),
             modifiers: input,
+            smooth: input,
+            middle: input,
+            p1440: screen.is_some(),
             tv_settings: Some(saved.tv_settings.clone()),
             tv_note: saved.tv_note.filter(|_| saved.tv_mode),
             audio_watch: true,
+            screen,
+            scales: if input { self.scales() } else { Vec::new() },
+            mic: machine.mic(),
+            apps: self.inner.may_open(),
         }
+    }
+
+    fn screen(&self, _phone: Fingerprint, ask: &ScreenAsk) -> Result<Box<dyn ScreenSource>, ScreenNo> {
+        self.inner.hooks.screen(ask)
     }
 
     fn input(
@@ -394,6 +557,16 @@ impl<M: Machine> Handler for Controller<M> {
             return Err(CommandError::Unavailable);
         }
         let applied = inner.input.apply(&inner.machine, phone, connection, events);
+        // Before the watching, which may return early: nobody else would start it.
+        if applied.glide {
+            let gliding = inner.clone();
+            let started = std::thread::Builder::new()
+                .name("control-glide".into())
+                .spawn(move || gliding.input.glide(&gliding.machine));
+            if started.is_err() {
+                inner.input.unglided(&inner.machine);
+            }
+        }
         if applied.watch {
             let watched = inner.clone();
             let started = std::thread::Builder::new()
@@ -452,9 +625,13 @@ impl<M: Machine> Handler for Controller<M> {
         if !command.is_valid() {
             return Err(CommandError::Invalid);
         }
+        if let Command::OpenApp { id } = command {
+            return self.open_app(id);
+        }
         let machine = &self.inner.machine;
         let mut saved = lock(&self.inner.saved);
         let has_sound = || machine.volume().map(|_| ()).ok_or(CommandError::Unavailable);
+        let has_mic = || machine.mic().map(|_| ()).ok_or(CommandError::Unavailable);
         match command {
             Command::Sleep => self.later(M::sleep),
             Command::Restart => self.later(M::restart),
@@ -491,12 +668,21 @@ impl<M: Machine> Handler for Controller<M> {
                 self.tv_choose(&mut saved, *screen, *lights, sound.as_deref())
             }
             Command::SetTvMode { on } => self.tv_mode(&mut saved, *on),
+            Command::SetScale { x, y, percent } => self.set_scale((*x, *y), *percent),
+            Command::KeepScale => {
+                self.may_scale()?;
+                lock(&self.inner.scales).clear();
+                Ok(())
+            }
             Command::SetPhoneAudioPaused { paused } => {
                 self.inner.hooks.phone_audio_paused().ok_or(CommandError::Unavailable)?;
                 self.inner.hooks.set_phone_audio_paused(*paused)
             }
             Command::SetAppVolume { id, percent } => self.app_sound(id, Some(*percent), None),
             Command::SetAppMuted { id, muted } => self.app_sound(id, None, Some(*muted)),
+            Command::SetMicVolume { percent } => has_mic().and_then(|()| machine.set_mic_volume(*percent)),
+            Command::SetMicMuted { muted } => has_mic().and_then(|()| machine.set_mic_muted(*muted)),
+            Command::OpenApp { .. } => unreachable!("answered above"),
         }
     }
 
@@ -515,6 +701,23 @@ impl<M: Machine> Handler for Controller<M> {
 
     fn phones_changed(&self) {
         self.inner.hooks.phones_changed();
+    }
+
+    fn battery(&self, phone: Fingerprint, battery: Option<Battery>) {
+        let changed = {
+            let mut all = lock(&self.inner.batteries);
+            match battery {
+                Some(b) => all.insert(phone, b) != Some(b),
+                None => all.remove(&phone).is_some(),
+            }
+        };
+        if changed {
+            self.inner.hooks.phone_sound_changed();
+        }
+    }
+
+    fn away_addresses(&self) -> Vec<String> {
+        net::away_address(&self.inner.machine.adapters()).map(|ip| ip.to_string()).into_iter().collect()
     }
 
     fn media_report(&self, phone: Fingerprint, media: PhoneMedia) -> bool {
@@ -543,6 +746,20 @@ impl<M: Machine> Handler for Controller<M> {
         let changed = || self.inner.hooks.phone_sound_changed();
         let (linger, valid) = (options.media_linger, options.action_valid);
         Some(self.inner.media.wait(phone, timeout, linger, valid, gone, &changed))
+    }
+
+    fn apps(&self, _phone: Fingerprint, seen: u64) -> Option<Option<AppList>> {
+        if !self.inner.may_open() {
+            return None;
+        }
+        self.inner.start_menu.list(&self.app_shell(), &self.inner.options.apps, seen)
+    }
+
+    fn app_icons(&self, _phone: Fingerprint, ids: &[String]) -> Option<Vec<AppIcon>> {
+        if !self.inner.may_open() {
+            return None;
+        }
+        self.inner.start_menu.icons(&self.app_shell(), &self.inner.options.apps, ids)
     }
 
     fn mixer_wait(

@@ -2,12 +2,32 @@ package app.tether.phone
 
 import androidx.activity.ComponentActivity
 import org.junit.Assert.assertFalse
+import android.net.ConnectivityManager
+import android.view.ViewGroup
+import org.robolectric.Shadows.shadowOf
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.ui.test.junit4.StateRestorationTester
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import app.tether.phone.input.PadSettings
+import app.tether.phone.ui.keys.PadLayout
+import app.tether.phone.ui.keys.uprightRoom
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.runtime.Composer
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.CompositionTracer
+import androidx.compose.runtime.InternalComposeTracingApi
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -186,7 +206,7 @@ class BottomBarTest {
     fun the_home_page_scrolls_its_last_button_clear() {
         show(Tab.Home) {
             HomeScreen(
-                homeUi(LinkUi(Phase.Online, "Ali-PC", SampleState, SampleState)),
+                homeUi(LinkUi(Phase.Online, "My-PC", SampleState, SampleState)),
                 HomeActions(), phoneName = "Galaxy S23 Ultra", scroll = ScrollState(100_000),
             )
         }
@@ -200,7 +220,7 @@ class BottomBarTest {
 
     @Test
     fun keys_and_mouse_stay_above_the_bar() {
-        show(Tab.Keys) { KeysScreen(KeysUi("Ali-PC", enabled = true), {}) }
+        show(Tab.Keys) { KeysScreen(KeysUi("My-PC", enabled = true), {}) }
         for (navigation in listOf(0, 24, 48)) {
             compose.insets(compose.activity, navigation)
             val keyboard = compose.onNodeWithText("Show keyboard").getUnclippedBoundsInRoot()
@@ -209,10 +229,147 @@ class BottomBarTest {
         }
     }
 
+    private fun app(show: (@Composable () -> Unit) -> Unit = { compose.setContent(it) }) {
+        val app = RuntimeEnvironment.getApplication() as TetherApp
+        app.store.savePaired("""{"pc":"ab","name":"My-PC"}""")
+        show { TetherTheme(dark = true) { AppRoot(app, FakeClipboard(history = many), FakeCheck(available = false)) } }
+        compose.waitForIdle()
+    }
+
+    private fun arrange() {
+        compose.onNodeWithText("Keys").performClick()
+        compose.onNodeWithContentDescription("Touchpad settings").performClick()
+        compose.onNodeWithText("Arrange buttons").performScrollTo().performClick()
+        compose.waitForIdle()
+    }
+
+    private fun arranging(yes: Boolean) {
+        if (yes) {
+            compose.onNodeWithTag("bottom bar").assertDoesNotExist()
+            compose.onNodeWithTag("touchpad").assertDoesNotExist()
+            compose.onNodeWithText("Done").assertExists()
+        } else {
+            compose.onNodeWithText("Done").assertDoesNotExist()
+            compose.onNodeWithTag("bottom bar").assertExists()
+        }
+    }
+
+    @Test
+    fun arranging_has_no_bar_and_back_or_done_bring_it_back() {
+        app()
+        arrange()
+        arranging(true)
+        compose.insets(compose.activity, navigation = 48)
+        compose.onNodeWithText("Put everything back").performScrollTo()
+        val last = compose.onNodeWithText("Put everything back").getUnclippedBoundsInRoot()
+        assertTrue("$last", last.bottom <= screenBottom() - 48.dp)
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.waitForIdle()
+        compose.onNodeWithText("Arrange buttons").assertExists()
+        arranging(false)
+        compose.onNodeWithText("Arrange buttons").performScrollTo().performClick()
+        compose.waitForIdle()
+        arranging(true)
+        compose.onNodeWithText("Done").performClick()
+        compose.waitForIdle()
+        arranging(false)
+    }
+
+    /** Android ends the app in the background and restores it. */
+    @Test
+    fun arranging_goes_on_when_the_app_is_restored() {
+        val restored = StateRestorationTester(compose)
+        app(restored::setContent)
+        arrange()
+        compose.onNodeWithContentDescription("Hide Keyboard button").performClick()
+        repeat(2) {
+            restored.emulateSavedInstanceStateRestore()
+            arranging(true)
+            compose.onNodeWithContentDescription("Show Keyboard button").assertExists()
+        }
+    }
+
+    /** The bar is away, so only something else can lead off the tab: here the pairing that goes. */
+    @Test
+    fun arranging_ends_when_the_tab_is_left() {
+        app()
+        arrange()
+        val app = RuntimeEnvironment.getApplication() as TetherApp
+        compose.runOnUiThread { app.removePc() }
+        compose.waitUntil(5_000) { app.repository.ui.value.phase == Phase.NotPaired }
+        compose.waitForIdle()
+        compose.onNodeWithText("Done").assertDoesNotExist()
+        // With a network, this PC would be asked for the key it does not have.
+        shadowOf(app.getSystemService(ConnectivityManager::class.java)).setActiveNetworkInfo(null)
+        app.store.savePaired("""{"pc":"ab","name":"My-PC"}""")
+        compose.runOnUiThread { app.repository.setVisible(true) }
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithTag("bottom bar").fetchSemanticsNodes().isNotEmpty()
+        }
+        arranging(false)
+    }
+
+    /** With what is round the page in the app, and Android's bars where [bars] puts them. */
+    private fun room(bars: WindowInsetsCompat.Builder.((Int) -> Int) -> Unit): Pair<Float, Float> {
+        var room = 0f
+        compose.setContent {
+            room = uprightRoom()
+            val sides = WindowInsetsSides.Horizontal + WindowInsetsSides.Top
+            Box(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(sides))) {
+                TetherTheme(dark = true) {
+                    WithBottomBar(Tab.Keys, {}) {
+                        KeysScreen(
+                            KeysUi("My-PC", enabled = true, modifiers = true, screen = false), {},
+                            settings = PadSettings(PadLayout(padHeight = 2_000)),
+                        )
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.runOnUiThread {
+            val density = compose.activity.resources.displayMetrics.density
+            val given = WindowInsetsCompat.Builder().apply { bars { (it * density).toInt() } }.build()
+            val view = compose.activity.findViewById<ViewGroup>(android.R.id.content).getChildAt(0)
+            ViewCompat.dispatchApplyWindowInsets(view, given)
+        }
+        compose.waitForIdle()
+        val pad = bounds("touchpad")
+        return PadLayout().most(room).toFloat() to (pad.bottom - pad.top).value
+    }
+
+    private fun upright(navigation: Int) {
+        val (most, drawn) = room { px ->
+            setInsets(WindowInsetsCompat.Type.statusBars(), Insets.of(0, px(36), 0, 0))
+            setInsets(WindowInsetsCompat.Type.displayCutout(), Insets.of(0, px(34), 0, 0))
+            setInsets(WindowInsetsCompat.Type.navigationBars(), Insets.of(0, 0, 0, px(navigation)))
+        }
+        assertEquals(drawn, most, 1.5f)
+        assertEquals(824f - 36 - navigation - 148 - 246, most, 1.5f)
+    }
+
+    @Test
+    fun the_area_can_be_made_as_high_as_the_page_draws_it() = upright(navigation = 24)
+
+    @Test
+    fun and_with_three_buttons_below() = upright(navigation = 48)
+
+    @Test
+    @Config(qualifiers = "w824dp-h384dp-land-xhdpi")
+    fun lying_down_it_knows_the_room_the_phone_has_upright() {
+        // Android's three buttons on one side, the camera on the other.
+        val (most) = room { px ->
+            setInsets(WindowInsetsCompat.Type.statusBars(), Insets.of(0, px(24), 0, 0))
+            setInsets(WindowInsetsCompat.Type.displayCutout(), Insets.of(px(36), 0, 0, 0))
+            setInsets(WindowInsetsCompat.Type.navigationBars(), Insets.of(0, 0, px(48), 0))
+        }
+        assertEquals(824f - 36 - 48 - 148 - 246, most, 1.5f)
+    }
+
     @Test
     fun with_the_keyboard_up_there_is_no_bar_and_the_page_ends_above_it() {
         val app = RuntimeEnvironment.getApplication() as TetherApp
-        app.store.savePaired("""{"pc":"ab","name":"Ali-PC"}""")
+        app.store.savePaired("""{"pc":"ab","name":"My-PC"}""")
         val fake = FakeClipboard(history = many)
         compose.setContent { TetherTheme(dark = true) { AppRoot(app, fake, FakeCheck(available = false)) } }
         compose.onNodeWithText("Clipboard").performClick()
@@ -223,5 +380,34 @@ class BottomBarTest {
         compose.onNodeWithTag("bottom bar").assertDoesNotExist()
         compose.onNodeWithTag("bottom fade").assertDoesNotExist()
         assertEquals(screenBottom() - 300.dp, list().bottom)
+    }
+
+    @OptIn(InternalComposeTracingApi::class)
+    @Test
+    fun while_the_keyboard_slides_nothing_is_composed() {
+        val app = RuntimeEnvironment.getApplication() as TetherApp
+        app.store.savePaired("""{"pc":"ab","name":"My-PC"}""")
+        compose.setContent { TetherTheme(dark = true) { AppRoot(app, FakeClipboard(history = many), FakeCheck(available = false)) } }
+        for (page in listOf("Keys", "Clipboard")) {
+            compose.onNodeWithTag("bottom bar").assertExists()
+            compose.onNodeWithText(page).performClick()
+            compose.insets(compose.activity, navigation = 24)
+            val composed = mutableListOf<String>()
+            Composer.setTracer(object : CompositionTracer {
+                override fun isTraceInProgress() = true
+                override fun traceEventEnd() = Unit
+                override fun traceEventStart(key: Int, dirty1: Int, dirty2: Int, info: String) { composed += info }
+            })
+            try {
+                // It begins with one change, and closing ends with one.
+                compose.slide(compose.activity, 0, 300, navigation = 24) { if (it <= 30) composed.clear() }
+                assertEquals(page, emptyList<String>(), composed.distinct())
+                var last = 0
+                compose.slide(compose.activity, 300, 0, navigation = 24) { if (it > 0) last = composed.size }
+                assertEquals("$page: $composed", 0, last)
+            } finally {
+                Composer.setTracer(null)
+            }
+        }
     }
 }

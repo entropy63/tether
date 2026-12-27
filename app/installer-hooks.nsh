@@ -13,7 +13,7 @@
     ${If} $0 == "0"
       ; "No" is the default: someone updating by hand also passes here.
       MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "Also remove the Windows Firewall rule that let your phone reach Tether? Answer No if you are updating. Windows will ask for your permission." /SD IDNO IDNO +2
-      ExecShell "runas" "$SYSDIR\netsh.exe" 'advfirewall firewall delete rule name="Tether phone link"' SW_HIDE
+      ExecShell "runas" "$SYSDIR\netsh.exe" 'advfirewall firewall delete rule name=all program="$INSTDIR\tether.exe"' SW_HIDE
     ${EndIf}
     Pop $1
     Pop $0

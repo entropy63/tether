@@ -6,7 +6,7 @@
 //!   `settings.json.bad` and defaults are used, so the app always starts.
 //! * Unknown or missing fields are fine, so old and new versions can share a file.
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -94,22 +94,58 @@ impl Default for ClipboardSettings {
     }
 }
 
+/// How Tether's own windows look.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Theme {
+    /// As Windows, also when that changes.
+    #[default]
+    System,
+    Dark,
+    /// Dark with a black background.
+    Black,
+    Light,
+}
+
+impl Theme {
+    /// Dark or light; `None` leaves it to Windows.
+    pub fn dark(self) -> Option<bool> {
+        match self {
+            Theme::System => None,
+            Theme::Dark | Theme::Black => Some(true),
+            Theme::Light => Some(false),
+        }
+    }
+}
+
+/// A theme of a later version is no damage: it counts as System.
+fn known_theme<'de, D: Deserializer<'de>>(from: D) -> Result<Theme, D::Error> {
+    let value = serde_json::Value::deserialize(from)?;
+    Ok(Theme::deserialize(value).unwrap_or_default())
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(default)]
 pub struct Settings {
     pub version: u32,
+    #[serde(deserialize_with = "known_theme")]
+    pub theme: Theme,
     pub start_with_windows: bool,
     pub audio: AudioSettings,
     pub clipboard: ClipboardSettings,
+    /// The paired phone may watch this PC's screen. Off until turned on here.
+    pub screen_share: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
         Self {
             version: SCHEMA_VERSION,
+            theme: Theme::default(),
             start_with_windows: true,
             audio: AudioSettings::default(),
             clipboard: ClipboardSettings::default(),
+            screen_share: false,
         }
     }
 }
@@ -259,6 +295,57 @@ mod tests {
         assert_eq!(s.audio.phone, Some(PhoneRef { id: "abc".into(), name: "Phone".into() }));
         assert!(!s.audio.auto_connect && s.audio.paused);
         assert_eq!(s.clipboard, ClipboardSettings::default());
+    }
+
+    /// Loads settings from a file with this text.
+    fn read(text: &str) -> (Settings, LoadNote, bool) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        fs::write(&path, text).unwrap();
+        let (s, note) = SettingsStore::new(&path).load();
+        (s, note, path.exists())
+    }
+
+    #[test]
+    fn the_theme_is_system_until_chosen_and_comes_back_as_chosen() {
+        assert_eq!(Settings::default().theme, Theme::System);
+        let (_dir, store) = store();
+        for (theme, name) in
+            [(Theme::System, "system"), (Theme::Dark, "dark"), (Theme::Black, "black"), (Theme::Light, "light")]
+        {
+            let chosen = Settings { theme, ..Settings::default() };
+            store.save(&chosen).unwrap();
+            assert!(fs::read_to_string(store.path()).unwrap().contains(&format!(r#""theme": "{name}""#)));
+            assert_eq!(store.load(), (chosen, LoadNote::Loaded));
+        }
+    }
+
+    #[test]
+    fn a_file_of_0_10_has_no_theme_and_reads_as_system() {
+        let (s, note, _) = read(r#"{"version":1,"start_with_windows":false,"screen_share":true}"#);
+        assert_eq!((s.theme, note), (Theme::System, LoadNote::Loaded));
+        assert!(!s.start_with_windows && s.screen_share);
+    }
+
+    #[test]
+    fn an_unknown_theme_is_system_and_costs_nothing_else() {
+        for theme in [r#""purple""#, r#""Black""#, "7", "null", r#"{"name":"purple"}"#] {
+            let (s, note, there) = read(&format!(
+                r#"{{"theme":{theme},"start_with_windows":false,"audio":{{"phone":{{"id":"abc","name":"Phone"}},"paused":true}},"clipboard":{{"text_days":90}},"screen_share":true}}"#
+            ));
+            assert_eq!((s.theme, note, there), (Theme::System, LoadNote::Loaded, true), "{theme}");
+            assert!(!s.start_with_windows && s.screen_share && s.audio.paused);
+            assert_eq!(s.audio.phone, Some(PhoneRef { id: "abc".into(), name: "Phone".into() }));
+            assert_eq!(s.clipboard, ClipboardSettings { text_days: 90, ..ClipboardSettings::default() });
+        }
+    }
+
+    #[test]
+    fn only_a_chosen_theme_overrules_windows() {
+        assert_eq!(Theme::System.dark(), None);
+        assert_eq!(Theme::Dark.dark(), Some(true));
+        assert_eq!(Theme::Black.dark(), Some(true));
+        assert_eq!(Theme::Light.dark(), Some(false));
     }
 
     #[test]

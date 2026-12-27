@@ -175,6 +175,10 @@
     }
   }
 
+  $("ph-screen").addEventListener("click", async () => {
+    await call("phones_set_screen", { on: $("ph-screen").getAttribute("aria-checked") !== "true" });
+  });
+
   let soundList = "";
 
   function renderTv() {
@@ -237,11 +241,13 @@
     $("ph-key").hidden = !view.key_lost;
     $("ph-public").hidden = !view.public_network;
     $("ph-norule").hidden = !view.rule_missing;
+    $("ph-tail").hidden = !view.away_missing;
     $("ph-rule").hidden = !view.rule_left;
     renderList();
     renderCard();
     renderLights();
     renderTv();
+    $("ph-screen").setAttribute("aria-checked", String(!!view.screen));
     if (view.need_rule) $("ph-allow").focus();
     renderQuestion();
   }
@@ -249,6 +255,7 @@
   $("ph-show").addEventListener("click", () => call("phones_pair", {}, $("ph-show")));
   $("ph-new").addEventListener("click", () => call("phones_pair", {}, $("ph-new")));
   $("ph-allow").addEventListener("click", () => call("phones_allow", {}, $("ph-allow")));
+  $("ph-tail-allow").addEventListener("click", () => call("phones_allow_away", {}, $("ph-tail-allow")));
   $("ph-cancel").addEventListener("click", () => {
     explaining = false;
     call("phones_cancel", {}, $("ph-cancel"));

@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -29,6 +30,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -44,7 +46,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -59,6 +64,8 @@ import app.tether.phone.ui.BottomFade
 import app.tether.phone.ui.ButtonKind
 import app.tether.phone.ui.Choice
 import app.tether.phone.ui.ConfirmSheet
+import app.tether.phone.ui.HEADER_TOP
+import app.tether.phone.ui.PAGE_TITLE
 import app.tether.phone.ui.Sheet
 import app.tether.phone.ui.Dot
 import app.tether.phone.ui.Glyph
@@ -74,6 +81,7 @@ import app.tether.phone.ui.theme.inter
 import java.text.DateFormat
 import java.util.Date
 import kotlinx.coroutines.delay
+import kotlin.math.ceil
 
 class HomeActions(
     val wake: () -> Unit = {},
@@ -82,7 +90,12 @@ class HomeActions(
     val allowLocalNetwork: () -> Unit = {},
     /** The menu with each PC app's volume. */
     val mixer: () -> Unit = {},
+    /** The page with the PC's apps. */
+    val apps: () -> Unit = {},
 )
+
+/** How far a title and the link beside it grow with the size of the text. */
+private const val BESIDE = 1.15f
 
 /** Opacity of anything that cannot be used now. */
 private const val FADED = 0.42f
@@ -92,7 +105,7 @@ fun HomeScreen(
     ui: HomeUi,
     actions: HomeActions,
     modifier: Modifier = Modifier,
-    /** The clock [HomeUi.timerAt] was taken from, in milliseconds. */
+    /** The clock [HomeUi.stateAt] was taken from, in milliseconds. */
     clock: () -> Long = { 0 },
     /** Wall time, only to say when a timer was started. */
     wallTime: () -> Long = System::currentTimeMillis,
@@ -104,6 +117,7 @@ fun HomeScreen(
     // The command waiting for "are you sure".
     var asking by rememberSaveable { mutableStateOf<String?>(null) }
     var tvOpen by rememberSaveable { mutableStateOf(false) }
+    var outputsOpen by rememberSaveable { mutableStateOf(false) }
     fun ask(command: Command) {
         if (confirmationFor(command, ui.pcName) == null) {
             actions.run(command)
@@ -128,12 +142,17 @@ fun HomeScreen(
             if (ui.offerLocalNetwork) {
                 Notice("Tether needs local network access to reach your PC.", "Allow", actions.allowLocalNetwork)
             }
+            if (ui.offerAway) {
+                Tile(Modifier.fillMaxWidth()) {
+                    Label("To reach your PC from here, add its Tailscale address in Settings, under Away from home.", inter(14f, 550))
+                }
+            }
             Power(ui, actions.wake, ::ask)
             val dim = if (ui.enabled) 1f else FADED
             Row(Modifier.height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Sound(ui, actions.run, actions.mixer, Modifier.weight(1f).fillMaxHeight().alpha(dim))
                 if (ui.outputs.isNotEmpty()) {
-                    Outputs(ui, actions.run, Modifier.weight(1f).fillMaxHeight().alpha(dim))
+                    Outputs(ui, actions.run, { outputsOpen = true }, Modifier.weight(1f).fillMaxHeight().alpha(dim))
                 }
             }
             if (ui.projectionShown) Projections(ui, actions.run, Modifier.alpha(dim))
@@ -162,13 +181,14 @@ fun HomeScreen(
             }
             val timer = ui.timer
             if (timer != null) {
-                TimerWaiting(timer, ui.timerAt, clock, wallTime) { actions.run(Command.CancelTimer) }
+                TimerWaiting(timer, ui.stateAt, clock, wallTime) { actions.run(Command.CancelTimer) }
             } else {
                 TimerSetup(ui.enabled, Modifier.alpha(dim), actions.run)
             }
+            if (ui.appsShown) OpenAnApp(ui.enabled, Modifier.alpha(dim), actions.apps)
         }
 
-        val headerGone = with(LocalDensity.current) { 56.dp.roundToPx() }
+        val headerGone = with(LocalDensity.current) { 50.dp.roundToPx() }
         val compact by remember { derivedStateOf { scroll.value > headerGone } }
         if (compact) SmallHeader(ui)
 
@@ -182,7 +202,12 @@ fun HomeScreen(
                     .clip(RoundedCornerShape(14.dp))
                     .background(colors.text)
                     .padding(horizontal = 16.dp, vertical = 14.dp),
-            ) { Label(notice, inter(14f, 600), color = colors.window) }
+            ) {
+                Label(
+                    notice, inter(14f, 600), Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    color = colors.window,
+                )
+            }
         }
     }
 
@@ -193,6 +218,20 @@ fun HomeScreen(
             LaunchedEffect(Unit) { tvOpen = false }
         } else {
             Sheet(onDismiss = { tvOpen = false }) { TvContent(tv) { actions.run(Command.SetTvSettings(it)) } }
+        }
+    }
+
+    if (outputsOpen) {
+        // As above: nothing could be chosen.
+        if (!ui.enabled || ui.outputs.isEmpty()) {
+            LaunchedEffect(Unit) { outputsOpen = false }
+        } else {
+            Sheet(onDismiss = { outputsOpen = false }) {
+                OutputContent(ui.pcName, ui.outputs) {
+                    outputsOpen = false
+                    actions.run(Command.SetOutput(it.id))
+                }
+            }
         }
     }
 
@@ -225,8 +264,8 @@ private fun statusColor(dot: StatusDot): Color = when (dot) {
 @Composable
 private fun Header(ui: HomeUi) {
     val colors = LocalColors.current
-    Column(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 2.dp)) {
-        Label(ui.pcName, inter(22f, 750), lines = 1)
+    Column(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = HEADER_TOP, bottom = 2.dp)) {
+        Label(ui.pcName, PAGE_TITLE, lines = 1)
         Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
             Dot(statusColor(ui.dot))
             Label(ui.status, inter(13f, 450), Modifier.padding(start = 6.dp).testTag("status"), colors.muted)
@@ -242,7 +281,7 @@ private fun SmallHeader(ui: HomeUi) {
             .fillMaxWidth()
             .background(colors.window)
             .drawBehind { drawLine(colors.line, Offset(0f, size.height), Offset(size.width, size.height), 1.dp.toPx()) }
-            .padding(horizontal = 18.dp, vertical = 12.dp),
+            .padding(horizontal = 18.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Label(ui.pcName, inter(17f, 700), Modifier.weight(1f), lines = 1)
@@ -267,23 +306,31 @@ private fun Power(ui: HomeUi, wake: () -> Unit, run: (Command) -> Unit) {
     Tile(Modifier.fillMaxWidth()) {
         TileTitle("Power")
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            val wakeFill = if (ui.wake == WakeStyle.Solid) colors.accent else Color.Transparent
-            val wakeInk = if (ui.wake == WakeStyle.Solid) colors.onAccent else colors.muted
-            PowerButton(
-                "Wake", R.drawable.ic_bolt, wakeFill, wakeInk, ui.wake != WakeStyle.Disabled,
-                Modifier
-                    .weight(1f)
-                    .then(if (ui.wake == WakeStyle.Solid) Modifier else Modifier.dashedBorder(colors.line, 12.dp)),
-                wake,
-            )
             @Composable
-            fun other(label: String, icon: Int, command: Command, ink: Color = colors.text) {
+            fun onPc(label: String, icon: Int, command: Command, ink: Color = colors.text) {
                 PowerButton(label, icon, colors.raise, ink, ui.enabled, Modifier.weight(1f)) { run(command) }
             }
-            other("Sleep", R.drawable.ic_sleep, Command.Sleep)
-            other("Restart", R.drawable.ic_restart, Command.Restart)
-            other("Shut down", R.drawable.ic_power, Command.ShutDown, colors.danger)
-            other("Lock", R.drawable.ic_lock, Command.Lock)
+            val style = ui.wake
+            // Two buttons and not one that changes: a finger that is down as the PC comes or
+            // goes presses neither.
+            if (style == null) {
+                onPc("Shut down", R.drawable.ic_power, Command.ShutDown, colors.danger)
+            } else {
+                val solid = style == WakeStyle.Solid
+                PowerButton(
+                    "Wake", R.drawable.ic_bolt,
+                    fill = if (solid) colors.accent else Color.Transparent,
+                    ink = if (solid) colors.onAccent else colors.muted,
+                    enabled = style != WakeStyle.Disabled,
+                    Modifier
+                        .weight(1f)
+                        .then(if (solid) Modifier else Modifier.dashedBorder(colors.line, 12.dp)),
+                    wake,
+                )
+            }
+            onPc("Sleep", R.drawable.ic_sleep, Command.Sleep)
+            onPc("Restart", R.drawable.ic_restart, Command.Restart)
+            onPc("Lock", R.drawable.ic_lock, Command.Lock)
         }
     }
 }
@@ -317,20 +364,9 @@ private fun PowerButton(
 private fun Sound(ui: HomeUi, run: (Command) -> Unit, mixer: () -> Unit, modifier: Modifier) {
     val colors = LocalColors.current
     Tile(modifier) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Label("Sound", inter(12.5f, 650), Modifier.weight(1f), colors.muted)
-            if (ui.mixerShown) {
-                Box(
-                    Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable(enabled = ui.enabled, role = Role.Button, onClickLabel = "App volume", onClick = mixer)
-                        .padding(horizontal = 6.dp)
-                        .testTag("mixer"),
-                ) { Label("Apps ›", inter(12.5f, 700), color = colors.accent) }
-            }
-        }
+        LinkedTitle("Sound", "Apps ›", ui.mixerShown, "App volume", "mixer", ui.enabled, mixer)
         if (ui.volumeShown) {
-            VolumeSlider(ui.volume, ui.enabled) { run(Command.SetVolume(it)) }
+            VolumeSlider(ui.volume, ui.enabled, heard = ui.stateAt) { run(Command.SetVolume(it)) }
         } else {
             Spacer(Modifier.height(10.dp))
         }
@@ -347,6 +383,73 @@ private fun Sound(ui: HomeUi, run: (Command) -> Unit, mixer: () -> Unit, modifie
             MediaButton(R.drawable.ic_next, "Next track", ui.enabled, Modifier.weight(1f)) {
                 run(Command.NextTrack)
             }
+        }
+        ui.mic?.let { MicButton(it, run) }
+    }
+}
+
+@Composable
+private fun MicButton(ui: MicUi, run: (Command) -> Unit) {
+    val colors = LocalColors.current
+    val shape = RoundedCornerShape(11.dp)
+    val muted = ui.live && ui.mic.muted
+    val ink = if (muted) colors.danger else colors.text
+    Row(
+        Modifier
+            .padding(top = 8.dp)
+            .fillMaxWidth()
+            .heightIn(min = 40.dp)
+            .clip(shape)
+            .background(if (muted) colors.dangerFill else colors.raise)
+            .then(if (muted) Modifier.border(1.5.dp, colors.danger, shape) else Modifier)
+            .clickable(
+                enabled = ui.live, role = Role.Button,
+                onClickLabel = if (muted) "Unmute the microphone" else "Mute the microphone",
+            ) { run(Command.SetMicMuted(!muted)) }
+            .testTag("mic")
+            .padding(horizontal = 8.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Glyph(if (muted) R.drawable.ic_mic_off else R.drawable.ic_mic, 20.dp, ink)
+        // Out of reach it does not say what may no longer be so.
+        val now = if (!ui.live) "Mic" else if (muted) "Mic muted" else "Mic on"
+        TextUpTo { Label(now, inter(13f, 650), color = ink) }
+    }
+}
+
+/** A tile's title, with a link to all the rest on its right while there is more. */
+@Composable
+private fun LinkedTitle(
+    title: String,
+    link: String,
+    more: Boolean,
+    opens: String,
+    tag: String,
+    enabled: Boolean,
+    open: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LocalColors.current
+    val style = inter(12.5f, 650)
+    // Held back beside the link the title is lower. Its row is not: a third output must not
+    // change the height of the tile. The line grows with its letters, as Android does it.
+    val line = style.lineHeight.value / style.fontSize.value
+    val tall = with(LocalDensity.current) {
+        if (fontScale > BESIDE) ceil(style.fontSize.toPx() * line).toDp() else 0.dp
+    }
+    Row(modifier.heightIn(min = tall), verticalAlignment = Alignment.CenterVertically) {
+        TextUpTo(if (more) BESIDE else Float.MAX_VALUE) {
+            Label(title, style, Modifier.weight(1f), colors.muted, lines = 1)
+        }
+        if (more) {
+            Box(
+                Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(enabled = enabled, role = Role.Button, onClickLabel = opens, onClick = open)
+                    .padding(horizontal = 6.dp)
+                    .testTag(tag),
+            ) { TextUpTo(BESIDE) { Label(link, inter(12.5f, 700), color = colors.accent, lines = 1) } }
         }
     }
 }
@@ -384,34 +487,17 @@ private fun MediaButton(
     ) { Glyph(icon, 20.dp, ink, description) }
 }
 
-private fun outputIcon(name: String): Int =
-    if (listOf("headphone", "headset", "buds", "airpods").any { name.contains(it, ignoreCase = true) }) {
-        R.drawable.ic_headphones
-    } else {
-        R.drawable.ic_speaker
-    }
-
 @Composable
-private fun Outputs(ui: HomeUi, run: (Command) -> Unit, modifier: Modifier) {
-    Tile(modifier) {
-        TileTitle("Output")
+private fun Outputs(ui: HomeUi, run: (Command) -> Unit, all: () -> Unit, modifier: Modifier) {
+    Tile(modifier.testTag("outputs")) {
+        LinkedTitle(
+            "Output", "All ›", ui.outputs.size > ui.outputRows.size, "All sound outputs", "all outputs", ui.enabled, all,
+            Modifier.padding(bottom = 10.dp),
+        )
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            ui.outputs.forEach { output ->
-                Choice(
-                    selected = output.current,
-                    onClick = { run(Command.SetOutput(output.id)) },
-                    enabled = ui.enabled,
-                    modifier = Modifier.fillMaxWidth(),
-                    padding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                ) {
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(9.dp),
-                    ) {
-                        Glyph(outputIcon(output.name), 18.dp)
-                        TextUpTo(1.15f) { Label(output.name, inter(13f, 600), lines = 2) }
-                    }
+            ui.outputRows.forEach { output ->
+                key(output.id) {
+                    OutputChoice(output, ui.enabled, whole = false) { run(Command.SetOutput(output.id)) }
                 }
             }
         }
@@ -551,6 +637,25 @@ private fun PhoneSound(
                 Label(named, inter(12f, 450), Modifier.padding(top = 2.dp), colors.muted)
             }
             SwitchKnob(switch.on == true)
+        }
+    }
+}
+
+@Composable
+private fun OpenAnApp(enabled: Boolean, modifier: Modifier, open: () -> Unit) {
+    Tile(modifier.fillMaxWidth(), padding = PaddingValues(0.dp)) {
+        Row(
+            Modifier
+                .clickable(enabled = enabled, role = Role.Button, onClick = open)
+                .heightIn(min = 60.dp)
+                .testTag("open an app")
+                .padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Glyph(R.drawable.ic_apps, 24.dp)
+            Label("Open an app", inter(14f, 650), Modifier.weight(1f))
+            Glyph(R.drawable.ic_chevron, 20.dp)
         }
     }
 }

@@ -1,8 +1,8 @@
 # Tether
 
-One app for the PC and the phone. This repository holds the app; the PC half is first.
+One app for the PC and the phone. This repository holds both.
 
-## What works now (0.4.0, PC)
+## What works now (PC 0.12.0, phone 0.9.0)
 
 - Icon near the clock with a small menu, one copy at a time, optional start with Windows.
 - Phone audio: the PC plays the phone's sound over Bluetooth, connects by itself at
@@ -13,11 +13,14 @@ One app for the PC and the phone. This repository holds the app; the PC half is 
 - Search also finds pictures by the words in them. Windows' own text reader does it on the
   PC, in a second Tether process that ends when it is done; nothing is sent anywhere.
 - Opens with Win+Alt+V. Taking Win+V over from Windows is opt-in.
-- Phone control: pairing by code, power, sound, screens and lights from the phone.
+- Phone control: pairing by code, power, sound, microphone, screens, lights, touchpad and
+  keyboard from the phone. The phone lists the apps of the PC's Start menu and opens them there
+  (`docs/phone-apps.md`).
+- The phone is an air mouse too: turned in the hand, it moves the PC's pointer. Its preview of
+  the PC's screen goes up to 1440p.
 - Clipboard sync with the paired phone, over the encrypted link on the home network. The
-  PC side is done; the phone app does not sync yet. The protocol is in
-  `docs/sync-protocol.md`.
-- Settings window (dark and light, follows Windows).
+  protocol is in `docs/sync-protocol.md`.
+- Settings window. The theme follows Windows, or is Dark, Black or Light.
 
 ## Layout
 
@@ -29,7 +32,8 @@ One app for the PC and the phone. This repository holds the app; the PC half is 
 | `crates/tether-win` | Windows calls: Bluetooth audio, clipboard, shortcut, paste, Win+V. |
 | `app` | The Tauri app: tray, popup, settings window, installer. |
 | `app/ui-test` | Checks of the pages in a browser, with the app part faked. |
-| `ci` | The check that installs and drives the app on a Windows machine. |
+| `android` | The phone app. |
+| `ci` | The check that installs and drives the app on a Windows machine, and the one that asks a phone whether it accepts a release APK. |
 
 ## Build
 

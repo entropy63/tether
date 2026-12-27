@@ -46,7 +46,7 @@ class RingTarget(val identity: ByteArray, val record: String) {
  */
 class RingLoop(
     private val port: RingPort,
-    /** `null`: not paired, or not on the home Wi-Fi. */
+    /** `null`: not paired, no network, or on mobile data with the screen off. */
     private val target: () -> RingTarget?,
     /** Changes with every new pairing; `null` without one. */
     private val stamp: () -> String?,

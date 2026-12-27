@@ -293,6 +293,31 @@
     $("phone-help").textContent = phonesError || "Plays its sound through this PC.";
   }
 
+  /* ---------- Theme ---------- */
+
+  // One choice is saved at a time. Of those made meanwhile (a held arrow key) only the
+  // newest is saved after it, and only then is the saved one shown.
+  let saving = false;
+  let newest = null;
+
+  function renderTheme() {
+    if (saving) return;
+    for (const radio of document.getElementsByName("theme")) radio.checked = radio.value === state.settings.theme;
+  }
+
+  async function chooseTheme(theme) {
+    newest = theme;
+    if (saving) return;
+    saving = true;
+    while (newest) {
+      const next = newest;
+      newest = null;
+      await call("set_theme", { theme: next });
+    }
+    saving = false;
+    renderTheme();
+  }
+
   function apply(next) {
     state = next;
     const a = state.settings.audio;
@@ -301,6 +326,7 @@
     $("paused").setAttribute("aria-checked", String(a.paused));
     $("start").setAttribute("aria-checked", String(state.settings.start_with_windows));
     $("version").textContent = state.version;
+    renderTheme();
 
     $("dot").className = "dot" + (s.kind === "connected" ? " ok" : s.kind === "waiting" || s.kind === "connecting" ? " warn" : "");
     $("status-text").textContent = s.text;
@@ -346,6 +372,10 @@
   toggle("auto", "auto_connect");
   toggle("paused", "paused");
   toggle("start", "start_with_windows");
+
+  for (const radio of document.getElementsByName("theme")) {
+    radio.addEventListener("change", () => chooseTheme(radio.value));
+  }
 
   function clipSwitch(id, name) {
     $(id).addEventListener("click", () => {

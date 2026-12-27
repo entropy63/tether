@@ -1,6 +1,7 @@
 //! Messages. Everything the phone can ask for is in [`Request`] and [`Command`];
 //! there is no message that carries text to be run.
 
+use base64::Engine;
 use serde::{Deserialize, Serialize};
 
 /// The fixed list of things the phone can make the PC do.
@@ -36,6 +37,15 @@ pub enum Command {
     SetLights {
         on: bool,
     },
+    /// Change the display scale of the screen at `x`, `y` to one of its
+    /// [`ScreenScale::choices`]. It goes back unless [`Command::KeepScale`] follows.
+    SetScale {
+        x: i32,
+        y: i32,
+        percent: u16,
+    },
+    /// The scale just set is good.
+    KeepScale,
     SetTvMode {
         on: bool,
     },
@@ -60,6 +70,18 @@ pub enum Command {
         id: String,
         muted: bool,
     },
+    /// The microphone, 0 to 100. Only to a PC whose [`State::mic`] is there.
+    SetMicVolume {
+        percent: u8,
+    },
+    SetMicMuted {
+        muted: bool,
+    },
+    /// Open one app of the PC's Start menu. `id` must be one the PC listed
+    /// ([`Request::Apps`]). Only to a PC whose [`State::apps`] is true.
+    OpenApp {
+        id: String,
+    },
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,6 +89,7 @@ pub enum Command {
 pub enum MouseButton {
     Left,
     Right,
+    Middle,
 }
 
 /// A key that is held while others are pressed ([`InputEvent::Hold`]).
@@ -158,6 +181,10 @@ pub enum InputEvent {
     Move {
         dx: i32,
         dy: i32,
+        /// How many milliseconds the finger took: the PC spreads the move over them.
+        /// Left out, it is made at once. Only for a PC whose [`State::smooth`] is true.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        over: Option<u16>,
     },
     /// Turn the wheel: 120 is one notch, positive is away from the person (up).
     Scroll {
@@ -187,7 +214,29 @@ pub enum InputEvent {
     Text {
         text: String,
     },
+    /// One finger of a touch screen, `id` telling the fingers apart. `x` and `y` are
+    /// desktop pixels, worked out from the screen the phone is being shown
+    /// ([`crate::screen::Screen`]). Lifted by the PC like a held button.
+    Touch {
+        id: u8,
+        phase: TouchPhase,
+        x: i32,
+        y: i32,
+    },
 }
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TouchPhase {
+    Down,
+    Move,
+    Up,
+}
+
+/// Most fingers at once.
+pub const MAX_FINGERS: u8 = 10;
+/// Farthest a finger can be from the main screen's corner.
+const MAX_DESKTOP: u32 = 100_000;
 
 /// Most events in one message.
 pub const MAX_INPUT_EVENTS: usize = 128;
@@ -195,14 +244,23 @@ pub const MAX_INPUT_EVENTS: usize = 128;
 pub const MAX_INPUT_TEXT: usize = 512;
 /// Farthest one pointer move goes, on each axis.
 pub const MAX_MOVE: i32 = 5_000;
+/// Longest time one pointer move may say it took, in milliseconds.
+pub const MAX_OVER: u16 = 1_000;
 /// Most wheel travel in one event (20 notches).
 pub const MAX_SCROLL: i32 = 2_400;
 
 impl InputEvent {
     pub fn is_valid(&self) -> bool {
         match self {
-            InputEvent::Move { dx, dy } => dx.unsigned_abs() <= MAX_MOVE as u32 && dy.unsigned_abs() <= MAX_MOVE as u32,
+            InputEvent::Move { dx, dy, over } => {
+                dx.unsigned_abs() <= MAX_MOVE as u32
+                    && dy.unsigned_abs() <= MAX_MOVE as u32
+                    && over.is_none_or(|o| o <= MAX_OVER)
+            }
             InputEvent::Scroll { dy } => dy.unsigned_abs() <= MAX_SCROLL as u32,
+            InputEvent::Touch { id, x, y, .. } => {
+                *id < MAX_FINGERS && x.unsigned_abs() <= MAX_DESKTOP && y.unsigned_abs() <= MAX_DESKTOP
+            }
             // New lines and tabs are keys; no other control character is typed.
             InputEvent::Text { text } => !text.is_empty() && !text.chars().any(char::is_control),
             _ => true,
@@ -226,6 +284,7 @@ impl InputEvent {
 impl std::fmt::Debug for InputEvent {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
+            InputEvent::Touch { .. } => "Touch",
             InputEvent::Move { .. } => "Move",
             InputEvent::Scroll { .. } => "Scroll",
             InputEvent::Button { .. } => "Button",
@@ -319,6 +378,14 @@ pub struct PhoneMedia {
     pub playing: bool,
 }
 
+/// The phone's battery, sent beside its media sound.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Battery {
+    /// 0 to 100.
+    pub percent: u8,
+    pub charging: bool,
+}
+
 /// One thing the person at the PC wants the phone's media to do.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(tag = "do", rename_all = "snake_case")]
@@ -368,6 +435,149 @@ pub const MAX_APP_ID: usize = 200;
 /// short, so that the PC soon stops looking once the menu is closed.
 pub const MAX_MIXER_WAIT_SECS: u32 = 30;
 
+/// One app of the PC's Start menu.
+#[derive(Serialize, Deserialize, Clone, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct AppEntry {
+    /// 16 hex digits, the same after a restart of the PC. Opaque to the phone.
+    pub id: String,
+    pub name: String,
+    /// Another number when the icon may be another one.
+    pub stamp: u32,
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
+pub struct AppList {
+    /// Says whether the list is the same one; never 0.
+    pub rev: u64,
+    pub apps: Vec<AppEntry>,
+}
+
+/// The picture of one app.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
+pub struct AppIcon {
+    pub id: String,
+    /// A PNG of 96 x 96 in base64; `None` for an app without a picture and for an
+    /// id that is not in the list.
+    pub png: Option<String>,
+}
+
+/// Most apps in an [`AppList`].
+pub const MAX_APPS: usize = 400;
+/// Longest name of an app, in characters.
+pub const MAX_APP_NAME: usize = 64;
+/// Most icons a phone may ask for at once.
+pub const MAX_ICONS: usize = 12;
+/// Largest picture, in bytes before base64.
+pub const MAX_ICON_PNG: usize = 40 * 1024;
+/// What the list, or the icons, may take of a frame: the rest is for what is around them.
+const APPS_ROOM: usize = crate::frame::MAX_FRAME - 256;
+
+/// Whether this looks like the id of an app: 16 small hex digits.
+pub fn is_app_id(id: &str) -> bool {
+    id.len() == 16 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// How much room a character takes in JSON, at most.
+fn json_len(c: char) -> usize {
+    match c {
+        '"' | '\\' => 2,
+        c if c.is_control() => 6,
+        c => c.len_utf8(),
+    }
+}
+
+impl AppList {
+    /// Make it fit to send and to show: at most [`MAX_APPS`], clean names, and all of
+    /// it in one message. If it is still too much, the longest names get shorter, all
+    /// to the same length and only as far as needed; no app is left out for it.
+    pub fn fit(&mut self) {
+        self.apps.truncate(MAX_APPS);
+        let mut taken = 0;
+        let mut names = Vec::with_capacity(self.apps.len());
+        for app in &mut self.apps {
+            app.name = crate::store::clean_text(&app.name, MAX_APP_NAME, "App");
+            names.push(app.name.chars().map(json_len).sum::<usize>());
+            // What is around the name, with the longest stamp.
+            taken += r#"{"id":"","name":"","stamp":4294967295},"#.len() + app.id.len();
+        }
+        let room = APPS_ROOM.saturating_sub(taken);
+        if names.iter().sum::<usize>() <= room {
+            return;
+        }
+        // The greatest length a name may have: `low` fits, `high` does not.
+        let fits = |most: usize| names.iter().map(|n| *n.min(&most)).sum::<usize>() <= room;
+        let (mut low, mut high) = (0, names.iter().copied().max().unwrap_or(0));
+        while low + 1 < high {
+            let middle = (low + high) / 2;
+            if fits(middle) {
+                low = middle;
+            } else {
+                high = middle;
+            }
+        }
+        for (app, length) in self.apps.iter_mut().zip(names) {
+            if length > low {
+                let mut left = low;
+                let whole = |c: &char| {
+                    let fits = json_len(*c) <= left;
+                    left -= if fits { json_len(*c) } else { left };
+                    fits
+                };
+                app.name = app.name.chars().take_while(whole).collect::<String>().trim_end().to_string();
+            }
+        }
+    }
+}
+
+impl AppIcon {
+    /// `png` as the bytes of the file. One that is too large is none.
+    pub fn new(id: &str, png: Option<&[u8]>) -> Self {
+        let png = png.filter(|p| p.len() <= MAX_ICON_PNG);
+        Self { id: id.into(), png: png.map(|p| base64::engine::general_purpose::STANDARD.encode(p)) }
+    }
+}
+
+/// As many of the first ones as fit in one message, and always at least one: a
+/// picture that never fits is left out of its icon.
+pub fn fit_icons(mut icons: Vec<AppIcon>) -> Vec<AppIcon> {
+    let mut left = APPS_ROOM;
+    let mut fit = 0;
+    for icon in &mut icons {
+        let around = r#"{"id":"","png":null},"#.len() + icon.id.len();
+        if fit == 0 && icon.png.as_ref().is_some_and(|p| p.len() + around > left) {
+            icon.png = None;
+        }
+        let size = around + icon.png.as_ref().map_or(0, String::len);
+        if size > left {
+            break;
+        }
+        left -= size;
+        fit += 1;
+    }
+    icons.truncate(fit);
+    icons
+}
+
+/// Never print which apps the person has.
+impl std::fmt::Debug for AppEntry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "AppEntry {}", self.id)
+    }
+}
+
+impl std::fmt::Debug for AppList {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "AppList of {}", self.apps.len())
+    }
+}
+
+impl std::fmt::Debug for AppIcon {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "AppIcon {} {}", self.id, if self.png.is_some() { "with a picture" } else { "without" })
+    }
+}
+
 /// Longest a phone may ask the PC to hold a [`Request::Wait`], in seconds.
 pub const MAX_WAIT_SECS: u32 = 120;
 
@@ -379,11 +589,15 @@ impl Command {
     pub fn is_valid(&self) -> bool {
         match self {
             Command::StartTimer { minutes, .. } => (1..=MAX_TIMER_MINUTES).contains(minutes),
-            Command::SetVolume { percent } => *percent <= 100,
+            Command::SetVolume { percent } | Command::SetMicVolume { percent } => *percent <= 100,
             Command::SetOutput { id } => !id.is_empty() && id.len() <= 512,
             Command::SetTvSettings { sound: Some(id), .. } => !id.is_empty() && id.len() <= 512,
             Command::SetAppVolume { id, percent } => !id.is_empty() && id.len() <= MAX_APP_ID && *percent <= 100,
             Command::SetAppMuted { id, .. } => !id.is_empty() && id.len() <= MAX_APP_ID,
+            Command::OpenApp { id } => is_app_id(id),
+            Command::SetScale { x, y, percent } => {
+                x.unsigned_abs() <= MAX_DESKTOP && y.unsigned_abs() <= MAX_DESKTOP && (100..=500).contains(percent)
+            }
             _ => true,
         }
     }
@@ -461,11 +675,44 @@ pub struct AudioOutput {
     pub current: bool,
 }
 
+/// The PC's microphone: Windows' default one, and the default one for calls when that is
+/// another. `muted` only when every one Tether would mute is muted.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct Mic {
+    /// 0 to 100, of the default one.
+    pub volume: u8,
+    pub muted: bool,
+}
+
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TimerState {
     pub then: TimerAction,
     pub total_secs: u32,
     pub remaining_secs: u32,
+}
+
+/// The Windows display scale of one screen, by its corner on the desktop as in
+/// [`crate::screen::Screen`].
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct ScreenScale {
+    pub x: i32,
+    pub y: i32,
+    /// In use now.
+    pub percent: u16,
+    /// What Windows suggests for this screen.
+    pub recommended: u16,
+    /// What it lists for it; only these can be set.
+    pub choices: Vec<u16>,
+    /// Set from a phone and not yet kept.
+    pub undo: Option<ScaleUndo>,
+}
+
+/// The scale goes back to `percent` in `secs` seconds unless it is kept.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ScaleUndo {
+    pub percent: u16,
+    pub secs: u8,
 }
 
 /// What the PC is like now. `None` means "this PC cannot do or tell that", and the
@@ -494,12 +741,30 @@ pub struct State {
     pub mixer: bool,
     /// The PC can hold Ctrl, Alt, Shift and Win ([`InputEvent::Hold`]).
     pub modifiers: bool,
+    /// The PC can spread a pointer move over the time it took (`over` of
+    /// [`InputEvent::Move`]).
+    pub smooth: bool,
+    /// The PC has a middle mouse button ([`MouseButton::Middle`]).
+    pub middle: bool,
+    /// [`Request::Screen`] may ask for 1440 lines: an older PC refuses that height.
+    pub p1440: bool,
     /// What TV mode does ([`Command::SetTvSettings`]); `None` from an older PC.
     pub tv_settings: Option<TvSettings>,
     /// Shown while TV mode is on.
     pub tv_note: Option<TvNote>,
     /// [`Request::Wait`] also answers when [`State::phone_audio_paused`] changes.
     pub audio_watch: bool,
+    /// Whether the phone may watch this PC's screen ([`Request::Screen`]): `None`
+    /// when it cannot at all, `Some(false)` while the switch on the PC is off.
+    pub screen: Option<bool>,
+    /// Only for a phone that may use the mouse and keyboard; empty when Windows
+    /// does not tell.
+    pub scales: Vec<ScreenScale>,
+    /// `None` from an older PC and from one without a microphone.
+    pub mic: Option<Mic>,
+    /// The phone may list and open the PC's apps ([`Request::Apps`]): the PC can, and
+    /// phones may use its mouse and keyboard.
+    pub apps: bool,
 }
 
 /// How to wake the PC: read by the PC itself and stored on the phone.
@@ -516,7 +781,14 @@ pub struct PcInfo {
     pub protocol: u32,
     pub pc_name: String,
     pub wake: Vec<WakeTarget>,
+    /// Addresses that also work away from home, on the same port: the PC's
+    /// Tailscale IPv4 (100.64.0.0/10) and, if known, its full MagicDNS name
+    /// (`pc.tailnet.ts.net`). At most [`MAX_AWAY`]; empty when the PC has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub away: Vec<String>,
 }
+
+pub const MAX_AWAY: usize = 4;
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -565,6 +837,11 @@ pub enum Request {
     Sync {
         body: serde_json::Value,
     },
+    /// Watch the screen. The connection that asks carries only the video from
+    /// then on (see [`crate::screen`]).
+    Screen {
+        ask: crate::screen::ScreenAsk,
+    },
     /// Mouse and keyboard.
     Input {
         events: Vec<InputEvent>,
@@ -585,6 +862,10 @@ pub enum Request {
     /// The phone's media sound changed. See `docs/phone-sound.md`.
     MediaReport {
         media: PhoneMedia,
+        /// Sent with every report, also when only the battery changed. An older
+        /// PC does not look at it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        battery: Option<Battery>,
     },
     /// Answered when the PC has something for the phone's media to do, or after
     /// `secs` seconds.
@@ -595,6 +876,15 @@ pub enum Request {
     MixerWait {
         secs: u32,
         seen: u64,
+    },
+    /// The apps of the PC's Start menu. Answered at once. See `docs/phone-apps.md`.
+    Apps {
+        /// The list the phone has, 0 for none.
+        seen: u64,
+    },
+    /// Their pictures, at most [`MAX_ICONS`] at once.
+    AppIcons {
+        ids: Vec<String>,
     },
 }
 
@@ -608,11 +898,14 @@ impl std::fmt::Debug for Request {
             Request::Run { command } => write!(f, "Run {command:?}"),
             Request::Sync { .. } => f.write_str("Sync"),
             Request::Input { .. } => f.write_str("Input"),
+            Request::Screen { .. } => f.write_str("Screen"),
             Request::Stats => f.write_str("Stats"),
             Request::Wait { .. } => f.write_str("Wait"),
             Request::MediaReport { .. } => f.write_str("MediaReport"),
             Request::MediaWait { .. } => f.write_str("MediaWait"),
             Request::MixerWait { .. } => f.write_str("MixerWait"),
+            Request::Apps { .. } => f.write_str("Apps"),
+            Request::AppIcons { .. } => f.write_str("AppIcons"),
         }
     }
 }
@@ -620,6 +913,13 @@ impl std::fmt::Debug for Request {
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Response {
+    /// The video follows.
+    Screen {
+        info: crate::screen::ScreenInfo,
+    },
+    NoScreen {
+        why: crate::screen::ScreenNo,
+    },
     Info {
         info: PcInfo,
     },
@@ -651,12 +951,22 @@ pub enum Response {
     Mixer {
         mixer: Option<Mixer>,
     },
+    Apps {
+        /// `None`: still the list the phone has.
+        list: Option<AppList>,
+    },
+    AppIcons {
+        /// In the order asked, as many as fit: ask again for the rest.
+        icons: Vec<AppIcon>,
+    },
 }
 
 /// Never print what is being synced.
 impl std::fmt::Debug for Response {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Response::Screen { .. } => f.write_str("Screen"),
+            Response::NoScreen { why } => write!(f, "NoScreen {why:?}"),
             Response::Info { info } => write!(f, "Info {info:?}"),
             Response::State { state } => write!(f, "State {state:?}"),
             Response::Refused { why } => write!(f, "Refused {why:?}"),
@@ -666,6 +976,8 @@ impl std::fmt::Debug for Response {
             Response::Wait { ring, .. } => write!(f, "Wait {ring:?}"),
             Response::Media { actions } => write!(f, "Media {actions:?}"),
             Response::Mixer { .. } => f.write_str("Mixer"),
+            Response::Apps { .. } => f.write_str("Apps"),
+            Response::AppIcons { .. } => f.write_str("AppIcons"),
         }
     }
 }

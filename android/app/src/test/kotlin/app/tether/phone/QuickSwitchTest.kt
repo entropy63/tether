@@ -94,17 +94,17 @@ class QuickSwitchTest {
     @Test
     fun the_running_notification_has_both_switches_once_the_pc_has_said() {
         val notices = Notices(app)
-        assertEquals(listOf("Sync off", "Audio off"), labels(notices.service(SyncStatus.Synced, audioOn = true)))
-        assertEquals(listOf("Sync off", "Audio on"), labels(notices.service(SyncStatus.Synced, audioOn = false)))
-        assertEquals(listOf("Sync off"), labels(notices.service(SyncStatus.Synced, audioOn = null)))
+        assertEquals(listOf("Hide", "Sync off", "Audio off"), labels(notices.service(SyncStatus.Synced, audioOn = true)))
+        assertEquals(listOf("Hide", "Sync off", "Audio on"), labels(notices.service(SyncStatus.Synced, audioOn = false)))
+        assertEquals(listOf("Hide", "Sync off"), labels(notices.service(SyncStatus.Synced, audioOn = null)))
         // Away, what was last said may be old.
-        assertEquals(listOf("Sync off"), labels(notices.service(SyncStatus.Waiting, audioOn = true)))
+        assertEquals(listOf("Hide", "Sync off"), labels(notices.service(SyncStatus.Waiting, audioOn = true)))
     }
 
     @Test
     fun a_locked_phone_is_unlocked_before_either_button_acts() {
         val notification = Notices(app).service(SyncStatus.Synced, audioOn = true)
-        assertTrue(notification.actions.all { it.isAuthenticationRequired })
+        assertEquals(listOf("Sync off", "Audio off"), notification.actions.filter { it.isAuthenticationRequired }.map { it.title })
     }
 
     @Test

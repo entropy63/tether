@@ -25,6 +25,34 @@ uses Win+V and uninstalls. What it cannot show:
 - A PC whose language has no "optical character recognition" installed: pictures are left
   unread, and search does not find them by their words.
 
+## Opening apps from the phone
+
+Listing and icons were read from one real Windows 11 PC, and one desktop program was started
+by its Start menu entry on a hidden desktop. What that did not show:
+
+- That the new window comes to the front of the others.
+- Starting an app from the Store, a game from a shop, or a program that needs
+  administrator rights (Windows' question should show on the PC).
+- That Windows' question about administrator rights reads as a locked PC (`unavailable`), and
+  that a start that fails after 3 seconds is not told to the phone: both are meant so.
+- A really locked PC, and entries whose files are on a network drive that is away: both are
+  tested with a pretend PC only.
+- A Windows part that hangs only after its answer, while its thread ends: that thread keeps one
+  of the six places for reading, or for opening, until Tether is started again.
+- Entries in other languages called "Hilfe" or "Désinstaller": those with a document or an
+  uninstaller behind them are left out, the others stay.
+
+## Screen preview in 1440p
+
+The PC's half was tried on one Windows 11 PC with a 3840 x 2160 screen, sending to nobody.
+The phone's half is tested with a pretend PC and without its video decoder. Only a real phone shows:
+
+- That it decodes 2560 x 1440 at 30 and 60 frames a second, without a growing delay. Any phone
+  has the choice; one whose decoder cannot do it stays at "Connecting…".
+- Whether it looks sharper than 1080p, in the small picture, in Fit and in Fill.
+- Whether home Wi-Fi and Tailscale carry 13.6 Mbit/s, and what it costs the phone's battery.
+- Screens wider than 16:9: at 1440 lines they are wider than 2560.
+
 ## Clipboard sync
 
 The rules run on two histories in one process and over the real encrypted link on one
@@ -120,6 +148,13 @@ whether its state really follows the sound is itself untested.
 - Never used with a real phone: how quickly a change shows, and whether the names
   match what Windows' own mixer shows.
 
+## The PC's microphone
+
+- The rules are tested with a pretend PC and plain values. No test mutes or sets a real
+  microphone; `cargo test -p tether-control --test windows_read -- --ignored` only reads it.
+- Muting and setting on a real PC, also with another microphone chosen for calls, and
+  with one that has a mute button of its own.
+
 ## Held keys from the phone (0.8.0)
 
 - The rules are tested with a pretend PC. `ci/keys-check.ps1` (with the input-probe
@@ -129,7 +164,7 @@ whether its state really follows the sound is itself untested.
 
 ## Memory on a real PC (open)
 
-- Tether 0.6.0 on Ali's main PC held 251 MB in 8 processes (tether 27 MB, 7 web view
+- Tether 0.6.0 on the main PC held 251 MB in 8 processes (tether 27 MB, 7 web view
   helpers), at 0% processor. Whether a window was open is not known.
 - From the code: the popup's window lives as long as Tether, so its helpers always
   do. The settings window is destroyed when closed, and nothing else makes a window.
@@ -161,3 +196,114 @@ show that:
 - The uninstaller's offer to remove the firewall rule, and its permission prompt. A silent
   or passive uninstall leaves the rule.
 
+
+## Phone controls at the tray, away from home, sending a file (0.10.0)
+
+The page is tested in a browser with a stand-in, the placement and sync rules on
+Linux. The window itself needs real Windows (Wine has no WebView2):
+
+- Left click opens the controls beside the icon, second click, Esc and a click
+  elsewhere close them; right click still shows the menu; from the hidden-icons box.
+- Placement with scaling, a second screen and an auto-hiding taskbar.
+- Opening the icon from the keyboard (Win+B, Enter).
+- "Send a file": the Open box, and a real phone fetching the file.
+- "Clipboard history" from the controls pasting into the program that was in front.
+- A phone reaching the PC over Tailscale: the firewall rule, and Windows' profile
+  for Tailscale's adapter. No Tailscale network is available to the tests.
+
+## 0.10.1
+- Following the window in front (`SetWinEventHook`) has only its rules tested. Not
+  tried on real Windows: whether an administrator program's window is reported to it,
+  virtual desktops, and pasting after Alt+Tab.
+- The popup's background colour, against the white strip in its first frame.
+
+The 0.10.1 build passed a check on real Windows (update from 0.9.4, pasting from the
+popup by mouse and keyboard, first frame). Still not tried there:
+
+- Copy-only after every window is minimised.
+- The same paste with the icon on the taskbar itself, not in the hidden-icons box.
+- A real click on the bare desktop before opening the popup (the check gave the
+  desktop the focus another way).
+
+## Touchpad, preview and notification (PC 0.11.0, phone 0.8.0 and 0.8.1)
+
+The rules are tested alone and over the real link on one machine; the screens as pictures.
+Only the real phone and PC show:
+
+- Whether a smooth pointer feels better on mobile data, and whether 200 ms is right.
+- Pinching at 24 dp a notch, and what programs do with Ctrl and the wheel. A thumb that rests
+  on the touch area keeps two other fingers from pinching.
+- Whether three fingers are caught within 300 ms, and that Samsung leaves them to the app.
+- Android's edge gestures against the touch area, the handles of Arrange and full screen.
+- The vibration when a row is lifted and changes places, and what TalkBack says there.
+- How Fill slides, how sharp it is, the fading buttons, and a text field under the keyboard.
+- The notification: that one Clear all, with sync idle, brings the second one at once; Hide on
+  a locked phone; and over days, since One UI may treat a notice that comes back in its own way.
+- The folded notification (0.8.1): Samsung's colours and room around the three icons, whether they
+  are easy to hit beside the arrow that unfolds it, and that they go in time on a locked phone.
+- Hide on the service's own notice (0.8.1): whether Android lets it go, or it asks to be swiped
+  away; and that the swipe then hides it.
+- Hide on the service's own notice on a locked phone (0.8.1): the line "Unlock, then swipe away to
+  hide it", that it changes with the unlocking, and that the swipe then hides it.
+- The notification in the signed, shrunk build (0.8.1): its folded view, icons and words are found
+  by the system from outside the app; the tests use the build that is not shrunk.
+- Sensitivity up to 400% (0.8.1): how it feels over two screens side by side, whether slow moves
+  are still exact enough, and how easily the thumb sets one step (about 8 dp each). If Windows'
+  "Enhance pointer precision" is on, it makes fast moves go farther still.
+- The small picture from edge to edge (0.8.1) with real video, and whether a touch area of about
+  100 dp under it is enough.
+- A click while the smooth pointer still glides: the rest of the way goes as one step, which
+  Windows' "Enhance pointer precision" may make longer than it was.
+
+## Microphone, Black and the power button (PC 0.11.0, phone 0.8.0)
+
+- Muting and setting a real microphone, two different default microphones (one for calls),
+  a PC without one, and a program that sets its own level. A program set by hand to a third
+  microphone still hears while the phone says "Mic muted".
+- Black on a real AMOLED screen, and the start picture on a phone. On the PC a card on black
+  is very faint (1.08:1), and names wrap in a narrow window.
+- The PC app itself with a theme: a flash in the first frame, Windows changing between light
+  and dark while the window is open, a bar that opens during a change, and a screen reader.
+- Windows' own high contrast. The on/off switches do not show their state there; that is older.
+- Shut down turning into Wake while a real PC goes off.
+
+## Air mouse (phone 0.9.0)
+
+The sums, the fingers, everything that stops it and the volume buttons are tested with a made-up
+sensor. Only a real phone and PC show:
+
+- How it feels: whether 30 degrees across the screen at 100% is right, whether the pointer rests
+  when the hand does, and whether slow and quick turns go as far as one expects. The numbers are
+  at the top of `AirPointer.kt`, those of the tap in `AirMouse.kt`.
+- The real gyroscope: how much it drifts and how often it reports, a phone without Android's
+  gravity sensor, and which way is up while lying down with the phone held overhead.
+- The pointer at the moment of a tap: whether 60 ms are enough for the shake of the finger.
+- The trembling of a real hand against `TREMBLE` in `AirPointer.kt`: too low and the pointer creeps
+  while the hand rests, too high and slow aiming sticks.
+- Which way is up when Hold begins far overhead, about 130 degrees and more, and with the phone
+  rolled on its side and pointing more than about 65 degrees up.
+- That the phone's screen stays as it is while the phone is rolled in the hand with auto-rotate on,
+  comes back to that after the full preview and after another app, and turns again after the air
+  mouse is switched off.
+- The volume buttons on a Samsung: that no volume bar shows, and that both held at once do
+  not do something of Android's own.
+- A call that comes in, by the phone and by another app, and that the volume buttons then
+  silence it.
+- What TalkBack says at the circle, and that its Start and Stop are found.
+- What an hour of it takes from the battery.
+- That Toggle ends two minutes after the phone is put down: on the table a real sensor has to be
+  quiet enough for no step at all.
+- The screen's direction after Android ended the app behind another one, with the full preview or
+  the air mouse open before.
+
+## Keys while typing (phone 0.9.0)
+
+The slide of the keyboard is played in the tests as Android's own calls. Only a real phone shows:
+
+- Samsung's keyboard and Gboard, each with its own height, row of suggestions and speed: that the
+  page changes once, at the start of the slide, and that nothing on it is under the keyboard.
+- A floating keyboard and a split one: that the page stays and the bar says "Hide keyboard".
+- The thin strip that some keyboards show beside a hardware keyboard, below 100 dp: the page stays.
+- The slide with live video above the touch area: no stutter and no black picture. Also Android's
+  Back gesture stopped half way.
+- TalkBack: where it goes when the top bar and the button change places, and what it reads there.

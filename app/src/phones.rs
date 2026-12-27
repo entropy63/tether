@@ -23,11 +23,12 @@ use tether_control::{
     firewall, net, public_network, run_as_administrator, Controller, Hooks, LightsSetting, Machine, SystemMachine,
 };
 use tether_core::StatusKind;
-use tether_link::types::{MediaAction, TvLights, TvNote, TvScreen, TvSound};
-use tether_link::{CommandError, Fingerprint, Identity, PhoneStore, Server, ServerOptions};
+use tether_link::screen::{ScreenAsk, ScreenNo, ScreenSource};
+use tether_link::types::{MediaAction, PhoneMedia, TvLights, TvNote, TvScreen, TvSound};
+use tether_link::{CommandError, Fingerprint, Handler, Identity, PhoneStore, Server, ServerOptions};
 use tether_win::Dpapi;
 
-use crate::{commands, popup, tray, window, App};
+use crate::{commands, popup, screen, tray, window, App};
 
 /// Tells the settings page to look again.
 const EVENT: &str = "phones";
@@ -62,6 +63,14 @@ impl Hooks for AppHooks {
 
     fn input_allowed(&self) -> bool {
         !run_as_administrator()
+    }
+
+    fn screen_allowed(&self) -> Option<bool> {
+        cfg!(windows).then(screen::allowed)
+    }
+
+    fn screen(&self, ask: &ScreenAsk) -> Result<Box<dyn ScreenSource>, ScreenNo> {
+        screen::open(&self.0, ask)
     }
 
     fn sync(&self, body: Value) -> Option<Value> {
@@ -160,6 +169,19 @@ pub struct SoundView {
     playing: Option<bool>,
 }
 
+/// The one phone the tray controls show.
+#[derive(Serialize, Default)]
+pub struct TrayPhone {
+    pub paired: bool,
+    pub connected: bool,
+    pub id: String,
+    pub name: String,
+    pub battery: Option<u8>,
+    pub charging: bool,
+    /// Only while the phone is there to take what is pressed.
+    pub media: Option<PhoneMedia>,
+}
+
 #[derive(Serialize)]
 pub struct CodeView {
     picture: String,
@@ -182,6 +204,8 @@ pub struct PhonesView {
     lights: Option<LightsSetting>,
     tv: TvView,
     key_lost: bool,
+    /// The phone may watch the screen.
+    screen: bool,
     /// Asked for a code, but the firewall rule has to be allowed first.
     need_rule: bool,
     /// Phones are paired but the rule is gone, so nothing is listening for them.
@@ -189,6 +213,8 @@ pub struct PhonesView {
     /// No phone is paired and the rule is still there.
     rule_left: bool,
     public_network: bool,
+    /// This PC is on Tailscale, but its firewall rules are from before 0.10.0.
+    away_missing: bool,
 }
 
 /// What TV mode does, and what it can be told to do.
@@ -303,6 +329,32 @@ impl Phones {
         tray::set_sound(&self.app, sound.as_ref().map(|s| (s.connected, s.muted == Some(true))));
     }
 
+    /// The phone whose sound is controlled; else one that is connected, else the
+    /// first that is paired.
+    pub fn tray_phone(&self) -> TrayPhone {
+        let connected = self.connected();
+        let sound = self.controller.phone_sound();
+        let phones: Vec<(Fingerprint, String)> =
+            self.store().phones().iter().map(|p| (p.fingerprint, p.name.clone())).collect();
+        let is_connected = |id: Fingerprint| connected.iter().any(|c| c.0 == id);
+        let chosen = sound
+            .and_then(|s| phones.iter().find(|p| p.0 == s.phone))
+            .filter(|p| is_connected(p.0))
+            .or_else(|| phones.iter().find(|p| is_connected(p.0)))
+            .or_else(|| phones.first());
+        let Some((phone, name)) = chosen else { return TrayPhone::default() };
+        let battery = self.controller.phone_battery(*phone).filter(|_| is_connected(*phone));
+        TrayPhone {
+            paired: true,
+            connected: is_connected(*phone),
+            id: phone.to_hex(),
+            name: name.clone(),
+            battery: battery.map(|b| b.percent),
+            charging: battery.is_some_and(|b| b.charging),
+            media: sound.filter(|s| s.phone == *phone && s.reachable).and_then(|s| s.media),
+        }
+    }
+
     /// `None` until a paired phone has said it can, so nothing is shown for one
     /// that cannot.
     fn sound(&self) -> Option<SoundView> {
@@ -343,6 +395,7 @@ impl Phones {
             // The window may be gone by the time this runs; that is fine.
             let _ = self.app.emit_to(window::LABEL, SOUND, ());
         }
+        popup::phone_changed(&self.app);
         self.update_tray();
     }
 
@@ -481,8 +534,13 @@ impl Phones {
             rule_missing: !phones.is_empty() && !allowed,
             rule_left: phones.is_empty() && code.is_none() && allowed,
             public_network: public_network(),
+            away_missing: allowed
+                && !phones.is_empty()
+                && !self.controller.away_addresses().is_empty()
+                && !exe().is_ok_and(|exe| firewall::allows_away(&exe)),
             lights: self.controller.lights_setting(),
             tv: self.tv_view(),
+            screen: screen::allowed(),
             question: self.approval.question().map(|q| QuestionView { id: q.id, name: q.name }),
             phones,
             code,
@@ -712,6 +770,19 @@ pub fn phones_allow(phones: State<'_, Phones>) -> Result<PhonesView, String> {
     Ok(phones.view(false))
 }
 
+/// "Allow Tailscale": write the rules again, with the one for away from home.
+#[tauri::command(async)]
+pub fn phones_allow_away(phones: State<'_, Phones>) -> Result<PhonesView, String> {
+    let exe = exe()?;
+    if !firewall::allows_away(&exe) {
+        firewall::add(&exe).map_err(|e| {
+            firewall_message(e, "Windows did not get permission, so the phone can reach this PC at home only.")
+        })?;
+    }
+    phones.settle(&mut phones.link());
+    Ok(phones.view(false))
+}
+
 #[tauri::command(async)]
 pub fn phones_cancel(phones: State<'_, Phones>) -> PhonesView {
     phones.close(&mut phones.link());
@@ -783,6 +854,24 @@ pub fn phones_remove_rule(phones: State<'_, Phones>) -> Result<PhonesView, Strin
     firewall::remove()
         .map_err(|e| firewall_message(e, "Windows did not get permission, so the rule is still there."))?;
     Ok(phones.view(false))
+}
+
+/// The switch "Let the phone see this screen". Turning it off ends any viewing.
+#[tauri::command(async)]
+pub fn phones_set_screen(app: AppHandle, on: bool) -> Result<PhonesView, String> {
+    app.state::<App>().update(&app, |s| s.screen_share = on).map_err(|_| "Could not save the setting. Is the disk full?")?;
+    screen::set_allowed(on);
+    Ok(app.state::<Phones>().view(false))
+}
+
+/// "Stop" on the bar: the viewing ends and the switch goes off.
+#[tauri::command(async)]
+pub fn screen_stop(app: AppHandle) {
+    screen::set_allowed(false);
+    if app.state::<App>().update(&app, |s| s.screen_share = false).is_err() {
+        log::warn!("screen: stopped, but the switch could not be saved");
+    }
+    changed(&app);
 }
 
 #[tauri::command(async)]

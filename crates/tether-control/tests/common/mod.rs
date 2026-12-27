@@ -10,10 +10,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use tether_control::net::Adapter;
-use tether_control::{Controller, Hooks, Machine, Options, SoundSession};
+use tether_control::{AppShell, Contact, Controller, Hooks, Machine, Options, Scale, SoundSession, StartApp};
 use tether_link::client::{self, LinkError, PcRecord};
 use tether_link::server::{Server, ServerOptions};
-use tether_link::types::{AudioOutput, Blocked, Key, Modifier, MouseButton, Stats};
+use tether_link::types::{AudioOutput, Blocked, Key, Mic, Modifier, MouseButton, Stats};
 use tether_link::{Command, CommandError, Fingerprint, Identity, PhoneStore, Projection, Session};
 
 pub struct Pc {
@@ -29,12 +29,17 @@ pub struct Pc {
     pub swapped: bool,
     /// Windows refuses every input.
     pub refuses_input: bool,
+    /// How many it has refused.
+    pub refused: u32,
+    /// When it was asked what is in the way of the window with the keyboard.
+    pub looks: Vec<Instant>,
     pub stats: Stats,
     /// Readings running now, and the most that ever ran together.
     pub reading: (u32, u32),
     /// While set, reading the volume does not return.
     pub volume_stuck: bool,
     pub volume: Option<(u8, bool)>,
+    pub mic: Option<Mic>,
     pub projection: Option<Projection>,
     pub output: &'static str,
     /// The TV's sound output is there.
@@ -43,11 +48,24 @@ pub struct Pc {
     /// The sound sessions of the mixer; `None`: this PC has no mixer.
     pub sessions: Option<Vec<SoundSession>>,
     pub sound_reads: u32,
+    pub scales: Vec<Scale>,
+    /// The Start menu; `None`: this PC cannot list it.
+    pub start_menu: Option<Vec<StartApp>>,
+    /// While an entry is here, it does not answer; with "read ", "icon " or "open " before
+    /// it, only not to that. "" is the list of entries, "shell" the shell itself.
+    pub hangs: Vec<String>,
+    /// How long reading one entry takes.
+    pub slow: Duration,
+    /// What the Start menu was asked: "keys", "read", "icon" or "open", with the entry.
+    pub shell: Vec<String>,
+    /// What opening an app answers.
+    pub opens: Result<(), CommandError>,
 }
 
 impl Default for Pc {
     fn default() -> Self {
         Self {
+            scales: vec![Scale { x: 0, y: 0, percent: 150, recommended: 150, choices: vec![100, 125, 150, 175] }],
             done: Vec::new(),
             input: Vec::new(),
             can_input: true,
@@ -56,16 +74,24 @@ impl Default for Pc {
             under_pointer: None,
             swapped: false,
             refuses_input: false,
+            refused: 0,
+            looks: Vec::new(),
             stats: Stats { cpu_percent: Some(12), disk_name: Some("C:".into()), ..Stats::default() },
             reading: (0, 0),
             volume_stuck: false,
             volume: Some((40, false)),
+            mic: Some(Mic { volume: 70, muted: false }),
             projection: Some(Projection::Extend),
             output: "speakers",
             tv: false,
             signalrgb: true,
             sessions: None,
             sound_reads: 0,
+            start_menu: None,
+            hangs: Vec::new(),
+            slow: Duration::ZERO,
+            shell: Vec::new(),
+            opens: Ok(()),
         }
     }
 }
@@ -81,6 +107,12 @@ impl FakeMachine {
         self.pc().done.push(what.into());
         Ok(())
     }
+    /// Does not return while one of these hangs.
+    fn hang(&self, names: &[&str]) {
+        while self.pc().hangs.iter().any(|h| names.contains(&h.as_str())) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
     pub fn done(&self) -> Vec<String> {
         self.pc().done.clone()
     }
@@ -94,6 +126,7 @@ impl FakeMachine {
     fn press(&self, what: impl Into<String>) -> Result<(), CommandError> {
         let mut pc = self.pc();
         if pc.refuses_input {
+            pc.refused += 1;
             return Err(CommandError::Failed);
         }
         pc.input.push(what.into());
@@ -101,7 +134,49 @@ impl FakeMachine {
     }
 }
 
+/// The pretend Start menu, on the thread that asks it.
+struct FakeShell(FakeMachine);
+
+impl FakeShell {
+    fn asked(&self, what: &str, key: &str) {
+        self.0.pc().shell.push(format!("{what} {key}").trim_end().to_string());
+        self.0.hang(&[key, &format!("{what} {key}")]);
+    }
+    fn find(&self, key: &str) -> Option<StartApp> {
+        self.0.pc().start_menu.iter().flatten().find(|a| a.key == key).cloned()
+    }
+}
+
+impl AppShell for FakeShell {
+    fn keys(&mut self) -> Vec<String> {
+        self.asked("keys", "");
+        self.0.pc().start_menu.iter().flatten().map(|a| a.key.clone()).collect()
+    }
+    fn read(&mut self, key: &str) -> Option<StartApp> {
+        self.asked("read", key);
+        let slow = self.0.pc().slow;
+        std::thread::sleep(slow);
+        self.find(key).filter(|a| a.name != "broken")
+    }
+    fn icon(&mut self, key: &str) -> Option<Vec<u8>> {
+        self.asked("icon", key);
+        self.find(key).filter(|a| a.name != "Plain").map(|a| a.look.into_bytes())
+    }
+    fn open(&mut self, key: &str) -> Result<(), CommandError> {
+        self.asked("open", key);
+        self.find(key).ok_or(CommandError::Invalid)?;
+        self.0.pc().opens
+    }
+}
+
 impl Machine for FakeMachine {
+    fn has_apps(&self) -> bool {
+        self.pc().start_menu.is_some()
+    }
+    fn app_shell(&self) -> Option<Box<dyn AppShell>> {
+        self.hang(&["shell"]);
+        Some(Box::new(FakeShell(self.clone())))
+    }
     fn has_mixer(&self) -> bool {
         self.pc().sessions.is_some()
     }
@@ -122,6 +197,7 @@ impl Machine for FakeMachine {
     }
     fn adapters(&self) -> Vec<Adapter> {
         vec![Adapter {
+            tailscale: false,
             mac: Some([0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff]),
             ipv4: vec![(Ipv4Addr::new(192, 168, 1, 10), 24)],
             up: true,
@@ -182,6 +258,21 @@ impl Machine for FakeMachine {
         };
         self.note(format!("output {id}"))
     }
+    fn mic(&self) -> Option<Mic> {
+        self.pc().mic
+    }
+    fn set_mic_volume(&self, percent: u8) -> Result<(), CommandError> {
+        if let Some(m) = &mut self.pc().mic {
+            m.volume = percent;
+        }
+        self.note(format!("mic {percent}"))
+    }
+    fn set_mic_muted(&self, muted: bool) -> Result<(), CommandError> {
+        if let Some(m) = &mut self.pc().mic {
+            m.muted = muted;
+        }
+        self.note(format!("mic muted {muted}"))
+    }
     fn projection(&self) -> Option<Projection> {
         self.pc().projection
     }
@@ -202,7 +293,10 @@ impl Machine for FakeMachine {
         self.pc().can_input
     }
     fn input_blocked(&self, at_pointer: bool) -> Option<Blocked> {
-        let pc = self.pc();
+        let mut pc = self.pc();
+        if !at_pointer {
+            pc.looks.push(Instant::now());
+        }
         pc.front.or(pc.under_pointer.filter(|_| at_pointer))
     }
     fn buttons_swapped(&self) -> bool {
@@ -225,6 +319,20 @@ impl Machine for FakeMachine {
     }
     fn modifier(&self, modifier: Modifier, down: bool) -> Result<(), CommandError> {
         self.press(format!("{modifier:?} {}", if down { "down" } else { "up" }))
+    }
+    fn scales(&self) -> Vec<Scale> {
+        self.pc().scales.clone()
+    }
+    fn set_scale(&self, x: i32, y: i32, percent: u16) -> Result<(), CommandError> {
+        self.press(format!("scale {x} {y} {percent}"))?;
+        for s in self.pc().scales.iter_mut().filter(|s| (s.x, s.y) == (x, y)) {
+            s.percent = percent;
+        }
+        Ok(())
+    }
+    fn touch(&self, contacts: &[Contact]) -> Result<(), CommandError> {
+        let each = |c: &Contact| format!("{} {:?} {} {}", c.slot, c.phase, c.x, c.y);
+        self.press(format!("touch {}", contacts.iter().map(each).collect::<Vec<_>>().join(", ")))
     }
     fn mask_tap(&self) -> Result<(), CommandError> {
         self.press("mask")
@@ -259,9 +367,14 @@ pub struct FakeApp {
     pub decline: Arc<AtomicBool>,
     /// Tether was run as administrator.
     pub admin: Arc<AtomicBool>,
+    /// Whether the screen may be watched; `None`: this PC cannot show it.
+    pub screen: Arc<Mutex<Option<bool>>>,
 }
 
 impl Hooks for FakeApp {
+    fn screen_allowed(&self) -> Option<bool> {
+        *self.screen.lock().unwrap()
+    }
     fn input_allowed(&self) -> bool {
         !self.admin.load(Ordering::SeqCst)
     }

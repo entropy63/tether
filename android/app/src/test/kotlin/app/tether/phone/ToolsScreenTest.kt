@@ -10,6 +10,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.pinch
 import app.tether.phone.input.InputEvent
 import app.tether.phone.input.InputEvent.Button
 import app.tether.phone.input.InputEvent.Click
@@ -18,6 +19,7 @@ import app.tether.phone.input.InputEvent.Move
 import app.tether.phone.input.InputEvent.Scroll
 import app.tether.phone.input.MouseButton
 import app.tether.phone.input.PcKey
+import app.tether.phone.input.Zoom
 import app.tether.phone.link.Answer
 import app.tether.phone.link.Answers
 import app.tether.phone.link.Blocked
@@ -29,6 +31,7 @@ import app.tether.phone.link.Phase
 import app.tether.phone.link.Usage
 import app.tether.phone.ui.keys.KeysScreen
 import app.tether.phone.ui.keys.KeysUi
+import app.tether.phone.ui.keys.TouchFeel
 import app.tether.phone.ui.stats.Gauge
 import app.tether.phone.ui.stats.StatsTab
 import app.tether.phone.ui.stats.DiskRow
@@ -51,14 +54,14 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
-/** What a finger on "Keys & mouse" asks of the PC. */
+/** What a finger on "Keys" asks of the PC. */
 @RunWith(RobolectricTestRunner::class)
 @Config(qualifiers = "w412dp-h915dp-xhdpi")
 class KeysScreenTest {
     @get:Rule val compose = createComposeRule()
 
     private val sent = mutableListOf<InputEvent>()
-    private var ui by mutableStateOf(KeysUi("Ali-PC", enabled = true))
+    private var ui by mutableStateOf(KeysUi("My-PC", enabled = true))
 
     private fun show() {
         compose.setContent { TetherTheme(dark = true) { KeysScreen(ui, { sent += it }) } }
@@ -189,7 +192,7 @@ class KeysScreenTest {
 
     @Test
     fun an_older_tether_on_the_pc_is_said_and_no_buttons_are_shown() {
-        ui = KeysUi("Ali-PC", enabled = false, needsUpdate = true)
+        ui = KeysUi("My-PC", enabled = false, needsUpdate = true)
         show()
         compose.onNodeWithText("Update Tether on the PC to use this phone as its mouse and keyboard.").assertExists()
         compose.onNodeWithText("Left click").assertDoesNotExist()
@@ -198,7 +201,7 @@ class KeysScreenTest {
 
     @Test
     fun nothing_is_sent_while_the_pc_is_away() {
-        ui = KeysUi("Ali-PC", enabled = false)
+        ui = KeysUi("My-PC", enabled = false)
         show()
         compose.onNodeWithText("Left click").performClick()
         compose.onNodeWithText("Esc").performClick()
@@ -209,6 +212,44 @@ class KeysScreenTest {
         compose.mainClock.advanceTimeBy(500)
         compose.waitForIdle()
         assertTrue(sent.isEmpty())
+    }
+
+    @Test
+    fun a_pinch_on_the_pad_zooms() {
+        var total = 0
+        val zoom = object : Zoom {
+            override fun allowed() = true
+            override fun by(notches: Int) { total += notches }
+            override fun done() = Unit
+        }
+        compose.setContent {
+            TetherTheme(dark = true) { KeysScreen(ui, { sent += it }, feel = TouchFeel(zoom = zoom)) }
+        }
+        compose.onNodeWithTag("touchpad").performTouchInput {
+            pinch(center - Offset(40f, 0f), center - Offset(200f, 0f), center + Offset(40f, 0f), center + Offset(200f, 0f))
+        }
+        compose.waitForIdle()
+        assertTrue("$total", total >= 3)
+        assertTrue(sent.none { it is Scroll })
+    }
+
+    @Test
+    fun three_fingers_tap_a_middle_click_only_on_a_pc_that_has_one() {
+        var feel by mutableStateOf(TouchFeel())
+        compose.setContent { TetherTheme(dark = true) { KeysScreen(ui, { sent += it }, feel = feel) } }
+        fun tap() {
+            compose.onNodeWithTag("touchpad").performTouchInput {
+                for (id in 0..2) down(id, Offset(100f + id * 100f, 100f))
+                for (id in 0..2) up(id)
+            }
+            compose.waitForIdle()
+        }
+        tap()
+        assertTrue(sent.isEmpty())
+        feel = TouchFeel(middle = true)
+        compose.waitForIdle()
+        tap()
+        assertEquals(listOf<InputEvent>(Click(MouseButton.Middle)), sent)
     }
 }
 
@@ -223,7 +264,7 @@ class StatsScreenTest {
     private var link by mutableStateOf(online())
     private var shown by mutableStateOf(true)
 
-    private fun online(stats: Boolean = true) = LinkUi(Phase.Online, "Ali-PC", PcState(stats = stats))
+    private fun online(stats: Boolean = true) = LinkUi(Phase.Online, "My-PC", PcState(stats = stats))
 
     private fun show() {
         compose.setContent {
@@ -267,7 +308,7 @@ class StatsScreenTest {
     @Test
     fun numbers_that_stay_after_the_pc_is_gone_are_marked_old() {
         show()
-        change { link = LinkUi(Phase.Off, "Ali-PC") }
+        change { link = LinkUi(Phase.Off, "My-PC") }
         val gone = reads
         pass(10_000)
         assertEquals(gone, reads)
@@ -281,7 +322,7 @@ class StatsScreenTest {
 
     @Test
     fun a_pc_that_comes_later_is_read_then() {
-        link = LinkUi(Phase.Connecting, "Ali-PC")
+        link = LinkUi(Phase.Connecting, "My-PC")
         show()
         assertEquals(0, reads)
         change { link = online() }

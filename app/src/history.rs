@@ -139,25 +139,35 @@ impl Clip {
         self.retry(&mut self.history());
     }
 
-    fn add(&self, capture: Capture, limits: &Limits) {
+    /// The new or repeated item's id, or `None` when it was not saved.
+    fn add(&self, capture: Capture, limits: &Limits) -> Option<String> {
         let mut history = self.history();
         self.retry(&mut history);
         let History { store, problem } = &mut *history;
-        let Some(store) = store else { return };
+        let store = store.as_mut()?;
         match store.add(capture, now_ms()) {
-            Ok(_) => {
+            Ok(added) => {
                 if *problem == Some(Problem::Failed) {
                     *problem = None;
                 }
                 if let Err(e) = store.clean(limits, now_ms()) {
                     log::warn!("history not cleaned: {}", e.kind());
                 }
+                Some(added.id)
             }
             Err(e) => {
                 log::error!("copy not saved: {}", e.kind());
                 *problem = Some(Problem::Failed);
+                None
             }
         }
+    }
+
+    /// A file the person picked to send: a history item like a copied file.
+    pub fn add_file(&self, path: &std::path::Path, limits: &Limits) -> Option<String> {
+        let bytes = std::fs::metadata(path).ok().filter(|m| m.is_file())?.len();
+        let content = tether_clip::Content::Files { paths: vec![path.to_str()?.to_owned()], bytes };
+        self.add(Capture { content, private: false }, limits)
     }
 
     pub fn clean(&self, limits: &Limits) {
@@ -227,7 +237,7 @@ fn on_event(app: &AppHandle, event: HostEvent) {
     let (Some(state), Some(clip)) = (app.try_state::<App>(), app.try_state::<Clip>()) else { return };
     match event {
         HostEvent::Copy(capture) => {
-            clip.add(capture, &limits(&state.settings().clipboard));
+            let _ = clip.add(capture, &limits(&state.settings().clipboard));
             reading::wake(app);
             sync::changed(app);
             popup::history_changed(app);

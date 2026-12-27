@@ -131,7 +131,8 @@ data class Conditions(
     /** A PC is paired and has not forgotten this phone. */
     val paired: Boolean,
     val localNetwork: Boolean,
-    val wifi: Boolean,
+    /** There is a network. */
+    val online: Boolean,
     /** The screen is on. */
     val interactive: Boolean,
 )
@@ -142,7 +143,7 @@ fun idleStatus(now: Conditions, transferring: Boolean): SyncStatus? = when {
     !now.historyOpen -> SyncStatus.Locked
     !now.paired -> SyncStatus.NotPaired
     !now.localNetwork -> SyncStatus.NoLocalNetwork
-    !now.wifi -> SyncStatus.Waiting
+    !now.online -> SyncStatus.Waiting
     !now.interactive && !transferring -> SyncStatus.Waiting
     else -> null
 }
@@ -187,7 +188,9 @@ class LaunchGate(private val gapMs: Long = 600, private val most: Int = 12, priv
 internal fun pcAddresses(record: String): List<String> = runCatching {
     val pc = Json.parseToJsonElement(record).jsonObject
     pc["addresses"]?.jsonArray.orEmpty().map { it.jsonPrimitive.content } +
-        listOfNotNull((pc["last"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.substringBeforeLast(':'))
+        listOfNotNull((pc["last"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.substringBeforeLast(':')) +
+        // Kept up to date by the PC, unlike the addresses in the pairing code.
+        pc["wake"]?.jsonArray.orEmpty().mapNotNull { it.jsonObject["broadcast"]?.jsonPrimitive?.content }
 }.getOrDefault(emptyList())
 
 /**

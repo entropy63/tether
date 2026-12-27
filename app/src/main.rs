@@ -7,8 +7,11 @@ mod history;
 mod phones;
 mod popup;
 mod reading;
+mod screen;
 mod sync;
+mod theme;
 mod tray;
+mod tray_view;
 mod window;
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -77,6 +80,9 @@ impl App {
         if old.clipboard.sync != new.clipboard.sync {
             sync::set_on(app, new.clipboard.sync);
         }
+        if old.theme != new.theme {
+            theme::apply(app);
+        }
         if old.start_with_windows != new.start_with_windows {
             apply_autostart(new.start_with_windows, true);
         }
@@ -144,6 +150,8 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         repair::start(tether_win::PhoneEntry, RepairTiming::default(), move || reopen.send(AudioEvent::Reconnect));
     let power = tether_win::watch_power(audio.clone());
 
+    screen::set_allowed(settings.screen_share);
+    theme::start(&handle, settings.theme);
     let audio_settings = settings.audio.clone();
     let start_with_windows = settings.start_with_windows;
     let needs_phone = settings.audio.phone.is_none();
@@ -184,6 +192,11 @@ fn main() {
         std::process::exit(i32::from(tether_win::winv::disable().is_err()));
     }
     // Before anything of the app: this process only reads pictures for the running one.
+    #[cfg(windows)]
+    if std::env::args().nth(1).as_deref() == Some(screen::FLAG) {
+        let args: Vec<String> = std::env::args().skip(2).collect();
+        std::process::exit(tether_win::screen::serve_screen(&args));
+    }
     if std::env::args().nth(1).as_deref() == Some(reading::FLAG) {
         tether_win::serve_pictures();
         return;
@@ -197,11 +210,13 @@ fn main() {
         }))
         // A phone pairing code works only while the settings window can be seen.
         .on_window_event(phones::window_event)
+        .on_window_event(theme::window_event)
         .invoke_handler(tauri::generate_handler![
             commands::get_state,
             commands::window_ready,
             commands::list_phones,
             commands::set_option,
+            commands::set_theme,
             commands::select_phone,
             commands::connect_now,
             commands::disconnect_now,
@@ -230,6 +245,13 @@ fn main() {
             phones::phones_answer,
             phones::phones_pair,
             phones::phones_allow,
+            phones::phones_allow_away,
+            tray_view::tray_state,
+            tray_view::tray_fit,
+            tray_view::tray_history,
+            tray_view::tray_settings,
+            tray_view::tray_send_file,
+            tray_view::tray_stop_send,
             phones::phones_cancel,
             phones::phones_ring,
             phones::ring_notice,
@@ -240,6 +262,8 @@ fn main() {
             phones::phones_set_lights,
             phones::phones_set_tv,
             phones::phones_set_tv_color,
+            phones::phones_set_screen,
+            phones::screen_stop,
         ])
         .setup(setup)
         .build(tauri::generate_context!());

@@ -31,6 +31,12 @@ pub fn is_local(ip: IpAddr) -> bool {
     }
 }
 
+/// An address Tailscale gives out (100.64.0.0/10). Carriers use the range too, so
+/// it says nothing about who is there: TLS pinning does.
+pub fn is_tailscale(ip: Ipv4Addr) -> bool {
+    ip.octets()[0] == 100 && (64..128).contains(&ip.octets()[1])
+}
+
 /// The reply to a datagram, or `None` to stay silent.
 pub fn answer(datagram: &[u8], from: IpAddr, pc: Fingerprint, port: u16) -> Option<Vec<u8>> {
     if !is_local(from) || datagram.len() != 22 || &datagram[..6] != QUERY || datagram[6..] != tag(pc) {
@@ -106,6 +112,19 @@ mod tests {
         assert!(answer(&q, "8.8.8.8".parse().unwrap(), pc, 1).is_none());
         assert!(answer(&q, home, Fingerprint::of(b"other"), 1).is_none());
         assert!(answer(&q[..21], home, pc, 1).is_none());
+    }
+
+    #[test]
+    fn tailscale_addresses() {
+        for (ip, yes) in [
+            ("100.64.0.1", true),
+            ("100.127.255.254", true),
+            ("100.63.0.1", false),
+            ("100.128.0.1", false),
+            ("192.168.0.2", false),
+        ] {
+            assert_eq!(is_tailscale(ip.parse().unwrap()), yes, "{ip}");
+        }
     }
 
     #[test]

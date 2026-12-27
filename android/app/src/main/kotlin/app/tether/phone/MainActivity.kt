@@ -1,13 +1,11 @@
 package app.tether.phone
 
 import android.content.Intent
-import android.graphics.Color
+import android.content.pm.ActivityInfo
 import android.os.Bundle
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
-import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.Lifecycle
@@ -15,18 +13,26 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.tether.phone.clip.Notices
-import app.tether.phone.data.ThemeChoice
 import app.tether.phone.find.RingActivity
+import app.tether.phone.input.GivesVolumeKeys
+import app.tether.phone.input.VolumeButtons
 import app.tether.phone.ui.AppRoot
 import app.tether.phone.ui.theme.TetherTheme
+import app.tether.phone.ui.theme.colors
+import app.tether.phone.ui.theme.dress
 import kotlinx.coroutines.launch
 
-class MainActivity : ComponentActivity() {
+class MainActivity : ComponentActivity(), GivesVolumeKeys {
     private val app get() = application as TetherApp
     private var resumeAsked = false
+    override val volumeButtons = VolumeButtons()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Android keeps the direction that the full preview or the air mouse asked for when it ends the app
+        // behind another one. While the app goes on, a new activity may come of just that direction.
+        if (!app.opened) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        app.opened = true
         if (savedInstanceState == null) resumeAsked = Notices.asksToResume(intent)
         // Without notifications or "appear on top" no screen comes up by itself when the
         // phone rings: opening Tether then shows the one with the Stop button.
@@ -37,21 +43,23 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             val prefs by app.settings.prefs.collectAsStateWithLifecycle()
-            val dark = when (prefs.theme) {
-                ThemeChoice.System -> isSystemInDarkTheme()
-                ThemeChoice.Dark -> true
-                ThemeChoice.Light -> false
-            }
-            LaunchedEffect(dark) {
-                val bars = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { dark }
-                enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
+            val colors = prefs.theme.colors()
+            LaunchedEffect(colors) {
+                dress(colors)
                 // Three-button navigation would otherwise put a block of its own behind the
                 // buttons. The page's fade, or its plain background, is already there.
                 window.isNavigationBarContrastEnforced = false
             }
-            TetherTheme(dark) { AppRoot(app) }
+            TetherTheme(colors) { AppRoot(app) }
         }
     }
+
+    // Android changes the sound with what is not taken here.
+    override fun onKeyDown(keyCode: Int, event: KeyEvent) =
+        volumeButtons.key(event) || super.onKeyDown(keyCode, event)
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent) =
+        volumeButtons.key(event) || super.onKeyUp(keyCode, event)
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)

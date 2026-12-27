@@ -94,6 +94,9 @@ pub enum Ask {
         epoch: String,
         cursor: u64,
         secs: u32,
+        /// This phone fetches files the person at the PC sends ([`Reply::News::offered`]).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        takes_files: bool,
     },
     /// The person on the phone stopped a transfer the PC asked for.
     Cancel {
@@ -169,6 +172,9 @@ pub enum Reply {
         changes: bool,
         /// Items whose content the person at the PC wants (Transfer).
         wanted: Vec<String>,
+        /// Items the person at the PC pressed "Send" for: fetch their files now.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        offered: Vec<String>,
     },
     No {
         why: Why,

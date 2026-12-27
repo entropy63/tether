@@ -18,6 +18,18 @@ pub struct Adapter {
     pub physical: bool,
     /// Wired Ethernet (Wi-Fi is not).
     pub ethernet: bool,
+    /// Tailscale's own adapter.
+    pub tailscale: bool,
+}
+
+/// The PC's address on Tailscale: what the phone uses away from home.
+pub fn away_address(adapters: &[Adapter]) -> Option<Ipv4Addr> {
+    adapters
+        .iter()
+        .filter(|a| a.up && a.tailscale)
+        .flat_map(|a| &a.ipv4)
+        .map(|(ip, _)| *ip)
+        .find(|ip| tether_link::discovery::is_tailscale(*ip))
 }
 
 pub fn broadcast(ip: Ipv4Addr, prefix: u8) -> Ipv4Addr {
@@ -35,7 +47,8 @@ fn target(mac: [u8; 6], (ip, prefix): (Ipv4Addr, u8)) -> WakeTarget {
 /// First the card that owns the address the phone reached (wired or not), then the
 /// other wired cards that are up.
 pub fn wake_targets(adapters: &[Adapter], reached: Ipv4Addr) -> Vec<WakeTarget> {
-    let owner = adapters.iter().filter(|a| a.up).find_map(|a| {
+    // Tailscale cannot wake anything: it is gone while the PC sleeps.
+    let owner = adapters.iter().filter(|a| a.up && !a.tailscale).find_map(|a| {
         let address = a.ipv4.iter().find(|(ip, _)| *ip == reached)?;
         Some(target(a.mac?, *address))
     });
@@ -95,7 +108,8 @@ mod tests {
     use super::*;
 
     fn card(n: u8, ip: [u8; 4], physical: bool, ethernet: bool) -> Adapter {
-        Adapter { mac: Some([2, 0, 0, 0, 0, n]), ipv4: vec![(ip.into(), 24)], up: true, physical, ethernet }
+        let ipv4 = vec![(ip.into(), 24)];
+        Adapter { mac: Some([2, 0, 0, 0, 0, n]), ipv4, up: true, physical, ethernet, tailscale: false }
     }
 
     #[test]
@@ -130,6 +144,20 @@ mod tests {
         assert_eq!(pairing_addresses(&[virtual_.clone(), public.clone(), wired]), [Ipv4Addr::new(192, 168, 1, 10)]);
         assert_eq!(pairing_addresses(&[virtual_, public]), [Ipv4Addr::new(172, 20, 0, 1)]);
         assert!(pairing_addresses(&[]).is_empty());
+    }
+
+    #[test]
+    fn the_away_address_is_tailscales() {
+        let wired = card(1, [192, 168, 1, 10], true, true);
+        let mut tail = card(6, [100, 101, 102, 103], false, false);
+        // A home router may hand out this range too: only Tailscale's adapter counts.
+        let provider = card(7, [100, 70, 0, 5], true, true);
+        assert_eq!(away_address(&[wired.clone(), tail.clone()]), None);
+        tail.tailscale = true;
+        assert_eq!(away_address(&[provider, tail.clone()]), Some(Ipv4Addr::new(100, 101, 102, 103)));
+        assert_eq!(wake_targets(&[tail.clone(), wired], [100, 101, 102, 103].into()).len(), 1);
+        tail.up = false;
+        assert_eq!(away_address(&[tail]), None);
     }
 
     #[test]
