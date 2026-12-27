@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F3F5FC" media="(prefers-color-scheme:light)">
+<meta name="theme-color" content="#0E1428" media="(prefers-color-scheme:dark)">
+<title>Wake PC</title>
+<link rel="icon" href="/icon.png">
+<link rel="apple-touch-icon" href="/icon.png">
+<link rel="manifest" href="/manifest.webmanifest">
+<style nonce="{{NONCE}}">
+/* The colors of Tether's own window: app/ui/style.css. */
+:root{--win:#F3F5FC;--card:#FFFFFF;--raise:#E9EDF8;--line:#D3D9EC;--tx:#141A33;--mu:#4F5A80;--acc:#5B4DE0;--onacc:#FFFFFF;--ok:#17803D;--warn:#8A5A00;--bad:#C62A47}
+@media (prefers-color-scheme:dark){:root{--win:#0E1428;--card:#151C38;--raise:#1D2547;--line:#2A3360;--tx:#EEF1FF;--mu:#A9B3DE;--acc:#8F82FF;--onacc:#0A0F25;--ok:#34D399;--warn:#FBBF24;--bad:#FF8FA0}}
+*{box-sizing:border-box;margin:0;padding:0}
+html{height:100%;-webkit-text-size-adjust:100%}
+body{min-height:100%;background:var(--win);color:var(--tx);font:16px/1.45 system-ui,"Segoe UI",Roboto,sans-serif;display:flex}
+main{width:100%;max-width:440px;margin:auto;min-height:100vh;min-height:100dvh;display:flex;flex-direction:column;padding:32px 20px calc(28px + env(safe-area-inset-bottom))}
+h1{font-size:28px;line-height:1.2;font-weight:700;overflow-wrap:anywhere}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:20px;margin-top:20px}
+.now{display:flex;gap:14px;min-height:79px}
+.dot{flex:none;width:12px;height:12px;border-radius:50%;margin-top:6px;background:var(--mu)}
+#say{font-size:18px;font-weight:550}
+.bar{height:6px;border-radius:3px;background:var(--raise);overflow:hidden;visibility:hidden}
+.fill{height:100%;width:0;border-radius:3px;background:var(--acc)}
+[data-mode=on] .dot{background:var(--ok)}
+[data-mode=waking] .dot{background:var(--acc)}
+[data-mode=waking] .bar{visibility:visible}
+[data-mode=waking] .fill{transition:width 2s linear}
+[data-mode=missed] .dot{background:var(--warn)}
+[data-mode=lost] .dot{background:var(--bad)}
+.space{flex:1;min-height:28px}
+button{width:100%;min-height:96px;border:1px solid transparent;border-radius:24px;background:var(--acc);color:var(--onacc);font:700 24px/1.2 system-ui,"Segoe UI",Roboto,sans-serif;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+button:active{filter:brightness(.92)}
+[data-mode=on] button,[data-mode=waking] button{background:var(--raise);color:var(--tx);border-color:var(--line)}
+button:focus-visible{outline:3px solid var(--acc);outline-offset:4px}
+@media (min-height:700px) and (min-width:700px){main{min-height:0}}
+@media (max-height:420px){main{padding-top:16px}}
+@media (prefers-reduced-motion:reduce){[data-mode=waking] .fill{transition:none}}
+@media (forced-colors:active){.fill{background:Highlight}.bar{border:1px solid}button{border-color:ButtonText}}
+</style>
+<body data-mode="checking">
+<main>
+  <h1>{{NAME}}</h1>
+  <div class="card">
+    <div class="now"><span class="dot" aria-hidden="true"></span><p id="say" role="status">Checking</p></div>
+    <div class="bar" aria-hidden="true"><div class="fill"></div></div>
+  </div>
+  <div class="space"></div>
+  <button type="button">Wake PC</button>
+</main>
+<script nonce="{{NONCE}}">
+'use strict';
+const words = {
+  checking: 'Checking',
+  on: 'On. Tether answers.',
+  off: 'Not answering. It is asleep, off, or Tether is closed.',
+  waking: 'Waking... this can take up to a minute.',
+  missed: 'It did not answer. If it is shut down or unplugged, only its power button helps.',
+  lost: 'No connection to the laptop. Is Tailscale on?'
+};
+const say = document.querySelector('#say'), fill = document.querySelector('.fill');
+// What the laptop said last, and whether a wake has ended without an answer.
+let last = '', missed = false, timer = 0, turn = 0, request = null;
+
+function show(mode, since) {
+  document.body.dataset.mode = mode;
+  // Only on a change, so that a screen reader says it once.
+  if (say.textContent !== words[mode]) say.textContent = words[mode];
+  // Quick at first, then slower, and never quite full: nobody knows how long it takes.
+  fill.style.width = mode === 'waking' ? 100 * (1 - Math.exp(-(since + 2) / 30)) + '%' : '0';
+}
+
+async function ask(press) {
+  clearTimeout(timer);
+  // A newer question replaces an older one, and the older one's answer is ignored.
+  const mine = ++turn;
+  if (request) request.abort();
+  const control = request = new AbortController();
+  const patience = setTimeout(() => control.abort(), 8000);
+  let state = '', since = 0;
+  try {
+    const how = {signal: control.signal, cache: 'no-store'};
+    if (press) Object.assign(how, {method: 'POST', headers: {'X-Tether': '1'}});
+    const answer = await fetch(press ? '/wake' : '/state', how);
+    if (answer.ok) ({state, since} = await answer.json());
+  } catch (e) { /* No connection: the state stays empty. */ }
+  clearTimeout(patience);
+  if (mine !== turn) return;
+  request = null;
+  if (state) {
+    if (state !== 'asleep') missed = false;
+    else if (last === 'waking') missed = true;
+    last = state;
+  }
+  show(!state ? 'lost' : state === 'awake' ? 'on' : state === 'waking' ? 'waking' : missed ? 'missed' : 'off', since);
+  if (!document.hidden) timer = setTimeout(ask, state === 'waking' ? 2000 : 10000);
+}
+
+document.querySelector('button').addEventListener('click', () => {
+  if (document.body.dataset.mode !== 'waking') show('waking', 0);
+  missed = false;
+  ask(true);
+});
+document.addEventListener('visibilitychange', () => {
+  clearTimeout(timer);
+  // A press that is still on its way is left to finish.
+  if (!document.hidden && !request) ask();
+});
+// Also when the browser brings the page back from memory.
+addEventListener('pageshow', e => { if (e.persisted && !request) ask(); });
+ask();
+</script>
+</body>
+</html>
