@@ -7,10 +7,12 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::Value;
+use tether_link::pad::{PadReply, PadSeat, PadState};
 use tether_link::screen::{ScreenAsk, ScreenNo, ScreenSource};
+use tether_link::server::Paired;
 use tether_link::types::{
-    AppIcon, AppList, Battery, Blocked, InputEvent, MediaAction, Mixer, PhoneMedia, ScaleUndo, ScreenScale, Stats,
-    TimerState, TvScreen,
+    AppIcon, AppList, Battery, Blocked, InputEvent, MediaAction, Mixer, PadAsk, PadNo, PhoneMedia, ScaleUndo,
+    ScreenScale, Stats, TimerState, TvScreen,
 };
 use tether_link::{Command, CommandError, Fingerprint, Handler, Projection, State, TimerAction, WakeTarget};
 
@@ -19,6 +21,7 @@ use crate::lights::{self, LightsSetting};
 use crate::machine::Machine;
 use crate::mixer;
 use crate::net;
+use crate::pad::Seats;
 use crate::phone_media::{Media, PhoneSound};
 use crate::ring::Calls;
 use crate::saved::{Saved, SavedFile};
@@ -56,6 +59,8 @@ pub trait Hooks: Send + Sync + 'static {
     fn screen(&self, _ask: &ScreenAsk) -> Result<Box<dyn ScreenSource>, ScreenNo> {
         Err(ScreenNo::Unavailable)
     }
+    /// A phone wanted to be the gamepad and could not.
+    fn pad_refused(&self, _why: PadNo) {}
     /// A phone paired, connected or left.
     fn phones_changed(&self) {}
     /// What [`Controller::phone_sound`] says has changed.
@@ -88,6 +93,9 @@ pub struct Options {
     pub mixer_look: Duration,
     /// A display scale set from a phone goes back after this unless it is kept.
     pub scale_keep: Duration,
+    /// How long after a phone's last word its gamepad stays plugged in when the link was
+    /// lost, so that a short gap does not pause the game.
+    pub pad_grace: Duration,
     /// Reading the Start menu and opening apps.
     pub apps: AppTimes,
     pub clock: Arc<dyn Fn() -> SystemTime + Send + Sync>,
@@ -108,6 +116,7 @@ impl Default for Options {
             tv_sound_step: Duration::from_millis(500),
             scale_keep: Duration::from_secs(15),
             mixer_look: Duration::from_millis(500),
+            pad_grace: Duration::from_secs(10),
             apps: AppTimes::default(),
             clock: Arc::new(SystemTime::now),
         }
@@ -151,18 +160,61 @@ struct Inner<M> {
     /// Held while the PC is read, so there is one reading at a time.
     reading: Mutex<()>,
     start_menu: StartMenu,
+    pads: Seats,
 }
 
 impl<M: Machine> Inner<M> {
+    /// Phones may use the mouse and keyboard now, and with them whatever goes with those.
+    fn may_input(&self) -> bool {
+        self.machine.has_input() && self.hooks.input_allowed()
+    }
+
     /// Whoever may use the mouse and keyboard can open anything, so opening apps goes
     /// with them.
     fn may_open(&self) -> bool {
-        self.machine.has_apps() && self.machine.has_input() && self.hooks.input_allowed()
+        self.machine.has_apps() && self.may_input()
     }
 
     /// Behind the lock screen nobody sees what starts.
     fn may_start(&self) -> bool {
         self.may_open() && self.machine.input_blocked(false) != Some(Blocked::LockScreen)
+    }
+}
+
+/// The gamepad as one connection of a phone holds it.
+struct Seat<M: Machine> {
+    inner: Arc<Inner<M>>,
+    phone: Fingerprint,
+    connection: u64,
+}
+
+impl<M: Machine> PadSeat for Seat<M> {
+    fn set(&mut self, state: &PadState) -> Result<PadReply, PadNo> {
+        let inner = &self.inner;
+        inner.pads.set(&inner.machine, inner.may_input(), self.phone, self.connection, state)
+    }
+    fn quiet(&mut self) -> Result<bool, PadNo> {
+        self.inner.pads.quiet(self.inner.may_input(), self.phone, self.connection)
+    }
+    fn leave(self: Box<Self>) {
+        self.inner.pads.leave(self.phone, self.connection);
+    }
+}
+
+/// The link was lost, unless the seat was left: then there is nothing of it to lose.
+impl<M: Machine> Drop for Seat<M> {
+    fn drop(&mut self) {
+        let grace = self.inner.options.pad_grace;
+        if !self.inner.pads.lost(self.phone, self.connection, grace) {
+            return;
+        }
+        let waiting = self.inner.clone();
+        let started = std::thread::Builder::new()
+            .name("control-pad".into())
+            .spawn(move || waiting.pads.wait(&|| waiting.may_input()));
+        if started.is_err() {
+            self.inner.pads.unwaited();
+        }
     }
 }
 
@@ -201,6 +253,7 @@ impl<M: Machine> Controller<M> {
             able,
             reading: Mutex::default(),
             start_menu: StartMenu::default(),
+            pads: Seats::default(),
         };
         Self { inner: Arc::new(inner) }
     }
@@ -259,6 +312,7 @@ impl<M: Machine> Controller<M> {
     /// The phone was removed: nothing of it stays pressed or waiting.
     pub fn forget_phone(&self, phone: Fingerprint) {
         self.inner.input.release(&self.inner.machine, phone);
+        self.inner.pads.forget(phone);
         self.inner.calls.forget(phone);
         self.inner.media.forget(phone);
         let mut saved = lock(&self.inner.saved);
@@ -273,6 +327,7 @@ impl<M: Machine> Controller<M> {
     /// input is taken after this.
     pub fn stop(&self) {
         self.inner.input.close(&self.inner.machine);
+        self.inner.pads.close();
         // Nobody would be left to take it back.
         for ((x, y), undo) in lock(&self.inner.scales).drain() {
             let _ = self.inner.machine.set_scale(x, y, undo.percent);
@@ -283,9 +338,7 @@ impl<M: Machine> Controller<M> {
 
     /// It changes what the person at the PC sees, so it goes with the mouse and keyboard.
     fn may_scale(&self) -> Result<(), CommandError> {
-        (self.inner.machine.has_input() && self.inner.hooks.input_allowed())
-            .then_some(())
-            .ok_or(CommandError::Unavailable)
+        self.inner.may_input().then_some(()).ok_or(CommandError::Unavailable)
     }
 
     fn scales(&self) -> Vec<ScreenScale> {
@@ -367,6 +420,19 @@ impl<M: Machine> Controller<M> {
     #[doc(hidden)]
     pub fn start_menu_holds(&self) -> (bool, usize) {
         self.inner.start_menu.holds()
+    }
+
+    /// Whether a controller is plugged in, and whether a thread waits for its phone (for
+    /// tests).
+    #[doc(hidden)]
+    pub fn pad_holds(&self) -> (bool, bool) {
+        self.inner.pads.holds()
+    }
+
+    /// The connection a controller is being plugged in for (for tests).
+    #[doc(hidden)]
+    pub fn pad_awaited(&self) -> Option<u64> {
+        self.inner.pads.awaited()
     }
 
     /// Whether a pointer move is being spread now (for tests).
@@ -509,7 +575,7 @@ impl<M: Machine> Handler for Controller<M> {
         if let Some(now) = projection {
             self.tv_screen_changed(&mut saved, now);
         }
-        let input = machine.has_input() && self.inner.hooks.input_allowed();
+        let input = self.inner.may_input();
         let screen = self.inner.hooks.screen_allowed();
         State {
             volume: volume.map(|v| v.0),
@@ -539,11 +605,30 @@ impl<M: Machine> Handler for Controller<M> {
             scales: if input { self.scales() } else { Vec::new() },
             mic: machine.mic(),
             apps: self.inner.may_open(),
+            gamepad: input,
         }
     }
 
     fn screen(&self, _phone: Fingerprint, ask: &ScreenAsk) -> Result<Box<dyn ScreenSource>, ScreenNo> {
         self.inner.hooks.screen(ask)
+    }
+
+    fn pad(
+        &self,
+        phone: Fingerprint,
+        connection: u64,
+        _ask: &PadAsk,
+        paired: Paired,
+    ) -> Result<Box<dyn PadSeat>, PadNo> {
+        let inner = &self.inner;
+        match inner.pads.take(&inner.machine, &|| inner.may_input(), paired, phone, connection) {
+            Ok(()) => Ok(Box::new(Seat { inner: inner.clone(), phone, connection })),
+            Err(why) => {
+                log::info!("control: no gamepad: {why:?}");
+                inner.hooks.pad_refused(why);
+                Err(why)
+            }
+        }
     }
 
     fn input(
@@ -553,7 +638,7 @@ impl<M: Machine> Handler for Controller<M> {
         events: &[InputEvent],
     ) -> Result<Option<Blocked>, CommandError> {
         let inner = &self.inner;
-        if !inner.machine.has_input() || !inner.hooks.input_allowed() {
+        if !inner.may_input() {
             return Err(CommandError::Unavailable);
         }
         let applied = inner.input.apply(&inner.machine, phone, connection, events);
@@ -697,6 +782,10 @@ impl<M: Machine> Handler for Controller<M> {
     fn approve_pairing(&self, name: &str) -> bool {
         // No lock is held here: the person may take a while.
         self.inner.hooks.approve_pairing(name)
+    }
+
+    fn phone_removed(&self, phone: Fingerprint) {
+        self.forget_phone(phone);
     }
 
     fn phones_changed(&self) {

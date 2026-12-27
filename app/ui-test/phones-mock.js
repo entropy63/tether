@@ -44,6 +44,8 @@
     away_missing: !!config.awayMissing,
     question: null,
     refuse: !!config.refuse,
+    // How the driver behind the gamepad is.
+    driver: config.driver || "ready",
     // "Find my phone": whether a rung phone picks up, and what the tray left to say.
     picksUp: config.picksUp !== false,
     notice: config.notice || null,
@@ -133,6 +135,11 @@
       state.screen = on;
       return view();
     },
+    phones_gamepad() {
+      if (state.driver === "fails") throw "Something went wrong.";
+      return state.driver;
+    },
+    phones_gamepad_page: () => null,
     phones_set_lights({ effect, color }) {
       if (!effect.trim()) throw "Type the name of an effect.";
       state.lights = { effect: effect.trim(), color };
@@ -174,6 +181,15 @@
       state.code = null;
       state.phones.push(phone(o));
       window.__mock.emit("phones", null);
+    },
+    // The person installed something, which tells the page nothing.
+    setDriver(driver) {
+      state.driver = driver;
+    },
+    // A phone wanted to be the gamepad and could not.
+    padRefused(driver) {
+      state.driver = driver;
+      window.__mock.emit("gamepad", null);
     },
     expire() {
       state.code = null;

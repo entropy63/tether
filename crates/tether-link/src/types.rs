@@ -765,6 +765,9 @@ pub struct State {
     /// The phone may list and open the PC's apps ([`Request::Apps`]): the PC can, and
     /// phones may use its mouse and keyboard.
     pub apps: bool,
+    /// The phone may be a controller for the PC's games ([`Request::Pad`]): the PC knows
+    /// how, and phones may use its mouse and keyboard. Says nothing about the driver.
+    pub gamepad: bool,
 }
 
 /// How to wake the PC: read by the PC itself and stored on the phone.
@@ -799,6 +802,30 @@ pub enum CommandError {
     Unavailable,
     /// Windows said no.
     Failed,
+}
+
+/// What the phone asks of [`Request::Pad`]: nothing yet.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct PadAsk {}
+
+/// Why the phone cannot be the controller.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum PadNo {
+    /// ViGEmBus is not installed on the PC.
+    NoDriver,
+    /// It is installed and not running.
+    DriverOff,
+    DriverOld,
+    /// Another phone is the controller.
+    Taken,
+    /// Phones may not use the mouse and keyboard.
+    NotAllowed,
+    Failed,
+    /// From a newer PC.
+    #[serde(other)]
+    Unknown,
 }
 
 /// Why the PC refused a request.
@@ -841,6 +868,12 @@ pub enum Request {
     /// then on (see [`crate::screen`]).
     Screen {
         ask: crate::screen::ScreenAsk,
+    },
+    /// Be the controller for the PC's games. The connection that asks carries only that
+    /// from then on (see [`crate::pad`]). Only to a PC whose [`State::gamepad`] is true.
+    Pad {
+        #[serde(default)]
+        ask: PadAsk,
     },
     /// Mouse and keyboard.
     Input {
@@ -899,6 +932,7 @@ impl std::fmt::Debug for Request {
             Request::Sync { .. } => f.write_str("Sync"),
             Request::Input { .. } => f.write_str("Input"),
             Request::Screen { .. } => f.write_str("Screen"),
+            Request::Pad { .. } => f.write_str("Pad"),
             Request::Stats => f.write_str("Stats"),
             Request::Wait { .. } => f.write_str("Wait"),
             Request::MediaReport { .. } => f.write_str("MediaReport"),
@@ -919,6 +953,11 @@ pub enum Response {
     },
     NoScreen {
         why: crate::screen::ScreenNo,
+    },
+    /// The phone is the controller now.
+    Pad,
+    NoPad {
+        why: PadNo,
     },
     Info {
         info: PcInfo,
@@ -967,6 +1006,8 @@ impl std::fmt::Debug for Response {
         match self {
             Response::Screen { .. } => f.write_str("Screen"),
             Response::NoScreen { why } => write!(f, "NoScreen {why:?}"),
+            Response::Pad => f.write_str("Pad"),
+            Response::NoPad { why } => write!(f, "NoPad {why:?}"),
             Response::Info { info } => write!(f, "Info {info:?}"),
             Response::State { state } => write!(f, "State {state:?}"),
             Response::Refused { why } => write!(f, "Refused {why:?}"),

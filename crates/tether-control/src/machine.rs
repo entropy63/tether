@@ -1,7 +1,8 @@
-use tether_link::types::{AudioOutput, Blocked, Key, Mic, Modifier, MouseButton, Stats, TouchPhase};
+use tether_link::types::{AudioOutput, Blocked, Key, Mic, Modifier, MouseButton, PadNo, Stats, TouchPhase};
 use tether_link::{CommandError, Projection};
 
 use crate::net::Adapter;
+use crate::pad::{Pad, PadDriver};
 
 /// The display scale of one screen, by its corner on the desktop.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -152,6 +153,16 @@ pub trait Machine: Send + Sync + 'static {
     /// Its Start menu, for the thread this is called on.
     fn app_shell(&self) -> Option<Box<dyn AppShell>> {
         None
+    }
+    /// How the driver for a game controller is. Asked only when a phone wants to be one, or
+    /// a page shows it.
+    fn pad_driver(&self) -> PadDriver {
+        PadDriver::Missing
+    }
+    /// Plug one in and wait until games can see it, at most a few seconds; or why not, also
+    /// when it is the driver that is missing.
+    fn plug_pad(&self) -> Result<Box<dyn Pad>, PadNo> {
+        Err(PadNo::NoDriver)
     }
     /// Every session that has not ended.
     fn sound_sessions(&self) -> Vec<SoundSession> {

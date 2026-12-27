@@ -13,6 +13,11 @@
 //!
 //! Its two screens show bands of colour that move up, in every size the phone may ask for.
 //! The mouse and the keyboard are taken and do nothing.
+//!
+//! Its gamepad shakes the phone while A is held, harder the further the right trigger is
+//! pulled. Whenever other buttons are held it writes the whole pad to `<folder>/pad.log`.
+//! While there is a file `<folder>/locked` it says that the PC is locked, and with a reason such
+//! as `no_driver` in `<folder>/pad-no` it refuses.
 
 use std::io::Write;
 use std::net::Ipv4Addr;
@@ -21,12 +26,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use tether_link::pad::{PadReply, PadSeat, PadState, LOCKED};
 use tether_link::screen::{self, Packet, Screen, ScreenAsk, ScreenInfo, ScreenNo, ScreenSource};
-use tether_link::server::{Handler, Server, ServerOptions};
+use tether_link::server::{Handler, Paired, Server, ServerOptions};
 use tether_link::types::AudioOutput;
 use tether_link::types::{
-    AppEntry, AppIcon, AppList, Blocked, DiskStats, GpuStats, InputEvent, MediaAction, Mic, Mixer, MixerApp,
-    PhoneMedia, Stats, TvSettings, TvSound, Usage,
+    AppEntry, AppIcon, AppList, Blocked, DiskStats, GpuStats, InputEvent, MediaAction, Mic, Mixer, MixerApp, PadAsk,
+    PadNo, PhoneMedia, Stats, TvSettings, TvSound, Usage,
 };
 use tether_link::Fingerprint;
 use tether_link::{Command, CommandError, Identity, PhoneStore, Projection, State, WakeTarget};
@@ -141,6 +147,43 @@ impl ScreenSource for Bands {
     }
 }
 
+/// A controller no game sees.
+struct Pretend {
+    log: PathBuf,
+    last: PadState,
+}
+
+impl Pretend {
+    fn note(&self, what: std::fmt::Arguments) {
+        if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(&self.log) {
+            let _ = writeln!(file, "{what}");
+        }
+    }
+}
+
+impl PadSeat for Pretend {
+    fn set(&mut self, state: &PadState) -> Result<PadReply, PadNo> {
+        const A: u16 = 0x1000;
+        if state.buttons != self.last.buttons {
+            self.note(format_args!("{state:?}"));
+        }
+        self.last = *state;
+        let large = if state.buttons & A == 0 { 0 } else { 80 + state.rt / 2 };
+        let flags = if self.log.with_file_name("locked").exists() { LOCKED } else { 0 };
+        Ok(PadReply { large, small: large / 2, flags, ..PadReply::default() })
+    }
+
+    fn quiet(&mut self) -> Result<bool, PadNo> {
+        self.last = PadState::default();
+        self.note(format_args!("silent"));
+        Ok(true)
+    }
+
+    fn leave(self: Box<Self>) {
+        self.note(format_args!("left"));
+    }
+}
+
 impl Fake {
     fn change_app(&self, id: &str, change: impl FnOnce(&mut MixerApp)) -> Result<(), CommandError> {
         let mut mixer = self.mixer.lock().unwrap();
@@ -204,6 +247,13 @@ impl Handler for Fake {
             fps: ask.fps,
         };
         Ok(Box::new(Bands { info, on_the_way: 0, n: 0, next: Instant::now() }))
+    }
+
+    fn pad(&self, _: Fingerprint, _: u64, _: &PadAsk, _: Paired) -> Result<Box<dyn PadSeat>, PadNo> {
+        if let Ok(why) = std::fs::read_to_string(self.log.with_file_name("pad-no")) {
+            return Err(serde_json::from_value(why.trim().into()).unwrap_or(PadNo::Failed));
+        }
+        Ok(Box::new(Pretend { log: self.log.with_file_name("pad.log"), last: PadState::default() }))
     }
 
     fn run(&self, command: &Command) -> Result<(), CommandError> {
@@ -374,6 +424,7 @@ fn main() {
         }],
         mic: Some(Mic { volume: 70, muted: false }),
         apps: true,
+        gamepad: true,
     };
     let handler = Arc::new(Fake {
         state: Mutex::new(state),

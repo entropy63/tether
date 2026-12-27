@@ -22,7 +22,7 @@ fn sessions() -> &'static Sessions {
     SESSIONS.get_or_init(Default::default)
 }
 
-fn ok(value: impl Serialize) -> String {
+pub(crate) fn ok(value: impl Serialize) -> String {
     json!({ "ok": value }).to_string()
 }
 
@@ -194,6 +194,7 @@ pub fn close(handle: i64) {
     lock(sessions()).remove(&handle);
     lock(closers()).remove(&handle);
     crate::screen::forget(handle);
+    crate::pad::forget(handle);
 }
 
 /// The session itself, when nothing else is using it, to make something else of. Its
@@ -203,11 +204,19 @@ pub(crate) fn take(handle: i64) -> Option<Session> {
     Arc::try_unwrap(session).ok().map(|s| s.into_inner().unwrap_or_else(|p| p.into_inner()))
 }
 
+/// Not closed yet, also when it has become something else.
+pub(crate) fn is_open(handle: i64) -> bool {
+    lock(closers()).contains_key(&handle)
+}
+
 /// As [`close`], but also from under a call that is still waiting for the PC: the
-/// connection is shut, so the PC knows at once that nobody is there.
+/// connection is shut, so the PC knows at once that nobody is there. A closed gamepad page
+/// says so itself, which must not be cut off.
 pub fn cut(handle: i64) {
-    if let Some(closer) = lock(closers()).get(&handle) {
-        closer.close();
+    if !crate::pad::left(handle) {
+        if let Some(closer) = lock(closers()).get(&handle) {
+            closer.close();
+        }
     }
     close(handle);
 }

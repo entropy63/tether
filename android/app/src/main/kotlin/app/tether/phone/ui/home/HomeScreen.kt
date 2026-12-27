@@ -92,6 +92,7 @@ class HomeActions(
     val mixer: () -> Unit = {},
     /** The page with the PC's apps. */
     val apps: () -> Unit = {},
+    val gamepad: () -> Unit = {},
 )
 
 /** How far a title and the link beside it grow with the size of the text. */
@@ -185,7 +186,7 @@ fun HomeScreen(
             } else {
                 TimerSetup(ui.enabled, Modifier.alpha(dim), actions.run)
             }
-            if (ui.appsShown) OpenAnApp(ui.enabled, Modifier.alpha(dim), actions.apps)
+            Pages(ui, Modifier.alpha(dim), actions)
         }
 
         val headerGone = with(LocalDensity.current) { 50.dp.roundToPx() }
@@ -641,21 +642,49 @@ private fun PhoneSound(
     }
 }
 
+/** What opens a page of its own: as many of them as this PC knows, beside each other. */
 @Composable
-private fun OpenAnApp(enabled: Boolean, modifier: Modifier, open: () -> Unit) {
-    Tile(modifier.fillMaxWidth(), padding = PaddingValues(0.dp)) {
+private fun Pages(ui: HomeUi, modifier: Modifier, actions: HomeActions) {
+    val apps: @Composable (Modifier, Boolean) -> Unit = { its, alone ->
+        PageTile("Open an app", R.drawable.ic_apps, "open an app", ui.enabled, alone, its, actions.apps)
+    }
+    val gamepad: @Composable (Modifier, Boolean) -> Unit = { its, alone ->
+        PageTile("Gamepad", R.drawable.ic_gamepad, "gamepad tile", ui.enabled, alone, its, actions.gamepad)
+    }
+    when {
+        !ui.gamepadShown -> if (ui.appsShown) apps(modifier.fillMaxWidth(), true)
+        !ui.appsShown -> gamepad(modifier.fillMaxWidth(), true)
+        // Half the width is too little for large words.
+        LocalDensity.current.fontScale > 1.3f -> {
+            apps(modifier.fillMaxWidth(), true)
+            gamepad(modifier.fillMaxWidth(), true)
+        }
+        else -> Row(modifier.fillMaxWidth().height(IntrinsicSize.Min), Arrangement.spacedBy(10.dp)) {
+            apps(Modifier.weight(1f).fillMaxHeight(), false)
+            gamepad(Modifier.weight(1f).fillMaxHeight(), false)
+        }
+    }
+}
+
+/** With the row to itself ([alone]) it says that it leads somewhere. */
+@Composable
+private fun PageTile(
+    name: String, icon: Int, tag: String, enabled: Boolean, alone: Boolean, modifier: Modifier, open: () -> Unit,
+) {
+    Tile(modifier, padding = PaddingValues(0.dp)) {
         Row(
             Modifier
                 .clickable(enabled = enabled, role = Role.Button, onClick = open)
+                .then(if (alone) Modifier else Modifier.weight(1f))
                 .heightIn(min = 60.dp)
-                .testTag("open an app")
+                .testTag(tag)
                 .padding(14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Glyph(R.drawable.ic_apps, 24.dp)
-            Label("Open an app", inter(14f, 650), Modifier.weight(1f))
-            Glyph(R.drawable.ic_chevron, 20.dp)
+            Glyph(icon, 24.dp)
+            Label(name, inter(14f, 650), Modifier.weight(1f))
+            if (alone) Glyph(R.drawable.ic_chevron, 20.dp)
         }
     }
 }

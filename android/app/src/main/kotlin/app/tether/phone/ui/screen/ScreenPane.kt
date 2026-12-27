@@ -323,7 +323,7 @@ private fun Chip(
 }
 
 @Composable
-internal fun Picture(onSurface: OnSurface) {
+internal fun Picture(onSurface: OnSurface, stayOn: Boolean = true) {
     AndroidView(
         { context ->
             SurfaceView(context).apply {
@@ -335,7 +335,7 @@ internal fun Picture(onSurface: OnSurface) {
             }
         },
         // Watching is not touching: the phone's screen stays on meanwhile.
-        Modifier.fillMaxSize().keepScreenOn(),
+        if (stayOn) Modifier.fillMaxSize().keepScreenOn() else Modifier.fillMaxSize(),
     )
 }
 

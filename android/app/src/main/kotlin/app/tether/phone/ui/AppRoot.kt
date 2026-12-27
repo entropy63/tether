@@ -46,6 +46,7 @@ import app.tether.phone.ui.home.HomeScreen
 import app.tether.phone.ui.home.homeUi
 import app.tether.phone.ui.home.micUi
 import app.tether.phone.ui.keys.KeysTab
+import app.tether.phone.ui.pad.GamepadPage
 import app.tether.phone.ui.settings.SettingsActions
 import app.tether.phone.ui.settings.SettingsScreen
 import app.tether.phone.ui.settings.SettingsUi
@@ -68,7 +69,7 @@ fun phoneName(context: Context): String =
     Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME)
         ?.takeIf { it.isNotBlank() } ?: Build.MODEL
 
-private enum class Screen { Home, Apps, Clipboard, Keys, Stats, Settings, PairAgain }
+private enum class Screen { Home, Apps, Pad, Clipboard, Keys, Stats, Settings, PairAgain }
 
 @Composable
 fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCheck = rememberPhoneCheck()) {
@@ -134,10 +135,16 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
     val onKeys = !unpaired && screen == Screen.Keys
     // Leaving the tab ends it; turning the phone or coming back to the app does not.
     LaunchedEffect(onKeys) { if (!onKeys) arranging = false }
-    // Back from the apps, Home is where their row is; from anywhere else it begins at its top.
-    LaunchedEffect(screen) { if (screen != Screen.Home && screen != Screen.Apps) homeScroll.scrollTo(0) }
+    // Back from the apps or the gamepad, Home is where their row is; from anywhere else it begins at its top.
+    LaunchedEffect(screen) {
+        if (screen != Screen.Home && screen != Screen.Apps && screen != Screen.Pad) homeScroll.scrollTo(0)
+    }
     // Not for this phone, or not any more: another PC, or its right was taken away.
     if (screen == Screen.Apps && (unpaired || link.state?.apps == false)) {
+        LaunchedEffect(Unit) { screen = Screen.Home }
+    }
+    // The gamepad stays without that right: it says itself how to get it back. Removed on the PC, Home does.
+    if (screen == Screen.Pad && (unpaired || link.phase == Phase.Forgotten)) {
         LaunchedEffect(Unit) { screen = Screen.Home }
     }
     val bare = typing || arranging && onKeys
@@ -177,6 +184,19 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
                 },
             )
 
+            // It covers everything: there is nothing to be composed under it.
+            screen == Screen.Pad -> GamepadPage(
+                remember { app.gamepadTools() },
+                link.pcName,
+                may = link.state?.gamepad,
+                sees = link.state?.screen ?: (link.lastState?.screen == true),
+                p1440 = link.lastState?.p1440 == true,
+            ) {
+                screen = Screen.Home
+                // The gamepad may have heard before the link that this phone was removed.
+                repository.refresh()
+            }
+
             else -> {
                 BackHandler(screen != Screen.Home) { screen = Screen.Home }
                 val access by clipboard.access.collectAsStateWithLifecycle()
@@ -207,7 +227,7 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
 
                 WithBottomBar(
                     selected = when (screen) {
-                        Screen.Home, Screen.Apps -> Tab.Home
+                        Screen.Home, Screen.Apps, Screen.Pad -> Tab.Home
                         Screen.Clipboard -> Tab.Clipboard
                         Screen.Keys -> Tab.Keys
                         Screen.Stats -> Tab.Stats
@@ -316,6 +336,7 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
                                 allowLocalNetwork = localNetwork.allow,
                                 mixer = { mixerOpen = true },
                                 apps = { screen = Screen.Apps },
+                                gamepad = { screen = Screen.Pad },
                             ),
                             clock = SystemClock::elapsedRealtime,
                             phoneName = remember { phoneName(context) },

@@ -2,7 +2,7 @@
 
 One app for the PC and the phone. This repository holds both.
 
-## What works now (PC 0.12.0, phone 0.9.0)
+## What works now (PC 0.13.0, phone 0.10.0)
 
 - Icon near the clock with a small menu, one copy at a time, optional start with Windows.
 - Phone audio: the PC plays the phone's sound over Bluetooth, connects by itself at
@@ -18,6 +18,8 @@ One app for the PC and the phone. This repository holds both.
   (`docs/phone-apps.md`).
 - The phone is an air mouse too: turned in the hand, it moves the PC's pointer. Its preview of
   the PC's screen goes up to 1440p.
+- The phone is an Xbox 360 controller for the PC's games. That needs the driver ViGEmBus on the
+  PC, which you install yourself; the settings say when it is missing and where to get it.
 - Clipboard sync with the paired phone, over the encrypted link on the home network. The
   protocol is in `docs/sync-protocol.md`.
 - Settings window. The theme follows Windows, or is Dark, Black or Light.

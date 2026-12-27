@@ -18,6 +18,7 @@ pub mod lights;
 mod machine;
 mod mixer;
 pub mod net;
+mod pad;
 mod phone_media;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod picture;
@@ -35,6 +36,7 @@ mod window_guard;
 pub use controller::{Controller, Hooks, Options};
 pub use lights::LightsSetting;
 pub use machine::{AppShell, Contact, Machine, Scale, SoundSession, StartApp};
+pub use pad::{Pad, PadDriver, PadError, PadSays};
 pub use phone_media::PhoneSound;
 pub use start_menu::AppTimes;
 

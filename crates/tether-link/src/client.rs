@@ -1,9 +1,9 @@
 //! The phone side of the link.
 
 use crate::screen::{self, Packet, ScreenAsk, ScreenInfo, ScreenNo};
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4, TcpStream, ToSocketAddrs};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rustls::pki_types::ServerName;
 use rustls::{ClientConnection, StreamOwned};
@@ -11,12 +11,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::identity::{Fingerprint, Identity};
+use crate::pad::{PadFrame, PadReply, PadState, Parts, LEAVE, MOST_UNANSWERED, SILENCE};
 use crate::pairing::PairCode;
 use crate::store::{clean_name, clean_text};
 use crate::timed::Timed;
 use crate::types::{
-    is_app_id, AppIcon, AppList, Battery, Blocked, Envelope, InputEvent, MediaAction, Mixer, PcInfo, PhoneMedia,
-    Refusal, Request, Response, State, Stats, WakeTarget, MAX_APP_ID, MAX_AWAY, MAX_MIXER_APPS,
+    is_app_id, AppIcon, AppList, Battery, Blocked, Envelope, InputEvent, MediaAction, Mixer, PadAsk, PadNo, PcInfo,
+    PhoneMedia, Refusal, Request, Response, State, Stats, WakeTarget, MAX_APP_ID, MAX_AWAY, MAX_MIXER_APPS,
 };
 use crate::{discovery, frame, tls, Command, DISCOVERY_PORT, PROTOCOL};
 
@@ -174,6 +175,175 @@ impl ScreenStream {
     /// Ends the stream from another thread.
     pub fn closer(&self) -> Option<Closer> {
         self.tls.sock.sock.try_clone().ok().map(Closer)
+    }
+}
+
+/// This phone as the PC's controller, once [`Session::pad`] has started it. Nothing here
+/// waits for the PC.
+pub struct PadStream {
+    tls: StreamOwned<ClientConnection, Timed>,
+    /// Of the last frame sent.
+    count: u32,
+    unanswered: u8,
+    /// When each of the unanswered frames went, by its count.
+    sent_at: [Instant; MOST_UNANSWERED as usize],
+    parts: Parts<{ PadReply::SIZE }>,
+    /// The newest answer.
+    last: PadReply,
+    delay: Duration,
+    left: bool,
+}
+
+/// What [`PadStream::send`] did, with the newest answer there is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PadSent {
+    /// `false`: too many are unanswered, so this one was not sent.
+    pub sent: bool,
+    pub large: u8,
+    pub small: u8,
+    /// As in [`PadReply`].
+    pub flags: u8,
+    pub unanswered: u8,
+    /// From sending the frame that was answered last to reading its answer, which happens
+    /// only when the next one is sent.
+    pub delay_us: u32,
+}
+
+impl PadStream {
+    fn new(tls: StreamOwned<ClientConnection, Timed>) -> io::Result<Self> {
+        tls.sock.sock.set_nodelay(true)?;
+        tls.sock.sock.set_nonblocking(true)?;
+        Ok(Self {
+            tls,
+            count: 0,
+            unanswered: 0,
+            sent_at: [Instant::now(); MOST_UNANSWERED as usize],
+            parts: Parts::new(),
+            last: PadReply::default(),
+            delay: Duration::ZERO,
+            left: false,
+        })
+    }
+
+    /// Send the whole controller. With [`MOST_UNANSWERED`] messages unanswered it sends
+    /// nothing and says so.
+    pub fn send(&mut self, state: &PadState) -> Result<PadSent, LinkError> {
+        self.answers()?;
+        let sent = self.unanswered < MOST_UNANSWERED;
+        if sent {
+            let count = self.count.wrapping_add(1);
+            self.write(&PadFrame { count, state: *state }.to_bytes())?;
+            self.count = count;
+            self.sent_at[count as usize % self.sent_at.len()] = Instant::now();
+            self.unanswered += 1;
+            self.left |= state.buttons & LEAVE != 0;
+        } else {
+            self.flush()?;
+        }
+        Ok(PadSent {
+            sent,
+            large: self.last.large,
+            small: self.last.small,
+            flags: self.last.flags,
+            unanswered: self.unanswered,
+            delay_us: self.delay.as_micros().try_into().unwrap_or(u32::MAX),
+        })
+    }
+
+    /// Take in the answers that have arrived; how many are still to come.
+    pub fn answers(&mut self) -> Result<u8, LinkError> {
+        let now = Instant::now();
+        loop {
+            // Also what came together with the answer to the request.
+            while let Some(bytes) = self.parts.next(&mut self.tls.conn.reader()).map_err(|_| LinkError::Unreachable)? {
+                let reply = PadReply::from_bytes(&bytes);
+                if self.unanswered == 0 || reply.count != self.oldest() {
+                    return Err(LinkError::Protocol);
+                }
+                self.delay = now.saturating_duration_since(self.sent_at[reply.count as usize % self.sent_at.len()]);
+                self.unanswered -= 1;
+                self.last = reply;
+            }
+            match self.tls.conn.read_tls(&mut self.tls.sock.sock) {
+                Ok(0) => return Err(LinkError::Unreachable),
+                Ok(_) => {
+                    self.tls.conn.process_new_packets().map_err(|_| LinkError::Protocol)?;
+                }
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                Err(_) => return Err(LinkError::Unreachable),
+            }
+        }
+        // The network may be gone without a word.
+        let waiting = self.sent_at[self.oldest() as usize % self.sent_at.len()];
+        if self.unanswered > 0 && now.saturating_duration_since(waiting) >= SILENCE {
+            return Err(LinkError::Unreachable);
+        }
+        Ok(self.unanswered)
+    }
+
+    /// The count of the frame whose answer comes next.
+    fn oldest(&self) -> u32 {
+        self.count.wrapping_sub(u32::from(self.unanswered)).wrapping_add(1)
+    }
+
+    fn write(&mut self, bytes: &[u8]) -> Result<(), LinkError> {
+        self.tls.conn.writer().write_all(bytes).map_err(|_| LinkError::Unreachable)?;
+        self.flush()
+    }
+
+    /// What the socket does not take now goes with the next frame.
+    fn flush(&mut self) -> Result<(), LinkError> {
+        while self.tls.conn.wants_write() {
+            match self.tls.conn.write_tls(&mut self.tls.sock.sock) {
+                Ok(_) => {}
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                Err(_) => return Err(LinkError::Unreachable),
+            }
+        }
+        Ok(())
+    }
+
+    /// The last word was "the page is closed".
+    pub fn left(&self) -> bool {
+        self.left
+    }
+
+    /// For tests of what the PC takes: any bytes, however they are cut.
+    #[doc(hidden)]
+    pub fn send_raw(&mut self, bytes: &[u8]) -> Result<(), LinkError> {
+        self.write(bytes)
+    }
+}
+
+/// How long a closed page waits for the PC to have heard so.
+const GOODBYE: Duration = Duration::from_millis(300);
+
+impl Drop for PadStream {
+    fn drop(&mut self) {
+        if !self.left {
+            return;
+        }
+        // Closing a socket with unread answers in it makes the other side forget what it has
+        // not read yet, which would be "the page is closed". So the rest is read first.
+        let until = Instant::now() + GOODBYE;
+        let _ = self.flush();
+        let sock = &mut self.tls.sock.sock;
+        let _ = sock.shutdown(std::net::Shutdown::Write);
+        if sock.set_nonblocking(false).is_err() {
+            return;
+        }
+        let mut rest = [0; 512];
+        loop {
+            let left = until.saturating_duration_since(Instant::now());
+            if left < Duration::from_millis(1) || sock.set_read_timeout(Some(left)).is_err() {
+                return;
+            }
+            if !matches!(sock.read(&mut rest), Ok(1..)) {
+                return;
+            }
+        }
     }
 }
 
@@ -455,6 +625,16 @@ impl Session {
         match self.request(Request::Screen { ask })? {
             Response::Screen { info } => Ok(Ok(ScreenStream { tls: self.tls, info })),
             Response::NoScreen { why } => Ok(Err(why)),
+            _ => Err(LinkError::Protocol),
+        }
+    }
+
+    /// Be the controller for the PC's games. This session then carries that and nothing
+    /// else. Only when its state says `gamepad`.
+    pub fn pad(mut self, ask: PadAsk) -> Result<Result<PadStream, PadNo>, LinkError> {
+        match self.request(Request::Pad { ask })? {
+            Response::Pad => PadStream::new(self.tls).map(Ok).map_err(|_| LinkError::Unreachable),
+            Response::NoPad { why } => Ok(Err(why)),
             _ => Err(LinkError::Protocol),
         }
     }

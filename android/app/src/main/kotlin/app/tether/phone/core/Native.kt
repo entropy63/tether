@@ -57,6 +57,20 @@ object Native {
     /** The video decoder needs a picture it can start from. */
     external fun screenKey(handle: Long)
 
+    /**
+     * Turns the connection into a controller for the PC's games. [ask] is `{}`, room for later; `ok` is `null`.
+     * After this the handle takes only [padSend], [close] and [cut].
+     */
+    external fun padStart(handle: Long, ask: String): String
+
+    /**
+     * The whole controller. Never waits for an answer. [keys] is `buttons shl 16 | lt shl 8 | rt` with XInput's
+     * bits, [sticks] is lx, ly, rx and ry of 16 bits each, lx on top. The answer: bits 0-7 the large motor, 8-15
+     * the small one, 16-23 unanswered messages, 24-47 the delay in microseconds, 48 not sent, 49 the PC is
+     * locked; below 0 it is over.
+     */
+    external fun padSend(handle: Long, keys: Int, sticks: Long): Long
+
     external fun close(handle: Long)
 
     /** [close], even while another thread waits on this connection. */

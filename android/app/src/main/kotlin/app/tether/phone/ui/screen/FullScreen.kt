@@ -1,7 +1,5 @@
 package app.tether.phone.ui.screen
 
-import android.view.ViewGroup
-import android.view.WindowManager
 import android.view.accessibility.AccessibilityManager
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
@@ -52,7 +50,6 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsPropertyKey
@@ -66,10 +63,6 @@ import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.window.DialogWindowProvider
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
 import app.tether.phone.R
 import app.tether.phone.input.InputEvent
 import app.tether.phone.input.TouchPhase
@@ -78,6 +71,7 @@ import app.tether.phone.screen.PcScreen
 import app.tether.phone.screen.ScreenPhase
 import app.tether.phone.ui.Choice
 import app.tether.phone.ui.Glyph
+import app.tether.phone.ui.Immersive
 import app.tether.phone.ui.Label
 import app.tether.phone.ui.TextUpTo
 import app.tether.phone.ui.keys.TouchFeel
@@ -498,25 +492,5 @@ private suspend fun PointerInputScope.touches(screen: PcScreen, send: (InputEven
         }
     } finally {
         down.values.forEach { send(it.copy(phase = TouchPhase.Up)) }
-    }
-}
-
-/** The status and navigation bars are away until swiped for. */
-@Composable
-private fun Immersive() {
-    val view = LocalView.current
-    DisposableEffect(view) {
-        (view.parent as? DialogWindowProvider)?.window?.let { window ->
-            window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-            window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-            window.attributes = window.attributes.apply {
-                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-            }
-            WindowCompat.getInsetsController(window, view).apply {
-                systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                hide(WindowInsetsCompat.Type.systemBars())
-            }
-        }
-        onDispose {}
     }
 }

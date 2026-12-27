@@ -26,6 +26,7 @@ import app.tether.phone.screen.ScreenUi
 import app.tether.phone.screen.VideoDecoder
 import app.tether.phone.ui.LyingDown
 import app.tether.phone.ui.keys.TouchFeel
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 
@@ -34,7 +35,10 @@ class ScreenTools(
     val prefs: ScreenPrefs,
     val metered: () -> Boolean,
     val session: (VideoDecoder, ask: String) -> ScreenSession,
-)
+) {
+    /** The last viewing behind the gamepad: the next one there waits for its end. On the main thread only. */
+    internal var behind: Job? = null
+}
 
 /**
  * The preview at work: a viewing runs while this is on the screen and the app is in

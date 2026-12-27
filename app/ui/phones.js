@@ -179,6 +179,41 @@
     await call("phones_set_screen", { on: $("ph-screen").getAttribute("aria-checked") !== "true" });
   });
 
+  // How the driver behind the gamepad is, or that Tether itself is in the way: title, text, and
+  // whether the driver's page helps.
+  const NEEDS = "Games see your phone as a controller only with ViGEmBus. Install it, then try again.";
+  const DRIVERS = {
+    missing: ["A driver is missing", NEEDS, true],
+    old: ["The driver is too old", NEEDS, true],
+    off: ["The driver is off", "Restart this PC, then try again.", false],
+    ready: ["Ready", "Open Gamepad on your phone to play.", false],
+    admin: ["Tether runs as administrator", "Quit Tether and start it normally, then open Gamepad on your phone.", false],
+  };
+  let padAsked = 0;
+
+  // Asked when the page opens, when the person comes back to it (perhaps from installing the
+  // driver) and when a phone was refused, not with every refresh.
+  async function askPad() {
+    const mine = ++padAsked;
+    const driver = DRIVERS[await invoke("phones_gamepad").catch(() => null)];
+    if (mine !== padAsked) return;
+    $("ph-pad").hidden = !driver;
+    if (!driver) return;
+    $("ph-pad-title").textContent = driver[0];
+    $("ph-pad-about").textContent = driver[1];
+    $("ph-pad-get").hidden = !driver[2];
+  }
+
+  $("ph-pad-get").addEventListener("click", async () => {
+    $("ph-error").hidden = true;
+    try {
+      await invoke("phones_gamepad_page");
+    } catch (e) {
+      $("ph-error").textContent = String(e);
+      $("ph-error").hidden = false;
+    }
+  });
+
   let soundList = "";
 
   function renderTv() {
@@ -323,6 +358,7 @@
       if (b.id === "nav-phones") {
         onPage = true;
         refresh(true);
+        askPad();
       } else if (onPage) {
         leave();
       }
@@ -330,9 +366,17 @@
   });
   document.addEventListener("visibilitychange", () => {
     if (document.hidden && onPage && view && (view.code || view.question)) call("phones_cancel", {});
+    if (!document.hidden && onPage) askPad();
   });
   listen("phones", () => {
     if (onPage) refresh(false);
+  });
+
+  listen("gamepad", () => {
+    if (onPage) askPad();
+  });
+  window.addEventListener("focus", () => {
+    if (onPage) askPad();
   });
 
   // "Find my phone" in the tray rang nothing: show this page and say why.

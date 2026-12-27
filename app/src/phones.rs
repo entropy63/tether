@@ -20,11 +20,12 @@ use tauri::{AppHandle, Emitter, Manager, State, Window, WindowEvent};
 use tether_clip::Protector;
 use tether_control::approval::{Approval, ANSWER_TIME};
 use tether_control::{
-    firewall, net, public_network, run_as_administrator, Controller, Hooks, LightsSetting, Machine, SystemMachine,
+    firewall, net, public_network, run_as_administrator, Controller, Hooks, LightsSetting, Machine, PadSays,
+    SystemMachine,
 };
 use tether_core::StatusKind;
 use tether_link::screen::{ScreenAsk, ScreenNo, ScreenSource};
-use tether_link::types::{MediaAction, PhoneMedia, TvLights, TvNote, TvScreen, TvSound};
+use tether_link::types::{MediaAction, PadNo, PhoneMedia, TvLights, TvNote, TvScreen, TvSound};
 use tether_link::{CommandError, Fingerprint, Handler, Identity, PhoneStore, Server, ServerOptions};
 use tether_win::Dpapi;
 
@@ -40,6 +41,10 @@ const CHECK_AFTER: Duration = Duration::from_secs(4);
 const CHECK_GAP: Duration = Duration::from_secs(60);
 /// Tells the settings page to ask for `ring_notice`.
 const NOTICE: &str = "ring-notice";
+/// Tells the settings page to ask for `phones_gamepad` again.
+const GAMEPAD: &str = "gamepad";
+/// Where the person gets the driver behind the gamepad. Tether never installs it.
+const DRIVER_PAGE: &str = "https://github.com/nefarius/ViGEmBus/releases/latest";
 /// Why a phone may not hear a call.
 const UNREACHABLE: &str = "A phone can be rung only while its clipboard sync is on or Tether is open on it.";
 /// After a code is used or a question answered, the listener stays this long before
@@ -75,6 +80,12 @@ impl Hooks for AppHooks {
 
     fn sync(&self, body: Value) -> Option<Value> {
         crate::sync::handle(&self.0, body)
+    }
+
+    fn pad_refused(&self, _why: PadNo) {
+        if self.0.get_webview_window(window::LABEL).is_some() {
+            let _ = self.0.emit_to(window::LABEL, GAMEPAD, ());
+        }
     }
 
     fn approve_pairing(&self, name: &str) -> bool {
@@ -403,9 +414,13 @@ impl Phones {
         self.notice.lock().unwrap_or_else(|p| p.into_inner())
     }
 
-    /// Tether is ending: no mouse button may stay held.
+    /// Tether is ending: no mouse button may stay held, and a list of phones that is being
+    /// written gets to the disk.
     pub fn stop(&self) {
         self.controller.stop();
+        if let Err(e) = PhoneStore::save(&self.store) {
+            log::error!("phones: the list is not saved: {}", e.kind());
+        }
     }
 
     fn listen(&self, link: &mut Link) -> Result<(), String> {
@@ -456,7 +471,8 @@ impl Phones {
                 }
                 let old: Vec<Fingerprint> = self.store().phones().iter().map(|p| p.fingerprint).collect();
                 for phone in old {
-                    self.store().remove(phone).map_err(|_| "Could not save. Is the disk full?".to_string())?;
+                    PhoneStore::remove(&self.store, phone)
+                        .map_err(|_| "Could not save. Is the disk full?".to_string())?;
                 }
                 new_key(&self.key_path)?
             }
@@ -728,6 +744,21 @@ pub fn phones_state(phones: State<'_, Phones>, opened: bool) -> PhonesView {
     phones.view(false)
 }
 
+/// What stands between a phone and the gamepad. Only looks, and only when the page asks.
+#[tauri::command(async)]
+pub fn phones_gamepad() -> PadSays {
+    if run_as_administrator() {
+        PadSays::Admin
+    } else {
+        PadSays::Driver(SystemMachine.pad_driver())
+    }
+}
+
+#[tauri::command(async)]
+pub fn phones_gamepad_page() -> Result<(), String> {
+    commands::explorer(DRIVER_PAGE)
+}
+
 /// The person went to another page.
 #[tauri::command(async)]
 pub fn phones_leave(phones: State<'_, Phones>) -> PhonesView {
@@ -833,13 +864,15 @@ pub fn phones_remove(phones: State<'_, Phones>, id: String) -> Result<PhonesView
     let removed = {
         let mut link = phones.link();
         let removed = match &link.server {
+            // Tells the controller as well.
             Some(server) => server.remove_phone(phone),
-            None => phones.store().remove(phone),
+            None => {
+                phones.controller.forget_phone(phone);
+                PhoneStore::remove(&phones.store, phone)
+            }
         };
         // A timer may be that phone's doing.
         phones.controller.cancel_timer();
-        // Nothing of it stays pressed, and no call waits for it.
-        phones.controller.forget_phone(phone);
         phones.settle(&mut link);
         removed
     };

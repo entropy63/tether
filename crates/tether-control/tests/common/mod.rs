@@ -10,10 +10,13 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use tether_control::net::Adapter;
-use tether_control::{AppShell, Contact, Controller, Hooks, Machine, Options, Scale, SoundSession, StartApp};
+use tether_control::{
+    AppShell, Contact, Controller, Hooks, Machine, Options, Pad, PadDriver, PadError, Scale, SoundSession, StartApp,
+};
 use tether_link::client::{self, LinkError, PcRecord};
+use tether_link::pad::PadState;
 use tether_link::server::{Server, ServerOptions};
-use tether_link::types::{AudioOutput, Blocked, Key, Mic, Modifier, MouseButton, Stats};
+use tether_link::types::{AudioOutput, Blocked, Key, Mic, Modifier, MouseButton, PadNo, Stats};
 use tether_link::{Command, CommandError, Fingerprint, Identity, PhoneStore, Projection, Session};
 
 pub struct Pc {
@@ -60,6 +63,20 @@ pub struct Pc {
     pub shell: Vec<String>,
     /// What opening an app answers.
     pub opens: Result<(), CommandError>,
+    pub pad_driver: PadDriver,
+    /// How often it was asked for the driver.
+    pub driver_asks: u32,
+    /// How often plugging in was begun, whether it does not end yet, and why it fails.
+    pub plugs: u32,
+    pub plug_held: bool,
+    pub plug_fails: Option<PadNo>,
+    /// What the controller was given: "in", each state ("A", "B", "none" or all of it) and
+    /// "out".
+    pub pad: Vec<String>,
+    /// How many states the driver still refuses.
+    pub pad_refuses: u32,
+    pub pad_gone: bool,
+    pub rumble: (u8, u8),
 }
 
 impl Default for Pc {
@@ -92,6 +109,15 @@ impl Default for Pc {
             slow: Duration::ZERO,
             shell: Vec::new(),
             opens: Ok(()),
+            pad_driver: PadDriver::Missing,
+            driver_asks: 0,
+            plugs: 0,
+            plug_held: false,
+            plug_fails: None,
+            pad: Vec::new(),
+            pad_refuses: 0,
+            pad_gone: false,
+            rumble: (0, 0),
         }
     }
 }
@@ -169,7 +195,67 @@ impl AppShell for FakeShell {
     }
 }
 
+/// The pretend controller.
+struct FakePad(FakeMachine);
+
+impl Pad for FakePad {
+    fn set(&mut self, state: &PadState) -> Result<(), PadError> {
+        let mut pc = self.0.pc();
+        if pc.pad_gone {
+            return Err(PadError::Gone);
+        }
+        if pc.pad_refuses > 0 {
+            pc.pad_refuses -= 1;
+            return Err(PadError::NotTaken);
+        }
+        let pressed = |buttons| PadState { buttons, ..PadState::default() };
+        pc.pad.push(match state {
+            s if *s == pressed(0) => "none".into(),
+            s if *s == pressed(0x1000) => "A".into(),
+            s if *s == pressed(0x2000) => "B".into(),
+            s => format!("{s:?}"),
+        });
+        Ok(())
+    }
+    fn rumble(&self) -> (u8, u8) {
+        self.0.pc().rumble
+    }
+    fn hush(&self) {
+        self.0.pc().rumble = (0, 0);
+    }
+}
+
+impl Drop for FakePad {
+    fn drop(&mut self) {
+        self.0.pc().pad.push("out".into());
+    }
+}
+
 impl Machine for FakeMachine {
+    fn pad_driver(&self) -> PadDriver {
+        let mut pc = self.pc();
+        pc.driver_asks += 1;
+        pc.pad_driver
+    }
+    fn plug_pad(&self) -> Result<Box<dyn Pad>, PadNo> {
+        match self.pad_driver() {
+            PadDriver::Ready => self.pc().plugs += 1,
+            PadDriver::Missing => return Err(PadNo::NoDriver),
+            PadDriver::Off => return Err(PadNo::DriverOff),
+            PadDriver::Old => return Err(PadNo::DriverOld),
+        }
+        // Who waits for it although nobody should is let go in the end, and found out.
+        let start = Instant::now();
+        while self.pc().plug_held && start.elapsed() < Duration::from_secs(4) {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let fails = self.pc().plug_fails;
+        if let Some(why) = fails {
+            return Err(why);
+        }
+        self.pc().pad.push("in".into());
+        Ok(Box::new(FakePad(self.clone())))
+    }
     fn has_apps(&self) -> bool {
         self.pc().start_menu.is_some()
     }
@@ -369,9 +455,14 @@ pub struct FakeApp {
     pub admin: Arc<AtomicBool>,
     /// Whether the screen may be watched; `None`: this PC cannot show it.
     pub screen: Arc<Mutex<Option<bool>>>,
+    /// Why a phone could not be the gamepad.
+    pub refused: Arc<Mutex<Vec<PadNo>>>,
 }
 
 impl Hooks for FakeApp {
+    fn pad_refused(&self, why: PadNo) {
+        self.refused.lock().unwrap().push(why);
+    }
     fn screen_allowed(&self) -> Option<bool> {
         *self.screen.lock().unwrap()
     }
@@ -408,6 +499,7 @@ pub struct Rig {
     pub now: Arc<Mutex<SystemTime>>,
     pub controller: Arc<Controller<FakeMachine>>,
     pub server: Server,
+    pub store: Arc<Mutex<PhoneStore>>,
     pub pc_key: Fingerprint,
     pub phone: Identity,
     pub record: PcRecord,
@@ -454,13 +546,13 @@ pub fn rig_built(pc: FakeMachine, change: impl FnOnce(&mut Options)) -> Rig {
     let store = Arc::new(Mutex::new(PhoneStore::load(dir.path().join("phones.json"))));
     let identity = Identity::generate().unwrap();
     let options = ServerOptions { port: 0, discovery_port: 0, loopback_only: true };
-    let server = Server::start(options, &identity, store, controller.clone()).unwrap();
+    let server = Server::start(options, &identity, store.clone(), controller.clone()).unwrap();
     let phone = Identity::generate().unwrap();
     let code = server.open_pairing(vec![Ipv4Addr::LOCALHOST]).unwrap();
     let record = client::pair(&phone, &code.to_text(), "Phone").unwrap();
     let session = Session::open(&phone, &record).unwrap();
     let pc_key = identity.fingerprint();
-    Rig { _dir: dir, state_file, pc, app, now, controller, server, pc_key, phone, record, session }
+    Rig { _dir: dir, state_file, pc, app, now, controller, server, store, pc_key, phone, record, session }
 }
 
 pub fn rig() -> Rig {

@@ -28,6 +28,8 @@ interface Link {
     fun screenStart(handle: Long, ask: String): String = """{"error":"protocol"}"""
     fun screenNext(handle: Long): ByteArray = ByteArray(0)
     fun screenKey(handle: Long) {}
+    fun padStart(handle: Long, ask: String): String = """{"error":"protocol"}"""
+    fun padSend(handle: Long, keys: Int, sticks: Long): Long = -1
     fun close(handle: Long)
     /** [close], even while another thread waits on this connection. */
     fun cut(handle: Long)
@@ -55,6 +57,8 @@ class NativeLink : Link {
     override fun screenStart(handle: Long, ask: String) = Native.screenStart(handle, ask)
     override fun screenNext(handle: Long) = Native.screenNext(handle) ?: ByteArray(0)
     override fun screenKey(handle: Long) = Native.screenKey(handle)
+    override fun padStart(handle: Long, ask: String) = Native.padStart(handle, ask)
+    override fun padSend(handle: Long, keys: Int, sticks: Long) = Native.padSend(handle, keys, sticks)
     override fun close(handle: Long) = Native.close(handle)
     override fun cut(handle: Long) = Native.cut(handle)
     override fun wake(record: String) = Native.wake(record)

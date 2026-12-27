@@ -14,7 +14,13 @@ import app.tether.phone.find.AndroidRingDevice
 import app.tether.phone.find.PrefsRingMemory
 import app.tether.phone.find.Ringer
 import app.tether.phone.input.InputSession
+import app.tether.phone.input.AndroidMotion
 import app.tether.phone.input.LinkInputPort
+import app.tether.phone.input.pad.AndroidShaker
+import app.tether.phone.input.pad.GamepadPrefs
+import app.tether.phone.input.pad.LinkPadPort
+import app.tether.phone.input.pad.PadAim
+import app.tether.phone.input.pad.PadSession
 import app.tether.phone.screen.LinkScreenPort
 import app.tether.phone.screen.ScreenPrefs
 import app.tether.phone.screen.ScreenSession
@@ -32,6 +38,7 @@ import app.tether.phone.link.PcRepository
 import app.tether.phone.quick.QuickSwitches
 import app.tether.phone.ui.clip.HistoryLock
 import app.tether.phone.ui.hasLocalNetwork
+import app.tether.phone.ui.pad.GamepadTools
 import app.tether.phone.ui.phoneName
 import app.tether.phone.ui.setup.PairingController
 import app.tether.phone.widget.TetherWidget
@@ -101,6 +108,18 @@ class TetherApp : Application() {
         ScreenTools(ScreenPrefs(this), network::metered) { decoder, ask ->
             ScreenSession(port, decoder, ask, scope, Dispatchers.IO)
         }
+    }
+
+    /** For one visit to the gamepad: it has a session of its own, and nothing of it is there before or after. */
+    fun gamepadTools(): GamepadTools {
+        val port = LinkPadPort(link, store, AndroidNetwork(this)) { hasLocalNetwork(this) }
+        return GamepadTools(
+            GamepadPrefs(this),
+            session = { rumble -> PadSession(port, rumble) },
+            shaker = AndroidShaker(this),
+            motion = { rotation -> AndroidMotion(this, PadAim.READ_EVERY, rotation) },
+            screen = screenTools,
+        )
     }
 
     /** For one visit to "Keys": input has a session of its own. */

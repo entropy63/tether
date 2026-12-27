@@ -13,14 +13,15 @@ use rustls::{ServerConfig, ServerConnection, StreamOwned};
 use serde_json::Value;
 
 use crate::identity::{Fingerprint, Identity};
+use crate::pad::{self, PadSeat};
 use crate::pairing::{self, Claim, PairCode, Window};
 use crate::screen::{self, ScreenAsk, ScreenNo, ScreenSource};
 use crate::store::{clean_name, PairedPhone, PhoneStore};
 use crate::timed::Timed;
 use crate::types::{
     fit_icons, is_app_id, AppIcon, AppList, Battery, Blocked, Command, CommandError, Envelope, InputEvent, MediaAction,
-    Mixer, PcInfo, PhoneMedia, Refusal, Request, Response, State, Stats, WakeTarget, MAX_AWAY, MAX_ICONS,
-    MAX_MIXER_WAIT_SECS, MAX_WAIT_SECS,
+    Mixer, PadAsk, PadNo, PcInfo, PhoneMedia, Refusal, Request, Response, State, Stats, WakeTarget, MAX_AWAY,
+    MAX_ICONS, MAX_MIXER_WAIT_SECS, MAX_WAIT_SECS,
 };
 use crate::{discovery, frame, tls, PROTOCOL};
 
@@ -34,6 +35,10 @@ const MAX_WAITING: usize = 24;
 const MAX_WAITING_PER_ADDRESS: usize = 4;
 /// A phone holds separate connections for commands, input, waiting and transfers.
 const MAX_PER_PHONE: usize = 14;
+
+/// Runs a step while the phone cannot be removed. `false`: it is not paired any more, and the
+/// step did not run.
+pub type Paired<'a> = &'a dyn Fn(&mut dyn FnMut()) -> bool;
 
 /// What the PC part of the app provides.
 pub trait Handler: Send + Sync + 'static {
@@ -134,11 +139,26 @@ pub trait Handler: Send + Sync + 'static {
     fn app_icons(&self, _phone: Fingerprint, _ids: &[String]) -> Option<Vec<AppIcon>> {
         None
     }
-    /// A phone paired, connected or left.
     /// Start showing the screen to this phone.
     fn screen(&self, _phone: Fingerprint, _ask: &ScreenAsk) -> Result<Box<dyn ScreenSource>, ScreenNo> {
         Err(ScreenNo::Unavailable)
     }
+    /// Make this phone the controller for games, on its connection `connection` (a later
+    /// one has a higher number). This may take a few seconds. The phone can be removed
+    /// meanwhile, so whatever gives it something runs through `paired`.
+    fn pad(
+        &self,
+        _phone: Fingerprint,
+        _connection: u64,
+        _ask: &PadAsk,
+        _paired: Paired,
+    ) -> Result<Box<dyn PadSeat>, PadNo> {
+        Err(PadNo::Failed)
+    }
+    /// A phone was removed, and nothing more is taken from it: let go of all it holds. Its
+    /// connections may take a while to notice, and so may the disk.
+    fn phone_removed(&self, _phone: Fingerprint) {}
+    /// A phone paired, connected or left.
     fn phones_changed(&self) {}
 }
 
@@ -209,12 +229,15 @@ fn victim(waiting: &[(u64, IpAddr)], from: IpAddr) -> Option<u64> {
     None
 }
 
+/// Connections are counted for as long as Tether runs, not from the start of a listener:
+/// the handler goes by which of two is the newer one.
+static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+
 struct Shared {
     handler: Arc<dyn Handler>,
     store: Arc<Mutex<PhoneStore>>,
     window: Mutex<Window>,
     live: Mutex<Vec<Live>>,
-    next_id: AtomicU64,
     input_gate: RwLock<()>,
     stop: AtomicBool,
     pc: Fingerprint,
@@ -250,7 +273,6 @@ impl Server {
             store,
             window: Mutex::new(Window::default()),
             live: Mutex::new(Vec::new()),
-            next_id: AtomicU64::new(1),
             input_gate: RwLock::new(()),
             stop: AtomicBool::new(false),
             pc: identity.fingerprint(),
@@ -309,14 +331,19 @@ impl Server {
 
     /// Forget a phone and cut its connections at once.
     pub fn remove_phone(&self, phone: Fingerprint) -> io::Result<bool> {
-        let removed = lock(&self.shared.store).remove(phone);
+        let known = lock(&self.shared.store).forget(phone);
         // Wait out any input that was checked before the phone was removed.
         drop(self.shared.input_gate.write().unwrap_or_else(|p| p.into_inner()));
         for live in lock(&self.shared.live).iter().filter(|l| l.phone == Some(phone)) {
             let _ = live.stream.shutdown(Shutdown::Both);
         }
+        if known {
+            self.shared.handler.phone_removed(phone);
+        }
+        // It is out by now, however long the disk takes.
+        let saved = if known { PhoneStore::save(&self.shared.store) } else { Ok(()) };
         self.shared.handler.phones_changed();
-        removed
+        saved.map(|()| known)
     }
 }
 
@@ -375,7 +402,7 @@ fn accept_loop(listener: TcpListener, config: Arc<ServerConfig>, shared: Arc<Sha
             log::warn!("link: refused a caller from outside the home network");
             continue;
         }
-        let id = shared.next_id.fetch_add(1, Ordering::SeqCst);
+        let id = NEXT_ID.fetch_add(1, Ordering::SeqCst);
         {
             let mut live = lock(&shared.live);
             let waiting: Vec<(u64, IpAddr)> =
@@ -503,6 +530,31 @@ fn serve(stream: TcpStream, config: Arc<ServerConfig>, shared: &Shared, id: u64)
                                 });
                             }
                             Err(why) => Response::NoScreen { why },
+                        }
+                    }
+                    Request::Pad { ask } => {
+                        // As for input: once "Remove" at the PC has returned, nothing of
+                        // this phone can follow.
+                        let paired = |step: &mut dyn FnMut()| {
+                            let _gate = shared.input_gate.read().unwrap_or_else(|p| p.into_inner());
+                            let paired = lock(&shared.store).is_paired(phone);
+                            if paired {
+                                step();
+                            }
+                            paired
+                        };
+                        let seat = paired(&mut || ()).then(|| shared.handler.pad(phone, id, &ask, &paired));
+                        match seat {
+                            Some(Ok(seat)) => {
+                                reply(&mut tls, message.seq, Response::Pad)?;
+                                return pad::serve(&mut tls, seat, &|step| {
+                                    let mut done = Err(PadNo::NotAllowed);
+                                    paired(&mut || done = step());
+                                    done
+                                });
+                            }
+                            Some(Err(why)) if paired(&mut || ()) => Response::NoPad { why },
+                            _ => Response::Refused { why: Refusal::NotPaired },
                         }
                     }
                     Request::Stats => match shared.handler.stats() {
@@ -690,7 +742,7 @@ fn pair(shared: &Shared, id: u64, phone: Fingerprint, secret: &str, name: &str) 
     }
     let paired_at = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     let entry = PairedPhone { fingerprint: phone, name, paired_at };
-    lock(&shared.store).add(entry).map_err(|e| {
+    PhoneStore::add(&shared.store, entry).map_err(|e| {
         log::error!("link: pairing not saved: {}", e.kind());
         Refusal::Command(CommandError::Failed)
     })?;

@@ -9,6 +9,7 @@ pub mod firewall;
 mod input;
 mod scale;
 mod mixer;
+mod pad;
 mod policy;
 mod power;
 mod shell;
@@ -18,11 +19,12 @@ mod stats;
 
 pub use stats::report as stats_report;
 
-use tether_link::types::{AudioOutput, Blocked, Key, Mic, Modifier, MouseButton, Stats};
+use tether_link::types::{AudioOutput, Blocked, Key, Mic, Modifier, MouseButton, PadNo, Stats};
 use tether_link::{CommandError, Projection};
 
 use crate::machine::{AppShell, Contact, Machine, Scale, SoundSession};
 use crate::net::Adapter;
+use crate::pad::{Pad, PadDriver};
 
 pub use adapters::public_network;
 pub use input::run_as_administrator;
@@ -100,6 +102,12 @@ impl Machine for SystemMachine {
     }
     fn has_input(&self) -> bool {
         true
+    }
+    fn pad_driver(&self) -> PadDriver {
+        pad::driver()
+    }
+    fn plug_pad(&self) -> Result<Box<dyn Pad>, PadNo> {
+        pad::plug()
     }
     fn input_blocked(&self, at_pointer: bool) -> Option<Blocked> {
         input::blocked(at_pointer)

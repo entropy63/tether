@@ -164,6 +164,8 @@ data class PcState(
     val mic: Mic? = null,
     /** This phone may list the PC's apps and open one. */
     val apps: Boolean = false,
+    /** The PC knows the gamepad, and phones may use its mouse and keyboard. It says nothing of the driver. */
+    val gamepad: Boolean = false,
 ) {
     /** The same JSON the core sends, for remembering the last state. */
     fun toJson(): String = buildJsonObject {
@@ -221,6 +223,7 @@ data class PcState(
         }
         put("mic", mic?.let { buildJsonObject { put("volume", it.volume); put("muted", it.muted) } } ?: JsonNull)
         put("apps", apps)
+        put("gamepad", gamepad)
     }.toString()
 }
 
@@ -504,6 +507,7 @@ object Answers {
             mic.percent("volume")?.let { Mic(it, muted = mic.flag("muted") == true) }
         },
         apps = o.flag("apps") == true,
+        gamepad = o.flag("gamepad") == true,
     )
 
     private fun JsonObject.percent(key: String) = number(key)?.coerceIn(0, 100)?.toInt()

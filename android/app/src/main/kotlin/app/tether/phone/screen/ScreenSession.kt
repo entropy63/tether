@@ -4,6 +4,7 @@ import app.tether.phone.link.Answer
 import app.tether.phone.link.LinkCode
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -82,9 +83,8 @@ class ScreenSession(
     private val state = MutableStateFlow(ScreenUi())
     val ui: StateFlow<ScreenUi> = state.asStateFlow()
 
-    init {
-        scope.launch { withContext(io) { run(ask) } }
-    }
+    /** Over once the connection is gone. After a [close] while the PC has not answered yet, that is later. */
+    val work: Job = scope.launch { withContext(io) { run(ask) } }
 
     private fun run(ask: String) {
         val opened = when (val o = port.open(ask)) {

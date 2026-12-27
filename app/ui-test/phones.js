@@ -301,6 +301,99 @@ test("the phone may see the screen only once it is switched on", {}, async (page
   await page.waitForFunction(() => document.getElementById("ph-screen").getAttribute("aria-checked") === "false");
 });
 
+const PAD = {
+  missing: ["A driver is missing", "Games see your phone as a controller only with ViGEmBus. Install it, then try again.", true],
+  old: ["The driver is too old", "Games see your phone as a controller only with ViGEmBus. Install it, then try again.", true],
+  off: ["The driver is off", "Restart this PC, then try again.", false],
+  ready: ["Ready", "Open Gamepad on your phone to play.", false],
+  admin: ["Tether runs as administrator", "Quit Tether and start it normally, then open Gamepad on your phone.", false],
+};
+const pad = async (page) => [
+  await page.textContent("#ph-pad-title"), await page.textContent("#ph-pad-about"), await shows(page, "ph-pad-get"),
+];
+
+for (const [driver, wanted] of Object.entries(PAD)) {
+  test("the gamepad's driver: " + driver, { driver }, async (page) => {
+    assert.deepEqual(await calls(page, "phones_gamepad"), [], "not asked before the page is open");
+    await go(page);
+    assert.ok(await shows(page, "ph-pad"));
+    assert.deepEqual(await pad(page), wanted);
+    assert.equal((await calls(page, "phones_gamepad")).length, 1);
+    assert.deepEqual(await calls(page, "phones_gamepad_page"), [], "no browser without a click");
+    const under = await page.evaluate(() => {
+      const heads = [...document.querySelectorAll("#page-phones h2")].filter((h) => h.offsetParent);
+      const names = heads.map((h) => h.textContent);
+      return names.slice(names.indexOf("Screen"), names.indexOf("Screen") + 2);
+    });
+    assert.deepEqual(under, ["Screen", "Gamepad"]);
+    if (!wanted[2]) return;
+    await click(page, "#ph-pad-get");
+    assert.equal((await calls(page, "phones_gamepad_page")).length, 1);
+  });
+}
+
+test("the driver is asked for again when a phone was refused, and when the page opens again",
+  { driver: "ready" }, async (page) => {
+    await page.evaluate(() => window.__phones.padRefused("off"));
+    await settle(page);
+    assert.deepEqual(await calls(page, "phones_gamepad"), [], "nobody looks at the page");
+    await go(page);
+    assert.deepEqual(await pad(page), PAD.off);
+    await page.evaluate(() => window.__phones.padRefused("missing"));
+    await settle(page);
+    assert.deepEqual(await pad(page), PAD.missing);
+    // Whatever else happens on the page does not ask.
+    await click(page, "#ph-screen");
+    await page.evaluate(() => window.__phones.pair({}));
+    await settle(page);
+    assert.equal((await calls(page, "phones_gamepad")).length, 2);
+    await click(page, '[data-page="general"]');
+    await page.evaluate(() => window.__phones.padRefused("ready"));
+    await settle(page);
+    assert.equal((await calls(page, "phones_gamepad")).length, 2);
+    await go(page);
+    assert.deepEqual(await pad(page), PAD.ready);
+  });
+
+test("back from installing the driver, the page asks again", { driver: "missing" }, async (page) => {
+  const back = () => page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  const seen = (hidden) => page.evaluate((h) => {
+    Object.defineProperty(document, "hidden", { configurable: true, get: () => h });
+    document.dispatchEvent(new Event("visibilitychange"));
+  }, hidden);
+  const times = async () => (await calls(page, "phones_gamepad")).length;
+  await back();
+  await seen(true);
+  await seen(false);
+  assert.equal(await times(), 0, "the page is not open");
+  await go(page);
+  assert.deepEqual(await pad(page), PAD.missing);
+  const before = await times();
+  await page.evaluate(() => window.__phones.setDriver("off"));
+  await seen(true);
+  await settle(page);
+  assert.equal(await times(), before, "nobody sees it");
+  await seen(false);
+  await settle(page);
+  assert.deepEqual(await pad(page), PAD.off);
+  await page.evaluate(() => window.__phones.setDriver("ready"));
+  await back();
+  await settle(page);
+  assert.deepEqual(await pad(page), PAD.ready);
+  const last = await times();
+  await click(page, '[data-page="general"]');
+  await back();
+  await seen(true);
+  await seen(false);
+  assert.equal(await times(), last, "the page is closed again");
+});
+
+test("without an answer about the driver nothing is claimed", { driver: "fails" }, async (page) => {
+  await go(page);
+  assert.ok(!(await shows(page, "ph-pad")));
+  assert.ok(!(await shows(page, "ph-error")));
+});
+
 test("other pages still switch", {}, async (page) => {
   await go(page);
   await click(page, '[data-page="general"]');
@@ -346,6 +439,23 @@ test("other pages still switch", {}, async (page) => {
         failed += 1;
         console.log(page.problems.join("\n"));
       }
+      await page.context().close();
+    }
+  }
+  // Each state of the gamepad's driver, where the page shows it.
+  for (const scheme of ["dark", "black", "light"]) {
+    for (const [driver, viewport] of [
+      ...Object.keys(PAD).map((d) => [d, { width: 780, height: 500 }]), ["missing", { width: 680, height: 440 }],
+    ]) {
+      const page = await open(browser, "index.html", { config: { phones: { rule: true, phones: [{}], driver } }, scheme,
+        viewport, scale: 1.5 });
+      await go(page);
+      await page.evaluate(() => {
+        document.getElementById("ph-pad").scrollIntoView({ block: "center" });
+      });
+      await page.mouse.move(1, 1);
+      const name = "pc-gamepad-" + driver + (viewport.width < 780 ? "-narrow" : "");
+      await page.screenshot({ path: path.join(OUT, scheme, name + ".png") });
       await page.context().close();
     }
   }

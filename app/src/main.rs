@@ -263,6 +263,8 @@ fn main() {
             phones::phones_set_tv,
             phones::phones_set_tv_color,
             phones::phones_set_screen,
+            phones::phones_gamepad,
+            phones::phones_gamepad_page,
             phones::screen_stop,
         ])
         .setup(setup)

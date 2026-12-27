@@ -307,3 +307,52 @@ The slide of the keyboard is played in the tests as Android's own calls. Only a 
 - The slide with live video above the touch area: no stutter and no black picture. Also Android's
   Back gesture stopped half way.
 - TalkBack: where it goes when the top bar and the button change places, and what it reads there.
+
+## Gamepad, the PC's side (PC 0.13.0)
+
+The link, who holds the controller and every way it is let go are tested with a pretend controller,
+and what is said to the driver against its public headers. The real driver was only asked whether it
+is there. `cargo run -p tether-control --example pad-probe -- --plug` plugs a real controller in for
+about 25 seconds and prints most of these numbers; close games first. Only the real PC shows:
+
+- That plugging in works without admin rights, how long it takes, and whether Windows plays its
+  sound for a new device. The first time on a PC Windows sets the controller up, which may take
+  longer than the five seconds Tether waits; the phone then says it failed, and a second try should
+  work.
+- How many of 125 reports a second the driver refuses, and how long one takes to reach a game.
+- The rumble, there and back.
+- That the controller is gone when Tether is ended from the Task Manager.
+- Locking the PC while a game shakes the controller, and unlocking it: that the phone is still, and
+  shakes again with the game's next word.
+- The settings page while Tether really runs as administrator.
+- Quitting Tether, or removing the phone, while the real controller is still being plugged in: that
+  no controller stays behind, and that the next phone gets one.
+- "The driver is off": nothing was switched off to see it. An old driver was not installed either.
+- The delay from thumb to game at home and away, and how often the link stalls.
+- That a game shows a pause when the controller goes, and not when a lost link comes back within
+  ten seconds.
+- Games whose anti-cheat refuses such a controller.
+
+## Gamepad, the phone's side (phone 0.10.0)
+
+The touches, the page and the thread behind it are tested without a phone, and from the finger to
+the numbers the PC reads with the real core and a pretend PC on one machine. Only a real phone, with
+a game on the real PC, shows:
+
+- Ten fingers, both thumbs and both forefingers for a whole game: no button stays down.
+- The delay from finger to game, and whether it holds over a long game with the PC's screen behind
+  the buttons.
+- Taps as short as a hand makes them, in a game at 60 pictures a second, also when Wi-Fi delivers
+  several messages at once.
+- Rumble in a game: how strong it is, and that it stops with the game, the page and a lost link.
+- Aim by turning in a game, lying either way round, and turning the phone over meanwhile. It begins
+  at 24 % of the stick, which may jump in a game with a small dead zone.
+- The PC's screen behind the buttons: that the controller is not slower with it, and that the picture
+  comes back after another app and after the Wi-Fi was gone.
+- Home swipe, notifications, a call and the lock while a button is held.
+- The camera hole on either side; the bars and the screen's direction after leaving; a tablet and
+  split screen.
+- TalkBack: every button by name, and leaving by a double tap.
+- That the screen goes off 10 minutes after the last touch.
+- Another phone wanting the controller, the driver missing, off and too old, and Tether started as
+  administrator, each with its sentence on the page.

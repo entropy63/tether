@@ -3,6 +3,7 @@
 
 pub mod api;
 pub mod clip;
+pub mod pad;
 pub mod screen;
 
 use jni::objects::{JByteArray, JClass, JString};
@@ -308,4 +309,27 @@ pub extern "system" fn Java_app_tether_phone_core_Native_screenNext(
 #[no_mangle]
 pub extern "system" fn Java_app_tether_phone_core_Native_screenKey(_env: JNIEnv, _class: JClass, handle: jlong) {
     screen::want_key(handle);
+}
+
+#[no_mangle]
+pub extern "system" fn Java_app_tether_phone_core_Native_padStart(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    ask: JString,
+) -> jstring {
+    let ask = text(&mut env, &ask);
+    let result = pad::start(handle, &ask);
+    out(&mut env, result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_app_tether_phone_core_Native_padSend(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    keys: jint,
+    sticks: jlong,
+) -> jlong {
+    pad::send(handle, keys, sticks)
 }

@@ -16,6 +16,7 @@ pub mod client;
 pub mod discovery;
 pub mod frame;
 pub mod identity;
+pub mod pad;
 pub mod pairing;
 pub mod screen;
 pub mod server;

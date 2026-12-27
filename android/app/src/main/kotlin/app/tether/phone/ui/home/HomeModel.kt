@@ -75,6 +75,8 @@ data class HomeUi(
     val mic: MicUi? = null,
     /** The PC's apps can be opened from here. */
     val appsShown: Boolean = false,
+    /** The phone can be a controller for its games. */
+    val gamepadShown: Boolean = false,
 )
 
 /** Shown before the PC has ever answered: assume it can do everything. */
@@ -156,6 +158,7 @@ fun homeUi(link: LinkUi): HomeUi {
         offerAway = link.phase == Phase.NoAway,
         mic = micUi(link),
         appsShown = shape.apps,
+        gamepadShown = shape.gamepad,
     )
 }
 
