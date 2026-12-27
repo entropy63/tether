@@ -39,6 +39,16 @@
       color: { effect: "Solid Color", color: "#F6000F" }, missing: false,
     }, config.tv),
     screen: !!config.screen,
+    // Undefined: no monitor here can take a phone's shape.
+    shape: config.shape ?? null,
+    shape_sizes: !!config.shapeSizes,
+    // The bar: a monitor has a phone's shape now.
+    shaped: !!config.shaped,
+    // The size a phone has set, and what Windows did not put back.
+    size: config.size || null,
+    on: config.on || null,
+    note: config.note || null,
+    watched: config.watched !== false,
     key_lost: !!config.keyLost,
     public_network: !!config.publicNetwork,
     away_missing: !!config.awayMissing,
@@ -57,6 +67,10 @@
     lights: state.lights,
     tv: state.tv,
     screen: state.screen,
+    shape: state.shape,
+    shape_sizes: state.shape_sizes,
+    note: state.note,
+    note_back: !!state.note && state.shaped,
     key_lost: state.key_lost,
     need_rule: needRule,
     rule_missing: state.phones.length > 0 && !state.rule,
@@ -135,6 +149,32 @@
       state.screen = on;
       return view();
     },
+    phones_set_shape({ on }) {
+      state.shape = on;
+      return view();
+    },
+    phones_forget_shapes() {
+      if (config.keepsSizes) throw "Not all of them could be removed. Turn on every monitor and try again.";
+      state.shape_sizes = false;
+      return view();
+    },
+    screen_shape: () => ({
+      back: state.shaped, watched: state.watched, size: state.size, on: state.on,
+      note: state.note || (state.shaped && !state.watched ? "The screen is not as it was before" : null),
+    }),
+    screen_shape_back() {
+      state.shaped = false;
+      state.size = state.note = null;
+      window.__mock.emit("phones", null);
+      return null;
+    },
+    screen_settings: () => null,
+    screen_leave() {
+      state.note = null;
+      window.__mock.emit("phones", null);
+      return null;
+    },
+    screen_stop: () => null,
     phones_gamepad() {
       if (state.driver === "fails") throw "Something went wrong.";
       return state.driver;
@@ -153,9 +193,20 @@
     window.__mock.calls.push({ cmd, args: args === undefined ? undefined : copy(args), at: performance.now() });
     return commands[cmd](args || {});
   };
+  // The sharing bar has only this.
+  window.__TAURI_INTERNALS__ = { invoke: window.__TAURI__.core.invoke };
   // What a phone would do.
   let questions = 0;
   window.__phones = {
+    // A monitor took the phone's shape, or has its own again.
+    shape(on, watched = true) {
+      state.shaped = on;
+      state.watched = watched;
+    },
+    // The name of the screen that has the size.
+    on(name) {
+      state.on = name;
+    },
     // "Find my phone" was pressed in the tray and nothing picked up.
     unanswered(text) {
       state.notice = text;

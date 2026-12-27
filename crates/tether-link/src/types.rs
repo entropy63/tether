@@ -46,6 +46,11 @@ pub enum Command {
     },
     /// The scale just set is good.
     KeepScale,
+    /// The monitor looks right in the phone's shape, or it does not and goes back at once.
+    /// Only after [`crate::screen::ShapeNow::Trial`].
+    KeepShape {
+        keep: bool,
+    },
     SetTvMode {
         on: bool,
     },
@@ -765,6 +770,14 @@ pub struct State {
     /// The phone may list and open the PC's apps ([`Request::Apps`]): the PC can, and
     /// phones may use its mouse and keyboard.
     pub apps: bool,
+    /// Whether the monitor may take the phone's shape while the phone watches it in full
+    /// screen ([`crate::screen::ScreenAsk::shape`]): `None` when it cannot, as from an
+    /// older PC, `Some(false)` while the switch on the PC is off.
+    pub match_shape: Option<bool>,
+    /// Whether the phone may give the PC's screen another size while it watches it
+    /// ([`Request::ScreenSizes`], [`crate::screen::ScreenAsk::size`]): as `match_shape`, and
+    /// with the same switch, but on any graphics card.
+    pub pc_size: Option<bool>,
     /// The phone may be a controller for the PC's games ([`Request::Pad`]): the PC knows
     /// how, and phones may use its mouse and keyboard. Says nothing about the driver.
     pub gamepad: bool,
@@ -919,6 +932,13 @@ pub enum Request {
     AppIcons {
         ids: Vec<String>,
     },
+    /// The sizes one of the PC's screens can be given. Only to a PC whose
+    /// [`State::pc_size`] is true, and only when a person wants to see them.
+    ScreenSizes {
+        /// As in [`crate::screen::ScreenAsk::screen`].
+        #[serde(default)]
+        screen: Option<u32>,
+    },
 }
 
 /// Never print the secret or what is being synced.
@@ -940,6 +960,7 @@ impl std::fmt::Debug for Request {
             Request::MixerWait { .. } => f.write_str("MixerWait"),
             Request::Apps { .. } => f.write_str("Apps"),
             Request::AppIcons { .. } => f.write_str("AppIcons"),
+            Request::ScreenSizes { .. } => f.write_str("ScreenSizes"),
         }
     }
 }
@@ -998,6 +1019,9 @@ pub enum Response {
         /// In the order asked, as many as fit: ask again for the rest.
         icons: Vec<AppIcon>,
     },
+    ScreenSizes {
+        list: crate::screen::ScreenSizes,
+    },
 }
 
 /// Never print what is being synced.
@@ -1019,6 +1043,7 @@ impl std::fmt::Debug for Response {
             Response::Mixer { .. } => f.write_str("Mixer"),
             Response::Apps { .. } => f.write_str("Apps"),
             Response::AppIcons { .. } => f.write_str("AppIcons"),
+            Response::ScreenSizes { .. } => f.write_str("ScreenSizes"),
         }
     }
 }

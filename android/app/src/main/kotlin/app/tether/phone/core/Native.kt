@@ -51,6 +51,9 @@ object Native {
      */
     external fun screenStart(handle: Long, ask: String): String
 
+    /** The sizes a screen of the PC can be set to; [screen] below 0 is the main one. */
+    external fun screenSizes(handle: Long, screen: Int): String
+
     /** Blocks. One byte of kind and the body; empty once it is over (crates/tether-jni/src/screen.rs). */
     external fun screenNext(handle: Long): ByteArray?
 

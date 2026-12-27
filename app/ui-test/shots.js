@@ -1,16 +1,28 @@
-// Screenshots of every state, dark, black and light: node app/ui-test/shots.js [out folder]
+// Screenshots of every state, dark, black and light: node app/ui-test/shots.js <out folder>
 "use strict";
 const fs = require("fs");
 const path = require("path");
 const { open, launch } = require("./harness");
 
-const OUT = process.argv[2] || "/home/user/specs/ui-shots";
+const OUT = process.argv[2];
+if (!OUT) {
+  console.error("Say where the pictures go: node app/ui-test/shots.js <out folder>");
+  process.exit(1);
+}
 const settle = (page) => page.evaluate(() => new Promise((r) => setTimeout(r, 200)));
 const keys = async (page, ...list) => {
   for (const k of list) await page.keyboard.press(k);
 };
 const off = { config: { mask: false } };
 const tall = { viewport: { width: 780, height: 600 } };
+
+const MINUTE = 60000;
+const LINES = [
+  ["set the volume to 30, the last of 5 like it", 2], ["opened Spotify", 3], ["sent holiday.jpg to the phone", 41],
+  ["asked to send id_rsa to the phone; it was not sent", 42], ["set a timer: shut down in 30 minutes", 60],
+  ["looked through the clipboard history, 14 times", 60 * 26],
+].map(([words, ago]) => ({ words: "Claude " + words, at: Date.now() - ago * MINUTE }));
+const TIMER = { number: 1, then: "shut down", at: new Date().setHours(23, 0, 0, 0) };
 
 const SCHEMES = ["dark", "black", "light"];
 const SHOTS = {
@@ -55,10 +67,58 @@ const SHOTS = {
     await p.click("#winv");
   }],
   "pc-set-audio": ["index.html", tall, (p) => p.click('[data-page="audio"]')],
+  "pc-set-claude": ["index.html", tall, (p) => p.click('[data-page="claude"]')],
+  "pc-set-claude-on": ["index.html", { ...tall, config: { claude: { on: true, clipboard: true } } },
+    (p) => p.click('[data-page="claude"]')],
+  // All of it in one picture, taller than the window ever is.
+  "pc-set-claude-all": ["index.html", { viewport: { width: 780, height: 1180 }, config: {
+    claude: { on: true, power: true }, claudeFailed: true, claudeLines: LINES, claudeTimer: TIMER } }, (p) => p.click('[data-page="claude"]')],
+  "pc-set-claude-lines": ["index.html", { ...tall, config: { claude: { on: true }, claudeLines: LINES } }, async (p) => {
+    await p.click('[data-page="claude"]');
+    await p.locator("#cl-lines li").last().scrollIntoViewIfNeeded();
+  }],
+  "pc-set-claude-narrow": ["index.html", { viewport: { width: 680, height: 440 }, config: { claude: { on: true } } },
+    (p) => p.click('[data-page="claude"]')],
+  "pc-set-claude-timer": ["index.html", { ...tall, config: {
+    claude: { on: true, power: true }, claudeLines: LINES, claudeTimer: TIMER } }, async (p) => {
+    await p.click('[data-page="claude"]');
+    await p.locator("#cl-lines li").last().scrollIntoViewIfNeeded();
+  }],
+  "pc-set-claude-timer-narrow": ["index.html", { viewport: { width: 680, height: 440 }, config: {
+    claude: { on: true, power: true }, claudeLines: LINES, claudeTimer: TIMER } }, async (p) => {
+    await p.click('[data-page="claude"]');
+    await p.locator("#cl-timer").scrollIntoViewIfNeeded();
+  }],
   "pc-set-general": ["index.html", tall, (p) => p.click('[data-page="general"]')],
   "pc-set-general-narrow": ["index.html", { viewport: { width: 680, height: 440 } },
     (p) => p.click('[data-page="general"]')],
+  // What phones do with the screen, beside the page for Claude.
+  "pc-set-phones-shapes-narrow": ["index.html", { viewport: { width: 680, height: 440 }, config: {
+    claude: { on: true }, phones: { shape: true, shapeSizes: true,
+      note: "Windows kept a display scale of 150% on this screen. You can change it in Windows\u2019 display settings." } } },
+  async (p) => {
+    await p.click('[data-page="phones"]');
+    await p.locator("#ph-forget-shapes").scrollIntoViewIfNeeded();
+  }],
   "pc-screenbar": ["screenbar.html", {}, async () => {}],
+  "pc-screenbar-shape": ["screenbar.html",
+    { config: { phones: { shaped: true } }, viewport: { width: 500, height: 48 } }, (p) => p.waitForSelector("#back:visible")],
+  "pc-screenbar-size": ["screenbar.html",
+    { config: { phones: { shaped: true, size: [1920, 1080] } }, viewport: { width: 590, height: 48 } },
+    (p) => p.waitForSelector("#back:visible")],
+  "pc-screenbar-named": ["screenbar.html",
+    { config: { phones: { shaped: true, size: [1920, 1080], on: "Generic PnP Monitor" } }, viewport: { width: 740, height: 48 } },
+    (p) => p.waitForSelector("#back:visible")],
+  "pc-screenbar-note": ["screenbar.html",
+    { config: { phones: { watched: false, note: "Windows kept 120 Hz on this screen. You can change it in Windows\u2019 display settings." } }, viewport: { width: 640, height: 64 } },
+    (p) => p.waitForSelector("#open:visible")],
+  "pc-screenbar-stuck": ["screenbar.html",
+    { config: { phones: { shaped: true, watched: false,
+      note: "Windows kept a display scale of 150% on the screen \u201cGeneric PnP Monitor\u201d. You can change it in Windows\u2019 display settings." } },
+    viewport: { width: 790, height: 64 } }, (p) => p.waitForSelector("#open:visible")],
+  "pc-screenbar-left": ["screenbar.html",
+    { config: { phones: { shaped: true, watched: false } }, viewport: { width: 640, height: 48 } },
+    (p) => p.waitForSelector("#back:visible")],
 };
 
 (async () => {

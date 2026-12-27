@@ -31,6 +31,9 @@
 !macro NSIS_HOOK_PREUNINSTALL
   ${If} $UpdateMode <> 1
     ExecWait '"$INSTDIR\tether.exe" --undo-winv'
+    ; Sizes that Tether added to the graphics driver's list for a phone go too. It ends at
+    ; once if there are none, and in any case within five seconds.
+    ExecWait '"$INSTDIR\tether.exe" --forget-shapes'
     !insertmacro TETHER_OFFER_FIREWALL_REMOVAL
   ${EndIf}
 !macroend

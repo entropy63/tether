@@ -116,6 +116,10 @@ pub trait Machine: Send + Sync + 'static {
     fn modifier(&self, modifier: Modifier, down: bool) -> Result<(), CommandError>;
     /// The display scale of each screen in use; empty when Windows does not tell.
     fn scales(&self) -> Vec<Scale>;
+    /// Tells the monitor with that corner from the others, wherever its corner goes.
+    fn screen_key(&self, _x: i32, _y: i32) -> Option<String> {
+        None
+    }
     /// `percent` is one of that screen's choices.
     fn set_scale(&self, x: i32, y: i32, percent: u16) -> Result<(), CommandError>;
     /// One frame of the touch screen: every finger that is down or has just been

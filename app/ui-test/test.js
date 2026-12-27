@@ -840,7 +840,7 @@ test("the two sync switches; the second waits for the first", "index.html", {}, 
 
 test("Clipboard is the first and default page", "index.html", {}, async (page) => {
   assert.deepEqual(await page.$$eval(".side button", (b) => b.map((x) => x.textContent.trim())),
-    ["Clipboard", "Audio", "Phones", "Shortcuts", "General"]);
+    ["Clipboard", "Audio", "Phones", "Shortcuts", "Claude", "General"]);
   assert.ok(await visible(page, "#page-clipboard"));
   assert.ok(!(await visible(page, "#page-audio")));
   assert.equal(await page.inputValue("#max"), "2");
@@ -1035,6 +1035,186 @@ const tokens = async (page, names) => Object.fromEntries(await Promise.all(
 const behind = (page) => page.evaluate(() => "#" + getComputedStyle(document.body).backgroundColor.match(/\d+/g)
   .slice(0, 3).map((n) => Number(n).toString(16).padStart(2, "0")).join("").toUpperCase());
 
+/* ---------- Claude page ---------- */
+
+const claudePage = (page) => page.click('[data-page="claude"]');
+const switchesOf = (page) => page.$$eval("#page-claude .sw", (s) =>
+  s.map((x) => [x.id, x.getAttribute("aria-checked"), x.disabled]));
+
+test("everything for Claude is off at first, and the other two wait for the first switch", "index.html", {},
+  async (page) => {
+    assert.equal(await count(page, "claude_state"), 0, "nothing is asked before the page is opened");
+    await claudePage(page);
+    await settle(page);
+    assert.deepEqual(await switchesOf(page),
+      [["cl-on", "false", false], ["cl-power", "false", true], ["cl-clipboard", "false", true]]);
+    await page.click("#cl-on");
+    assert.deepEqual(await last(page, "set_claude"), { name: "on", value: true });
+    await page.click("#cl-power");
+    assert.deepEqual(await last(page, "set_claude"), { name: "power", value: true });
+    await page.click("#cl-clipboard");
+    assert.deepEqual(await last(page, "set_claude"), { name: "clipboard", value: true });
+    await page.click("#cl-on");
+    assert.deepEqual(await last(page, "set_claude"), { name: "on", value: false });
+    await settle(page);
+    assert.deepEqual(await switchesOf(page),
+      [["cl-on", "false", false], ["cl-power", "true", true], ["cl-clipboard", "true", true]], "what was chosen stays");
+  });
+
+test("the clipboard switch says what it gives away", "index.html", {}, async (page) => {
+  await claudePage(page);
+  const words = await page.textContent("#l-cl-clipboard");
+  assert.ok(words.includes("Claude can read what you copied. That can include passwords, and it is sent to Claude."));
+});
+
+test("a switch that could not be saved stays as it was and says why", "index.html", {}, async (page) => {
+  await claudePage(page);
+  await page.evaluate(() => { window.__mock.fail.set_claude = "Could not save the setting. Is the disk full?"; });
+  await page.click("#cl-on");
+  await settle(page);
+  assert.equal(await page.getAttribute("#cl-on", "aria-checked"), "false");
+  assert.ok(await visible(page, "#error"));
+});
+
+test("the lines for connecting are shown and copied as they are", "index.html", {}, async (page) => {
+  await claudePage(page);
+  await settle(page);
+  const wanted = await page.evaluate(() => window.__mock.claude);
+  assert.equal(await page.textContent("#cl-code"), wanted.code);
+  assert.equal(await page.textContent("#cl-desktop"), wanted.desktop);
+  assert.ok(wanted.code.includes('"C:\\Users\\My Name\\AppData\\Local\\Tether\\tether.exe" --mcp'));
+  await page.evaluate(() => {
+    window.copied = [];
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: async (t) => { window.copied.push(t); } } });
+  });
+  await page.click('[data-copy="cl-code"]');
+  await page.click('[data-copy="cl-desktop"]');
+  assert.deepEqual(await page.evaluate(() => window.copied), [wanted.code, wanted.desktop]);
+  assert.equal(await page.textContent('[data-copy="cl-code"]'), "Copied");
+  await page.waitForFunction(() => document.querySelector('[data-copy="cl-code"]').textContent === "Copy");
+});
+
+test("where copying is not allowed the line is marked for Ctrl+C", "index.html", {}, async (page) => {
+  await claudePage(page);
+  await settle(page);
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: async () => { throw new Error("no"); } } });
+  });
+  await page.click('[data-copy="cl-code"]');
+  assert.equal(await page.textContent('[data-copy="cl-code"]'), "Press Ctrl+C");
+  assert.equal(await page.evaluate(() => window.getSelection().toString()), await page.textContent("#cl-code"));
+});
+
+test("what Claude did last is listed with its time, the newest first, and never as HTML", "index.html",
+  { config: { claude: { on: true } } }, async (page) => {
+    await claudePage(page);
+    await settle(page);
+    assert.ok(await visible(page, "#cl-none"));
+    assert.equal(await page.$$eval("#cl-lines li", (l) => l.length), 0);
+    await page.evaluate(() => {
+      const at = (days, hour, minute) => {
+        const d = new Date();
+        d.setDate(d.getDate() - days);
+        return d.setHours(hour, minute, 0, 0);
+      };
+      window.__mock.claude.lines = [
+        { words: "Claude set the volume to 30", at: at(0, 0, 0) },
+        { words: "Claude's timer was cancelled: <img src=x onerror=alert(1)>", at: at(1, 14, 2) },
+        { words: "Claude opened Paint", at: new Date(2020, 11, 26, 9, 5).getTime() },
+      ];
+    });
+    await emit(page, "claude");
+    const rows = await page.$$eval("#cl-lines li", (l) => l.map((x) => [...x.children].map((c) => c.textContent)));
+    assert.deepEqual(rows, [["Claude set the volume to 30", "00:00"],
+      ["Claude's timer was cancelled: <img src=x onerror=alert(1)>", "Yesterday, 14:02"], ["Claude opened Paint", "Dec 26, 09:05"]]);
+    assert.equal(await page.$$eval("#cl-lines img", (l) => l.length), 0);
+    assert.ok(!(await visible(page, "#cl-none")));
+  });
+
+test("a running timer of Claude's is on top of the list, whatever is in it, until it is gone", "index.html",
+  { config: { claude: { on: true } } }, async (page) => {
+    await claudePage(page);
+    await settle(page);
+    assert.ok(!(await visible(page, "#cl-timer")));
+    const set = (timer, lines) => page.evaluate(([t, l]) => Object.assign(window.__mock.claude, { timer: t, lines: l }), [timer, lines]);
+    const today = await page.evaluate(() => new Date().setHours(23, 0, 0, 0));
+    await set({ number: 7, then: "shut down", at: today }, []);
+    await emit(page, "claude");
+    assert.equal(await page.textContent("#cl-timer-words"), "Claude's timer: shut down at 23:00");
+    assert.ok(await visible(page, "#cl-timer") && !(await visible(page, "#cl-none")));
+    await set({ number: 7, then: "shut down", at: today }, Array.from({ length: 40 }, (_, i) => ({ words: "Claude did " + i, at: today })));
+    await emit(page, "claude");
+    assert.ok(await page.evaluate(() => document.getElementById("cl-timer").getBoundingClientRect().bottom
+      <= document.querySelector("#cl-lines li").getBoundingClientRect().top));
+    // Past midnight the day is said.
+    const day = await page.evaluate(() => { const d = new Date(); d.setDate(d.getDate() + 1); return d.setHours(0, 30, 0, 0); });
+    await set({ number: 8, then: "sleep", at: day }, []);
+    await emit(page, "claude");
+    assert.equal(await page.textContent("#cl-timer-words"),
+      "Claude's timer: sleep on " + new Date(day).toLocaleDateString("en-US", { weekday: "long" }) + " at 00:30");
+    await set(null, []);
+    await emit(page, "claude");
+    assert.ok(!(await visible(page, "#cl-timer")) && await visible(page, "#cl-none"));
+  });
+
+test("\"Cancel timer\" cancels the one that is shown, with every switch as it is", "index.html",
+  { config: { claude: { on: true, power: true }, claudeTimer: { number: 7, then: "shut down", at: Date.now() } } },
+  async (page) => {
+    await claudePage(page);
+    await settle(page);
+    await page.evaluate(() => { window.__mock.fail.cancel_claude_timer = "Tether is closing."; });
+    await page.click("#cl-timer-cancel");
+    await settle(page);
+    assert.ok(await visible(page, "#cl-timer"));
+    assert.equal(await page.textContent("#error"), "Tether is closing.");
+    await page.evaluate(() => { delete window.__mock.fail.cancel_claude_timer; });
+    const button = page.getByRole("button", { name: "Cancel timer", exact: true });
+    await button.focus();
+    await page.keyboard.press("Enter");
+    await settle(page);
+    assert.deepEqual(await last(page, "cancel_claude_timer"), { number: 7 });
+    assert.ok(!(await visible(page, "#cl-timer")) && !(await visible(page, "#error")));
+    assert.equal(await page.textContent("#cl-lines li span"), "You cancelled Claude's timer");
+    assert.equal(await page.evaluate(() => document.activeElement.id), "h-cl-lines", "the keyboard stays at the list");
+    assert.equal(await count(page, "set_claude"), 0);
+  });
+
+test("the page says where else the desktop app may keep its file", "index.html", {}, async (page) => {
+  await claudePage(page);
+  const words = await page.textContent("#cl-elsewhere");
+  assert.ok(words.includes("may read another file") && words.includes("claude_desktop_config.json"));
+  assert.ok(words.includes("%LOCALAPPDATA%\\Claude-Data"));
+});
+
+test("nothing is asked for while the page Claude is not shown", "index.html", {}, async (page) => {
+  await emit(page, "claude");
+  assert.equal(await count(page, "claude_state"), 0);
+  await claudePage(page);
+  await settle(page);
+  assert.equal(await count(page, "claude_state"), 1);
+  await emit(page, "claude");
+  assert.equal(await count(page, "claude_state"), 2);
+  await page.click('[data-page="general"]');
+  await emit(page, "claude");
+  assert.equal(await count(page, "claude_state"), 2);
+});
+
+test("a pipe that could not be made is said on the page", "index.html",
+  { config: { claude: { on: true }, claudeFailed: true } }, async (page) => {
+    await claudePage(page);
+    await settle(page);
+    assert.ok(await visible(page, "#cl-failed"));
+  });
+
+test("the page Claude has nothing wider than the window", "index.html",
+  { viewport: { width: 680, height: 440 }, config: { claude: { on: true },
+    claudeTimer: { number: 1, then: "shut down", at: Date.now() },
+    claudeLines: [{ words: "Claude opened " + "x".repeat(300), at: Date.now() }] } }, async (page) => {
+    await claudePage(page);
+    await settle(page);
+    assert.ok(await page.$eval(".main", (m) => m.scrollWidth <= m.clientWidth));
+  });
+
 test("Theme is the first row of General, with System chosen", "index.html", {}, async (page) => {
   await general(page);
   const group = page.locator("#page-general .fr").first().getByRole("radiogroup", { name: "Theme", exact: true });
@@ -1164,6 +1344,96 @@ for (const file of ["index.html", "popup.html"]) {
     assert.deepEqual(await tokens(page, OTHER), rest);
   });
 }
+
+test("the sharing bar stops, and offers the screen back only while a monitor has the phone's shape", "screenbar.html", {},
+  async (page) => {
+    const offered = () => page.locator("#back").isVisible();
+    await page.waitForFunction(() => window.__mock.named("screen_shape").length === 1);
+    assert.equal(await offered(), false);
+    await page.evaluate(() => { window.__phones.shape(true); return window.look(); });
+    assert.equal(await offered(), true);
+    await page.click("#back");
+    await page.waitForFunction(() => window.__mock.named("screen_shape_back").length === 1);
+    await page.waitForFunction(() => document.getElementById("back").hidden);
+    assert.equal(await page.evaluate(() => window.__mock.named("screen_stop").length), 0, "the phone goes on watching");
+    await page.click("#stop");
+    assert.equal(await page.evaluate(() => window.__mock.named("screen_stop").length), 1);
+  });
+
+test("without a phone the bar only says that the screen is not back, and offers that", "screenbar.html",
+  { config: { phones: { shaped: true, watched: false } }, viewport: { width: 640, height: 48 } }, async (page) => {
+    await page.waitForSelector("#back:visible");
+    assert.ok((await page.locator(".words").boundingBox()).height < 20, "in one line");
+    assert.equal(await page.locator("#stop").isVisible(), false);
+    assert.equal(await page.locator(".words").textContent(), "The screen is not as it was before");
+    await page.evaluate(() => { window.__phones.shape(true); return window.look(); });
+    assert.equal(await page.locator("#stop").isVisible(), true);
+    assert.equal(await page.locator(".words").textContent(), "Your phone is viewing this screen");
+  });
+
+const KEPT = "Windows kept 120 Hz on this screen. You can change it in Windows\u2019 display settings.";
+const LONG = "Windows kept a display scale of 150% on the screen \u201cGeneric PnP Monitor\u201d. "
+  + "You can change it in Windows\u2019 display settings.";
+
+test("the sharing bar says which size the phone set, and it fits", "screenbar.html",
+  { config: { phones: { shaped: true, size: [3840, 2160] } }, viewport: { width: 590, height: 48 } }, async (page) => {
+    await page.waitForSelector("#back:visible");
+    assert.equal(await page.locator(".words").textContent(), "Your phone set this screen to 3840 x 2160");
+    assert.equal(await page.locator("#open").isVisible() || await page.locator("#leave").isVisible(), false);
+    const over = () => page.evaluate(() => {
+      const words = document.querySelector(".words");
+      return [document.body.scrollWidth - document.body.clientWidth, words.scrollWidth - words.clientWidth];
+    });
+    assert.deepEqual(await over(), [0, 0]);
+    await page.click("#back");
+    await page.waitForFunction(() => document.getElementById("back").hidden);
+    assert.equal(await page.locator(".words").textContent(), "Your phone is viewing this screen");
+  });
+
+test("with two screens the sharing bar names the one the phone set, and it fits", "screenbar.html",
+  { config: { phones: { shaped: true, size: [3840, 2160], on: "Generic PnP Monitor" } }, viewport: { width: 740, height: 48 } },
+  async (page) => {
+    await page.waitForSelector("#back:visible");
+    assert.equal(await page.locator(".words").textContent(), "Your phone set the screen \u201cGeneric PnP Monitor\u201d to 3840 x 2160");
+    const over = () => page.evaluate(() => {
+      const words = document.querySelector(".words");
+      return [document.body.scrollWidth - document.body.clientWidth, words.scrollWidth - words.clientWidth];
+    });
+    assert.deepEqual(await over(), [0, 0]);
+    // A longer name gives way, and never the buttons.
+    await page.evaluate(() => { window.__phones.on("A monitor with quite a long name of its own"); return window.look(); });
+    assert.equal((await over())[0], 0);
+    assert.equal(await page.locator("#stop").isVisible(), true);
+  });
+
+for (const [note, shaped] of [[KEPT, false], [LONG, true]]) {
+  test(`what Windows did not put back is said and can be closed${shaped ? ", or tried again" : ""}`, "screenbar.html",
+    { config: { phones: { shaped, note, watched: false } }, viewport: { width: shaped ? 790 : 640, height: 64 } }, async (page) => {
+      await page.waitForSelector("#open:visible");
+      assert.equal(await page.locator(".words").textContent(), note);
+      assert.equal(await page.locator("#back").isVisible(), shaped);
+      assert.equal(await page.locator("#stop").isVisible(), false);
+      const cut = await page.evaluate(() => {
+        const words = document.querySelector(".words").getBoundingClientRect();
+        return words.top < 0 || words.bottom > innerHeight || document.body.scrollWidth > document.body.clientWidth;
+      });
+      assert.equal(cut, false);
+      await page.click("#open");
+      await page.click("#leave");
+      const named = (name) => page.evaluate((n) => window.__mock.named(n).length, name);
+      assert.deepEqual([await named("screen_settings"), await named("screen_leave")], [1, 1]);
+    });
+}
+
+test("everything on the wide sharing bar fits", "screenbar.html",
+  { config: { phones: { shaped: true } }, viewport: { width: 500, height: 48 } }, async (page) => {
+    await page.waitForSelector("#back:visible");
+    const over = await page.evaluate(() => {
+      const words = document.querySelector(".words");
+      return [document.body.scrollWidth - document.body.clientWidth, words.scrollWidth - words.clientWidth];
+    });
+    assert.deepEqual(over, [0, 0]);
+  });
 
 test("Black in the sharing bar is Dark with its own three colors", "screenbar.html", { scheme: "black" }, async (page) => {
   const own = ["card", "line", "badbg"];

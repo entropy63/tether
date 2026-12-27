@@ -14,12 +14,21 @@ use tether_control::{
     AppShell, Contact, Controller, Hooks, Machine, Options, Pad, PadDriver, PadError, Scale, SoundSession, StartApp,
 };
 use tether_link::client::{self, LinkError, PcRecord};
+use tether_link::screen::{ListedSize, ScreenAsk, ScreenNo, ScreenSizes, ScreenSource};
 use tether_link::pad::PadState;
 use tether_link::server::{Server, ServerOptions};
 use tether_link::types::{AudioOutput, Blocked, Key, Mic, Modifier, MouseButton, PadNo, Stats};
 use tether_link::{Command, CommandError, Fingerprint, Identity, PhoneStore, Projection, Session};
 
+/// Screens that another test knows more of: each scale with its monitor, and a way to set one.
+pub trait Screens: Send {
+    fn scales(&self) -> Vec<(Scale, String)>;
+    fn set(&self, at: (i32, i32), percent: u16) -> bool;
+}
+
 pub struct Pc {
+    /// Used in the place of `scales`.
+    pub screens: Option<Box<dyn Screens>>,
     pub done: Vec<String>,
     /// What the mouse and keyboard did.
     pub input: Vec<String>,
@@ -42,6 +51,8 @@ pub struct Pc {
     /// While set, reading the volume does not return.
     pub volume_stuck: bool,
     pub volume: Option<(u8, bool)>,
+    /// Windows does not mute or unmute.
+    pub mute_fails: bool,
     pub mic: Option<Mic>,
     pub projection: Option<Projection>,
     pub output: &'static str,
@@ -82,6 +93,7 @@ pub struct Pc {
 impl Default for Pc {
     fn default() -> Self {
         Self {
+            screens: None,
             scales: vec![Scale { x: 0, y: 0, percent: 150, recommended: 150, choices: vec![100, 125, 150, 175] }],
             done: Vec::new(),
             input: Vec::new(),
@@ -97,6 +109,7 @@ impl Default for Pc {
             reading: (0, 0),
             volume_stuck: false,
             volume: Some((40, false)),
+            mute_fails: false,
             mic: Some(Mic { volume: 70, muted: false }),
             projection: Some(Projection::Extend),
             output: "speakers",
@@ -316,6 +329,9 @@ impl Machine for FakeMachine {
         Ok(())
     }
     fn set_muted(&self, muted: bool) -> Result<(), CommandError> {
+        if self.pc().mute_fails {
+            return Err(CommandError::Failed);
+        }
         if let Some(v) = &mut self.pc().volume {
             v.1 = muted;
         }
@@ -407,10 +423,21 @@ impl Machine for FakeMachine {
         self.press(format!("{modifier:?} {}", if down { "down" } else { "up" }))
     }
     fn scales(&self) -> Vec<Scale> {
-        self.pc().scales.clone()
+        let pc = self.pc();
+        match &pc.screens {
+            Some(all) => all.scales().into_iter().map(|s| s.0).collect(),
+            None => pc.scales.clone(),
+        }
+    }
+    fn screen_key(&self, x: i32, y: i32) -> Option<String> {
+        let all = self.pc().screens.as_ref()?.scales();
+        all.into_iter().find(|(s, _)| (s.x, s.y) == (x, y)).map(|s| s.1)
     }
     fn set_scale(&self, x: i32, y: i32, percent: u16) -> Result<(), CommandError> {
         self.press(format!("scale {x} {y} {percent}"))?;
+        if let Some(all) = &self.pc().screens {
+            return all.set((x, y), percent).then_some(()).ok_or(CommandError::Invalid);
+        }
         for s in self.pc().scales.iter_mut().filter(|s| (s.x, s.y) == (x, y)) {
             s.percent = percent;
         }
@@ -455,16 +482,84 @@ pub struct FakeApp {
     pub admin: Arc<AtomicBool>,
     /// Whether the screen may be watched; `None`: this PC cannot show it.
     pub screen: Arc<Mutex<Option<bool>>>,
+    /// Whether a monitor may take the phone's shape; what phones asked to watch, and what
+    /// they answered to a trial.
+    pub shape: Arc<Mutex<Option<bool>>>,
+    /// Whether a screen may get another size.
+    pub size: Arc<Mutex<Option<bool>>>,
+    pub watched: Arc<Mutex<Vec<ScreenAsk>>>,
+    pub kept: Arc<Mutex<Vec<bool>>>,
+    /// The viewing that holds the main screen in another size, and the scales it was told of.
+    pub viewing: Arc<Mutex<Option<u64>>>,
+    pub scaled: Arc<Mutex<Vec<u16>>>,
+    /// What comes back with that screen's own size after all.
+    pub unkept: Arc<Mutex<Vec<u16>>>,
+    /// The viewing that begins with the next one who asks to watch.
+    pub begins: Arc<Mutex<Option<u64>>>,
+    /// That size is over by the time a scale is to be set.
+    pub over: Arc<AtomicBool>,
+    /// What the app does before the PC sleeps or is turned off.
+    pub before_power: Arc<Mutex<Option<Box<dyn Fn() + Send>>>>,
     /// Why a phone could not be the gamepad.
     pub refused: Arc<Mutex<Vec<PadNo>>>,
+    /// Times told that the timer is not as it was.
+    pub timers: Arc<AtomicUsize>,
 }
 
 impl Hooks for FakeApp {
+    fn timer_changed(&self) {
+        self.timers.fetch_add(1, Ordering::SeqCst);
+    }
+    fn before_power(&self) {
+        if let Some(does) = &*self.before_power.lock().unwrap() {
+            does();
+        }
+    }
     fn pad_refused(&self, why: PadNo) {
         self.refused.lock().unwrap().push(why);
     }
     fn screen_allowed(&self) -> Option<bool> {
         *self.screen.lock().unwrap()
+    }
+    fn screen(&self, ask: &ScreenAsk) -> Result<Box<dyn ScreenSource>, ScreenNo> {
+        self.watched.lock().unwrap().push(*ask);
+        if let Some(id) = self.begins.lock().unwrap().take() {
+            *self.viewing.lock().unwrap() = Some(id);
+        }
+        Err(ScreenNo::Unavailable)
+    }
+    fn match_shape(&self) -> Option<bool> {
+        *self.shape.lock().unwrap()
+    }
+    fn pc_size(&self) -> Option<bool> {
+        *self.size.lock().unwrap()
+    }
+    fn screen_sizes(&self, screen: Option<u32>) -> Option<ScreenSizes> {
+        let size = ListedSize { width: 1920, height: 1080, rate: 60, saved: false, own: false };
+        Some(ScreenSizes { sizes: vec![size; screen.map_or(1, |s| s as usize)], why: None })
+    }
+    fn viewing(&self, at: (i32, i32)) -> Option<u64> {
+        self.viewing.lock().unwrap().filter(|_| at == (0, 0))
+    }
+    fn scaled(&self, at: (i32, i32), percent: u16) -> bool {
+        assert_eq!(at, (0, 0));
+        let over = self.over.load(Ordering::SeqCst);
+        if !over {
+            self.scaled.lock().unwrap().push(percent);
+        }
+        !over
+    }
+    fn unkept(&self, at: (i32, i32), percent: u16) -> bool {
+        assert_eq!(at, (0, 0));
+        let over = self.over.load(Ordering::SeqCst);
+        if !over {
+            self.unkept.lock().unwrap().push(percent);
+        }
+        !over
+    }
+    fn keep_shape(&self, keep: bool) -> Result<(), CommandError> {
+        self.kept.lock().unwrap().push(keep);
+        Ok(())
     }
     fn input_allowed(&self) -> bool {
         !self.admin.load(Ordering::SeqCst)

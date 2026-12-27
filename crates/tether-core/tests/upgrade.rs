@@ -2,7 +2,7 @@
 //! its log and the web view's folder). `fixtures/settings-0.1.0.json` was written by
 //! 0.1.0's own save code, with every setting changed from its default.
 
-use tether_core::settings::{ClipboardSettings, LoadNote};
+use tether_core::settings::{ClaudeSettings, ClipboardSettings, LoadNote};
 use tether_core::SettingsStore;
 
 const OLD: &str = include_str!("fixtures/settings-0.1.0.json");
@@ -23,6 +23,7 @@ fn a_0_1_0_settings_file_keeps_every_choice() {
     assert!(!settings.audio.auto_connect && settings.audio.paused);
     // What 0.1.0 did not have starts at the usual values: not the "damaged file" ones.
     assert_eq!(settings.clipboard, ClipboardSettings::default());
+    assert_eq!(settings.claude, ClaudeSettings::default());
 
     // Loading alone changes nothing, and saving keeps everything 0.1.0 wrote.
     assert_eq!(std::fs::read_to_string(&path).unwrap(), OLD);

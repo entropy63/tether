@@ -68,7 +68,7 @@
   const settings = {
     version: 1, start_with_windows: true, theme: config.theme || "system",
     audio: { phone: { id: "p1", name: "Galaxy S23 Ultra" }, auto_connect: true, paused: false },
-    clipboard,
+    clipboard, claude: { on: false, power: false, clipboard: false, ...config.claude },
   };
   const info = {
     count: 128, bytes: 47185920, shortcut_label: "Win+Alt+V", shortcut_error: null, winv_waiting: false,
@@ -117,6 +117,17 @@
     },
   };
   window.__mock = mock;
+
+  // What the page "Claude" shows below its switches.
+  const EXE = "C:\\Users\\My Name\\AppData\\Local\\Tether\\tether.exe";
+  const claude = {
+    timer: config.claudeTimer || null,
+    lines: config.claudeLines || [],
+    code: 'claude mcp add --scope user tether "--" "' + EXE + '" --mcp',
+    desktop: JSON.stringify({ mcpServers: { tether: { command: EXE, args: ["--mcp"] } } }, null, 2),
+    failed: !!config.claudeFailed,
+  };
+  mock.claude = claude;
 
   function row(it, tab) {
     const masked = it.private && clipboard.mask_private;
@@ -216,6 +227,17 @@
     set_theme({ theme }) {
       settings.theme = theme;
       window.setBlack(theme === "black");
+      return state();
+    },
+    claude_state: () => copy(claude),
+    cancel_claude_timer({ number }) {
+      if (!claude.timer || claude.timer.number !== number) return;
+      claude.timer = null;
+      claude.lines.unshift({ words: "You cancelled Claude's timer", at: Date.now() });
+      mock.emit("claude", {});
+    },
+    set_claude({ name, value }) {
+      settings.claude[name] = value;
       return state();
     },
     set_clipboard_option({ name, value }) {

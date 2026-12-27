@@ -49,9 +49,84 @@ The phone's half is tested with a pretend PC and without its video decoder. Only
 
 - That it decodes 2560 x 1440 at 30 and 60 frames a second, without a growing delay. Any phone
   has the choice; one whose decoder cannot do it stays at "Connecting…".
-- Whether it looks sharper than 1080p, in the small picture, in Fit and in Fill.
+- Whether it looks sharper than 1080p, in the small picture and in full screen.
 - Whether home Wi-Fi and Tailscale carry 13.6 Mbit/s, and what it costs the phone's battery.
 - Screens wider than 16:9: at 1440 lines they are wider than 2560.
+
+## Match phone
+
+The monitor takes the phone's shape while its picture is in full screen, and everything Windows
+keeps for its screens is as before once the preview is closed. `shape-trial.exe` did that on one real
+second monitor of 2560 x 1440 at 170 Hz with an AMD card, for a few seconds each and without a phone:
+1920 x 1200 in the middle, and 2560 x 1194, which it added to the driver's list and took out again.
+The monitor kept its signal, both screens were as before in under half a second at the first try,
+and so was what Windows had saved. Everything else ran against pretend monitors, with real processes
+that were killed.
+
+`shape-trial.exe` says what it would do; it does it only when it is told which monitor and which
+part. Build it with `cargo build -p tether-control --example shape-trial`, and
+then run the program itself, `target\debug\examples\shape-trial.exe`, in an ordinary PowerShell
+window. Never start it through `cargo run` or from an agent's shell: whatever ends those ends the
+trial and its second process in the same moment, and nobody puts the monitor back. Still open:
+
+- The main monitor, at 240 Hz: that the driver takes the size for it too, and all of the below there.
+- Another AMD card or driver, on which adding or removing a size might change the screens by itself,
+  or make Windows save another layout. Tether puts both back if so.
+- What it looks like, as nobody watched: whether the monitor goes black for a moment, that the strips
+  above and below are black, and that nothing is stretched.
+- Which size the capture sees, and how sharp the picture is on the phone.
+- What becomes of windows and icons, and of a game in full screen. Icons are not put back.
+- That a signal Tether hands back with all its numbers (another rate, or another size of signal)
+  is taken. Windows was only asked whether it would.
+- That the display scale comes back, and which one Windows chooses for the phone's shape.
+- That HDR stays on, or is turned on again.
+- That a size set for a while, by a game or a remote desktop, is told apart from a saved one,
+  and what Windows goes back to when that program ends.
+- That it is back after sleep, after the monitor was unplugged, and after another person signed in.
+- "Forget phone shapes" with the real driver. The trial program took its size out by the same way.
+- That the uninstaller takes the added sizes away. It asks nothing and gives up after five
+  seconds; what is left then is deleted by hand in AMD Software, Display, Custom Resolutions.
+- On a phone: that it fills the glass beside the camera, how long the picture takes to come, and
+  that closing the preview in every way really ends the viewing.
+
+## PC resolution
+
+The phone chooses one of the sizes Windows lists for the screen it shows, for as long as the
+preview is open. `shape-trial.exe` gave the second monitor 1920 x 1080 for a few seconds, and both
+screens were as before at the first try. For the other sizes Windows was only asked whether it would
+accept them on the signal the screen has now; it said yes to all. The rest ran against pretend screens.
+
+Sizes above the screen's present signal are not offered. They would need another signal, and on a
+monitor that does not take it the way back would be on the black screen.
+
+`shape-trial.exe <monitor> --size 1920x1080` shows one listed size for 6 seconds and goes back. The
+rules above for starting it hold here too. Still open:
+
+- The main monitor, at 240 Hz.
+- What it looks like, as nobody watched: whether the monitor goes black for a moment, and how sharp it is.
+- Whether the display scale and HDR change with a size at all, and that they are back afterwards, also
+  a scale that was changed on the phone meanwhile.
+- A monitor that is switched off when the preview closes and is turned on later: Windows tells Tether
+  that the screens changed, and it then gets its scale and HDR back. Only the pretend screens did that.
+- A game or a remote desktop that sets a size while the note on the PC still stands: Tether leaves it.
+- With something in full screen on the PC when the preview closes, also a film or a presentation, the
+  size stays until that ends, and nothing says so, neither on the PC nor on the phone.
+- What another program's window, a game or a remote desktop does with the new size.
+- The bar on the PC, "Your phone set this screen to 1920 x 1080", at a real screen's edge, and with the
+  name of a real screen when there are two.
+- A laptop whose refresh rate changes by itself: the PC might say that the rate is not back though it is.
+- That Windows tells Tether at once when someone changes the screen, and the note goes away by itself.
+- On a phone: how long the picture is away after a choice, and that touches and the pointer land
+  where they should at the new size.
+- That the size is back about three seconds after the preview closes, the phone is locked, or the
+  connection is lost.
+- That the screen really is back before the PC sleeps, restarts or turns off, when the phone, a timer
+  or Claude asked Tether for that. Tether waits four seconds for it at most, and then the PC does what
+  was asked all the same. Sleep from Windows' own menu, from the power button or by itself does not
+  wait: then the screen goes back when the preview ends.
+- Which scale Windows shows when a screen that was switched off with a phone's size on it is back.
+  Windows keeps steps from the scale it recommends, so another number may stand there than the phone
+  chose. Tether cannot tell then whose it is: it stays, and the note on the PC says so.
 
 ## Clipboard sync
 
@@ -64,6 +139,27 @@ machine. The Windows test run drives the installed app with a pretend phone
 - Two clocks that really differ (tests fake this).
 - A full disk on real Windows.
 - Folders are not transferred, and only plain text crosses (no rich formatting).
+
+## Tether for Claude
+
+The built `tether.exe --mcp` was driven by a script that speaks MCP, against a pretend Tether with
+the real pipe and the real rules (`ci/mcp-run.js`). What that did not show:
+
+- Claude itself: that Claude Code and the desktop app take the lines from the settings, show the
+  tools, and hear of a switch without being started again.
+- That Claude's desktop app, installed from its own package, may open the pipe, and which file it
+  reads. Its official guide names `%APPDATA%\Claude\claude_desktop_config.json`; users report others.
+- That Claude Code really asks before each call for power, a new timer and the clipboard history. The
+  mark for that is the one in its documents. Whether the desktop app minds it is not written there.
+- The whole way with the real Tether: the switches in the real window, the Copy buttons there, and
+  every tool on a real PC. The tools are tested on a pretend PC with the real controller.
+- A real phone ringing, playing or getting a file because Claude asked for it. The PC cannot stop
+  a phone that already rings: it stops with Stop on the phone, or by itself after a minute.
+- Another Windows account, a second person signed in at the same time, and a PC on the network at
+  the pipe. Its rights were read back from Windows, and one who hides who they are is turned away.
+- Tether running as administrator while Claude does not, and the other way round.
+- A file on a drive of the network, or one that another program swaps for another file between
+  Tether's check and the phone fetching it.
 
 ## Phone audio (needs the real PC and phone)
 
@@ -236,7 +332,7 @@ Only the real phone and PC show:
 - Whether three fingers are caught within 300 ms, and that Samsung leaves them to the app.
 - Android's edge gestures against the touch area, the handles of Arrange and full screen.
 - The vibration when a row is lifted and changes places, and what TalkBack says there.
-- How Fill slides, how sharp it is, the fading buttons, and a text field under the keyboard.
+- The fading buttons of the full screen, and a text field under the phone's keyboard.
 - The notification: that one Clear all, with sync idle, brings the second one at once; Hide on
   a locked phone; and over days, since One UI may treat a notice that comes back in its own way.
 - The folded notification (0.8.1): Samsung's colours and room around the three icons, whether they

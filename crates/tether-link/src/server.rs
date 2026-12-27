@@ -15,7 +15,7 @@ use serde_json::Value;
 use crate::identity::{Fingerprint, Identity};
 use crate::pad::{self, PadSeat};
 use crate::pairing::{self, Claim, PairCode, Window};
-use crate::screen::{self, ScreenAsk, ScreenNo, ScreenSource};
+use crate::screen::{self, ScreenAsk, ScreenNo, ScreenSizes, ScreenSource};
 use crate::store::{clean_name, PairedPhone, PhoneStore};
 use crate::timed::Timed;
 use crate::types::{
@@ -142,6 +142,11 @@ pub trait Handler: Send + Sync + 'static {
     /// Start showing the screen to this phone.
     fn screen(&self, _phone: Fingerprint, _ask: &ScreenAsk) -> Result<Box<dyn ScreenSource>, ScreenNo> {
         Err(ScreenNo::Unavailable)
+    }
+    /// The sizes a screen can be given, at most [`screen::MAX_SIZES`]. Must answer within a few
+    /// seconds. `None`: this phone may not change them, or the PC cannot.
+    fn screen_sizes(&self, _phone: Fingerprint, _screen: Option<u32>) -> Option<ScreenSizes> {
+        None
     }
     /// Make this phone the controller for games, on its connection `connection` (a later
     /// one has a higher number). This may take a few seconds. The phone can be removed
@@ -615,6 +620,10 @@ fn serve(stream: TcpStream, config: Arc<ServerConfig>, shared: &Shared, id: u64)
                             }
                         }
                     }
+                    Request::ScreenSizes { screen } => match shared.handler.screen_sizes(phone, screen) {
+                        Some(list) => Response::ScreenSizes { list },
+                        None => Response::Refused { why: Refusal::Command(CommandError::Unavailable) },
+                    },
                     Request::Sync { body } => match shared.handler.sync(phone, body) {
                         Some(body) => Response::Sync { body },
                         None => Response::Refused { why: Refusal::Command(CommandError::Unavailable) },
@@ -699,6 +708,7 @@ fn name_of(command: &Command) -> &'static str {
         Command::SetLights { .. } => "lights",
         Command::SetScale { .. } => "display scale",
         Command::KeepScale => "keep display scale",
+        Command::KeepShape { .. } => "keep monitor shape",
         Command::SetTvMode { .. } => "TV mode",
         Command::SetTvSettings { .. } => "TV mode settings",
         Command::SetPhoneAudioPaused { .. } => "phone audio",

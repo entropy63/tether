@@ -105,7 +105,10 @@ class TetherApp : Application() {
     val screenTools by lazy {
         val network = AndroidNetwork(this)
         val port = LinkScreenPort(link, store, network) { hasLocalNetwork(this) }
-        ScreenTools(ScreenPrefs(this), network::metered) { decoder, ask ->
+        ScreenTools(
+            ScreenPrefs(this), network::metered,
+            sizes = { screen -> withContext(Dispatchers.IO) { port.sizes(screen) } },
+        ) { decoder, ask ->
             ScreenSession(port, decoder, ask, scope, Dispatchers.IO)
         }
     }

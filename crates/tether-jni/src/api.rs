@@ -190,6 +190,13 @@ pub fn app_icons(handle: i64, ids: &str) -> String {
     with(handle, |s| s.app_icons(ids))
 }
 
+/// `screen` as in the state of the picture, below 0 for the main one. `ok` is
+/// `{"sizes":[{"width":2560,"height":1440,"rate":240,"saved":true,"own":true}]}`, or
+/// `{"sizes":[],"why":"duplicated"}`. Only for a PC whose state says `pc_size`.
+pub fn screen_sizes(handle: i64, screen: i32) -> String {
+    with(handle, |s| s.screen_sizes(u32::try_from(screen).ok()))
+}
+
 pub fn close(handle: i64) {
     lock(sessions()).remove(&handle);
     lock(closers()).remove(&handle);

@@ -1,6 +1,6 @@
 //! The phone side of the link.
 
-use crate::screen::{self, Packet, ScreenAsk, ScreenInfo, ScreenNo};
+use crate::screen::{self, Packet, ScreenAsk, ScreenInfo, ScreenNo, ScreenSizes, MAX_SIZES};
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4, TcpStream, ToSocketAddrs};
 use std::time::{Duration, Instant};
@@ -34,6 +34,9 @@ impl Closer {
 const CONNECT_TIMEOUT: Duration = Duration::from_millis(1500);
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 const REPLY_TIMEOUT: Duration = Duration::from_secs(8);
+/// Longer for a monitor that takes the phone's shape or another size first: the graphics
+/// card's driver is slow to learn a new one.
+const SHAPE_TIMEOUT: Duration = Duration::from_secs(25);
 /// Pairing waits for a person at the PC, who has a minute.
 const PAIR_TIMEOUT: Duration = Duration::from_secs(75);
 const DISCOVERY_WAIT: Duration = Duration::from_millis(1500);
@@ -619,10 +622,23 @@ impl Session {
         }
     }
 
+    /// The sizes one of the PC's screens can be given, the biggest first. Only when its state
+    /// says `pc_size`.
+    pub fn screen_sizes(&mut self, screen: Option<u32>) -> Result<ScreenSizes, LinkError> {
+        match self.request(Request::ScreenSizes { screen })? {
+            Response::ScreenSizes { mut list } => {
+                list.sizes.truncate(MAX_SIZES);
+                Ok(list)
+            }
+            _ => Err(LinkError::Protocol),
+        }
+    }
+
     /// Watch the PC's screen. This session then carries the video and nothing else.
     /// Only when its state says the screen may be watched.
     pub fn watch(mut self, ask: ScreenAsk) -> Result<Result<ScreenStream, ScreenNo>, LinkError> {
-        match self.request(Request::Screen { ask })? {
+        let limit = if ask.shape.is_some() || ask.size.is_some() { SHAPE_TIMEOUT } else { REPLY_TIMEOUT };
+        match self.request_within(Request::Screen { ask }, limit)? {
             Response::Screen { info } => Ok(Ok(ScreenStream { tls: self.tls, info })),
             Response::NoScreen { why } => Ok(Err(why)),
             _ => Err(LinkError::Protocol),

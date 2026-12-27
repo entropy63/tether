@@ -31,6 +31,9 @@
     <button type="button" data-page="shortcuts">
       <svg viewBox="0 0 24 24" width="19" height="19"><rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6.5 10h.01M10 10h.01M14 10h.01M17.5 10h.01M7 14h10"/></svg>Shortcuts
     </button>
+    <button type="button" data-page="claude">
+      <svg viewBox="0 0 24 24" width="19" height="19"><path d="M20.5 11.5a7.5 7.5 0 0 1-7.5 7.5H5.5l1.6-2.7A7.5 7.5 0 0 1 11 4h2a7.5 7.5 0 0 1 7.5 7.5Z"/><path d="M9 11.5h.01M12 11.5h.01M15 11.5h.01"/></svg>Claude
+    </button>
     <button type="button" data-page="general">
       <svg class="gear" viewBox="0 0 24 24" width="19" height="19"><path d="M9.17 5.16 10.27 4.8 10.67 2.09h2.66l.4 2.71 1.1.36 1.04.53 2.2-1.64 1.88 1.88-1.64 2.2.53 1.04.36 1.1 2.71.4v2.66l-2.71.4-.36 1.1-.53 1.04 1.64 2.2-1.88 1.88-2.2-1.64-1.04.53-1.1.36-.4 2.71h-2.66l-.4-2.71-1.1-.36-1.04-.53-2.2 1.64-1.88-1.88 1.64-2.2-.53-1.04-.36-1.1-2.71-.4v-2.66l2.71-.4.36-1.1.53-1.04-1.64-2.2 1.88-1.88 2.2 1.64Z"/><circle cx="12" cy="12" r="3"/></svg>General
     </button>
@@ -177,6 +180,22 @@
           <span id="l-screen">Let the phone see this screen<small>Only the paired phone, and only while you watch on it. A bar with Stop shows here meanwhile.</small></span>
           <div class="r"><button type="button" class="sw" role="switch" id="ph-screen" aria-labelledby="l-screen"></button></div>
         </div>
+        <div class="fr" id="ph-shape-row" hidden>
+          <span id="l-shape">Let phones change the screen&#8217;s size while they watch<small>For &#8220;PC resolution&#8221; and &#8220;Match phone&#8221; on the phone. The screen goes back to its own size when you stop watching.</small></span>
+          <div class="r"><button type="button" class="sw" role="switch" id="ph-shape" aria-labelledby="l-shape"></button></div>
+        </div>
+        <div class="fr" id="ph-note-row" role="status" hidden>
+          <span id="ph-note"></span>
+          <div class="r">
+            <button type="button" class="bt" id="ph-note-back" hidden>Put the screen back</button>
+            <button type="button" class="bt" id="ph-note-open">Display settings</button>
+            <button type="button" class="bt" id="ph-note-close" title="Leave the screen as it is">Close</button>
+          </div>
+        </div>
+        <div class="fr" id="ph-shapes-row" hidden>
+          <span>Phone shapes<small>Screen sizes that Tether added for your phones, and what it still has to put back on a screen that is off.</small></span>
+          <div class="r"><button type="button" class="bt" id="ph-forget-shapes">Forget phone shapes</button></div>
+        </div>
       </div>
       <div id="ph-pad" hidden>
         <h2>Gamepad</h2>
@@ -271,6 +290,50 @@
         </div>
       </div>
     </section>
+    <section id="page-claude" hidden>
+      <h1>Claude</h1>
+      <p class="banner-note" id="cl-failed" role="status" hidden>Claude cannot reach Tether: Windows did not allow it. Turn the first switch off and on again, or start Tether again.</p>
+      <div class="set">
+        <div class="fr">
+          <span id="l-cl-on">Let Claude use Tether<small>Claude on this PC can see and change sound, apps, screens and lights, and send files to your phone or ring it.</small></span>
+          <div class="r"><button type="button" class="sw" role="switch" id="cl-on" aria-labelledby="l-cl-on"></button></div>
+        </div>
+        <div class="fr">
+          <span id="l-cl-power">Power too<small>Lock, sleep, restart and shut down this PC, and the timer.</small></span>
+          <div class="r"><button type="button" class="sw" role="switch" id="cl-power" aria-labelledby="l-cl-power"></button></div>
+        </div>
+        <div class="fr">
+          <span id="l-cl-clipboard">Clipboard history too<small>Claude can read what you copied. That can include passwords, and it is sent to Claude.</small></span>
+          <div class="r"><button type="button" class="sw" role="switch" id="cl-clipboard" aria-labelledby="l-cl-clipboard"></button></div>
+        </div>
+      </div>
+      <h2>Connect Claude once</h2>
+      <div class="set">
+        <div class="fr code">
+          <div class="top"><span id="l-cl-code">Claude Code<small>Paste this line into a terminal and press Enter.</small></span>
+            <button type="button" class="bt" data-copy="cl-code" aria-describedby="l-cl-code">Copy</button></div>
+          <pre id="cl-code" tabindex="0" role="textbox" aria-readonly="true" aria-labelledby="l-cl-code"></pre>
+        </div>
+        <div class="fr code">
+          <div class="top"><span id="l-cl-desktop">Claude's desktop app<small>In Claude, open Settings, Developer, Edit Config. Put this into the file and save it. Then quit Claude and start it again.</small></span>
+            <button type="button" class="bt" data-copy="cl-desktop" aria-describedby="l-cl-desktop">Copy</button></div>
+          <pre id="cl-desktop" tabindex="0" role="textbox" aria-readonly="true" aria-multiline="true" aria-labelledby="l-cl-desktop"></pre>
+          <small>If the file already has something in it, add only the part "tether" to its "mcpServers".</small>
+          <small id="cl-elsewhere">If Tether does not show up in Claude, the app may read another file of the same name. Look for claude_desktop_config.json in the folder %LOCALAPPDATA%\Claude-Data.</small>
+        </div>
+      </div>
+      <p class="note">Tether changes nothing in Claude's own settings.</p>
+      <h2 id="h-cl-lines" tabindex="-1">What Claude did last</h2>
+      <div class="set">
+        <div class="fr" id="cl-timer" hidden>
+          <span id="cl-timer-words"></span>
+          <div class="r"><button type="button" class="bt" id="cl-timer-cancel">Cancel timer</button></div>
+        </div>
+        <ol class="lines" id="cl-lines" aria-labelledby="h-cl-lines"></ol>
+      </div>
+      <p class="note" id="cl-none">Nothing yet.</p>
+      <p class="note">The last 20 things. Under them, what is older but from the last hour: power, the timer, the clipboard and sent files. Kept only until Tether closes. Copied texts are never shown here.</p>
+    </section>
     <section id="page-general" hidden>
       <h1>General</h1>
       <div class="set">
@@ -313,5 +376,6 @@
 </div>
 <script src="app.js"></script>
 <script src="phones.js"></script>
+<script src="claude.js"></script>
 </body>
 </html>

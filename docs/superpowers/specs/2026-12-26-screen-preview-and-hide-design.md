@@ -99,6 +99,8 @@ The menu gets two rows of choices under "Touch works as":
 
 ### Fill
 
+> Replaced by "Match phone": the monitor takes the phone's shape, and nothing is cut off or slid.
+
 The picture keeps its shape and is made as large as it takes to leave no bar. On a phone of
 19.3:9 with a PC screen of 16:9, all of the width and about 83% of the height are seen.
 A screen that is narrower or upright shows less of its height; one that is wider than the

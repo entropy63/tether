@@ -301,6 +301,68 @@ test("the phone may see the screen only once it is switched on", {}, async (page
   await page.waitForFunction(() => document.getElementById("ph-screen").getAttribute("aria-checked") === "false");
 });
 
+test("a monitor may take the phone's shape only once it is switched on", { shape: false }, async (page) => {
+  await go(page);
+  const on = (is) => page.waitForFunction(
+    (v) => document.getElementById("ph-shape").getAttribute("aria-checked") === v, String(is));
+  await on(false);
+  await click(page, "#ph-shape");
+  await on(true);
+  assert.deepEqual((await calls(page, "phones_set_shape")).at(-1), { on: true });
+  await click(page, "#ph-shape");
+  await on(false);
+  assert.ok(!(await shows(page, "ph-shapes-row")), "nothing to forget yet");
+});
+
+test("without a monitor that can, nothing is said about shapes", {}, async (page) => {
+  await go(page);
+  assert.ok(await shows(page, "ph-screen"));
+  assert.ok(!(await shows(page, "ph-shape-row")) && !(await shows(page, "ph-shapes-row")));
+});
+
+test("one switch lets phones change the screen's size, in words for both ways", { shape: false }, async (page) => {
+  await go(page);
+  const words = await page.textContent("#l-shape");
+  assert.match(words, /^Let phones change the screen\u2019s size while they watch/);
+  assert.match(words, /PC resolution.*Match phone/);
+});
+
+test("what Windows did not put back stands here until it is closed", {
+  shape: true, note: "Windows kept 120 Hz on this screen. You can change it in Windows\u2019 display settings.",
+}, async (page) => {
+  await go(page);
+  assert.match(await page.textContent("#ph-note"), /^Windows kept 120 Hz/);
+  assert.ok(!(await shows(page, "ph-note-back")), "Tether has done what it can");
+  await click(page, "#ph-note-open");
+  assert.equal((await calls(page, "screen_settings")).length, 1);
+  await click(page, "#ph-note-close");
+  await page.waitForFunction(() => document.getElementById("ph-note-row").hidden);
+});
+
+test("a screen that is not back can be put back from here as well", {
+  shape: true, shaped: true, note: "The screen is not as it was before",
+}, async (page) => {
+  await go(page);
+  await click(page, "#ph-note-back");
+  await page.waitForFunction(() => document.getElementById("ph-note-row").hidden);
+  assert.equal((await calls(page, "screen_shape_back")).length, 1);
+});
+
+test("the sizes added for phones can be forgotten", { shape: true, shapeSizes: true }, async (page) => {
+  await go(page);
+  assert.ok(await shows(page, "ph-shapes-row"));
+  await click(page, "#ph-forget-shapes");
+  await page.waitForFunction(() => document.getElementById("ph-shapes-row").hidden);
+});
+
+test("sizes that stay are said", { shape: true, shapeSizes: true, keepsSizes: true }, async (page) => {
+  await go(page);
+  await click(page, "#ph-forget-shapes");
+  await settle(page);
+  assert.match(await page.textContent("#ph-error"), /Not all of them/);
+  assert.ok(await shows(page, "ph-shapes-row"));
+});
+
 const PAD = {
   missing: ["A driver is missing", "Games see your phone as a controller only with ViGEmBus. Install it, then try again.", true],
   old: ["The driver is too old", "Games see your phone as a controller only with ViGEmBus. Install it, then try again.", true],
@@ -426,6 +488,10 @@ test("other pages still switch", {}, async (page) => {
       ["pc-set-phones-idle", { rule: true, phones: [{}] }, null, { width: 780, height: 600 }],
       ["pc-set-phones-explain", {}, "#ph-show", { width: 780, height: 600 }],
       ["pc-set-phones-narrow", { rule: true, phones: [{}] }, "#ph-show", { width: 680, height: 440 }],
+      ["pc-set-shape", { rule: true, phones: [{}], screen: true, shape: true, shapeSizes: true }, null,
+        { width: 780, height: 1180 }],
+      ["pc-set-note", { rule: true, phones: [{}], screen: true, shape: true, shaped: true,
+        note: "Windows kept 120 Hz on this screen. You can change it in Windows\u2019 display settings." }, null, { width: 780, height: 1180 }],
       ["pc-set-tv", { rule: true, phones: [{}] }, null, { width: 780, height: 1180 }],
       ["pc-set-tv-chosen", { rule: true, phones: [{}], tv: { lights: "color", ...away.tv } }, null,
         { width: 780, height: 1180 }],

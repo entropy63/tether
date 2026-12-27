@@ -161,6 +161,19 @@
     renderLimit(state.settings.clipboard.max_mb);
   }
 
+  /* ---------- Claude page: its switches ---------- */
+
+  const CLAUDE = ["on", "power", "clipboard"];
+
+  function renderClaude() {
+    const set = state.settings.claude;
+    for (const name of CLAUDE) {
+      $("cl-" + name).setAttribute("aria-checked", String(set[name]));
+      // The other two wait for the first and keep what was chosen.
+      $("cl-" + name).disabled = name !== "on" && !set.on;
+    }
+  }
+
   /* ---------- Shortcuts page ---------- */
 
   function caps(names) {
@@ -347,6 +360,7 @@
 
     renderClipboard();
     renderShortcuts();
+    renderClaude();
   }
 
   async function loadPhones() {
@@ -387,6 +401,13 @@
   clipSwitch("sync", "sync");
   clipSwitch("phone-clip", "phone_clipboard");
   clipSwitch("mask", "mask_private");
+  for (const name of CLAUDE) {
+    $("cl-" + name).addEventListener("click", async () => {
+      const value = $("cl-" + name).getAttribute("aria-checked") !== "true";
+      await call("set_claude", { name, value });
+      window.dispatchEvent(new Event("claude-look"));
+    });
+  }
   document.querySelectorAll("select[data-days]").forEach((s) => {
     s.addEventListener("change", async () => {
       if (!(await call("set_clipboard_option", { name: s.dataset.days, value: Number(s.value) }))) renderClipboard();

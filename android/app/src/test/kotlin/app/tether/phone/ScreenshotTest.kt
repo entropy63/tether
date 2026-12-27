@@ -5,9 +5,17 @@ import app.tether.phone.screen.Quality
 import app.tether.phone.screen.ScreenInfo
 import app.tether.phone.screen.ScreenPhase
 import app.tether.phone.screen.ScreenUi
+import app.tether.phone.screen.ShapeNow
 import app.tether.phone.ui.screen.FullActions
 import app.tether.phone.ui.screen.FullScreenContent
+import app.tether.phone.ui.screen.MatchUi
+import app.tether.phone.ui.screen.WhyFit
 import app.tether.phone.ui.screen.PaneUi
+import app.tether.phone.ui.screen.PcSizeUi
+import app.tether.phone.ui.screen.WhySize
+import app.tether.phone.screen.ListedSize
+import app.tether.phone.screen.PcSize
+import app.tether.phone.screen.PcSizes
 import app.tether.phone.ui.screen.PreviewSettings
 import app.tether.phone.ui.screen.ScreenPane
 import app.tether.phone.ui.screen.ScreenPicker
@@ -844,6 +852,65 @@ class ScreenshotTest(private val theme: String) {
         shot("preview-settings-scale")
     }
 
+    /** The PC's resolution, in the preview's settings. */
+    private fun resolution(name: String, size: PcSizeUi, text: Float = 1f, vararg open: String) {
+        show {
+            sized(text) {
+                Column(Modifier.padding(18.dp)) {
+                    PreviewSettings(Quality.WIFI, false, {}, trial.copy(undo = null), size = size)
+                }
+            }
+        }
+        open.forEach { compose.onNodeWithText(it).performClick() }
+        shots(name)
+    }
+
+    private val sizes = PcSizes(
+        listOf(
+            ListedSize(PcSize(2560, 1440), saved = true, own = true),
+            ListedSize(PcSize(1920, 1200)), ListedSize(PcSize(1920, 1080)), ListedSize(PcSize(1600, 900)),
+            ListedSize(PcSize(1366, 768)), ListedSize(PcSize(1280, 1024)), ListedSize(PcSize(1280, 720)),
+        ),
+    )
+    private val asSaved = PcSizeUi(true, PcSize(2560, 1440), sizes = sizes)
+    private val chosen = asSaved.copy(now = PcSize(1920, 1080), chosen = PcSize(1920, 1080))
+
+    @Test
+    fun resolution_closed() = resolution("resolution-closed", asSaved)
+
+    @Test
+    fun resolution_open() = resolution("resolution-open", chosen, 1f, "1920 x 1080")
+
+    @Test
+    fun resolution_with_the_other_sizes() = resolution("resolution-others", asSaved, 1f, "2560 x 1440", "Other sizes")
+
+    @Test
+    fun resolution_without_a_list() =
+        resolution("resolution-no-list", asSaved.copy(sizes = PcSizes(why = ShapeNow.Failed)), 1f, "2560 x 1440")
+
+    // Windows has another size than the monitor's own.
+    @Test
+    fun resolution_with_another_saved() = resolution(
+        "resolution-another",
+        PcSizeUi(true, PcSize(1920, 1080), sizes = PcSizes(sizes.list.map { it.copy(saved = it.size.height == 1080) })),
+        1f, "1920 x 1080",
+    )
+
+    @Test
+    fun resolution_under_match_phone() =
+        resolution("resolution-matched", asSaved.copy(now = PcSize(3088, 1440), matched = true))
+
+    @Test
+    fun resolution_switched_off() = resolution("resolution-off", asSaved.copy(can = false, sizes = null))
+
+    @Test
+    fun resolution_refused() =
+        resolution("resolution-refused", asSaved.copy(chosen = PcSize(1920, 1080), why = WhySize.Busy), 1f, "2560 x 1440")
+
+    @Test
+    @Config(qualifiers = "w360dp-h780dp-xhdpi")
+    fun resolution_in_large_text() = resolution("resolution-large", chosen, 2f, "1920 x 1080")
+
     @Test
     fun a_scale_on_trial() {
         show {
@@ -887,16 +954,17 @@ class ScreenshotTest(private val theme: String) {
         name: String,
         touch: Boolean,
         menu: Boolean,
-        fill: Boolean = false,
+        match: MatchUi = MatchUi(can = true),
+        size: Pair<Int, Int> = 1280 to 720,
         text: Float = 1f,
         screens: List<PcScreen> = listOf(PcScreen(0, "Main screen", true), PcScreen(1, "TV", false)),
         pointer: Pair<Float, Float> = 0.5f to 0.5f,
         act: () -> Unit = {},
     ) {
-        val ui = ScreenUi(ScreenPhase.Showing, ScreenInfo(screens, 0, 1280, 720), pointer)
-        show { sized(text) { FullScreenContent(PaneUi(ui, Quality.WIFI), touch, { _, _ -> }, FullActions(), menu, fill) } }
-        // There is no video here: something to see what is cut off by.
-        if (fill) surface(compose.activity.window.decorView)!!.foreground = Desktop
+        val ui = ScreenUi(ScreenPhase.Showing, ScreenInfo(screens, 0, size.first, size.second), pointer)
+        show { sized(text) { FullScreenContent(PaneUi(ui, Quality.WIFI), touch, { _, _ -> }, FullActions(), menu, match) } }
+        // There is no video here: something to see where it is.
+        if (match.can != null) surface(compose.activity.window.decorView)!!.foreground = Desktop
         act()
         shot(name)
     }
@@ -911,34 +979,63 @@ class ScreenshotTest(private val theme: String) {
 
     @Test
     @Config(qualifiers = "w824dp-h384dp-land-xhdpi")
-    fun full_screen_menu_with_large_text() = full("full-screen-menu-large", touch = true, menu = true, fill = true, text = 2f)
+    fun full_screen_menu_with_large_text() = full("full-screen-menu-large", touch = true, menu = true, text = 2f)
 
     @Test
     @Config(qualifiers = "w824dp-h384dp-land-xhdpi")
     fun full_screen_menu_with_many_screens() {
         val five = (0..4).map { PcScreen(it, if (it == 0) "Main screen" else "Screen ${it + 1}", it == 0) }
-        full("full-screen-menu-many", touch = false, menu = true, fill = true, screens = five)
+        full("full-screen-menu-many", touch = false, menu = true, screens = five)
     }
+
+    private val matched = MatchUi(can = true, on = true)
+
+    /** What a monitor of 2560 by 1194 sends in 1080 lines. */
+    private val phone = 2314 to 1080
 
     @Test
     @Config(qualifiers = "w824dp-h384dp-land-xhdpi")
-    fun full_screen_fill() = full("full-screen-fill", touch = false, menu = false, fill = true, pointer = 0.7f to 0.96f)
+    fun full_screen_match() = full("full-screen-match", touch = false, menu = false, matched, phone)
 
     /** After three seconds the buttons are no more than hinted at. */
     @Test
     @Config(qualifiers = "w824dp-h384dp-land-xhdpi")
-    fun full_screen_fill_faded() = full("full-screen-fill-faded", touch = false, menu = false, fill = true) {
+    fun full_screen_match_faded() = full("full-screen-match-faded", touch = false, menu = false, matched, phone) {
         compose.mainClock.advanceTimeBy(4_000)
     }
 
     @Test
     @Config(qualifiers = "w824dp-h384dp-land-xhdpi")
-    fun full_screen_fill_by_touch() = full("full-screen-fill-touch", touch = true, menu = false, fill = true)
+    fun full_screen_match_menu() = full("full-screen-match-menu", touch = false, menu = true, matched, phone)
 
-    // About the room that is left above the phone's keyboard.
     @Test
-    @Config(qualifiers = "w824dp-h150dp-land-xhdpi")
-    fun full_screen_fill_while_typing() = full("full-screen-fill-typing", touch = true, menu = false, fill = true)
+    @Config(qualifiers = "w824dp-h384dp-land-xhdpi")
+    fun full_screen_match_trial() =
+        full("full-screen-match-trial", touch = false, menu = false, matched.copy(trial = 12), phone)
+
+    @Test
+    @Config(qualifiers = "w824dp-h384dp-land-xhdpi")
+    fun full_screen_match_trial_with_large_text() =
+        full("full-screen-match-trial-large", touch = false, menu = false, matched.copy(trial = 12), phone, text = 2f)
+
+    @Test
+    @Config(qualifiers = "w824dp-h384dp-land-xhdpi")
+    fun full_screen_match_busy() =
+        full("full-screen-match-busy", touch = false, menu = false, MatchUi(can = true, why = WhyFit.Busy))
+
+    @Test
+    @Config(qualifiers = "w824dp-h384dp-land-xhdpi")
+    fun full_screen_match_busy_menu() =
+        full("full-screen-match-busy-menu", touch = false, menu = true, MatchUi(can = true, why = WhyFit.Busy))
+
+    @Test
+    @Config(qualifiers = "w824dp-h384dp-land-xhdpi")
+    fun full_screen_match_switched_off() =
+        full("full-screen-match-off", touch = false, menu = true, MatchUi(can = false))
+
+    @Test
+    @Config(qualifiers = "w824dp-h384dp-land-xhdpi")
+    fun full_screen_menu_of_a_pc_that_cannot() = full("full-screen-menu-fit", touch = false, menu = true, MatchUi())
 
     @Test
     fun keys_toggles() {

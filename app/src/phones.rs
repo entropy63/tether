@@ -24,12 +24,12 @@ use tether_control::{
     SystemMachine,
 };
 use tether_core::StatusKind;
-use tether_link::screen::{ScreenAsk, ScreenNo, ScreenSource};
+use tether_link::screen::{ScreenAsk, ScreenNo, ScreenSizes, ScreenSource};
 use tether_link::types::{MediaAction, PadNo, PhoneMedia, TvLights, TvNote, TvScreen, TvSound};
 use tether_link::{CommandError, Fingerprint, Handler, Identity, PhoneStore, Server, ServerOptions};
 use tether_win::Dpapi;
 
-use crate::{commands, popup, screen, tray, window, App};
+use crate::{commands, popup, screen, shape, tray, window, App};
 
 /// Tells the settings page to look again.
 const EVENT: &str = "phones";
@@ -78,6 +78,38 @@ impl Hooks for AppHooks {
         screen::open(&self.0, ask)
     }
 
+    fn match_shape(&self) -> Option<bool> {
+        shape::option(&self.0)
+    }
+
+    fn pc_size(&self) -> Option<bool> {
+        shape::size_option(&self.0)
+    }
+
+    fn screen_sizes(&self, screen: Option<u32>) -> Option<ScreenSizes> {
+        shape::sizes(&self.0, screen)
+    }
+
+    fn viewing(&self, at: (i32, i32)) -> Option<u64> {
+        shape::viewing(&self.0, at)
+    }
+
+    fn scaled(&self, at: (i32, i32), percent: u16) -> bool {
+        shape::scaled(&self.0, at, percent)
+    }
+
+    fn unkept(&self, at: (i32, i32), percent: u16) -> bool {
+        shape::unkept(&self.0, at, percent)
+    }
+
+    fn before_power(&self) {
+        shape::before_power(&self.0);
+    }
+
+    fn keep_shape(&self, keep: bool) -> Result<(), CommandError> {
+        shape::keep(&self.0, keep)
+    }
+
     fn sync(&self, body: Value) -> Option<Value> {
         crate::sync::handle(&self.0, body)
     }
@@ -104,6 +136,11 @@ impl Hooks for AppHooks {
         });
     }
 
+    fn timer_changed(&self) {
+        #[cfg(windows)]
+        crate::claude::timer_changed(&self.0);
+    }
+
     fn phones_changed(&self) {
         // The link may call this while `link` is locked here, so look from aside.
         let app = self.0.clone();
@@ -120,7 +157,7 @@ impl Hooks for AppHooks {
     }
 }
 
-fn changed(app: &AppHandle) {
+pub fn changed(app: &AppHandle) {
     if app.get_webview_window(window::LABEL).is_some() {
         // The window may be gone by the time this runs; that is fine.
         let _ = app.emit_to(window::LABEL, EVENT, ());
@@ -217,6 +254,13 @@ pub struct PhonesView {
     key_lost: bool,
     /// The phone may watch the screen.
     screen: bool,
+    /// Phones may change the screen's size; `None` where Tether cannot.
+    shape: Option<bool>,
+    /// The screens are not back as they were, and whether Tether can still try.
+    note: Option<String>,
+    note_back: bool,
+    /// Sizes that Tether added for phones are in the driver's list.
+    shape_sizes: bool,
     /// Asked for a code, but the firewall rule has to be allowed first.
     need_rule: bool,
     /// Phones are paired but the rule is gone, so nothing is listening for them.
@@ -320,8 +364,13 @@ impl Phones {
         self.store.lock().unwrap_or_else(|p| p.into_inner())
     }
 
+    /// The same controller that answers the phones, for Claude.
+    pub fn controller(&self) -> Arc<Controller<SystemMachine>> {
+        self.controller.clone()
+    }
+
     /// The paired phones that are connected now: only these can be rung.
-    fn connected(&self) -> Vec<(Fingerprint, String)> {
+    pub fn connected(&self) -> Vec<(Fingerprint, String)> {
         let link = self.link();
         let Some(server) = &link.server else { return Vec::new() };
         self.store()
@@ -557,6 +606,10 @@ impl Phones {
             lights: self.controller.lights_setting(),
             tv: self.tv_view(),
             screen: screen::allowed(),
+            shape: shape::size_option(&self.app),
+            note: screen::note(),
+            note_back: screen::stuck(),
+            shape_sizes: shape::has_sizes(&self.app),
             question: self.approval.question().map(|q| QuestionView { id: q.id, name: q.name }),
             phones,
             code,
@@ -684,13 +737,8 @@ pub fn find(app: &AppHandle) {
     std::thread::spawn(move || {
         let Some(phones) = app.try_state::<Phones>() else { return };
         let targets = phones.connected();
-        let controller = &phones.controller;
-        let picked_up = std::thread::scope(|scope| {
-            let calls: Vec<_> = targets.iter().map(|(id, _)| scope.spawn(move || controller.ring(*id))).collect();
-            // Every call is waited for, not only the first that is picked up.
-            calls.into_iter().filter_map(|call| call.join().ok()).fold(false, |any, one| any | one)
-        });
-        if picked_up {
+        let ids: Vec<Fingerprint> = targets.iter().map(|(id, _)| *id).collect();
+        if phones.controller.ring_all(&ids).contains(&true) {
             return;
         }
         *phones.notice() = Some(match targets.as_slice() {
@@ -895,6 +943,66 @@ pub fn phones_set_screen(app: AppHandle, on: bool) -> Result<PhonesView, String>
     app.state::<App>().update(&app, |s| s.screen_share = on).map_err(|_| "Could not save the setting. Is the disk full?")?;
     screen::set_allowed(on);
     Ok(app.state::<Phones>().view(false))
+}
+
+/// The switch "Let phones change the screen's size while they watch".
+#[tauri::command(async)]
+pub fn phones_set_shape(app: AppHandle, on: bool) -> Result<PhonesView, String> {
+    app.state::<App>().update(&app, |s| s.match_shape = on).map_err(|_| "Could not save the setting. Is the disk full?")?;
+    shape::set_allowed(&app, on);
+    Ok(app.state::<Phones>().view(false))
+}
+
+#[tauri::command(async)]
+pub fn phones_forget_shapes(app: AppHandle) -> Result<PhonesView, String> {
+    if !shape::forget(&app) {
+        return Err("Not all of them could be removed. Turn on every monitor and try again.".into());
+    }
+    Ok(app.state::<Phones>().view(false))
+}
+
+#[derive(Serialize)]
+pub struct Bar {
+    /// It offers "Put the screen back".
+    back: bool,
+    /// A phone is viewing. If not, it is there only for the other.
+    watched: bool,
+    /// The size a phone has set.
+    size: Option<(i32, i32)>,
+    /// The name of the screen that has it, if there are more than one.
+    on: Option<String>,
+    /// What is not as it was before.
+    note: Option<String>,
+}
+
+/// What the bar is to show.
+#[tauri::command(async)]
+pub fn screen_shape() -> Bar {
+    Bar {
+        back: screen::shaped(),
+        watched: screen::watched(),
+        size: screen::size(),
+        on: screen::set_on(),
+        note: screen::note(),
+    }
+}
+
+/// The page of Windows' own settings where all of it can be changed.
+#[tauri::command(async)]
+pub fn screen_settings() -> Result<(), String> {
+    commands::explorer("ms-settings:display")
+}
+
+/// The note is closed: it stays as it is.
+#[tauri::command(async)]
+pub fn screen_leave(app: AppHandle) {
+    shape::leave_it(&app);
+}
+
+/// "Put the screen back" on the bar. The phone goes on watching.
+#[tauri::command(async)]
+pub fn screen_shape_back(app: AppHandle) {
+    shape::back(&app);
 }
 
 /// "Stop" on the bar: the viewing ends and the switch goes off.

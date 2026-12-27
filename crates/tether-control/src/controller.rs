@@ -3,12 +3,14 @@
 use std::collections::HashMap;
 use std::net::Ipv4Addr;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{channel, RecvTimeoutError};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::Value;
 use tether_link::pad::{PadReply, PadSeat, PadState};
-use tether_link::screen::{ScreenAsk, ScreenNo, ScreenSource};
+use tether_link::screen::{ScreenAsk, ScreenNo, ScreenSizes, ScreenSource};
 use tether_link::server::Paired;
 use tether_link::types::{
     AppIcon, AppList, Battery, Blocked, InputEvent, MediaAction, Mixer, PadAsk, PadNo, PhoneMedia, ScaleUndo,
@@ -59,12 +61,49 @@ pub trait Hooks: Send + Sync + 'static {
     fn screen(&self, _ask: &ScreenAsk) -> Result<Box<dyn ScreenSource>, ScreenNo> {
         Err(ScreenNo::Unavailable)
     }
+    /// Whether a monitor may take the phone's shape; `None` when this PC cannot do that.
+    fn match_shape(&self) -> Option<bool> {
+        None
+    }
+    /// Whether a screen may be given another size while a phone watches it; `None` when this
+    /// PC cannot do that.
+    fn pc_size(&self) -> Option<bool> {
+        None
+    }
+    /// The sizes that screen can be given.
+    fn screen_sizes(&self, _screen: Option<u32>) -> Option<ScreenSizes> {
+        None
+    }
+    /// The viewing that has given the screen with its corner at `at` another shape or size. It does
+    /// not wait for anything.
+    fn viewing(&self, _at: (i32, i32)) -> Option<u64> {
+        None
+    }
+    /// A phone sets this scale on the screen that such a viewing has. False: that size is over by
+    /// now, and the scale is not to be set.
+    fn scaled(&self, _at: (i32, i32), _percent: u16) -> bool {
+        false
+    }
+    /// This scale comes back with the screen's own size: another one that a phone had set there
+    /// was not kept. False as above.
+    fn unkept(&self, _at: (i32, i32), _percent: u16) -> bool {
+        false
+    }
+    /// The PC is about to sleep, restart or shut down because someone asked Tether for it: what a
+    /// screen has for a while only goes back first. May take a few seconds.
+    fn before_power(&self) {}
+    /// The answer to the trial of a shape. `Invalid`: none is on trial.
+    fn keep_shape(&self, _keep: bool) -> Result<(), CommandError> {
+        Err(CommandError::Unavailable)
+    }
     /// A phone wanted to be the gamepad and could not.
     fn pad_refused(&self, _why: PadNo) {}
     /// A phone paired, connected or left.
     fn phones_changed(&self) {}
     /// What [`Controller::phone_sound`] says has changed.
     fn phone_sound_changed(&self) {}
+    /// A timer was set, replaced or cancelled, or it ran out.
+    fn timer_changed(&self) {}
 }
 
 /// Times, so tests need not wait for them.
@@ -72,6 +111,8 @@ pub trait Hooks: Send + Sync + 'static {
 pub struct Options {
     /// Sleep, restart and shut down wait this long, so the answer reaches the phone.
     pub power_delay: Duration,
+    /// The longest that sleep, restart and shut down wait for the screens to go back.
+    pub power_wait: Duration,
     /// A timer found later than this after its time is dropped, not run.
     pub too_late: Duration,
     /// The longest single wait of a running timer, so sleep is noticed.
@@ -105,6 +146,7 @@ impl Default for Options {
     fn default() -> Self {
         Self {
             power_delay: Duration::from_millis(800),
+            power_wait: Duration::from_secs(4),
             too_late: Duration::from_secs(60),
             timer_step: Duration::from_secs(10),
             input_silence: Duration::from_secs(3),
@@ -132,9 +174,14 @@ struct Slot {
 
 /// A display scale that is not kept yet.
 struct Undo {
+    /// The screen's corner then.
+    at: (i32, i32),
     /// What it was before the phone touched it.
     percent: u16,
     until: Instant,
+    /// The viewing that had the screen in another size then. It takes the scale with it. `None`: it
+    /// was the screen's own size.
+    viewing: Option<u64>,
 }
 
 struct Inner<M> {
@@ -146,8 +193,10 @@ struct Inner<M> {
     saved: Mutex<Saved>,
     slot: Mutex<Slot>,
     slot_changed: Condvar,
-    /// By the screen's corner.
-    scales: Mutex<HashMap<(i32, i32), Undo>>,
+    /// By [`Inner::key_of`]: another size of one screen moves the corners of others.
+    scales: Mutex<HashMap<String, Undo>>,
+    /// How often a scale was kept.
+    keeps: AtomicU64,
     /// Apart from `saved`, so input never waits for a reading of the state.
     input: Input,
     calls: Calls,
@@ -164,6 +213,81 @@ struct Inner<M> {
 }
 
 impl<M: Machine> Inner<M> {
+    /// What tells the screen with that corner from the others, also when its corner is another.
+    fn key_of(&self, at: (i32, i32)) -> String {
+        self.machine.screen_key(at.0, at.1).unwrap_or_else(|| format!("{},{}", at.0, at.1))
+    }
+
+    /// Where the screen is now that had its corner at `at`. `None`: it is not there any more.
+    fn corner_of(&self, key: &str, at: (i32, i32)) -> Option<(i32, i32)> {
+        let all: Vec<_> = self.machine.scales().iter().map(|s| (s.x, s.y)).collect();
+        // Where Windows tells none of them from the others, only the corner is known.
+        let untold = || all.iter().all(|(x, y)| self.machine.screen_key(*x, *y).is_none());
+        let by_key = all.iter().copied().find(|at| self.key_of(*at) == key);
+        by_key.or_else(|| all.iter().copied().find(|is| *is == at).filter(|_| untold()))
+    }
+
+    /// A scale that was not kept goes back, unless the size it was for has gone, and it as well.
+    fn unscale(&self, key: &str, undo: &Undo) {
+        let Some(at) = self.corner_of(key, undo.at) else { return };
+        let goes = match (undo.viewing, self.hooks.viewing(at)) {
+            (None, None) => true,
+            // Not now, but with the screen's own size.
+            (None, Some(_)) => {
+                self.hooks.unkept(at, undo.percent);
+                false
+            }
+            (was, is) => was == is && self.hooks.scaled(at, undo.percent),
+        };
+        if goes {
+            let _ = self.machine.set_scale(at.0, at.1, undo.percent);
+        }
+    }
+
+    /// Have `begin` give a screen another size. A scale of its own size that is not kept yet must
+    /// not count as what that size had: it comes back with it, and nobody is asked any more.
+    fn with_another_size<T>(&self, begin: impl FnOnce() -> T) -> T {
+        let (aside, keeps): (Vec<_>, _) = {
+            let mut pending = lock(&self.scales);
+            (pending.extract_if(|_, undo| undo.viewing.is_none()).collect(), self.keeps.load(Ordering::SeqCst))
+        };
+        let begun = begin();
+        for (key, undo) in aside {
+            if self.keeps.load(Ordering::SeqCst) != keeps {
+                // Someone has kept it meanwhile.
+                break;
+            }
+            // Its corner may be another one by now.
+            let size = self.corner_of(&key, undo.at).filter(|at| self.hooks.viewing(*at).is_some());
+            if size.is_some_and(|at| self.hooks.unkept(at, undo.percent)) {
+                continue;
+            }
+            // None has begun, or that of another screen: as if nothing had been.
+            let mut pending = lock(&self.scales);
+            if let Some(newer) = pending.get_mut(&key) {
+                newer.percent = undo.percent;
+            } else if undo.until > Instant::now() {
+                pending.insert(key, undo);
+            } else {
+                self.unscale(&key, &undo);
+            }
+        }
+        begun
+    }
+
+    /// The screens go back to what they are without a phone, before the PC sleeps or is turned
+    /// off. That happens all the same if they do not, or not soon.
+    fn before_power(self: &Arc<Self>) {
+        let ((done, heard), inner) = (channel(), self.clone());
+        let started = std::thread::Builder::new().name("control-screens".into()).spawn(move || {
+            inner.hooks.before_power();
+            let _ = done.send(());
+        });
+        if started.is_ok() && heard.recv_timeout(self.options.power_wait) == Err(RecvTimeoutError::Timeout) {
+            log::warn!("control: the screens take too long to go back; not waiting for them");
+        }
+    }
+
     /// Phones may use the mouse and keyboard now, and with them whatever goes with those.
     fn may_input(&self) -> bool {
         self.machine.has_input() && self.hooks.input_allowed()
@@ -246,6 +370,7 @@ impl<M: Machine> Controller<M> {
             slot: Mutex::default(),
             slot_changed: Condvar::new(),
             scales: Mutex::default(),
+            keeps: AtomicU64::new(0),
             input: Input::default(),
             calls: Calls::default(),
             media: Media::default(),
@@ -278,10 +403,37 @@ impl<M: Machine> Controller<M> {
     }
 
     pub fn cancel_timer(&self) {
+        self.forget_timer();
+        self.inner.hooks.timer_changed();
+    }
+
+    fn forget_timer(&self) {
         let mut slot = lock(&self.inner.slot);
         slot.generation += 1;
         slot.timer = None;
         self.inner.slot_changed.notify_all();
+    }
+
+    /// What the timer with this number does and when, if it is still the one that runs.
+    pub fn timer_of(&self, number: u64) -> Option<(TimerAction, SystemTime)> {
+        let slot = lock(&self.inner.slot);
+        slot.timer.filter(|_| slot.generation == number).map(|t| (t.then, t.deadline()))
+    }
+
+    /// Cancel the timer with this number from [`Controller::start_timer`], if it is still the
+    /// one that runs. `false`: it is not, and nothing was touched.
+    pub fn cancel_timer_of(&self, number: u64) -> bool {
+        {
+            let mut slot = lock(&self.inner.slot);
+            if slot.generation != number || slot.timer.is_none() {
+                return false;
+            }
+            slot.generation += 1;
+            slot.timer = None;
+            self.inner.slot_changed.notify_all();
+        }
+        self.inner.hooks.timer_changed();
+        true
     }
 
     /// Make a paired phone ring. Blocks for a few seconds at most: `true` when the
@@ -290,6 +442,21 @@ impl<M: Machine> Controller<M> {
     pub fn ring(&self, phone: Fingerprint) -> bool {
         let id = self.inner.calls.call(phone, (self.inner.options.clock)());
         self.inner.calls.picked_up(phone, id, self.inner.options.pickup_wait)
+    }
+
+    /// As [`Controller::ring`], all of them at once: for each whether it picked up.
+    pub fn ring_all(&self, phones: &[Fingerprint]) -> Vec<bool> {
+        std::thread::scope(|scope| {
+            let calls: Vec<_> = phones.iter().map(|id| scope.spawn(move || self.ring(*id))).collect();
+            // Every call is waited for, not only the first that is picked up.
+            calls.into_iter().map(|call| call.join().unwrap_or(false)).collect()
+        })
+    }
+
+    /// Take back the calls that no phone has heard yet: whether there was one, and whether
+    /// a phone rings already, which it alone can end.
+    pub fn take_back_calls(&self) -> (bool, bool) {
+        self.inner.calls.take_back((self.inner.options.clock)(), self.inner.options.ring_valid)
     }
 
     /// The phone whose media sound the PC can control; `None` if no phone ever
@@ -329,8 +496,8 @@ impl<M: Machine> Controller<M> {
         self.inner.input.close(&self.inner.machine);
         self.inner.pads.close();
         // Nobody would be left to take it back.
-        for ((x, y), undo) in lock(&self.inner.scales).drain() {
-            let _ = self.inner.machine.set_scale(x, y, undo.percent);
+        for (key, undo) in lock(&self.inner.scales).drain() {
+            self.inner.unscale(&key, &undo);
         }
         self.inner.calls.close();
         self.inner.media.close();
@@ -341,12 +508,33 @@ impl<M: Machine> Controller<M> {
         self.inner.may_input().then_some(()).ok_or(CommandError::Unavailable)
     }
 
+    /// So does the monitor's shape, and it has a switch of its own as well.
+    fn match_shape(&self) -> Option<bool> {
+        self.may_scale().ok().and_then(|()| self.inner.hooks.match_shape())
+    }
+
+    /// And another size for the screen, with the same switch.
+    fn pc_size(&self) -> Option<bool> {
+        self.may_scale().ok().and_then(|()| self.inner.hooks.pc_size())
+    }
+
+    /// Whether a phone shows the screen with that corner in another shape or size: then what is
+    /// set for it goes back with that.
+    pub fn is_for_a_phone(&self, at: (i32, i32)) -> bool {
+        self.inner.hooks.viewing(at).is_some()
+    }
+
     fn scales(&self) -> Vec<ScreenScale> {
         let now = self.inner.machine.scales();
         let undo = lock(&self.inner.scales);
+        let of = |at| {
+            // Mostly there is none, and Windows is not asked which screen it is.
+            let undo = if undo.is_empty() { None } else { undo.get(&self.inner.key_of(at)) };
+            undo.filter(|u| u.viewing == self.inner.hooks.viewing(at))
+        };
         now.into_iter()
             .map(|s| ScreenScale {
-                undo: undo.get(&(s.x, s.y)).map(|u| ScaleUndo {
+                undo: of((s.x, s.y)).map(|u| ScaleUndo {
                     percent: u.percent,
                     secs: u.until.saturating_duration_since(Instant::now()).as_secs_f32().ceil() as u8,
                 }),
@@ -370,30 +558,40 @@ impl<M: Machine> Controller<M> {
         if screen.percent == percent {
             return Ok(());
         }
+        let key = inner.key_of(at);
         let mut pending = lock(&inner.scales);
-        // What it goes back to is what it was before the first of several changes.
-        let before = pending.get(&at).map_or(screen.percent, |u| u.percent);
+        let viewing = inner.hooks.viewing(at);
+        // What it goes back to is what it was before the first of several changes, all of them for
+        // the same size.
+        let before = pending.get(&key).filter(|u| u.viewing == viewing).map_or(screen.percent, |u| u.percent);
+        if viewing.is_some() {
+            let own = pending.get(&key).filter(|u| u.viewing.is_none()).map(|u| u.percent);
+            if own.is_some_and(|own| !inner.hooks.unkept(at, own)) || !inner.hooks.scaled(at, percent) {
+                return Err(CommandError::Failed);
+            }
+        }
         inner.machine.set_scale(at.0, at.1, percent)?;
         if percent == before {
-            pending.remove(&at);
+            pending.remove(&key);
             return Ok(());
         }
         let until = Instant::now() + inner.options.scale_keep;
-        pending.insert(at, Undo { percent: before, until });
+        pending.insert(key.clone(), Undo { at, percent: before, until, viewing });
         drop(pending);
-        let waiting = inner.clone();
+        let (waiting, of) = (inner.clone(), key.clone());
         let started = std::thread::Builder::new().name("control-scale".into()).spawn(move || {
             std::thread::sleep(until.saturating_duration_since(Instant::now()));
             let mut pending = lock(&waiting.scales);
             // A later change has its own wait.
-            if pending.get(&at).is_some_and(|u| u.until == until) {
-                pending.remove(&at);
-                let _ = waiting.machine.set_scale(at.0, at.1, before);
+            if pending.get(&of).is_some_and(|u| u.until == until) {
+                if let Some(undo) = pending.remove(&of) {
+                    waiting.unscale(&of, &undo);
+                }
             }
         });
         if started.is_err() {
             // Nothing would take it back: take it back now.
-            lock(&inner.scales).remove(&at);
+            lock(&inner.scales).remove(&key);
             let _ = inner.machine.set_scale(at.0, at.1, before);
             return Err(CommandError::Failed);
         }
@@ -447,7 +645,8 @@ impl<M: Machine> Controller<M> {
         self.inner.input.watching()
     }
 
-    fn start_timer(&self, minutes: u32, then: TimerAction) -> Result<(), CommandError> {
+    /// As `Command::StartTimer`; gives the number of the new timer.
+    pub fn start_timer(&self, minutes: u32, then: TimerAction) -> Result<u64, CommandError> {
         let now = (self.inner.options.clock)();
         let total = Duration::from_secs(u64::from(minutes) * 60);
         let generation = {
@@ -457,11 +656,12 @@ impl<M: Machine> Controller<M> {
             self.inner.slot_changed.notify_all();
             slot.generation
         };
+        self.inner.hooks.timer_changed();
         let inner = self.inner.clone();
         std::thread::Builder::new()
             .name("control-timer".into())
             .spawn(move || wait_for_timer(&inner, generation))
-            .map(|_| ())
+            .map(|_| generation)
             .map_err(|_| {
                 self.cancel_timer();
                 CommandError::Failed
@@ -477,6 +677,8 @@ impl<M: Machine> Controller<M> {
             slot.generation += 1;
             slot.timer = None;
             self.inner.slot_changed.notify_all();
+            drop(slot);
+            self.inner.hooks.timer_changed();
             return None;
         }
         Some(timer.state(now))
@@ -489,6 +691,7 @@ impl<M: Machine> Controller<M> {
             .name("control-power".into())
             .spawn(move || {
                 std::thread::sleep(inner.options.power_delay);
+                inner.before_power();
                 if action(&inner.machine).is_err() {
                     log::warn!("control: Windows refused the power action");
                 }
@@ -527,7 +730,7 @@ impl<M: Machine> Controller<M> {
     }
 }
 
-fn wait_for_timer<M: Machine>(inner: &Inner<M>, generation: u64) {
+fn wait_for_timer<M: Machine>(inner: &Arc<Inner<M>>, generation: u64) {
     let mut slot = lock(&inner.slot);
     loop {
         if slot.generation != generation {
@@ -542,12 +745,16 @@ fn wait_for_timer<M: Machine>(inner: &Inner<M>, generation: u64) {
             Check::Overdue => {
                 log::info!("control: the timer's time passed while the PC slept; dropped");
                 slot.timer = None;
+                drop(slot);
+                inner.hooks.timer_changed();
                 return;
             }
             Check::Due => {
                 slot.timer = None;
                 drop(slot);
                 log::info!("control: the timer ran out");
+                inner.hooks.timer_changed();
+                inner.before_power();
                 let done = match timer.then {
                     TimerAction::Sleep => inner.machine.sleep(),
                     TimerAction::ShutDown => inner.machine.shut_down(),
@@ -605,12 +812,22 @@ impl<M: Machine> Handler for Controller<M> {
             scales: if input { self.scales() } else { Vec::new() },
             mic: machine.mic(),
             apps: self.inner.may_open(),
+            match_shape: screen.and_then(|_| self.match_shape()),
+            pc_size: screen.and_then(|_| self.pc_size()),
             gamepad: input,
         }
     }
 
     fn screen(&self, _phone: Fingerprint, ask: &ScreenAsk) -> Result<Box<dyn ScreenSource>, ScreenNo> {
-        self.inner.hooks.screen(ask)
+        // Not allowed any more: the picture still comes, of the monitor as it is.
+        let shape = ask.shape.filter(|_| self.match_shape() == Some(true));
+        let size = ask.size.filter(|_| shape.is_none() && self.pc_size() == Some(true));
+        let open = || self.inner.hooks.screen(&ScreenAsk { shape, size, ..*ask });
+        if shape.is_some() || size.is_some() { self.inner.with_another_size(open) } else { open() }
+    }
+
+    fn screen_sizes(&self, _phone: Fingerprint, screen: Option<u32>) -> Option<ScreenSizes> {
+        if self.pc_size() == Some(true) { self.inner.hooks.screen_sizes(screen) } else { None }
     }
 
     fn pad(
@@ -713,6 +930,11 @@ impl<M: Machine> Handler for Controller<M> {
         if let Command::OpenApp { id } = command {
             return self.open_app(id);
         }
+        // Changing the monitor back can take a moment: no lock is held for it.
+        if let Command::KeepShape { keep } = command {
+            self.may_scale()?;
+            return self.inner.hooks.keep_shape(*keep);
+        }
         let machine = &self.inner.machine;
         let mut saved = lock(&self.inner.saved);
         let has_sound = || machine.volume().map(|_| ()).ok_or(CommandError::Unavailable);
@@ -722,7 +944,7 @@ impl<M: Machine> Handler for Controller<M> {
             Command::Restart => self.later(M::restart),
             Command::ShutDown => self.later(M::shut_down),
             Command::Lock => machine.lock(),
-            Command::StartTimer { minutes, then } => self.start_timer(*minutes, *then),
+            Command::StartTimer { minutes, then } => self.start_timer(*minutes, *then).map(|_| ()),
             Command::CancelTimer => {
                 self.cancel_timer();
                 Ok(())
@@ -756,7 +978,9 @@ impl<M: Machine> Handler for Controller<M> {
             Command::SetScale { x, y, percent } => self.set_scale((*x, *y), *percent),
             Command::KeepScale => {
                 self.may_scale()?;
-                lock(&self.inner.scales).clear();
+                let mut pending = lock(&self.inner.scales);
+                self.inner.keeps.fetch_add(1, Ordering::SeqCst);
+                pending.clear();
                 Ok(())
             }
             Command::SetPhoneAudioPaused { paused } => {
@@ -767,7 +991,7 @@ impl<M: Machine> Handler for Controller<M> {
             Command::SetAppMuted { id, muted } => self.app_sound(id, None, Some(*muted)),
             Command::SetMicVolume { percent } => has_mic().and_then(|()| machine.set_mic_volume(*percent)),
             Command::SetMicMuted { muted } => has_mic().and_then(|()| machine.set_mic_muted(*muted)),
-            Command::OpenApp { .. } => unreachable!("answered above"),
+            Command::OpenApp { .. } | Command::KeepShape { .. } => unreachable!("answered above"),
         }
     }
 
@@ -880,7 +1104,8 @@ impl<M: Machine> Handler for Controller<M> {
 
 impl<M: Machine> Drop for Controller<M> {
     fn drop(&mut self) {
-        self.cancel_timer();
+        // Told to nobody: the app is on its way out.
+        self.forget_timer();
         self.stop();
     }
 }

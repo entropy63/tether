@@ -26,6 +26,7 @@ mod ring;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod rules;
 mod saved;
+pub mod shape;
 mod start_menu;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod stats;
@@ -43,7 +44,9 @@ pub use start_menu::AppTimes;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
-pub use windows::{firewall, public_network, run_as_administrator, stats_report, SystemMachine};
+pub use windows::{firewall, public_network, run_as_administrator, shape as screens, stats_report, SystemMachine};
+#[cfg(windows)]
+pub use windows::{sizes_report, Driver};
 
 #[cfg(not(windows))]
 mod other;

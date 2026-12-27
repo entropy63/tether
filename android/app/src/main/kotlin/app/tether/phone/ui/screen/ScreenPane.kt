@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import app.tether.phone.R
 import app.tether.phone.screen.PcScreen
+import app.tether.phone.screen.PcSize
 import app.tether.phone.screen.Quality
 import app.tether.phone.screen.ScreenPhase
 import app.tether.phone.screen.ScreenUi
@@ -373,9 +374,12 @@ fun PreviewSettingsSheet(
     onDismiss: () -> Unit,
     scale: ScreenScale? = null,
     p1440: Boolean = false,
+    size: PcSizeUi = PcSizeUi(),
+    onSize: (PcSize?) -> Unit = {},
+    askSizes: () -> Unit = {},
     run: (Command) -> Unit = {},
 ) {
-    Sheet(onDismiss) { PreviewSettings(quality, metered, onQuality, scale, p1440, run) }
+    Sheet(onDismiss) { PreviewSettings(quality, metered, onQuality, scale, p1440, size, onSize, askSizes, run) }
 }
 
 @Composable
@@ -386,6 +390,10 @@ fun PreviewSettings(
     scale: ScreenScale? = null,
     /** The PC can send 1440 lines. */
     p1440: Boolean = false,
+    size: PcSizeUi = PcSizeUi(),
+    onSize: (PcSize?) -> Unit = {},
+    /** Once more, after the PC did not say. */
+    askSizes: () -> Unit = {},
     run: (Command) -> Unit = {},
 ) {
     val colors = LocalColors.current
@@ -416,6 +424,10 @@ fun PreviewSettings(
         if (metered) "These are your choices for mobile data." else "Mobile data keeps its own choices.",
         inter(12f, 450, 1.4f), Modifier.padding(top = 4.dp), colors.muted,
     )
+    if (size.can != null) {
+        heading("PC resolution")
+        PcResolution(size, onSize, askSizes)
+    }
     if (scale != null) {
         heading("Display scale on the PC")
         val back = scale.undo
@@ -443,8 +455,9 @@ fun PreviewSettings(
                     repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
+            // It is for the size the phone has set.
             Label(
-                "Windows suggests ${scale.recommended}%. It changes how large things look on the PC; " +
+                size.goesBack?.plus(" ").orEmpty() + "Windows suggests ${scale.recommended}%. It changes how large things look on the PC; " +
                     "some open apps look blurry until restarted.",
                 inter(12f, 450, 1.4f), color = colors.muted,
             )

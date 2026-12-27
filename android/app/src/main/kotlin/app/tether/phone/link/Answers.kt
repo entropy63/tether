@@ -1,5 +1,9 @@
 package app.tether.phone.link
 
+import app.tether.phone.screen.ListedSize
+import app.tether.phone.screen.PcSize
+import app.tether.phone.screen.PcSizes
+import app.tether.phone.screen.ShapeNow
 import app.tether.phone.sound.MediaAction
 import java.nio.ByteBuffer
 import java.util.Base64
@@ -150,6 +154,10 @@ data class PcState(
     val middle: Boolean = false,
     /** The PC can be asked for its screen in 1440 lines; an older one refuses that. */
     val p1440: Boolean = false,
+    /** Whether a monitor may take the phone's shape: a switch at the PC. `null`: none there can. */
+    val matchShape: Boolean? = null,
+    /** Whether a screen may have another size while the phone watches: the same switch. `null`: it cannot. */
+    val pcSize: Boolean? = null,
     /** What TV mode does; `null` from a PC that cannot be told. */
     val tvSettings: TvSettings? = null,
     /** TV mode is on and its sound output did not appear. */
@@ -199,6 +207,8 @@ data class PcState(
         put("smooth", smooth)
         put("middle", middle)
         put("p1440", p1440)
+        matchShape?.let { put("match_shape", it) }
+        pcSize?.let { put("pc_size", it) }
         tvSettings?.let { tv ->
             putJsonObject("tv_settings") {
                 put("screen", tv.screen.wire)
@@ -420,6 +430,23 @@ object Answers {
         Base64.getDecoder().decode((png as JsonPrimitive).contentOrNull!!)
     }.getOrNull()?.takeIf(::isIcon)
 
+    /** What a screen of the PC can be set to. One that makes no sense does not cost the others. */
+    fun screenSizes(text: String): Answer<PcSizes> = read(text) { ok ->
+        val o = ok as JsonObject
+        val list = (o.getValue("sizes") as JsonArray).mapNotNull { it as? JsonObject }.mapNotNull { one ->
+            val width = one.number("width")?.toInt() ?: return@mapNotNull null
+            val height = one.number("height")?.toInt() ?: return@mapNotNull null
+            ListedSize(PcSize(width, height), one.flag("saved") == true, one.flag("own") == true)
+                .takeIf { width in 1..16_384 && height in 1..16_384 }
+        }
+        val said = o.text("why")
+        PcSizes(
+            list.distinctBy { it.size }.take(PcSizes.MOST),
+            // A newer PC may have a reason this app does not know.
+            said?.let { ShapeNow.entries.firstOrNull { it.wire == said } ?: ShapeNow.Failed },
+        )
+    }
+
     fun stats(text: String): Answer<PcStats> = read(text) { statsOf(it as JsonObject) }
 
     /** The record to store. */
@@ -480,6 +507,8 @@ object Answers {
         smooth = o.flag("smooth") == true,
         middle = o.flag("middle") == true,
         p1440 = o.flag("p1440") == true,
+        matchShape = o.flag("match_shape"),
+        pcSize = o.flag("pc_size"),
         tvSettings = (o["tv_settings"] as? JsonObject)?.let { tv ->
             TvSettings(
                 // Something newer than this app knows is shown as left alone.

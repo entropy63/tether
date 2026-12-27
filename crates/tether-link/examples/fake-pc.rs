@@ -27,7 +27,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use tether_link::pad::{PadReply, PadSeat, PadState, LOCKED};
-use tether_link::screen::{self, Packet, Screen, ScreenAsk, ScreenInfo, ScreenNo, ScreenSource};
+use tether_link::screen::{
+    self, ListedSize, Packet, Screen, ScreenAsk, ScreenInfo, ScreenNo, ScreenSizes, ScreenSource, ShapeNow,
+};
 use tether_link::server::{Handler, Paired, Server, ServerOptions};
 use tether_link::types::AudioOutput;
 use tether_link::types::{
@@ -245,8 +247,16 @@ impl Handler for Fake {
             width: height * 16 / 9,
             height,
             fps: ask.fps,
+            shape: ask.size.map(|_| ShapeNow::Matched),
+            trial_left: None,
         };
         Ok(Box::new(Bands { info, on_the_way: 0, n: 0, next: Instant::now() }))
+    }
+
+    fn screen_sizes(&self, _phone: Fingerprint, _screen: Option<u32>) -> Option<ScreenSizes> {
+        let size = |width, height| ListedSize { width, height, rate: 60, saved: width == 2560, own: width == 2560 };
+        let sizes = vec![size(2560, 1440), size(1920, 1200), size(1920, 1080), size(1280, 720)];
+        Some(ScreenSizes { sizes, why: None })
     }
 
     fn pad(&self, _: Fingerprint, _: u64, _: &PadAsk, _: Paired) -> Result<Box<dyn PadSeat>, PadNo> {
@@ -424,6 +434,8 @@ fn main() {
         }],
         mic: Some(Mic { volume: 70, muted: false }),
         apps: true,
+        match_shape: None,
+        pc_size: Some(true),
         gamepad: true,
     };
     let handler = Arc::new(Fake {

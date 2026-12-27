@@ -27,6 +27,8 @@ interface Link {
     fun appIcons(handle: Long, ids: String): String
     fun screenStart(handle: Long, ask: String): String = """{"error":"protocol"}"""
     fun screenNext(handle: Long): ByteArray = ByteArray(0)
+    /** [screen] below 0 is the PC's main one. */
+    fun screenSizes(handle: Long, screen: Int): String = """{"error":"protocol"}"""
     fun screenKey(handle: Long) {}
     fun padStart(handle: Long, ask: String): String = """{"error":"protocol"}"""
     fun padSend(handle: Long, keys: Int, sticks: Long): Long = -1
@@ -56,6 +58,7 @@ class NativeLink : Link {
     override fun appIcons(handle: Long, ids: String) = Native.appIcons(handle, ids)
     override fun screenStart(handle: Long, ask: String) = Native.screenStart(handle, ask)
     override fun screenNext(handle: Long) = Native.screenNext(handle) ?: ByteArray(0)
+    override fun screenSizes(handle: Long, screen: Int) = Native.screenSizes(handle, screen)
     override fun screenKey(handle: Long) = Native.screenKey(handle)
     override fun padStart(handle: Long, ask: String) = Native.padStart(handle, ask)
     override fun padSend(handle: Long, keys: Int, sticks: Long) = Native.padSend(handle, keys, sticks)

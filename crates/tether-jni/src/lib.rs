@@ -192,6 +192,17 @@ pub extern "system" fn Java_app_tether_phone_core_Native_appIcons(
 }
 
 #[no_mangle]
+pub extern "system" fn Java_app_tether_phone_core_Native_screenSizes(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    screen: jint,
+) -> jstring {
+    let result = api::screen_sizes(handle, screen);
+    out(&mut env, result)
+}
+
+#[no_mangle]
 pub extern "system" fn Java_app_tether_phone_core_Native_cut(_env: JNIEnv, _class: JClass, handle: jlong) {
     api::cut(handle);
 }

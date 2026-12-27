@@ -2,6 +2,7 @@
 //! changing ones is run by any test.
 
 mod adapters;
+mod adlx;
 mod audio;
 mod com;
 mod display;
@@ -12,11 +13,13 @@ mod mixer;
 mod pad;
 mod policy;
 mod power;
+pub mod shape;
 mod shell;
 mod signal_window;
 mod start_menu;
 mod stats;
 
+pub use adlx::{report as sizes_report, Driver};
 pub use stats::report as stats_report;
 
 use tether_link::types::{AudioOutput, Blocked, Key, Mic, Modifier, MouseButton, PadNo, Stats};
@@ -123,6 +126,9 @@ impl Machine for SystemMachine {
     }
     fn scales(&self) -> Vec<Scale> {
         scale::all()
+    }
+    fn screen_key(&self, x: i32, y: i32) -> Option<String> {
+        shape::key_at(x, y)
     }
     fn set_scale(&self, x: i32, y: i32, percent: u16) -> Result<(), CommandError> {
         scale::set(x, y, percent)

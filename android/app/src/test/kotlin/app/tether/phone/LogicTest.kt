@@ -68,6 +68,7 @@ class CommandTest {
         Command.SetLights(false) to """{"do":"set_lights","on":false}""",
         Command.SetScale(-1920, 0, 125) to """{"do":"set_scale","x":-1920,"y":0,"percent":125}""",
         Command.KeepScale to """{"do":"keep_scale"}""",
+        Command.KeepShape(false) to """{"do":"keep_shape","keep":false}""",
         Command.SetTvMode(true) to """{"do":"set_tv_mode","on":true}""",
         Command.SetTvSettings(TvSettings()) to
             """{"do":"set_tv_settings","screen":"second_only","lights":"off","sound":null}""",

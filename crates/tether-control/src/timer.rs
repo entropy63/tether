@@ -38,6 +38,10 @@ impl Timer {
         }
     }
 
+    pub fn deadline(&self) -> SystemTime {
+        self.deadline
+    }
+
     pub fn state(&self, now: SystemTime) -> TimerState {
         let left = self.deadline.duration_since(now).unwrap_or_default().min(self.total);
         let whole = |d: Duration| u32::try_from(d.as_secs() + u64::from(d.subsec_nanos() > 0)).unwrap_or(u32::MAX);

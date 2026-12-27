@@ -8,7 +8,9 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 use tether_link::client::{self, is_away_address, LinkError, Ways};
-use tether_link::screen::{self, End, Packet, Screen, ScreenAsk, ScreenInfo, ScreenNo, ScreenSource};
+use tether_link::screen::{
+    self, End, ListedSize, Packet, Screen, ScreenAsk, ScreenInfo, ScreenNo, ScreenSizes, ScreenSource, ShapeNow,
+};
 use tether_link::server::{Handler, Server, ServerOptions};
 use tether_link::types::{
     AppEntry, AppIcon, AppList, Blocked, InputEvent, Key, MediaAction, Mic, Mixer, MixerApp, MouseButton, PhoneMedia,
@@ -51,7 +53,7 @@ struct FakeScreen {
 impl ScreenSource for FakeScreen {
     fn info(&self) -> ScreenInfo {
         let main = Screen { id: 0, name: "Main screen".into(), width: 2560, height: 1440, primary: true, x: 0, y: 0 };
-        ScreenInfo { screens: vec![main], screen: 0, width: 1280, height: 720, fps: 30 }
+        ScreenInfo { screens: vec![main], screen: 0, width: 1280, height: 720, fps: 30, shape: None, trial_left: None }
     }
     fn next(&mut self, wait: Duration) -> Option<Packet> {
         if self.stop.load(std::sync::atomic::Ordering::SeqCst) {
@@ -829,7 +831,7 @@ fn the_screen_is_sent_as_fast_as_the_phone_shows_it() {
     let rig = rig();
     let phone = Identity::generate().unwrap();
     let record = client::pair(&phone, &rig.code().to_text(), "Phone").unwrap();
-    let ask = ScreenAsk { screen: None, height: 720, fps: 30 };
+    let ask = ScreenAsk { screen: None, height: 720, fps: 30, shape: None, size: None };
 
     let off = Session::open(&phone, &record).unwrap().watch(ScreenAsk { height: 1080, ..ask }).unwrap();
     assert!(matches!(off, Err(ScreenNo::Off)));
@@ -876,7 +878,7 @@ fn a_phone_that_leaves_ends_the_capture() {
     let rig = rig();
     let phone = Identity::generate().unwrap();
     let record = client::pair(&phone, &rig.code().to_text(), "Phone").unwrap();
-    let ask = ScreenAsk { screen: None, height: 720, fps: 30 };
+    let ask = ScreenAsk { screen: None, height: 720, fps: 30, shape: None, size: None };
     let video = Session::open(&phone, &record).unwrap().watch(ask).unwrap().ok().unwrap();
     drop(video);
     for _ in 0..200 {
@@ -1004,4 +1006,28 @@ fn only_tailscale_addresses_and_host_names_are_taken() {
     {
         assert!(!is_away_address(bad), "{bad}");
     }
+}
+
+#[test]
+fn the_sizes_of_a_screen_go_over_under_these_names() {
+    let request = |r: Request| serde_json::to_value(r).unwrap();
+    assert_eq!(request(Request::ScreenSizes { screen: None }), json!({"type": "screen_sizes", "screen": null}));
+    assert_eq!(request(Request::ScreenSizes { screen: Some(1) }), json!({"type": "screen_sizes", "screen": 1}));
+    let size = ListedSize { width: 2560, height: 1440, rate: 240, saved: true, own: false };
+    for (said, list) in [
+        (
+            json!({"sizes": [{"width": 2560, "height": 1440, "rate": 240, "saved": true, "own": false}]}),
+            ScreenSizes { sizes: vec![size], why: None },
+        ),
+        (json!({"sizes": [], "why": "duplicated"}), ScreenSizes { sizes: vec![], why: Some(ShapeNow::Duplicated) }),
+        (json!({"sizes": [], "why": "turned"}), ScreenSizes { sizes: vec![], why: Some(ShapeNow::Turned) }),
+        (json!({"sizes": [], "why": "waiting"}), ScreenSizes { sizes: vec![], why: Some(ShapeNow::Waiting) }),
+        (json!({"sizes": [], "why": "overtaken"}), ScreenSizes { sizes: vec![], why: Some(ShapeNow::Overtaken) }),
+    ] {
+        let said = json!({"type": "screen_sizes", "list": said});
+        assert_eq!(serde_json::to_value(Response::ScreenSizes { list: list.clone() }).unwrap(), said);
+        assert!(serde_json::from_value::<Response>(said).unwrap() == Response::ScreenSizes { list });
+    }
+    // An older PC does not speak of it.
+    assert_eq!(serde_json::from_str::<State>(r#"{"volume":50}"#).unwrap().pc_size, None);
 }

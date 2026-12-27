@@ -207,6 +207,8 @@ fun KeysTab(
                     choose = { shownScreen = it },
                     known = knownScreens,
                     p1440 = state?.p1440 == true,
+                    matchShape = state?.matchShape,
+                    canSize = state?.pcSize,
                     onFull = { fullScreen = it },
                 )
             }

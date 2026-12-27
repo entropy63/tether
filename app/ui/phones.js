@@ -179,6 +179,16 @@
     await call("phones_set_screen", { on: $("ph-screen").getAttribute("aria-checked") !== "true" });
   });
 
+  $("ph-shape").addEventListener("click", async () => {
+    await call("phones_set_shape", { on: $("ph-shape").getAttribute("aria-checked") !== "true" });
+  });
+  // What Windows did not put back after a phone had changed the screen's size. The page hears by
+  // itself when that has changed.
+  $("ph-note-back").addEventListener("click", () => invoke("screen_shape_back"));
+  $("ph-note-open").addEventListener("click", () => invoke("screen_settings").catch((e) => say(String(e))));
+  $("ph-note-close").addEventListener("click", () => invoke("screen_leave"));
+  $("ph-forget-shapes").addEventListener("click", () => call("phones_forget_shapes", {}, $("ph-forget-shapes")));
+
   // How the driver behind the gamepad is, or that Tether itself is in the way: title, text, and
   // whether the driver's page helps.
   const NEEDS = "Games see your phone as a controller only with ViGEmBus. Install it, then try again.";
@@ -283,6 +293,12 @@
     renderLights();
     renderTv();
     $("ph-screen").setAttribute("aria-checked", String(!!view.screen));
+    $("ph-shape-row").hidden = view.shape === null;
+    $("ph-shape").setAttribute("aria-checked", String(!!view.shape));
+    $("ph-shapes-row").hidden = !view.shape_sizes;
+    $("ph-note-row").hidden = !view.note;
+    $("ph-note").textContent = view.note || "";
+    $("ph-note-back").hidden = !view.note_back;
     if (view.need_rule) $("ph-allow").focus();
     renderQuestion();
   }

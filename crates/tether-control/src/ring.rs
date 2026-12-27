@@ -151,6 +151,18 @@ impl Calls {
         }
     }
 
+    /// Take back every call that no phone has heard yet. Whether there was one, and whether
+    /// a phone rings already: that one only stops by itself or with a tap on it.
+    pub fn take_back(&self, now: SystemTime, valid: Duration) -> (bool, bool) {
+        let mut state = self.state();
+        let fresh = |call: &Call| now.duration_since(call.made).unwrap_or_else(|e| e.duration()) <= valid;
+        let waiting = state.calls.values().any(|c| fresh(c) && !c.picked_up);
+        let ringing = state.calls.values().any(|c| fresh(c) && c.picked_up);
+        state.calls.retain(|_, c| c.picked_up);
+        self.changed.notify_all();
+        (waiting, ringing)
+    }
+
     /// The phone was removed: its call is gone and its waiting requests return.
     pub fn forget(&self, phone: Fingerprint) {
         let mut state = self.state();

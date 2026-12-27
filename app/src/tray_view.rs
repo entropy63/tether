@@ -1,6 +1,8 @@
 //! What the phone controls beside the tray icon ask for. Read when they open and
 //! when something changes while they show; nothing runs for them while closed.
 
+use std::path::Path;
+
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
 use tether_core::StatusKind;
@@ -82,15 +84,21 @@ pub fn tray_send_file(handle: AppHandle, app: State<'_, App>) -> Result<Option<&
     let picked = tether_win::pick_file(owner);
     popup::hold(&handle, false);
     let Some(path) = picked else { return Ok(None) };
+    Ok(Some(if send_file(&handle, &app, &path)? { "sending" } else { "transfer" }))
+}
+
+/// Send the file at `path` to the phone. `true`: the phone is fetching it. `false`: it
+/// waits on the phone for a tap (an older phone app).
+pub fn send_file(handle: &AppHandle, app: &App, path: &Path) -> Result<bool, String> {
     let clip = handle.try_state::<Clip>().ok_or("The history is not ready")?;
     let id = clip
-        .add_file(&path, &limits(&app.settings().clipboard))
+        .add_file(path, &limits(&app.settings().clipboard))
         .ok_or("That file could not be added. Folders cannot be sent.")?;
-    reading::wake(&handle);
-    sync::changed(&handle);
-    commands::push_state(&handle);
+    reading::wake(handle);
+    sync::changed(handle);
+    commands::push_state(handle);
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    Ok(Some(if sync::send(&handle, &id, name) { "sending" } else { "transfer" }))
+    Ok(sync::send(handle, &id, name))
 }
 
 #[tauri::command(async)]

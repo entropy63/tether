@@ -22,7 +22,6 @@ use windows::Win32::UI::WindowsAndMessaging::{GetCursorInfo, CURSORINFO, CURSOR_
 use capture::{Capture, Method};
 use encode::{Encoder, Unit, Which};
 use windows::Win32::Graphics::Dxgi::{IDXGIAdapter1, IDXGIDevice, DXGI_ERROR_UNSUPPORTED};
-use outputs::Output;
 
 /// How often the pointer is looked at, whatever the frame rate.
 const POINTER: Duration = Duration::from_millis(33);
@@ -56,38 +55,29 @@ struct Pipeline {
     delivered: bool,
 }
 
-/// The pictures keep the screen's shape and are never larger than it.
-fn size(screen: &Output, height: u16) -> (u32, u32) {
-    // For a screen on its side, the number asked for is its shorter side.
-    let short = screen.width.min(screen.height).max(1);
-    let to = u32::from(height).min(short);
-    let scale = |side: u32| (u64::from(side) * u64::from(to) / u64::from(short)) as u32 & !1;
-    (scale(screen.width).max(2), scale(screen.height).max(2))
-}
-
 impl Pipeline {
     fn open(ask: &ScreenAsk, which: Which, method: Method) -> std::result::Result<Self, ScreenNo> {
         let all = outputs::list();
         let id = ask.screen.filter(|&id| (id as usize) < all.len()).unwrap_or(0);
         let screen = all.get(id as usize).ok_or(ScreenNo::Unavailable)?;
-        let (width, height) = size(screen, ask.height);
         let fps = u32::from(ask.fps);
         let made = || -> Result<(Capture, Encoder)> {
             let mut method = method;
             let capture = loop {
-                match (Capture::new(method, screen, width, height, fps), method.next()) {
+                match (Capture::new(method, screen, ask.height, fps), method.next()) {
                     // Some PCs cannot duplicate a screen at all.
                     (Err(e), Some(next)) if e.code() == DXGI_ERROR_UNSUPPORTED => method = next,
                     (made, _) => break made?,
                 }
             };
-            let encoder = encoder(&capture, which, width, height, ask)?;
+            let encoder = encoder(&capture, which, ask)?;
             Ok((capture, encoder))
         };
         let (capture, encoder) = made().map_err(|e| {
             log::warn!("screen: cannot show it: {e}");
             ScreenNo::Failed
         })?;
+        let (width, height) = (capture.width, capture.height);
         let screens = all
             .iter()
             .enumerate()
@@ -104,7 +94,7 @@ impl Pipeline {
         Ok(Self {
             capture,
             encoder,
-            info: ScreenInfo { screens, screen: id, width, height, fps: ask.fps },
+            info: ScreenInfo { screens, screen: id, width, height, fps: ask.fps, shape: None, trial_left: None },
             left: screen.left,
             top: screen.top,
             screen_width: screen.width,
@@ -129,7 +119,7 @@ impl Pipeline {
 
     /// Give up the card's encoder for Windows' own. False when there is none.
     fn without_the_card(&mut self, ask: &ScreenAsk) -> bool {
-        match encoder(&self.capture, Which::Windows, self.info.width, self.info.height, ask) {
+        match encoder(&self.capture, Which::Windows, ask) {
             Ok(new) => {
                 log::warn!("screen: {} gave no picture; using {}", self.encoder.name, new.name);
                 self.encoder = new;
@@ -156,8 +146,8 @@ impl Pipeline {
     }
 }
 
-fn encoder(capture: &Capture, which: Which, width: u32, height: u32, ask: &ScreenAsk) -> Result<Encoder> {
-    let fps = u32::from(ask.fps);
+fn encoder(capture: &Capture, which: Which, ask: &ScreenAsk) -> Result<Encoder> {
+    let (width, height, fps) = (capture.width, capture.height, u32::from(ask.fps));
     Encoder::new(which, &capture.device, &capture.context, width, height, fps, ask.bitrate(), &mut Vec::new())
 }
 
@@ -180,8 +170,18 @@ fn ask_from(args: &[String]) -> Option<ScreenAsk> {
         height: args.first()?.parse().ok()?,
         fps: args.get(1)?.parse().ok()?,
         screen: args.get(2).and_then(|s| s.parse().ok()),
+        // Done by then, by the process that starts this one.
+        shape: None,
+        size: None,
     };
     ask.is_valid().then_some(ask)
+}
+
+/// Where a screen of [`ScreenAsk::screen`] is on the desktop now: its upper left corner.
+pub fn corner(screen: Option<u32>) -> (i32, i32) {
+    // The main one is always the first, and always there; no need to look.
+    let id = screen.unwrap_or(0) as usize;
+    if id == 0 { (0, 0) } else { outputs::list().get(id).map_or((0, 0), |o| (o.left, o.top)) }
 }
 
 /// The arguments for the process that shows what `ask` asks for.
@@ -446,14 +446,13 @@ fn try_encoder(
     label: &str,
     which: Which,
     capture: &mut Capture,
-    info: &ScreenInfo,
     ask: &ScreenAsk,
     say: &mut impl FnMut(String),
 ) -> bool {
     let fps = u32::from(ask.fps);
     let mut refused = Vec::new();
     let made = Encoder::new(
-        which, &capture.device, &capture.context, info.width, info.height, fps, ask.bitrate(), &mut refused,
+        which, &capture.device, &capture.context, capture.width, capture.height, fps, ask.bitrate(), &mut refused,
     );
     for line in refused {
         say(format!("  refused: {line}"));
@@ -529,11 +528,19 @@ fn try_encoder(
     pass
 }
 
+/// The size of the picture the capture gets of the screen at that corner of the desktop, for
+/// the trial of the monitor in the phone's shape. It looks once and keeps nothing.
+pub fn seen_size(at: (i32, i32)) -> std::result::Result<(u32, u32), String> {
+    let screen = outputs::list().into_iter().find(|o| (o.left, o.top) == at).ok_or("no screen there")?;
+    let capture = Capture::new(Method::Duplication, &screen, u16::MAX, 30).map_err(|e| e.message())?;
+    if capture.seen_anything() { Ok((capture.width, capture.height)) } else { Err("no picture came".into()) }
+}
+
 /// For trying it on a PC without Tether: each stage by itself, then the whole way
 /// as the app goes, to nobody. Nothing is written anywhere. `bare`: without the way of
 /// looking that draws a border on the screen.
 pub fn probe(height: u16, fps: u8, bare: bool, say: &mut impl FnMut(String)) -> i32 {
-    let ask = ScreenAsk { screen: None, height, fps };
+    let ask = ScreenAsk { screen: None, height, fps, shape: None, size: None };
     if let Err(e) = prepare() {
         say(format!("FAIL start: {e}"));
         return 1;
@@ -553,16 +560,16 @@ pub fn probe(height: u16, fps: u8, bare: bool, say: &mut impl FnMut(String)) -> 
         say("FAIL: no screen".into());
         return 1;
     };
-    let (width, height) = size(screen, ask.height);
-    say(format!("video: {width}x{height} at {fps} fps, at most {} bit/s", ask.bitrate()));
+    say(format!("video: at most {height} lines at {fps} fps and {} bit/s", ask.bitrate()));
     // Each way of looking by itself. Only one is open at a time: a process may
     // duplicate a screen only once.
     let mut good = None;
     for method in Method::ALL.into_iter().filter(|m| !(bare && *m == Method::Graphics)) {
         say(format!("way: {}", method.name()));
-        match Capture::new(method, screen, width, height, u32::from(fps)) {
+        match Capture::new(method, screen, height, u32::from(fps)) {
             Ok(mut capture) => {
                 say(format!("  D3D device on {}", card_of(&capture)));
+                say(format!("  pictures of {}x{}", capture.width, capture.height));
                 if try_capture(&mut capture, 3, say) && good.is_none() {
                     good = Some(method);
                 }
@@ -570,19 +577,18 @@ pub fn probe(height: u16, fps: u8, bare: bool, say: &mut impl FnMut(String)) -> 
             Err(e) => say(format!("FAIL {}: cannot start: {:#010x} {}", method.name(), e.code().0 as u32, e.message())),
         }
     }
-    let info = ScreenInfo { screens: Vec::new(), screen: 0, width, height, fps };
     let mut encoded = false;
     if let Some(method) = good {
         say(format!("encoders, fed by {}", method.name()));
-        match Capture::new(method, screen, width, height, u32::from(fps)) {
+        match Capture::new(method, screen, height, u32::from(fps)) {
             Ok(mut capture) => {
                 // A first picture to give them.
                 let until = Instant::now() + PATIENCE;
                 while !capture.seen_anything() && Instant::now() < until && capture.grab().is_ok() {
                     std::thread::sleep(Duration::from_millis(33));
                 }
-                let card = try_encoder("card encoder", Which::Card, &mut capture, &info, &ask, say);
-                let own = try_encoder("Windows encoder", Which::Windows, &mut capture, &info, &ask, say);
+                let card = try_encoder("card encoder", Which::Card, &mut capture, &ask, say);
+                let own = try_encoder("Windows encoder", Which::Windows, &mut capture, &ask, say);
                 encoded = card || own;
             }
             Err(e) => say(format!("FAIL encoders: {} would not start again: {}", method.name(), e.message())),

@@ -69,3 +69,30 @@ fn reading_the_microphone() {
     assert!(mic.is_none_or(|m| m.volume <= 100));
     println!("a microphone: {}", mic.is_some());
 }
+
+/// Asked with every reading of the state, so it must cost nothing: no library of the
+/// driver is loaded for it, and nothing is changed.
+#[test]
+fn asking_whether_a_monitor_could_take_a_phones_shape_loads_nothing() {
+    use tether_control::screens;
+    use tether_control::shape::{Display, Shaper};
+    use windows::core::w;
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+
+    let folder = tempfile::tempdir().unwrap();
+    let launch = || Err(std::io::Error::other("nothing is started"));
+    let note = folder.path().join("shape.json");
+    let shaper = Shaper::new(std::sync::Arc::new(screens::Screens), launch, |_| {}, note, Default::default());
+    let started = std::time::Instant::now();
+    let possible = shaper.possible();
+    println!("possible: {possible}, asked in {:?}", started.elapsed());
+    // SAFETY: a question about this process.
+    assert!(unsafe { GetModuleHandleW(w!("amdadlx64.dll")) }.is_err());
+    for (_, m) in screens::named_monitors() {
+        assert!(m.width > 0 && m.height > 0 && m.signal.0 >= 0 && m.region[2] > m.region[0]);
+    }
+    for look in screens::Screens.looks() {
+        println!("scale {:?}, HDR {:?}", look.percent, look.hdr);
+        assert!(look.percent.is_none_or(|p| (100..=500).contains(&p)));
+    }
+}
