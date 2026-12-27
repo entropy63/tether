@@ -1,8 +1,9 @@
 [workspace]
 resolver = "2"
-members = ["crates/tether-core", "crates/tether-clip", "crates/tether-control", "crates/tether-link", "crates/tether-jni", "crates/tether-sync", "crates/tether-win", "app"]
+members = ["crates/tether-camera", "crates/tether-core", "crates/tether-clip", "crates/tether-control", "crates/tether-frames", "crates/tether-link", "crates/tether-jni", "crates/tether-sync", "crates/tether-win", "app"]
 # Linux/CI-friendly default: logic crates only. The app crate needs Windows (or webkit2gtk) to link.
-default-members = ["crates/tether-core", "crates/tether-clip", "crates/tether-control", "crates/tether-link", "crates/tether-jni", "crates/tether-sync", "crates/tether-win"]
+# tether-camera has a profile of its own, see below.
+default-members = ["crates/tether-core", "crates/tether-clip", "crates/tether-control", "crates/tether-frames", "crates/tether-link", "crates/tether-jni", "crates/tether-sync", "crates/tether-win"]
 
 [workspace.package]
 version = "0.12.0"
@@ -16,3 +17,9 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# For tether-camera alone: release builds of Tether abort on a panic, which inside
+# Windows' camera service would end every camera of the PC.
+[profile.camera-dll]
+inherits = "release"
+panic = "unwind"

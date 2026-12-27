@@ -3,8 +3,10 @@
 
 mod adapters;
 mod audio;
+pub mod camera_setup;
 mod com;
 mod display;
+mod elevate;
 pub mod firewall;
 mod input;
 mod scale;

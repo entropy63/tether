@@ -152,3 +152,28 @@ pub mod firewall {
         Err(Error::Failed)
     }
 }
+
+pub mod camera_setup {
+    use std::path::PathBuf;
+
+    pub use super::firewall::Error;
+    use super::Path;
+
+    pub fn installed() -> bool {
+        false
+    }
+    pub fn add(_dll: &[u8], _work: &Path) -> Result<(), Error> {
+        Err(Error::Failed)
+    }
+    pub fn file() -> Result<PathBuf, Error> {
+        Err(Error::Failed)
+    }
+    #[derive(Debug, PartialEq, Eq)]
+    pub enum Removed {
+        All,
+        FileStays,
+    }
+    pub fn remove() -> Result<Removed, Error> {
+        Err(Error::Failed)
+    }
+}

@@ -11,6 +11,8 @@
 
 pub mod approval;
 mod apps;
+#[cfg_attr(not(windows), allow(dead_code))]
+pub mod camera_files;
 mod controller;
 mod glide;
 mod input;
@@ -41,9 +43,9 @@ pub use start_menu::AppTimes;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
-pub use windows::{firewall, public_network, run_as_administrator, stats_report, SystemMachine};
+pub use windows::{camera_setup, firewall, public_network, run_as_administrator, stats_report, SystemMachine};
 
 #[cfg(not(windows))]
 mod other;
 #[cfg(not(windows))]
-pub use other::{firewall, public_network, run_as_administrator, SystemMachine};
+pub use other::{camera_setup, firewall, public_network, run_as_administrator, SystemMachine};

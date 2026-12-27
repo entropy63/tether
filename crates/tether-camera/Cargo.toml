@@ -1,0 +1,36 @@
+[package]
+name = "tether-camera"
+description = "The camera part that Windows' camera service loads. It only copies pictures."
+# Its own: ordinary updates of Tether need no administrator.
+version = "1.0.0"
+edition.workspace = true
+publish.workspace = true
+
+# The rlib is for the tests.
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+tether-frames = { path = "../tether-frames" }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.101", features = [
+  "Win32_Foundation",
+  "Win32_Media_KernelStreaming",
+  "Win32_Media_MediaFoundation",
+  "Win32_Security",
+  "Win32_Security_Authorization",
+  "Win32_Storage_FileSystem",
+  "Win32_System_Com",
+  "Win32_System_Com_StructuredStorage",
+  "Win32_System_IO",
+  "Win32_System_LibraryLoader",
+  "Win32_System_Pipes",
+  "Win32_System_Threading",
+  "Win32_System_Variant",
+] }
+# `#[implement]` needs it by name; the version `windows` itself uses.
+windows-core = "0.101"
+
+[dev-dependencies]
+tempfile = "3"

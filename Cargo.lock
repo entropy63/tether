@@ -3632,6 +3632,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "tether-camera"
+version = "1.0.0"
+dependencies = [
+ "tempfile",
+ "tether-frames",
+ "windows 0.101.0",
+ "windows-core 0.101.0",
+]
+
+[[package]]
 name = "tether-clip"
 version = "0.12.0"
 dependencies = [
@@ -3651,9 +3661,11 @@ version = "0.12.0"
 dependencies = [
  "log",
  "png",
+ "ring",
  "serde",
  "serde_json",
  "tempfile",
+ "tether-frames",
  "tether-link",
  "windows 0.101.0",
  "windows-registry",
@@ -3668,6 +3680,10 @@ dependencies = [
  "serde_json",
  "tempfile",
 ]
+
+[[package]]
+name = "tether-frames"
+version = "0.12.0"
 
 [[package]]
 name = "tether-jni"
@@ -3717,11 +3733,16 @@ version = "0.12.0"
 dependencies = [
  "log",
  "png",
+ "tempfile",
+ "tether-camera",
  "tether-clip",
+ "tether-control",
  "tether-core",
+ "tether-frames",
  "tether-link",
  "tether-sync",
  "windows 0.101.0",
+ "windows-core 0.101.0",
  "windows-registry",
 ]
 

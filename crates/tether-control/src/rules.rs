@@ -45,7 +45,7 @@ pub fn remove_arguments(netsh: &Path) -> Option<String> {
 }
 
 /// Inside quotes, `cmd` still reads `%` (variables) and a quote ends them.
-fn safe(path: &str) -> bool {
+pub(crate) fn safe(path: &str) -> bool {
     !path.is_empty() && !path.chars().any(|c| c == '"' || c == '%' || c == '!' || c.is_control())
 }
 
