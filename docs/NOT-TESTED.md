@@ -308,7 +308,6 @@ The slide of the keyboard is played in the tests as Android's own calls. Only a 
   Back gesture stopped half way.
 - TalkBack: where it goes when the top bar and the button change places, and what it reads there.
 
-<<<<<<< cca80e6a2786a4c91c995f0dbe659c508c325e4c
 ## Gamepad, the PC's side (PC 0.13.0)
 
 The link, who holds the controller and every way it is let go are tested with a pretend controller,
@@ -357,7 +356,7 @@ a game on the real PC, shows:
 - That the screen goes off 10 minutes after the last touch.
 - Another phone wanting the controller, the driver missing, off and too old, and Tether started as
   administrator, each with its sentence on the page.
-=======
+
 ## Wake helper for the laptop (0.12.0)
 
 The answers, the rules, the files and the order of the steps are tested, the packets only to
@@ -375,4 +374,3 @@ receivers on the same machine, and the page against a pretend PC. Only the real 
   boxes the program has no window, so Windows may only blink in the taskbar.
 - Remove while Services or Task Manager shows the service, and Install right after it.
 - That nobody but devices on the owner's Tailscale network reaches the port.
->>>>>>> f6c2c6a
