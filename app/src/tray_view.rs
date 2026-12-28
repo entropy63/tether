@@ -20,6 +20,8 @@ pub struct Audio {
     paused: bool,
     can_reconnect: bool,
     text: String,
+    /// Whose sound it is, where several are paired: not the one that is shown, perhaps.
+    device: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -28,6 +30,10 @@ pub struct FileSend {
     done: u64,
     total: u64,
     state: Sending,
+    /// The name of the device it is for, where several are paired.
+    to: Option<String>,
+    /// Whether that device is connected.
+    there: bool,
 }
 
 #[derive(Serialize)]
@@ -40,25 +46,36 @@ pub struct TrayState {
 }
 
 #[tauri::command(async)]
-pub fn tray_state(handle: AppHandle, app: State<'_, App>) -> TrayState {
+pub fn tray_state(handle: AppHandle, app: State<'_, App>, id: Option<String>) -> TrayState {
     let settings = app.settings();
     let status = app.audio.status();
     let chosen = settings.audio.phone.is_some();
+    // `id`: the one that is shown already.
+    let phone = handle.try_state::<Phones>().map(|p| p.tray_phone(id.as_deref())).unwrap_or_default();
+    let several = !phone.devices.is_empty();
+    let send = sync::sending(&handle).map(|(name, to, s)| {
+        let to = to.to_hex();
+        let to = phone.devices.iter().find(|d| d.id == to);
+        FileSend {
+            name,
+            done: s.done,
+            total: s.total,
+            state: s.state,
+            to: to.map(|d| d.name.clone()),
+            there: to.map_or(phone.connected, |d| d.connected),
+        }
+    });
     TrayState {
-        phone: handle.try_state::<Phones>().map(|p| p.tray_phone()).unwrap_or_default(),
+        phone,
         audio: Audio {
             chosen,
             paused: settings.audio.paused,
             can_reconnect: chosen && !settings.audio.paused && status.kind != StatusKind::Connecting,
             text: status.text_short(),
+            device: settings.audio.phone.map(|p| p.name).filter(|_| several),
         },
         sync: settings.clipboard.sync,
-        send: sync::sending(&handle).map(|(name, _, s)| FileSend {
-            name,
-            done: s.done,
-            total: s.total,
-            state: s.state,
-        }),
+        send,
     }
 }
 
@@ -80,25 +97,59 @@ pub fn tray_settings(handle: AppHandle) {
 }
 
 /// "Send a file". `None`: nothing chosen. `"sending"`: the phone is fetching it.
-/// `"transfer"`: it waits on the phone for a tap (an older phone app).
+/// `"transfer"`: it waits on the phone for a tap (an older phone app). `"choose"`: several
+/// are paired, and `tray_send_to` says which one gets it.
 #[tauri::command(async)]
 pub fn tray_send_file(handle: AppHandle, app: State<'_, App>) -> Result<Option<&'static str>, String> {
-    if !app.settings().clipboard.sync {
-        return Err("Turn on clipboard sync to send files.".into());
-    }
+    can_send(&app)?;
     let owner = popup::hold(&handle, true);
     let picked = tether_win::pick_file(owner);
     popup::hold(&handle, false);
     let Some(path) = picked else { return Ok(None) };
-    Ok(Some(if send_file(&handle, &app, &path)? { "sending" } else { "transfer" }))
+    if handle.try_state::<Phones>().is_some_and(|p| p.paired().len() > 1) {
+        sync::choose(&handle, Some(path));
+        return Ok(Some("choose"));
+    }
+    Ok(Some(told(send_file(&handle, &app, &path, None)?)))
 }
 
-/// Send the file at `path` to the phone. `true`: the phone fetches it, now or when it is
-/// back. `false`: it waits on the phone for a tap (an older phone app).
-pub fn send_file(handle: &AppHandle, app: &App, path: &Path) -> Result<bool, String> {
+/// Who gets the file that was picked. `None`: nobody, after all.
+#[tauri::command(async)]
+pub fn tray_send_to(
+    handle: AppHandle,
+    app: State<'_, App>,
+    phones: State<'_, Phones>,
+    id: Option<String>,
+) -> Result<Option<&'static str>, String> {
+    // Taken out: one press sends one file.
+    let path = sync::choose(&handle, None);
+    let Some(id) = id else { return Ok(None) };
+    can_send(&app)?;
+    let to = Fingerprint::from_hex(&id).filter(|to| phones.paired().contains(to));
+    let to = to.ok_or("This device is not paired any more.")?;
+    let path = path.ok_or("Choose the file again.")?;
+    Ok(Some(told(send_file(&handle, &app, &path, Some(to))?)))
+}
+
+fn can_send(app: &App) -> Result<(), String> {
+    app.settings().clipboard.sync.then_some(()).ok_or_else(|| "Turn on clipboard sync to send files.".into())
+}
+
+fn told(fetches: bool) -> &'static str {
+    if fetches {
+        "sending"
+    } else {
+        "transfer"
+    }
+}
+
+/// Send the file at `path` to this device, or to the one of the tray controls. `true`: the
+/// phone fetches it, now or when it is back. `false`: it waits on the phone for a tap (an
+/// older phone app).
+pub fn send_file(handle: &AppHandle, app: &App, path: &Path, to: Option<Fingerprint>) -> Result<bool, String> {
     // Before the file is added: nothing is, when nobody is there to have it.
-    let to = handle.try_state::<Phones>().and_then(|p| Fingerprint::from_hex(&p.tray_phone().id));
-    let to = to.ok_or("No phone is paired.")?;
+    let shown = || handle.try_state::<Phones>().and_then(|p| Fingerprint::from_hex(&p.tray_phone(None).id));
+    let to = to.or_else(shown).ok_or("No phone is paired.")?;
     let clip = handle.try_state::<Clip>().ok_or("The history is not ready")?;
     let id = clip
         .add_file(path, &limits(&app.settings().clipboard))

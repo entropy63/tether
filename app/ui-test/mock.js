@@ -90,7 +90,7 @@
 
   const listeners = {};
   // The phone's media sound; `null` for a phone that cannot be controlled.
-  let sound = config.sound ? { name: "Galaxy S23 Ultra", connected: true, volume: 40, muted: false, playing: true,
+  let sound = config.sound ? { id: "p1", name: "Galaxy S23 Ultra", connected: true, volume: 40, muted: false, playing: true,
     ...config.sound } : null;
   const mock = {
     calls: [],
@@ -98,6 +98,9 @@
     delay: config.delay || 0,
     slow: {}, // command -> how long its next replies take, one by one
     sending: null, // the file being sent from the phone controls
+    devices: config.devices || null, // the paired ones, as { id, name, connected }
+    chosen: null, // the one picked in the phone controls
+    playing: config.playing || null, // the id of the one that plays
     emit(name, payload) {
       (listeners[name] || []).forEach((f) => f({ event: name, payload }));
     },
@@ -138,6 +141,7 @@
       preview: masked ? "" : it.text.replace(/\s+/g, " ").slice(0, 300), copied_ms: it.copied_ms,
       width: it.width, height: it.height, file_count: it.file_count, file_bytes: it.file_bytes, size: it.size,
       thumb: it.thumb, from_phone: it.from_phone, away: it.away, transfer: it.transfer && { ...it.transfer },
+      home: it.home ?? null, home_there: !!it.home_there,
       days_left: tab === "saved" || !days ? null : Math.max(0, days - Math.floor((now - it.copied_ms) / DAY) - 1),
     };
   }
@@ -150,19 +154,40 @@
 
   const commands = {
     reconnect_now: () => null,
-    tray_state: () => copy({ paired: phone.paired, connected: phone.connected, id: "p1",
-      name: phone.paired ? settings.audio.phone.name : "", battery: config.battery ?? null, charging: false,
-      media: sound && sound.connected ? { volume: sound.volume, muted: sound.muted, playing: sound.playing } : null,
+    // With `config.devices` the one asked for, else the one chosen, else the first.
+    tray_state({ id } = {}) {
+      const all = mock.devices || [{ id: "p1", name: phone.paired ? settings.audio.phone.name : "", connected: phone.connected }];
+      const several = all.length > 1;
+      const d = all.find((o) => o.id === id) || all.find((o) => o.id === mock.chosen) || all[0];
+      return copy({ paired: phone.paired, connected: d.connected, id: d.id, name: d.name,
+      battery: config.battery ?? null, charging: false,
+      media: d.connected && sound && sound.connected ? { volume: sound.volume, muted: sound.muted, playing: sound.playing } : null,
+      devices: several ? all : [],
+      playing: (several && mock.playing !== d.id && all.find((o) => o.id === mock.playing)) || null,
       audio: { chosen: !!settings.audio.phone, paused: settings.audio.paused,
         can_reconnect: !!settings.audio.phone && !settings.audio.paused,
-        text: settings.audio.paused ? "Paused" : "Connected" },
-      sync: clipboard.sync, send: mock.sending }),
+        text: settings.audio.paused ? "Paused" : "Connected",
+        device: several ? settings.audio.phone.name : null },
+      sync: clipboard.sync, send: mock.sending });
+    },
+    tray_choose({ id }) {
+      mock.chosen = id;
+      return null;
+    },
     tray_settings: () => null,
     tray_fit: () => null,
     tray_history: () => null,
     tray_send_file() {
+      if (mock.devices && mock.devices.length > 1) return "choose";
       if (config.oldPhone) return "transfer";
       mock.sending = { name: "holiday.jpg", done: 0, total: 1000, state: "waiting" };
+      return "sending";
+    },
+    tray_send_to({ id }) {
+      if (id === null) return null;
+      if (config.oldPhone) return "transfer";
+      const to = mock.devices.find((d) => d.id === id);
+      mock.sending = { name: "holiday.jpg", done: 0, total: 1000, state: "waiting", to: to.name, there: to.connected };
       return "sending";
     },
     tray_stop_send() {
@@ -178,7 +203,8 @@
         !needle || (x.text + "\n" + (x.title || "")).toLowerCase().includes(needle));
       return { items: all.slice(offset, offset + limit).map((x) => row(x, tab)), total: all.length,
         problem: info.problem,
-        sync: { on: clipboard.sync, paired: phone.paired, connected: clipboard.sync && phone.connected } };
+        sync: { on: clipboard.sync, paired: phone.paired, connected: clipboard.sync && phone.connected,
+          several: !!phone.several } };
     },
     clip_transfer({ id }) {
       const it = find(id);

@@ -144,7 +144,7 @@
       </p>
     </section>
     <section id="page-phones" hidden>
-      <h1>Phones</h1>
+      <h1 id="ph-title">Phones</h1>
       <p class="banner-note" id="ph-key" role="status" hidden>The pairing key cannot be opened on this PC, so phones paired before cannot connect. Show a new code and pair your phone again.</p>
       <p class="banner-note" id="ph-public" role="status" hidden>Windows treats this network as Public, so the phone cannot connect. Set the network to Private in Windows network settings.</p>
       <p class="banner-note" id="ph-norule" hidden>Windows Firewall has no rule for Tether, so paired phones cannot reach this PC and Tether is not listening for them.</p>
@@ -169,6 +169,7 @@
             <button type="button" class="bt" id="ph-new" hidden>New code</button>
             <button type="button" class="bt" id="ph-cancel" hidden>Cancel</button>
           </div>
+          <p class="note" id="ph-full" hidden>This PC can keep 8 devices. Remove one first.</p>
         </div>
       </div>
       <p class="links" id="ph-rule" hidden>The firewall rule for the phone is still there.
@@ -257,9 +258,10 @@
       </div>
       <p class="note err" id="ph-error" role="alert" hidden></p>
       <div class="scrim ph-ask" id="ph-ask" hidden>
-        <div class="dialog" role="alertdialog" aria-modal="true" aria-labelledby="ph-ask-title" aria-describedby="ph-ask-text ph-ask-wait">
+        <div class="dialog" role="alertdialog" aria-modal="true" aria-labelledby="ph-ask-title" aria-describedby="ph-ask-text ph-ask-same ph-ask-wait">
           <h2 id="ph-ask-title"></h2>
           <p id="ph-ask-text">A phone showed the code. Allow it only if it is yours.</p>
+          <p id="ph-ask-same" hidden></p>
           <p id="ph-ask-wait" aria-live="polite" hidden></p>
           <div class="btns">
             <button type="button" class="bt" id="ph-deny">Don&#8217;t allow</button>
@@ -267,6 +269,26 @@
           </div>
         </div>
       </div>
+      <dialog class="dialog" id="ph-gone" aria-labelledby="ph-gone-title" aria-describedby="ph-gone-text">
+        <h2 id="ph-gone-title"></h2>
+        <p id="ph-gone-text">It can no longer reach this PC, from now on.</p>
+        <div class="btns">
+          <button type="button" class="bt" id="ph-gone-no" autofocus>Cancel</button>
+          <button type="button" class="bt pri" id="ph-gone-yes">Remove</button>
+        </div>
+      </dialog>
+      <dialog class="dialog" id="ph-naming" aria-labelledby="ph-naming-title">
+        <form id="ph-naming-form">
+          <h2 id="ph-naming-title">Name on this PC</h2>
+          <input class="ph-text" type="text" id="ph-name" maxlength="40" aria-labelledby="ph-naming-title" aria-describedby="ph-name-own ph-name-no" autocomplete="off" spellcheck="false">
+          <p id="ph-name-own"></p>
+          <p class="ph-no" id="ph-name-no" role="alert" hidden></p>
+          <div class="btns">
+            <button type="button" class="bt" id="ph-name-cancel">Cancel</button>
+            <button type="submit" class="bt pri" id="ph-name-save">Save</button>
+          </div>
+        </form>
+      </dialog>
     </section>
     <section id="page-shortcuts" hidden>
       <h1>Shortcuts</h1>

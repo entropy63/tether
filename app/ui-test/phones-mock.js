@@ -25,6 +25,7 @@
 
   const phone = (o) => Object.assign({
     id: "ab".repeat(32), name: "Galaxy S23 Ultra", paired_at: Date.UTC(2026, 11, 24, 12) / 1000, connected: true,
+    battery: null, own: null,
   }, o);
 
   const state = {
@@ -63,6 +64,7 @@
 
   const view = (needRule = false) => copy({
     phones: state.phones,
+    full: state.phones.length >= 8,
     code: state.code,
     lights: state.lights,
     tv: state.tv,
@@ -112,7 +114,7 @@
       const asked = state.question;
       if (!asked || asked.id !== id || (allow && asked.wait)) return view();
       state.question = null;
-      if (allow) state.phones.push(phone({ name: asked.name }));
+      if (allow) state.phones.push(phone({ name: asked.becomes || asked.name }));
       return view();
     },
     phones_ring({ id }) {
@@ -127,6 +129,16 @@
     },
     phones_remove({ id }) {
       state.phones = state.phones.filter((p) => p.id !== id);
+      return view();
+    },
+    phones_rename({ id, name }) {
+      const p = state.phones.find((o) => o.id === id);
+      const own = p.own || p.name;
+      const next = name.trim() || own;
+      if (state.phones.some((o) => o !== p && o.name.toLowerCase() === next.toLowerCase())) {
+        throw next + " is already used for another device.";
+      }
+      Object.assign(p, { name: next, own: next === own ? null : own });
       return view();
     },
     phones_remove_rule() {
@@ -217,11 +229,21 @@
       for (const p of state.phones) p.connected = false;
       window.__mock.emit("phones", null);
     },
+    charge(n, battery) {
+      state.phones[n].battery = battery;
+      window.__mock.emit("phones", null);
+    },
+    // One of them was removed elsewhere.
+    leaves(n) {
+      state.phones.splice(n, 1);
+      window.__mock.emit("phones", null);
+    },
     // A phone has shown the right code and waits for the person.
     // `wait`: one that is paired already has just used the PC.
-    ask(name, wait = false) {
+    // `becomes`: the name it gets, where another device has this one.
+    ask(name, wait = false, becomes = null) {
       state.code = null;
-      state.question = { id: ++questions, name, wait };
+      state.question = { id: ++questions, name, wait, becomes };
       window.__mock.emit("phones", null);
     },
     // That was long enough ago.

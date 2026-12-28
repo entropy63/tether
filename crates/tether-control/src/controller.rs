@@ -43,6 +43,10 @@ pub trait Hooks: Send + Sync + 'static {
     /// Ask the person at the PC whether this phone may pair; blocks until answered.
     /// `name` is the phone's own word for itself. No default: silence is "no".
     fn approve_pairing(&self, name: &str) -> bool;
+    /// The same. `becomes` is the name it gets here where another device has `name`.
+    fn approve_pairing_as(&self, name: &str, _becomes: Option<&str>) -> bool {
+        self.approve_pairing(name)
+    }
     /// Whether phones may use the mouse and keyboard at all. The app says no when
     /// someone ran it as administrator, so a phone never types into admin windows.
     fn input_allowed(&self) -> bool {
@@ -534,12 +538,23 @@ impl<M: Machine> Controller<M> {
         self.inner.media.choose(&able, self.inner.options.media_linger)
     }
 
-    /// Have that phone do something. `false` if it is not there to do it.
     /// The battery as the phone last said; `None` from an older phone app.
     pub fn phone_battery(&self, phone: Fingerprint) -> Option<Battery> {
         lock(&self.inner.batteries).get(&phone).copied()
     }
 
+    /// The media sound of this one; `None` if it never said it can be controlled.
+    pub fn phone_sound_of(&self, phone: Fingerprint) -> Option<PhoneSound> {
+        let able = lock(&self.inner.able).contains(&phone);
+        able.then(|| self.inner.media.choose(&[phone], self.inner.options.media_linger)).flatten()
+    }
+
+    /// Have this one do something. `false` if it is not there to do it.
+    pub fn phone_media_do_for(&self, phone: Fingerprint, action: MediaAction) -> bool {
+        self.inner.media.push(phone, action, self.inner.options.media_linger)
+    }
+
+    /// Have the one of [`Controller::phone_sound`] do something. `false` if it is not there to do it.
     pub fn phone_media_do(&self, action: MediaAction) -> bool {
         self.phone_sound().is_some_and(|s| self.inner.media.push(s.phone, action, self.inner.options.media_linger))
     }
@@ -1105,11 +1120,15 @@ impl<M: Machine> Handler for Controller<M> {
     }
 
     fn approve_pairing(&self, name: &str) -> bool {
+        self.approve_pairing_as(name, None)
+    }
+
+    fn approve_pairing_as(&self, name: &str, becomes: Option<&str>) -> bool {
         // The answer is for the person at the PC. A phone that is paired already must not be able
         // to give it, and Windows cannot tell its clicks from real ones.
         let _rest = self.inner.rest();
         // No lock is held here: the person may take a while.
-        self.inner.hooks.approve_pairing(name)
+        self.inner.hooks.approve_pairing_as(name, becomes)
     }
 
     fn phone_removed(&self, phone: Fingerprint) {

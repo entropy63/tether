@@ -51,6 +51,8 @@ struct Last {
 pub struct Sync {
     hub: Hub<AppLibrary>,
     sent: Mutex<Option<Last>>,
+    /// A file that was picked, while the person chooses who gets it. Never told to the page.
+    chosen: Mutex<Option<PathBuf>>,
     /// A progress update is already on its way to the popup.
     drawing: AtomicBool,
 }
@@ -59,7 +61,7 @@ pub struct Sync {
 pub fn start(app: &AppHandle, folder: PathBuf, on: bool) {
     let hub = Hub::new(AppLibrary(app.clone()), folder);
     hub.set_on(on);
-    app.manage(Sync { hub, sent: Mutex::default(), drawing: AtomicBool::new(false) });
+    app.manage(Sync { hub, sent: Mutex::default(), chosen: Mutex::default(), drawing: AtomicBool::new(false) });
 }
 
 /// One message from this paired phone. May block for most of a minute.
@@ -139,6 +141,14 @@ pub fn send(app: &AppHandle, to: Fingerprint, id: &str, name: String) -> bool {
     let mut sent = sync.sent.lock().unwrap_or_else(|p| p.into_inner());
     *sent = offered.then(|| Last { id: id.to_owned(), name, to });
     offered
+}
+
+/// Keep a picked file until the person has said who gets it, in place of one from before.
+/// `None` drops it. Gives the one from before.
+pub fn choose(app: &AppHandle, path: Option<PathBuf>) -> Option<PathBuf> {
+    let sync = app.try_state::<Sync>()?;
+    let mut chosen = sync.chosen.lock().unwrap_or_else(|p| p.into_inner());
+    std::mem::replace(&mut *chosen, path)
 }
 
 /// The name of the last file sent, the device it is for, and how far it has got.

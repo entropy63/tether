@@ -135,6 +135,151 @@ test("from the phone controls to the history, ready to type", HERE, async (page)
   assert.equal(await page.evaluate(() => document.activeElement.id), "q");
 });
 
+const TWO = { sync: { paired: true, connected: true }, sound: true, phones: { phones: [{ id: "p1" }, { id: "t1" }] }, devices: [
+  { id: "p1", name: "Phone", connected: true }, { id: "t1", name: "Tablet", connected: true }] };
+
+test("one device: no arrow and the words of before", HERE, async (page) => {
+  await emit(page, "tray-show");
+  assert.ok(!(await shows(page, "t-pick")));
+  assert.match(await text(page, "t-ring"), /Ring my phone/);
+  assert.ok(!(await shows(page, "t-playing")));
+});
+
+test("two devices: the one chosen stays, and every press names it", TWO, async (page) => {
+  await emit(page, "tray-show");
+  assert.equal(await text(page, "t-name"), "Phone");
+  await page.focus("#t-pick");
+  await page.keyboard.press("Enter");
+  await settle(page);
+  assert.deepEqual(await page.$$eval("#t-devices-rows button", (b) => b.map((x) => x.textContent)),
+    ["PhoneConnected", "TabletConnected"]);
+  await page.locator("#t-devices-rows button").nth(1).click();
+  await settle(page);
+  assert.deepEqual(await calls(page, "tray_choose"), [{ id: "t1" }]);
+  assert.equal(await text(page, "t-name"), "Tablet");
+  assert.match(await text(page, "t-ring"), /Ring Tablet/);
+  // The phone starts to play: one line, nothing else moves.
+  await page.evaluate(() => { window.__mock.playing = "p1"; });
+  await emit(page, "tray-changed");
+  assert.equal(await text(page, "t-name"), "Tablet");
+  assert.equal(await text(page, "t-playing-text"), "Phone is playing.");
+  await click(page, "#t-next");
+  await click(page, "#t-ring");
+  assert.deepEqual((await calls(page, "phone_sound_do")).map((a) => a.id), ["t1"]);
+  assert.deepEqual(await calls(page, "phones_ring"), [{ id: "t1" }]);
+  assert.equal(await text(page, "t-note"), "Ringing Tablet.");
+  await click(page, "#t-playing-show");
+  assert.equal(await text(page, "t-name"), "Phone");
+});
+
+test("a press goes to the device shown even if another is the first by now", TWO, async (page) => {
+  await emit(page, "tray-show");
+  await page.evaluate(() => window.__mock.devices.reverse());
+  await emit(page, "tray-changed");
+  assert.equal(await text(page, "t-name"), "Phone");
+  await click(page, "#t-play");
+  assert.deepEqual((await calls(page, "phone_sound_do")).map((a) => a.id), ["p1"]);
+});
+
+test("two devices: Escape closes the list first, and the keyboard goes back to the name", TWO, async (page) => {
+  await emit(page, "tray-show");
+  await page.focus("#t-pick");
+  await page.keyboard.press("Enter");
+  await settle(page);
+  assert.equal(await page.getAttribute("#t-pick", "aria-expanded"), "true");
+  assert.equal(await page.evaluate(() => document.activeElement.textContent), "PhoneConnected");
+  await page.keyboard.press("Escape");
+  await settle(page);
+  assert.ok(!(await shows(page, "t-devices")));
+  assert.equal(await page.evaluate(() => document.activeElement.id), "t-pick");
+  assert.deepEqual(await calls(page, "popup_hide"), []);
+  await page.keyboard.press("Escape");
+  assert.equal((await calls(page, "popup_hide")).length, 1);
+});
+
+test("two devices: the one shown is named where it is away",
+  { ...TWO, devices: [TWO.devices[0], { id: "t1", name: "Tablet", connected: false }] }, async (page) => {
+    await page.evaluate(() => { window.__mock.chosen = "t1"; });
+    await emit(page, "tray-show");
+    assert.equal(await text(page, "t-state"), "Not connected");
+    assert.equal(await text(page, "t-why"), "Tablet is not connected.");
+    assert.equal(await text(page, "t-sync-state"), "On, waiting for Tablet");
+    assert.equal(await text(page, "t-audio-state"), "Galaxy S23 Ultra: Connected");
+    assert.ok(await off(page, "t-ring"));
+  });
+
+test("an answer for the device from before does not bring it back", TWO, async (page) => {
+  await emit(page, "tray-show");
+  // Asked for the phone just before the tablet is chosen, and answered long after.
+  await page.evaluate(() => { window.__mock.slow.tray_state = [120]; window.__mock.emit("tray-changed"); });
+  await page.click("#t-pick");
+  await page.locator("#t-devices-rows button").nth(1).click();
+  await page.waitForTimeout(200);
+  assert.equal(await text(page, "t-name"), "Tablet");
+});
+
+test("two devices: the file is chosen first, then who gets it",
+  { ...TWO, devices: [TWO.devices[0], { id: "t1", name: "Tablet", connected: false }] }, async (page) => {
+    await emit(page, "tray-show");
+    await click(page, "#t-send");
+    assert.equal(await text(page, "t-devices-title"), "Send to");
+    assert.deepEqual(await page.$$eval("#t-devices-rows button", (b) => b.map((x) => x.textContent)),
+      ["PhoneConnected", "TabletGets it when it is back"]);
+    assert.ok(!(await shows(page, "t-file")), "nothing is sent yet");
+    await page.locator("#t-devices-rows button").nth(1).click();
+    await settle(page);
+    assert.deepEqual(await calls(page, "tray_send_to"), [{ id: "t1" }]);
+    assert.equal(await text(page, "t-file-text"), "Waiting for Tablet to come back");
+    await page.evaluate(() => Object.assign(window.__mock.sending, { state: "moving", done: 400, there: true }));
+    await emit(page, "tray-changed");
+    assert.equal(await text(page, "t-file-text"), "Sending holiday.jpg to Tablet, 40%");
+    assert.equal(await text(page, "t-name"), "Phone", "sending does not change the device shown");
+  });
+
+test("the shown device comes first in Send to, and Cancel sends nothing", TWO, async (page) => {
+  await page.evaluate(() => { window.__mock.chosen = "t1"; });
+  await emit(page, "tray-show");
+  await click(page, "#t-send");
+  assert.match(await page.textContent("#t-devices-rows button"), /^Tablet/);
+  await click(page, "#t-devices-cancel");
+  assert.deepEqual(await calls(page, "tray_send_to"), [{ id: null }]);
+  assert.ok(!(await shows(page, "t-devices")));
+});
+
+test("Send to closes with Escape too, and an older app says where to tap", { ...TWO, oldPhone: true }, async (page) => {
+  await emit(page, "tray-show");
+  await click(page, "#t-send");
+  await page.keyboard.press("Escape");
+  await settle(page);
+  assert.ok(!(await shows(page, "t-devices")));
+  assert.equal(await page.evaluate(() => document.activeElement.id), "t-send");
+  assert.deepEqual(await calls(page, "tray_send_to"), [{ id: null }]);
+  assert.deepEqual(await calls(page, "popup_hide"), []);
+  await click(page, "#t-send");
+  assert.equal(await page.evaluate(() => document.activeElement.textContent), "PhoneConnected");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  await settle(page);
+  assert.equal(await text(page, "t-note"), "On Tablet, open Tether, Clipboard, and tap Transfer.");
+  assert.ok(!(await shows(page, "t-file")));
+});
+
+test("a file can be sent to the one that is there while the one shown is away",
+  { ...TWO, devices: [{ id: "t1", name: "Tablet", connected: false }, TWO.devices[0]] }, async (page) => {
+    await emit(page, "tray-show");
+    assert.equal(await text(page, "t-name"), "Tablet");
+    assert.ok(!(await off(page, "t-send")));
+    await click(page, "#t-send");
+    await page.locator("#t-devices-rows button").nth(1).click();
+    await settle(page);
+    assert.equal(await text(page, "t-file-text"), "Sending holiday.jpg to Phone");
+    await page.evaluate(() => Object.assign(window.__mock.sending, { state: "done", done: 1000 }));
+    await emit(page, "tray-changed");
+    assert.equal(await text(page, "t-file-text"), "Sent holiday.jpg to Phone");
+    await click(page, "#t-sync");
+    assert.ok(await off(page, "t-send"));
+  });
+
 (async () => {
   const browser = await launch();
   let failed = 0;
@@ -156,9 +301,32 @@ test("from the phone controls to the history, ready to type", HERE, async (page)
       ["tray", { ...HERE, battery: 82 }],
       ["tray-away", { sync: { paired: true, connected: false } }],
       ["tray-sending", HERE],
+      ["tray-two", { ...TWO, battery: 82 }],
+      ["tray-menu", { ...TWO, battery: 82, devices: [TWO.devices[0],
+        { id: "t1", name: "Workshop computer upstairs tablet two", connected: false }] }],
+      ["tray-menu-eight", { ...TWO, devices: Array.from({ length: 8 }, (_, i) => (
+        { id: "d" + i, name: "Device " + (i + 1), connected: i % 2 === 0 })) }],
+      ["tray-send-to", { ...TWO, battery: 82, devices: [TWO.devices[0],
+        { id: "t1", name: "Workshop computer upstairs tablet two", connected: false }] }],
+      ["tray-sending-two", TWO],
+      ["tray-waiting-two", { ...TWO, devices: [TWO.devices[0], { id: "t1", name: "Tablet", connected: false }] }],
+      ["tray-playing", { ...TWO, playing: "t1", devices: [TWO.devices[0],
+        { id: "t1", name: "Workshop computer upstairs tablet two", connected: true }] }],
+      ["tray-two-away", { ...TWO, devices: [
+        { id: "t1", name: "Workshop computer upstairs tablet two", connected: false }, { ...TWO.devices[0], connected: false }] }],
     ]) {
       const page = await open(browser, "popup.html", { config, scheme, scale: 2, viewport: { width: 340, height: 600 } });
       await emit(page, "tray-show");
+      if (name.startsWith("tray-menu")) await click(page, "#t-pick");
+      if (name === "tray-send-to" || name.endsWith("ing-two")) await click(page, "#t-send");
+      if (name.endsWith("ing-two")) {
+        await page.locator("#t-devices-rows button").nth(1).click();
+        await settle(page);
+      }
+      if (name === "tray-sending-two") {
+        await page.evaluate(() => Object.assign(window.__mock.sending, { state: "moving", done: 400 }));
+        await emit(page, "tray-changed");
+      }
       if (name === "tray-sending") {
         await click(page, "#t-send");
         await page.evaluate(() => Object.assign(window.__mock.sending, { state: "moving", done: 400 }));
@@ -170,6 +338,23 @@ test("from the phone controls to the history, ready to type", HERE, async (page)
       await page.screenshot({ path: path.join(OUT, scheme, name + ".png") });
       await page.context().close();
     }
+  }
+  const away = { kind: "file", file_count: 1, file_bytes: 219136, from_phone: true, away: true };
+  const history = [
+    { text: "The train leaves at 9:40 from platform 3", copied_ms: Date.now() - 120000 },
+    { ...away, text: "Plan.pdf", home: "Tablet", home_there: false },
+    { ...away, text: "Tickets.pdf", home: "Phone", home_there: true },
+    { ...away, text: "Notes.pdf", home: "Phone", home_there: true, transfer: { state: "waiting", done: 0, total: 1 } },
+    { ...away, text: "Map.pdf", home: "Workshop computer upstairs tablet two", home_there: false },
+    { ...away, text: "Older.pdf" },
+  ];
+  for (const scheme of ["dark", "black", "light"]) {
+    const sync = { on: true, paired: true, connected: true, several: true };
+    const page = await open(browser, "popup.html",
+      { config: { sync, history }, scheme, scale: 2, viewport: { width: 420, height: 560 } });
+    await settle(page);
+    await page.screenshot({ path: path.join(OUT, scheme, "clipboard-two.png") });
+    await page.context().close();
   }
   await browser.close();
   console.log("pictures in " + OUT);

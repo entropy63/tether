@@ -21,6 +21,8 @@ use tether_link::{Command, CommandError, Fingerprint, Identity, PairCode, PhoneS
 #[derive(Default)]
 struct FakePc {
     ran: Mutex<Vec<Command>>,
+    /// The names the person at the PC was asked about.
+    asked: Mutex<Vec<String>>,
     synced: Mutex<Vec<Fingerprint>>,
     inputs: Mutex<Vec<InputEvent>>,
     input_ended: Mutex<Vec<Fingerprint>>,
@@ -109,6 +111,7 @@ impl Handler for FakePc {
         Ok(())
     }
     fn approve_pairing(&self, name: &str) -> bool {
+        self.asked.lock().unwrap().push(name.into());
         name != "not this one"
     }
     fn sync(&self, phone: Fingerprint, body: Value) -> Option<Value> {
@@ -254,6 +257,21 @@ fn an_unpaired_phone_can_do_nothing() {
         assert_eq!(session.state().unwrap_err(), LinkError::Unreachable);
     }
     assert!(rig.pc.ran.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_ninth_device_is_refused_without_a_question() {
+    let rig = rig();
+    let devices: Vec<Identity> = (0..9).map(|_| Identity::generate().unwrap()).collect();
+    for (n, device) in devices[..8].iter().enumerate() {
+        client::pair(device, &rig.code().to_text(), &format!("Device {n}")).unwrap();
+    }
+    let refused = client::pair(&devices[8], &rig.code().to_text(), "Ninth").unwrap_err();
+    assert!(matches!(refused, LinkError::Declined), "{refused:?}");
+    assert_eq!(rig.pc.asked.lock().unwrap().len(), 8);
+    assert!(rig.store.lock().unwrap().is_paired(devices[0].fingerprint()));
+    // One of the eight that lost its record of this PC can pair again.
+    client::pair(&devices[3], &rig.code().to_text(), "Device 3").unwrap();
 }
 
 #[test]

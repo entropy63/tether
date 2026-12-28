@@ -9,7 +9,6 @@
 
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -26,7 +25,10 @@ use tether_control::{
 use tether_core::StatusKind;
 use tether_link::screen::{ScreenAsk, ScreenNo, ScreenSizes, ScreenSource};
 use tether_link::types::{MediaAction, PadNo, PhoneMedia, TvLights, TvNote, TvScreen, TvSound};
-use tether_link::{CommandError, Fingerprint, Handler, Identity, PhoneStore, Server, ServerOptions};
+use tether_link::{
+    shown, CommandError, Fingerprint, Handler, Identity, NameNo, PairedPhone, PhoneStore, Server, ServerOptions,
+    MAX_PHONES,
+};
 use tether_win::Dpapi;
 
 use crate::{commands, popup, screen, shape, tray, window, App};
@@ -125,8 +127,17 @@ impl Hooks for AppHooks {
     }
 
     fn approve_pairing(&self, name: &str) -> bool {
+        self.approve_pairing_as(name, None)
+    }
+
+    fn approve_pairing_as(&self, name: &str, becomes: Option<&str>) -> bool {
         let Some(phones) = self.0.try_state::<Phones>() else { return false };
-        let allowed = phones.approval.ask(name, ANSWER_TIME, || changed(&self.0));
+        let allowed = phones.approval.ask(name, ANSWER_TIME, || {
+            // Only the question that is on the page comes here: a second device cannot change
+            // the words of the first.
+            *phones.becomes() = becomes.map(Into::into);
+            changed(&self.0);
+        });
         changed(&self.0);
         allowed
     }
@@ -189,6 +200,8 @@ pub struct Phones {
     key_path: PathBuf,
     link: Mutex<Link>,
     approval: Approval,
+    /// The name that the device in the question gets, where another one has its name.
+    becomes: Mutex<Option<String>>,
     /// Why "Find my phone" in the tray rang nothing, until the window shows it.
     notice: Mutex<Option<String>>,
     /// Held while the tray item is set, so an older answer cannot come last.
@@ -196,9 +209,16 @@ pub struct Phones {
     /// Whether the phone last said it was playing, and when the sound was last
     /// checked for that.
     playing: Mutex<(bool, Option<Instant>)>,
-    /// What `links` last saw.
-    seen_paired: AtomicBool,
-    seen_connected: AtomicBool,
+    /// What `seen` last saw.
+    seen: Mutex<Vec<Seen>>,
+}
+
+/// A paired device as the popup shows it.
+#[derive(Clone)]
+pub struct Seen {
+    pub id: String,
+    pub name: String,
+    pub connected: bool,
 }
 
 #[derive(Serialize)]
@@ -208,17 +228,31 @@ pub struct PhoneRow {
     /// Seconds since 1970.
     paired_at: u64,
     connected: bool,
+    /// In percent, while it is connected and has said it.
+    battery: Option<u8>,
+    /// What it calls itself, where that is not `name`.
+    own: Option<String>,
 }
 
 /// The phone whose media sound can be controlled from here.
 #[derive(Serialize)]
 pub struct SoundView {
+    /// Goes back with what is pressed, so that it reaches the one that is shown.
+    id: String,
     name: String,
     /// It is there to take what is pressed.
     connected: bool,
     volume: Option<u8>,
     muted: Option<bool>,
     playing: Option<bool>,
+}
+
+/// One of several devices, for the tray controls.
+#[derive(Serialize, Clone)]
+pub struct TrayDevice {
+    pub id: String,
+    pub name: String,
+    pub connected: bool,
 }
 
 /// The one phone the tray controls show.
@@ -232,6 +266,10 @@ pub struct TrayPhone {
     pub charging: bool,
     /// Only while the phone is there to take what is pressed.
     pub media: Option<PhoneMedia>,
+    /// All of them; empty with one.
+    pub devices: Vec<TrayDevice>,
+    /// Another one than this that plays now.
+    pub playing: Option<TrayDevice>,
 }
 
 #[derive(Serialize)]
@@ -244,6 +282,8 @@ pub struct CodeView {
 pub struct QuestionView {
     id: u64,
     name: String,
+    /// The name it gets here, where another device has `name`.
+    becomes: Option<String>,
     /// "Allow" does not count yet: a phone has just used this PC.
     wait: bool,
 }
@@ -251,6 +291,8 @@ pub struct QuestionView {
 #[derive(Serialize)]
 pub struct PhonesView {
     phones: Vec<PhoneRow>,
+    /// There is no room for another one.
+    full: bool,
     code: Option<CodeView>,
     /// A phone showed the code and waits for the person.
     question: Option<QuestionView>,
@@ -350,20 +392,20 @@ impl Phones {
         self.link.lock().unwrap_or_else(|p| p.into_inner())
     }
 
-    /// Whether a phone is paired, and whether one is connected now. The popup asks
+    /// The paired devices, and which of them are connected now. The popup asks
     /// while opening, so it never waits: while the link is being changed (the
     /// firewall is slow to answer), the last answer stands.
-    pub fn links(&self) -> (bool, bool) {
-        let Ok(link) = self.link.try_lock() else {
-            return (self.seen_paired.load(Ordering::SeqCst), self.seen_connected.load(Ordering::SeqCst));
-        };
-        let store = self.store();
-        let paired = !store.phones().is_empty();
-        let server = link.server.as_ref();
-        let connected = store.phones().iter().any(|p| server.is_some_and(|s| s.is_connected(p.fingerprint)));
-        self.seen_paired.store(paired, Ordering::SeqCst);
-        self.seen_connected.store(connected, Ordering::SeqCst);
-        (paired, connected)
+    pub fn seen(&self) -> Vec<Seen> {
+        let mut seen = self.seen.lock().unwrap_or_else(|p| p.into_inner());
+        if let Ok(link) = self.link.try_lock() {
+            let device = |p: &PairedPhone| Seen {
+                id: p.fingerprint.to_hex(),
+                name: p.name.clone(),
+                connected: link.server.as_ref().is_some_and(|s| s.is_connected(p.fingerprint)),
+            };
+            *seen = self.store().phones().iter().map(device).collect();
+        }
+        seen.clone()
     }
 
     fn store(&self) -> MutexGuard<'_, PhoneStore> {
@@ -393,35 +435,50 @@ impl Phones {
 
     fn update_tray(&self) {
         let _one = self.tray.lock().unwrap_or_else(|p| p.into_inner());
-        let connected = !self.connected().is_empty();
-        tray::set_find(&self.app, connected);
-        let sound = self.sound();
-        tray::set_sound(&self.app, sound.as_ref().map(|s| (s.connected, s.muted == Some(true))));
+        let connected: Vec<_> = self.connected().into_iter().map(|(id, name)| (id.to_hex(), name)).collect();
+        let phone = self.tray_phone(None);
+        tray::set_find(&self.app, &connected, !phone.devices.is_empty());
+        let sound = Fingerprint::from_hex(&phone.id).and_then(|id| self.controller.phone_sound_of(id));
+        let name = (!phone.devices.is_empty()).then_some(phone.name.as_str());
+        tray::set_sound(&self.app, name, sound.map(|s| (s.reachable, s.media.is_some_and(|m| m.muted))));
     }
 
-    /// The phone whose sound is controlled; else one that is connected, else the
-    /// first that is paired.
-    pub fn tray_phone(&self) -> TrayPhone {
+    /// The device that the tray controls are for: the one `asked` for, which is the one they show
+    /// already; else the one the person chose; else the first that is connected or paired. Never
+    /// by who plays: nothing changes under the finger.
+    pub fn tray_phone(&self, asked: Option<&str>) -> TrayPhone {
         let connected = self.connected();
-        let sound = self.controller.phone_sound();
-        let phones: Vec<(Fingerprint, String)> =
-            self.store().phones().iter().map(|p| (p.fingerprint, p.name.clone())).collect();
         let is_connected = |id: Fingerprint| connected.iter().any(|c| c.0 == id);
-        let chosen = sound
-            .and_then(|s| phones.iter().find(|p| p.0 == s.phone))
-            .filter(|p| is_connected(p.0))
-            .or_else(|| phones.iter().find(|p| is_connected(p.0)))
-            .or_else(|| phones.first());
-        let Some((phone, name)) = chosen else { return TrayPhone::default() };
-        let battery = self.controller.phone_battery(*phone).filter(|_| is_connected(*phone));
+        let phones: Vec<PairedPhone> = self.store().phones().to_vec();
+        let paired = |id: &str| Fingerprint::from_hex(id).filter(|id| phones.iter().any(|p| p.fingerprint == *id));
+        let chosen = asked.and_then(paired).or_else(|| {
+            let settings = self.app.try_state::<App>()?.settings();
+            paired(settings.tray_phone.as_deref()?)
+        });
+        let shown = shown(&phones, chosen, is_connected);
+        let Some(phone) = phones.iter().find(|p| Some(p.fingerprint) == shown) else { return TrayPhone::default() };
+        let id = phone.fingerprint;
+        let several = phones.len() > 1;
+        let device = |p: &PairedPhone| TrayDevice {
+            id: p.fingerprint.to_hex(),
+            name: p.name.clone(),
+            connected: is_connected(p.fingerprint),
+        };
+        let battery = self.controller.phone_battery(id).filter(|_| is_connected(id));
+        let plays = self
+            .controller
+            .phone_sound()
+            .filter(|s| several && s.phone != id && s.reachable && s.media.is_some_and(|m| m.playing));
         TrayPhone {
             paired: true,
-            connected: is_connected(*phone),
-            id: phone.to_hex(),
-            name: name.clone(),
+            connected: is_connected(id),
+            id: id.to_hex(),
+            name: phone.name.clone(),
             battery: battery.map(|b| b.percent),
             charging: battery.is_some_and(|b| b.charging),
-            media: sound.filter(|s| s.phone == *phone && s.reachable).and_then(|s| s.media),
+            media: self.controller.phone_sound_of(id).filter(|s| s.reachable).and_then(|s| s.media),
+            devices: if several { phones.iter().map(device).collect() } else { Vec::new() },
+            playing: plays.and_then(|s| phones.iter().find(|p| p.fingerprint == s.phone)).map(device),
         }
     }
 
@@ -431,6 +488,7 @@ impl Phones {
         let sound = self.controller.phone_sound()?;
         let name = self.store().phones().iter().find(|p| p.fingerprint == sound.phone)?.name.clone();
         Some(SoundView {
+            id: sound.phone.to_hex(),
             name,
             connected: sound.reachable,
             volume: sound.media.map(|m| m.volume),
@@ -557,6 +615,10 @@ impl Phones {
             return Err("This PC is not on a home network.".into());
         }
         self.ready_key(&mut link)?;
+        // Only now: a lost key has just emptied the list.
+        if self.store().is_full() {
+            return Err("This PC can keep 8 devices. Remove one first.".into());
+        }
         self.listen(&mut link)?;
         self.approval.open();
         let shown = link.server.as_ref().ok_or("Not listening".to_string()).and_then(|s| {
@@ -592,11 +654,17 @@ impl Phones {
                 .store()
                 .phones()
                 .iter()
-                .map(|p| PhoneRow {
-                    id: p.fingerprint.to_hex(),
-                    name: p.name.clone(),
-                    paired_at: p.paired_at,
-                    connected: server.is_some_and(|s| s.is_connected(p.fingerprint)),
+                .map(|p| {
+                    let connected = server.is_some_and(|s| s.is_connected(p.fingerprint));
+                    let battery = self.controller.phone_battery(p.fingerprint).filter(|_| connected);
+                    PhoneRow {
+                        id: p.fingerprint.to_hex(),
+                        name: p.name.clone(),
+                        paired_at: p.paired_at,
+                        connected,
+                        battery: battery.map(|b| b.percent),
+                        own: p.own.clone(),
+                    }
                 })
                 .collect();
             let seconds = server.and_then(Server::pairing_remaining);
@@ -620,11 +688,21 @@ impl Phones {
             note: screen::note(),
             note_back: screen::stuck(),
             shape_sizes: shape::has_sizes(&self.app),
-            question: self.approval.question().map(|q| QuestionView { id: q.id, name: q.name, wait: self.waits() }),
+            question: self.approval.question().map(|q| QuestionView {
+                id: q.id,
+                name: q.name,
+                becomes: self.becomes().clone(),
+                wait: self.waits(),
+            }),
+            full: phones.len() >= MAX_PHONES && !key_lost,
             phones,
             code,
             key_lost,
         }
+    }
+
+    fn becomes(&self) -> MutexGuard<'_, Option<String>> {
+        self.becomes.lock().unwrap_or_else(|p| p.into_inner())
     }
 
     /// Whether "Allow" does not count yet.
@@ -723,11 +801,11 @@ pub fn start(app: &AppHandle, data: &Path, local: &Path) {
         key_path,
         link: Mutex::new(link),
         approval: Approval::default(),
+        becomes: Mutex::default(),
         notice: Mutex::default(),
         tray: Mutex::default(),
         playing: Mutex::default(),
-        seen_paired: AtomicBool::new(false),
-        seen_connected: AtomicBool::new(false),
+        seen: Mutex::default(),
     });
     // Reading the firewall can take a moment and must not hold up the start.
     settle_aside(app);
@@ -746,13 +824,18 @@ fn no_answer(name: &str) -> String {
     format!("{name} did not answer. {UNREACHABLE}")
 }
 
-/// "Find my phone" in the tray menu: ring every connected phone. If none picks up,
-/// the settings window opens and says so.
-pub fn find(app: &AppHandle) {
+/// "Find my phone" in the tray menu: ring every connected phone, or `only` this one. If
+/// none picks up, the settings window opens and says so.
+pub fn find(app: &AppHandle, only: Option<Fingerprint>) {
     let app = app.clone();
     std::thread::spawn(move || {
         let Some(phones) = app.try_state::<Phones>() else { return };
-        let targets = phones.connected();
+        let mut targets = phones.connected();
+        if let Some(only) = only {
+            // Also when it has just gone away: it then does not answer.
+            let name = phones.store().phones().iter().find(|p| p.fingerprint == only).map(|p| p.name.clone());
+            targets = name.map(|name| (only, name)).into_iter().collect();
+        }
         let ids: Vec<Fingerprint> = targets.iter().map(|(id, _)| *id).collect();
         if phones.controller.ring_all(&ids).contains(&true) {
             return;
@@ -860,6 +943,10 @@ pub fn phones_allow(phones: State<'_, Phones>) -> Result<PhonesView, String> {
         // Paired phones are heard again even if no code can be shown now.
         phones.settle(&mut phones.link());
     }
+    // The page says so itself. With a lost key none of them counts.
+    if !phones.link().key_lost && phones.store().is_full() {
+        return Ok(phones.view(false));
+    }
     // With phones already paired this restores the rule, and they are heard again.
     phones.show_code()?;
     Ok(phones.view(false))
@@ -901,9 +988,23 @@ pub fn phone_sound(phones: State<'_, Phones>) -> Option<SoundView> {
 
 /// A button or the slider of "Phone sound". `false`: the phone is not there.
 #[tauri::command(async)]
-pub fn phone_sound_do(phones: State<'_, Phones>, action: MediaAction) -> bool {
+pub fn phone_sound_do(phones: State<'_, Phones>, id: Option<String>, action: MediaAction) -> bool {
     let fine = !matches!(action, MediaAction::Unknown | MediaAction::SetVolume { percent: 101.. });
-    fine && phones.controller.phone_media_do(action)
+    fine && match id {
+        Some(id) => Fingerprint::from_hex(&id).is_some_and(|phone| phones.controller.phone_media_do_for(phone, action)),
+        None => phones.controller.phone_media_do(action),
+    }
+}
+
+/// The person picked the device that the phone controls beside the clock are for.
+#[tauri::command(async)]
+pub fn tray_choose(app: AppHandle, phones: State<'_, Phones>, id: String) -> Result<(), String> {
+    let phone = Fingerprint::from_hex(&id).filter(|phone| phones.paired().contains(phone));
+    let phone = phone.ok_or("This device is not paired any more.")?;
+    app.state::<App>().update(&app, |s| s.tray_phone = Some(phone.to_hex()))?;
+    phones.update_tray();
+    popup::phone_changed(&app);
+    Ok(())
 }
 
 /// The same from the tray menu. `None` is "mute or unmute".
@@ -911,8 +1012,10 @@ pub fn sound_from_tray(app: &AppHandle, action: Option<MediaAction>) {
     let app = app.clone();
     std::thread::spawn(move || {
         let Some(phones) = app.try_state::<Phones>() else { return };
-        let muted = phones.sound().is_some_and(|s| s.muted == Some(true));
-        phones.controller.phone_media_do(action.unwrap_or(MediaAction::SetMuted { muted: !muted }));
+        let Some(phone) = Fingerprint::from_hex(&phones.tray_phone(None).id) else { return };
+        let sound = phones.controller.phone_sound_of(phone).and_then(|s| s.media);
+        let muted = sound.is_some_and(|m| m.muted);
+        phones.controller.phone_media_do_for(phone, action.unwrap_or(MediaAction::SetMuted { muted: !muted }));
     });
 }
 
@@ -920,6 +1023,25 @@ pub fn sound_from_tray(app: &AppHandle, action: Option<MediaAction>) {
 #[tauri::command(async)]
 pub fn ring_notice(phones: State<'_, Phones>) -> Option<String> {
     phones.notice().take()
+}
+
+/// Give a device another name on this PC; an empty one gives it its own back.
+#[tauri::command(async)]
+pub fn phones_rename(phones: State<'_, Phones>, id: String, name: String) -> Result<PhonesView, String> {
+    let phone = Fingerprint::from_hex(&id).ok_or("Unknown phone")?;
+    let renamed = PhoneStore::rename(&phones.store, phone, &name);
+    if !matches!(renamed, Err(NameNo::Unknown | NameNo::Taken(_))) {
+        // The new name is everywhere at once.
+        changed(&phones.app);
+        popup::phone_changed(&phones.app);
+        phones.update_tray();
+    }
+    renamed.map_err(|no| match no {
+        NameNo::Unknown => "This device is not paired any more.".to_string(),
+        NameNo::Taken(name) => format!("{name} is already used for another device."),
+        NameNo::Disk => "The name is changed for now, but that could not be saved. Is the disk full?".to_string(),
+    })?;
+    Ok(phones.view(false))
 }
 
 #[tauri::command(async)]

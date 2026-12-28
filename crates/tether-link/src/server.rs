@@ -60,6 +60,10 @@ pub trait Handler: Send + Sync + 'static {
     /// shown the right code, may pair. Blocks until answered, at most about a
     /// minute. No default: forgetting it must not mean "yes".
     fn approve_pairing(&self, name: &str) -> bool;
+    /// The same. `becomes` is the name it gets on this PC where another device has `name`.
+    fn approve_pairing_as(&self, name: &str, _becomes: Option<&str>) -> bool {
+        self.approve_pairing(name)
+    }
     /// Answer a sync message from the paired phone `phone`. May block for up to a
     /// minute (long poll); each connection has its own thread. `None` means this
     /// PC does not sync.
@@ -742,20 +746,25 @@ fn pair(shared: &Shared, id: u64, phone: Fingerprint, secret: &str, name: &str) 
         Claim::Expired => return Err(Refusal::CodeExpired),
     }
     let name = clean_name(name);
+    if lock(&shared.store).is_full_for(phone) {
+        log::warn!("link: no room for another device");
+        return Err(Refusal::Declined);
+    }
     let asking = |yes: bool| {
         if let Some(l) = lock(&shared.live).iter_mut().find(|l| l.id == id) {
             l.asking = yes;
         }
     };
     asking(true);
-    let allowed = shared.handler.approve_pairing(&name);
+    let becomes = lock(&shared.store).becomes(phone, &name);
+    let allowed = shared.handler.approve_pairing_as(&name, becomes.as_deref());
     asking(false);
     if !allowed || shared.stop.load(Ordering::SeqCst) {
         log::info!("link: pairing was not allowed at the PC");
         return Err(Refusal::Declined);
     }
     let paired_at = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-    let entry = PairedPhone { fingerprint: phone, name, paired_at };
+    let entry = PairedPhone { fingerprint: phone, name, paired_at, own: None };
     PhoneStore::add(&shared.store, entry).map_err(|e| {
         log::error!("link: pairing not saved: {}", e.kind());
         Refusal::Command(CommandError::Failed)

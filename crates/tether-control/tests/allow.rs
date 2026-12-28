@@ -43,6 +43,10 @@ struct Window {
 
 /// A second phone shows the code, and the question is on the screen.
 fn second_phone_asks(rig: &Rig) -> Window {
+    asks_as(rig, "Second")
+}
+
+fn asks_as(rig: &Rig, name: &'static str) -> Window {
     let (approval, before) = (Arc::new(Approval::default()), Arc::new(Mutex::default()));
     approval.open();
     let (asks, seen, pc) = (approval.clone(), Arc::clone(&before), rig.pc.clone());
@@ -50,7 +54,7 @@ fn second_phone_asks(rig: &Rig) -> Window {
         asks.ask(name, Duration::from_secs(20), || *seen.lock().unwrap() = pc.take_input())
     }));
     let code = rig.server.open_pairing(vec![Ipv4Addr::LOCALHOST]).unwrap().to_text();
-    let second = std::thread::spawn(move || client::pair(&Identity::generate().unwrap(), &code, "Second").map(|_| ()));
+    let second = std::thread::spawn(move || client::pair(&Identity::generate().unwrap(), &code, name).map(|_| ()));
     wait_until(|| approval.question().is_some());
     Window { approval, before, second: Some(second) }
 }
@@ -105,6 +109,44 @@ fn a_paired_phone_cannot_press_allow() {
         rig.session.input(vec![LEFT]).unwrap();
         assert_eq!(rig.pc.take_input(), ["Left click"], "{way}");
     }
+}
+
+fn names(rig: &Rig) -> Vec<String> {
+    rig.store.lock().unwrap().phones().iter().map(|p| p.name.clone()).collect()
+}
+
+/// The same question, with the words that this one gets another name.
+#[test]
+fn a_paired_phone_cannot_press_allow_for_one_of_the_same_name() {
+    // The wait after a phone has used the PC is another test.
+    let mut rig = rig_built(FakeMachine::default(), |o| o.allow_after = Duration::ZERO);
+    let first = names(&rig).remove(0);
+    let name: &'static str = Box::leak(first.clone().into_boxed_str());
+    rig.session.input(vec![button(true)]).unwrap();
+    let mut window = asks_as(&rig, name);
+    assert_eq!(rig.app.becomes.lock().unwrap().last(), Some(&Some(format!("{first} 2"))));
+    assert!(window.before().contains(&"Left up".to_string()), "{:?}", window.before());
+    for events in [vec![LEFT], vec![key(Key::Tab), key(Key::Enter)], vec![finger(TouchPhase::Down)]] {
+        let sent = rig.session.input(events);
+        assert!(!window.gets(&rig), "a paired phone let another one in");
+        assert_eq!(sent.unwrap_err(), LinkError::Command(NO));
+    }
+    assert!(window.presses_allow(&rig), "the person can");
+    assert!(window.paired());
+    assert_eq!(names(&rig), [first.clone(), format!("{first} 2")]);
+}
+
+#[test]
+fn allow_waits_for_one_of_the_same_name_as_well() {
+    let mut rig = rig_that_waits(|_| {});
+    let name: &'static str = Box::leak(names(&rig).remove(0).into_boxed_str());
+    rig.session.input(vec![LEFT]).unwrap();
+    let mut window = asks_as(&rig, name);
+    assert!(rig.app.becomes.lock().unwrap().last().unwrap().is_some());
+    assert!(!rig.controller.allow_in().is_zero());
+    assert!(!window.presses_allow(&rig) && window.is_open());
+    assert!(window.says_no());
+    assert!(!window.paired());
 }
 
 #[test]

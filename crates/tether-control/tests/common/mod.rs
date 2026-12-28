@@ -478,6 +478,8 @@ pub struct FakeApp {
     /// Names asked about; `decline` turns the answer to no.
     pub asked: Arc<Mutex<Vec<String>>>,
     pub decline: Arc<AtomicBool>,
+    /// The names a device was to get instead of its own, one for each question.
+    pub becomes: Arc<Mutex<Vec<Option<String>>>>,
     /// Asks in the place of the two above, and blocks like the real one.
     pub question: Arc<Mutex<Option<Asks>>>,
     /// Tether was run as administrator.
@@ -575,6 +577,10 @@ impl Hooks for FakeApp {
     fn set_phone_audio_paused(&self, paused: bool) -> Result<(), CommandError> {
         *self.paused.lock().unwrap() = Some(paused);
         Ok(())
+    }
+    fn approve_pairing_as(&self, name: &str, becomes: Option<&str>) -> bool {
+        self.becomes.lock().unwrap().push(becomes.map(Into::into));
+        self.approve_pairing(name)
     }
     fn approve_pairing(&self, name: &str) -> bool {
         let question = self.question.lock().unwrap().clone();

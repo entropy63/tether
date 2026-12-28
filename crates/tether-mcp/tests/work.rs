@@ -11,7 +11,7 @@ use tether_actions::Call;
 use tether_clip::{Capture, Content};
 use tether_control::{Scale, StartApp};
 use tether_link::types::{Battery, GpuStats, MediaAction, PhoneMedia, Stats, Usage};
-use tether_link::Handler;
+use tether_link::{Fingerprint, Handler};
 use tether_mcp::desk::{Done, No, Works};
 use tether_mcp::work::Work;
 
@@ -351,6 +351,22 @@ fn what_the_phone_plays() {
         line
     });
     assert_eq!(line, "set the phone's volume to 20 and unmuted the phone's media and went back a track on the phone");
+}
+
+/// Status, music and files of Claude are the same device, also while another one plays.
+#[test]
+fn a_press_is_for_the_device_that_the_person_chose() {
+    let all = all();
+    let (phone, tablet) = (PHONE, Fingerprint([2; 32]));
+    let controller = &all.rig.controller;
+    all.change(|a| a.phone.as_mut().unwrap().id = Some(phone));
+    for device in [phone, tablet] {
+        controller.media_report(device, PhoneMedia { volume: 50, muted: false, playing: device == tablet });
+        controller.media_wait(device, Duration::ZERO, &|| false);
+    }
+    all.line("phone_media", json!({ "key": "next" }));
+    assert_eq!(controller.media_wait(tablet, Duration::ZERO, &|| false), Some(vec![]));
+    assert_eq!(controller.media_wait(phone, Duration::ZERO, &|| false), Some(vec![MediaAction::Next]));
 }
 
 #[cfg(windows)]

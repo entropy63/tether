@@ -54,6 +54,7 @@
 
   const PHONE = "M9.5 3h5A2.5 2.5 0 0 1 17 5.5v13a2.5 2.5 0 0 1-2.5 2.5h-5A2.5 2.5 0 0 1 7 18.5v-13A2.5 2.5 0 0 1 9.5 3zM11 17.5h2";
   const TRASH = "M5 7h14M10 7V5h4v2M7 7l1 13h8l1-13";
+  const PEN = "M4 20h4L19 9l-4-4L4 16zM13 7l4 4";
   const RING = "M9 5h6a1.5 1.5 0 0 1 1.5 1.5v11A1.5 1.5 0 0 1 15 19H9a1.5 1.5 0 0 1-1.5-1.5v-11A1.5 1.5 0 0 1 9 5zM4 9v6M20 9v6";
   const UNREACHABLE = "A phone can be rung only while its clipboard sync is on or Tether is open on it.";
 
@@ -82,8 +83,19 @@
     }
   }
 
-  const day = (secs) =>
-    new Date(secs * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+  const day = (secs, month = "short") =>
+    new Date(secs * 1000).toLocaleDateString("en-GB", { day: "numeric", month, year: "numeric" });
+  const several = () => view.phones.length > 1;
+
+  function button(kind, paths, word, phone, press) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "bt " + kind;
+    b.setAttribute("aria-label", word + " " + phone.name);
+    b.append(icon(paths), word);
+    b.addEventListener("click", () => press(b));
+    return b;
+  }
 
   function row(phone) {
     const item = document.createElement("li");
@@ -97,34 +109,109 @@
     name.className = "ph-name";
     name.textContent = phone.name;
     const about = document.createElement("small");
-    about.textContent = "Paired " + day(phone.paired_at) + (phone.connected ? " \u00b7 Connected" : "");
-    who.append(name, about);
+    if (several()) {
+      const now = document.createElement("small");
+      now.textContent = !phone.connected ? "Not connected"
+        : phone.battery == null ? "Connected" : "Connected, battery " + phone.battery + "%";
+      about.textContent = "Paired " + day(phone.paired_at, "long");
+      who.append(name, now, about);
+    } else {
+      about.textContent = "Paired " + day(phone.paired_at) + (phone.connected ? " \u00b7 Connected" : "");
+      who.append(name, about);
+    }
     const right = document.createElement("div");
     right.className = "r";
-    const ringer = document.createElement("button");
-    ringer.type = "button";
-    ringer.className = "bt ph-ring";
-    ringer.setAttribute("aria-label", "Ring " + phone.name);
-    ringer.append(icon(RING), "Ring");
+    const ringer = button("ph-ring", RING, "Ring", phone, (b) => ring(phone, b));
     ringer.disabled = !phone.connected || ringing.has(phone.id);
     if (!phone.connected) ringer.title = "Not connected. " + UNREACHABLE;
-    ringer.addEventListener("click", () => ring(phone, ringer));
-    const remove = document.createElement("button");
-    remove.type = "button";
-    remove.className = "bt ph-remove";
-    remove.setAttribute("aria-label", "Remove " + phone.name);
-    remove.append(icon(TRASH), "Remove");
-    remove.addEventListener("click", () => call("phones_remove", { id: phone.id }, remove));
-    right.append(ringer, remove);
+    right.append(ringer);
+    // The only one needs no name of its own here, but it can get its own one back.
+    if (several() || phone.own) right.append(button("ph-rename", PEN, "Rename", phone, () => askName(phone)));
+    right.append(button("ph-remove", TRASH, "Remove", phone, (b) =>
+      several() ? askGone(phone) : call("phones_remove", { id: phone.id }, b)));
+    item.dataset.id = phone.id;
     item.append(tile, who, right);
     return item;
   }
+
+  // Which device the open window is about.
+  let about = null;
+
+  function askGone(phone) {
+    about = phone.id;
+    $("ph-gone-title").textContent = "Remove " + phone.name + "?";
+    $("ph-gone").showModal();
+  }
+
+  function askName(phone) {
+    about = phone.id;
+    $("ph-name").value = phone.name;
+    $("ph-name-own").textContent = "It calls itself " + (phone.own || phone.name) + ". Leave this empty to use that name.";
+    $("ph-name-no").hidden = true;
+    $("ph-naming").showModal();
+    $("ph-name").select();
+  }
+
+  function closeWindows() {
+    $("ph-gone").close();
+    $("ph-naming").close();
+  }
+
+  // The list may have been drawn again meanwhile, and the button that opened it with it.
+  function focusRow(id, kind) {
+    const row = [...$("ph-list").children].find((r) => r.dataset.id === id);
+    const b = row && row.querySelector("." + kind);
+    if (b) b.focus();
+  }
+
+  $("ph-gone").addEventListener("close", () => {
+    if ($("ph-ask").hidden) focusRow(about, "ph-remove");
+  });
+  $("ph-naming").addEventListener("close", () => {
+    if ($("ph-ask").hidden) focusRow(about, "ph-rename");
+  });
+  $("ph-gone-no").addEventListener("click", () => $("ph-gone").close());
+  $("ph-gone-yes").addEventListener("click", () => {
+    $("ph-gone").close();
+    call("phones_remove", { id: about });
+  });
+  $("ph-name-cancel").addEventListener("click", () => $("ph-naming").close());
+  $("ph-naming-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const save = $("ph-name-save");
+    if (save.disabled) return;
+    save.disabled = true;
+    const mine = ++sent;
+    try {
+      const next = await invoke("phones_rename", { id: about, name: $("ph-name").value });
+      if (mine > taken) {
+        taken = mine;
+        apply(next);
+      }
+      $("ph-naming").close();
+    } catch (no) {
+      // Here and not on the page, which lies behind.
+      $("ph-name-no").textContent = String(no);
+      $("ph-name-no").hidden = false;
+      $("ph-name").focus();
+    } finally {
+      save.disabled = false;
+    }
+  });
 
   function renderList() {
     const wanted = JSON.stringify(view.phones);
     if (wanted === listShown) return;
     listShown = wanted;
+    const at = document.activeElement;
+    const kind = at && ["ph-ring", "ph-rename", "ph-remove"].find((k) => at.classList.contains(k));
+    const id = kind && at.closest("li").dataset.id;
+    $("ph-title").textContent = several() ? "Phones and tablets" : "Phones";
+    $("ph-list").classList.toggle("three", several() || view.phones.some((p) => p.own));
     $("ph-list").replaceChildren(...view.phones.map(row));
+    if (kind) focusRow(id, kind);
+    // The one it is about was removed elsewhere.
+    if (!view.phones.some((p) => p.id === about)) closeWindows();
     $("ph-list").hidden = !view.phones.length;
     $("ph-none").hidden = view.phones.length > 0;
     $("ph-away").hidden = view.phones.every((p) => p.connected);
@@ -151,6 +238,8 @@
     $("ph-explain").hidden = !asking;
     $("ph-left").hidden = !code;
     $("ph-show").hidden = !!code || asking;
+    $("ph-show").disabled = !!view.full;
+    $("ph-full").hidden = !view.full;
     $("ph-allow").hidden = !asking;
     $("ph-new").hidden = !code;
     $("ph-cancel").hidden = !code && !explaining;
@@ -265,6 +354,12 @@
       asked = null;
       return;
     }
+    closeWindows();
+    $("ph-ask-text").textContent = (view.phones.length ? "A phone or tablet" : "A phone") +
+      " showed the code. Allow it only if it is yours.";
+    $("ph-ask-same").hidden = !q.becomes;
+    $("ph-ask-same").textContent = !q.becomes ? ""
+      : "You already have a device called " + q.name + ". This one becomes " + q.becomes + ".";
     const again = q.id === asked;
     waited = q.wait || (again && waited);
     $("ph-yes").disabled = q.wait;
@@ -287,6 +382,7 @@
     say("");
     $("ph-ask").hidden = true;
     asked = null;
+    closeWindows();
     call("phones_leave", {});
   }
 

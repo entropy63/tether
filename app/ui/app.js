@@ -70,7 +70,7 @@
   async function soundDo(action) {
     try {
       // Not there after all: look again, so the row says so.
-      if (!(await invoke("phone_sound_do", { action }))) await loadSound();
+      if (!(await invoke("phone_sound_do", { id: sound.id, action }))) await loadSound();
     } catch (e) {
       showError(e);
     }

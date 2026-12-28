@@ -11,13 +11,29 @@ use serde::{Deserialize, Serialize};
 use crate::identity::Fingerprint;
 
 pub const MAX_PHONES: usize = 8;
+/// Characters in a name.
+const MAX_NAME: usize = 40;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct PairedPhone {
     pub fingerprint: Fingerprint,
+    /// What this PC shows.
     pub name: String,
     /// Seconds since 1970.
     pub paired_at: u64,
+    /// What the device calls itself, where that is not `name`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub own: Option<String>,
+}
+
+/// Why a device did not get another name.
+#[derive(Debug, PartialEq, Eq)]
+pub enum NameNo {
+    Unknown,
+    /// Another device has this one.
+    Taken(String),
+    /// It has the name, but the disk refused it.
+    Disk,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -77,13 +93,26 @@ impl PhoneStore {
         self.phones.iter().any(|p| p.fingerprint == fp)
     }
 
-    /// Adds or renames. The oldest goes when the list is full. The phone is paired once
-    /// this has written it; an error means that it is not, or not under the new name.
+    /// Whether every place is taken.
+    pub fn is_full(&self) -> bool {
+        self.phones.len() >= MAX_PHONES
+    }
+
+    /// Whether there is no room for `phone`. One that is paired already always fits.
+    pub fn is_full_for(&self, phone: Fingerprint) -> bool {
+        self.is_full() && !self.is_paired(phone)
+    }
+
+    /// Adds or renames. The phone is paired once this has written it; an error means that it
+    /// is not, or not under the new name. That is so too when the list is full.
     pub fn add(store: &Mutex<Self>, phone: PairedPhone) -> io::Result<()> {
         let disk = lock(store).disk.clone();
         let _writing = lock(&disk.writing);
         let (phones, unsaved) = {
             let mut list = lock(store);
+            if list.is_full_for(phone.fingerprint) {
+                return Err(io::Error::other("the list is full"));
+            }
             list.adding = Some(phone.fingerprint);
             (list.with(&phone), std::mem::take(&mut list.unsaved))
         };
@@ -104,14 +133,64 @@ impl PhoneStore {
         Ok(())
     }
 
+    /// Whether another device than this one has the name, in capitals or not.
+    fn taken(&self, fp: Fingerprint, name: &str) -> bool {
+        let name = name.to_lowercase();
+        self.phones.iter().any(|p| p.fingerprint != fp && p.name.to_lowercase() == name)
+    }
+
+    /// `name`, or with a number behind it when another device has it.
+    fn free_name(&self, fp: Fingerprint, name: &str) -> String {
+        if !self.taken(fp, name) {
+            return name.to_owned();
+        }
+        // More numbers than there can be devices.
+        (2..=MAX_PHONES + 1)
+            .map(|n| {
+                let end = format!(" {n}");
+                let start: String = name.chars().take(MAX_NAME - end.chars().count()).collect();
+                start.trim_end().to_owned() + &end
+            })
+            .find(|n| !self.taken(fp, n))
+            .unwrap_or_else(|| name.to_owned())
+    }
+
+    /// The name a device that is not paired yet would get instead of `name`.
+    pub fn becomes(&self, fp: Fingerprint, name: &str) -> Option<String> {
+        let free = self.free_name(fp, name);
+        (!self.is_paired(fp) && free != name).then_some(free)
+    }
+
     fn with(&self, phone: &PairedPhone) -> Vec<PairedPhone> {
+        let mut phone = phone.clone();
+        // A name that was given here stays when the device pairs again.
+        let given = self.phones.iter().find(|p| p.fingerprint == phone.fingerprint && p.own.is_some());
+        let shown = given.map_or_else(|| self.free_name(phone.fingerprint, &phone.name), |p| p.name.clone());
+        let own = std::mem::replace(&mut phone.name, shown);
+        phone.own = (own != phone.name).then_some(own);
         let mut next = self.phones.clone();
         next.retain(|p| p.fingerprint != phone.fingerprint);
-        next.push(phone.clone());
-        if next.len() > MAX_PHONES {
-            next.remove(0);
-        }
+        next.push(phone);
         next
+    }
+
+    /// Give a device another name on this PC; an empty one gives it its own back.
+    pub fn rename(store: &Mutex<Self>, fp: Fingerprint, name: &str) -> Result<(), NameNo> {
+        {
+            let mut list = lock(store);
+            let at = list.phones.iter().position(|p| p.fingerprint == fp).ok_or(NameNo::Unknown)?;
+            let own = list.phones[at].own.clone().unwrap_or_else(|| list.phones[at].name.clone());
+            let mut name = clean_text(name, MAX_NAME, "");
+            if name.is_empty() {
+                name = list.free_name(fp, &own);
+            } else if list.taken(fp, &name) {
+                return Err(NameNo::Taken(name));
+            }
+            list.phones[at].own = (own != name).then_some(own);
+            list.phones[at].name = name;
+            list.unsaved = true;
+        }
+        Self::save(store).map_err(|_| NameNo::Disk)
     }
 
     /// Returns whether it was there. It is forgotten even if the disk refuses.
@@ -170,9 +249,19 @@ impl Disk {
     }
 }
 
+/// Which device a window is for. A choice that is not paired any more does not count.
+pub fn shown(
+    phones: &[PairedPhone],
+    chosen: Option<Fingerprint>,
+    connected: impl Fn(Fingerprint) -> bool,
+) -> Option<Fingerprint> {
+    let ids = || phones.iter().map(|p| p.fingerprint);
+    chosen.filter(|c| ids().any(|p| p == *c)).or_else(|| ids().find(|p| connected(*p))).or_else(|| ids().next())
+}
+
 /// A name from the phone is shown on the PC, so keep it short and printable.
 pub fn clean_name(raw: &str) -> String {
-    clean_text(raw, 40, "Phone")
+    clean_text(raw, MAX_NAME, "Phone")
 }
 
 /// Text from the other side made fit to show: one line, nothing that reorders it,
@@ -202,7 +291,7 @@ mod tests {
     use super::*;
 
     fn phone(n: u8) -> PairedPhone {
-        PairedPhone { fingerprint: Fingerprint([n; 32]), name: format!("p{n}"), paired_at: n.into() }
+        PairedPhone { fingerprint: Fingerprint([n; 32]), name: format!("p{n}"), paired_at: n.into(), own: None }
     }
 
     #[test]
@@ -216,6 +305,88 @@ mod tests {
         assert!(PhoneStore::remove(&s, Fingerprint([1; 32])).unwrap());
         assert!(!PhoneStore::remove(&s, Fingerprint([1; 32])).unwrap());
         assert!(!PhoneStore::load(&path).is_paired(Fingerprint([1; 32])));
+    }
+
+    #[test]
+    fn a_ninth_is_refused_and_the_first_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("phones.json");
+        let s = Mutex::new(PhoneStore::load(&path));
+        for n in 1..=8 {
+            PhoneStore::add(&s, phone(n)).unwrap();
+        }
+        assert!(PhoneStore::add(&s, phone(9)).is_err());
+        let again = PhoneStore::load(&path);
+        assert!(again.is_paired(Fingerprint([1; 32])) && !again.is_paired(Fingerprint([9; 32])));
+        // One of the eight can pair again, and a place that is free is given.
+        PhoneStore::add(&s, phone(3)).unwrap();
+        PhoneStore::remove(&s, Fingerprint([1; 32])).unwrap();
+        PhoneStore::add(&s, phone(9)).unwrap();
+        assert_eq!(lock(&s).phones().len(), 8);
+    }
+
+    fn named(n: u8, name: &str) -> PairedPhone {
+        PairedPhone { name: name.into(), ..phone(n) }
+    }
+
+    #[test]
+    fn a_second_device_of_the_same_name_gets_a_number() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Mutex::new(PhoneStore::load(dir.path().join("phones.json")));
+        PhoneStore::add(&s, named(1, "Phone")).unwrap();
+        assert_eq!(lock(&s).becomes(Fingerprint([2; 32]), "phone").as_deref(), Some("phone 2"));
+        assert_eq!(lock(&s).becomes(Fingerprint([1; 32]), "Phone"), None, "the same one, pairing again");
+        PhoneStore::add(&s, named(2, "Phone")).unwrap();
+        PhoneStore::add(&s, named(3, "Phone")).unwrap();
+        assert_eq!(names(&lock(&s)), ["Phone", "Phone 2", "Phone 3"]);
+        // 40 characters at most, with the number.
+        let long = "x".repeat(40);
+        PhoneStore::add(&s, named(4, &long)).unwrap();
+        PhoneStore::add(&s, named(5, &long)).unwrap();
+        assert_eq!(names(&lock(&s))[4], format!("{} 2", "x".repeat(38)));
+    }
+
+    #[test]
+    fn a_given_name_stays_when_the_device_pairs_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("phones.json");
+        let s = Mutex::new(PhoneStore::load(&path));
+        let two = Fingerprint([2; 32]);
+        PhoneStore::add(&s, named(1, "Phone")).unwrap();
+        PhoneStore::add(&s, named(2, "Tablet")).unwrap();
+        PhoneStore::rename(&s, two, "  Kitchen\n ").unwrap();
+        assert_eq!(PhoneStore::rename(&s, two, "phone"), Err(NameNo::Taken("phone".into())));
+        assert_eq!(PhoneStore::rename(&s, Fingerprint([9; 32]), "x"), Err(NameNo::Unknown));
+        PhoneStore::add(&s, named(2, "Tablet")).unwrap();
+        assert_eq!(names(&PhoneStore::load(&path)), ["Phone", "Kitchen"]);
+        // Empty: its own name again.
+        PhoneStore::rename(&s, two, " ").unwrap();
+        assert_eq!(names(&PhoneStore::load(&path)), ["Phone", "Tablet"]);
+        // Not renamed here: it goes with what the device says, as today.
+        PhoneStore::add(&s, named(1, "New phone")).unwrap();
+        assert_eq!(names(&PhoneStore::load(&path)), ["Tablet", "New phone"]);
+    }
+
+    #[test]
+    fn a_list_from_before_names_is_read_and_written_as_it_was() {
+        // As 0.14.0 writes it.
+        let key = "01".repeat(32);
+        let old = format!(
+            "{{\n  \"phones\": [\n    {{\n      \"fingerprint\": \"{key}\",\n      \"name\": \"Phone\",\n      \"paired_at\": 1\n    }}\n  ]\n}}"
+        );
+        let list: File_ = serde_json::from_str(&old).unwrap();
+        assert_eq!(serde_json::to_string_pretty(&list).unwrap(), old);
+    }
+
+    #[test]
+    fn the_window_is_for_the_chosen_device_whoever_is_there() {
+        let list = [phone(1), phone(2), phone(3)];
+        let id = |n: u8| Fingerprint([n; 32]);
+        let there = |on: &'static [u8]| move |fp: Fingerprint| on.contains(&fp.0[0]);
+        assert_eq!(shown(&list, Some(id(3)), there(&[1])), Some(id(3)), "it does not jump");
+        assert_eq!(shown(&list, None, there(&[2, 3])), Some(id(2)));
+        assert_eq!(shown(&list, Some(id(9)), there(&[])), Some(id(1)), "the chosen one was removed");
+        assert_eq!(shown(&[], Some(id(1)), there(&[])), None);
     }
 
     fn names(list: &PhoneStore) -> Vec<String> {

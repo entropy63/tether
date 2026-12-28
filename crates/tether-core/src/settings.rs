@@ -151,6 +151,9 @@ pub struct Settings {
     /// turned on here.
     pub match_shape: bool,
     pub claude: ClaudeSettings,
+    /// The paired device that the phone controls beside the clock are for: its key in hex.
+    /// `None` until the person chooses.
+    pub tray_phone: Option<String>,
 }
 
 impl Default for Settings {
@@ -164,6 +167,7 @@ impl Default for Settings {
             screen_share: false,
             match_shape: false,
             claude: ClaudeSettings::default(),
+            tray_phone: None,
         }
     }
 }

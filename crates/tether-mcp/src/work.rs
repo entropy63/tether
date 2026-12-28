@@ -19,6 +19,8 @@ use crate::{files, texts};
 /// The paired phone as the PC sees it now.
 #[derive(Clone, Debug, Default)]
 pub struct PhoneNow {
+    /// `None`: the one that plays, or was heard last.
+    pub id: Option<Fingerprint>,
     pub name: String,
     pub connected: bool,
     pub battery: Option<u8>,
@@ -484,9 +486,11 @@ impl<M: Machine, A: Around> Work<M, A> {
     }
 
     fn phone_media(&self, key: Option<PhoneKey>, percent: Option<u8>, muted: Option<bool>) -> Result<Done, No> {
-        if self.around.phone().is_none() {
-            return Err(NO_PHONE.into());
-        }
+        let Some(phone) = self.around.phone() else { return Err(NO_PHONE.into()) };
+        let press = |action| match phone.id {
+            Some(id) => self.controller.phone_media_do_for(id, action),
+            None => self.controller.phone_media_do(action),
+        };
         let sound = percent.map(|percent| MediaAction::SetVolume { percent });
         let mute = muted.map(|muted| MediaAction::SetMuted { muted });
         let pressed = key.map(|key| match key {
@@ -496,9 +500,11 @@ impl<M: Machine, A: Around> Work<M, A> {
         });
         let [loud, quiet] = loudness("the phone's volume", "the phone's media", percent, muted);
         let all = [sound.zip(loud), mute.zip(quiet), pressed.map(|(action, words)| (action, words.to_owned()))];
-        in_turn(all.into_iter().flatten().map(|(action, words)| {
-            (move || self.controller.phone_media_do(action).then_some(()).ok_or_else(|| AWAY.into()), words)
-        }))
+        in_turn(
+            all.into_iter()
+                .flatten()
+                .map(|(action, words)| (move || press(action).then_some(()).ok_or_else(|| AWAY.into()), words)),
+        )
     }
 
     fn send(&self, path: &str) -> Result<Done, No> {

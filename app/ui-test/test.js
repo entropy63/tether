@@ -674,6 +674,67 @@ test("a refused transfer says why, and can be tried again", "popup.html", synced
   assert.equal(await count(page, "clip_transfer"), 2);
 });
 
+test("two devices: a row says where its file is, and does not ask one that is away", "popup.html",
+  { config: { sync: { ...linked, several: true }, history: [
+    { kind: "file", text: "a.pdf", file_count: 1, file_bytes: 219136, from_phone: true, away: true,
+      home: "Tablet", home_there: false },
+    { kind: "file", text: "b.pdf", file_count: 1, file_bytes: 219136, from_phone: true, away: true,
+      home: "Phone", home_there: true },
+    { kind: "file", text: "c.pdf", file_count: 1, file_bytes: 219136, from_phone: true, away: true },
+  ] } }, async (page) => {
+    const all = await ids(page);
+    assert.deepEqual(await metas(page),
+      ["On Tablet \u00b7 214 KB", "On Phone \u00b7 214 KB", "On phone \u00b7 214 KB"]);
+    assert.ok(await row(page, 0).locator(".get").isDisabled());
+    assert.equal(await row(page, 0).locator(".get").getAttribute("title"), "Tablet is not connected");
+    await row(page, 0).click();
+    await settle(page);
+    assert.equal(await page.textContent("#toast"), "Tablet is not connected");
+    assert.equal(await count(page, "clip_transfer"), 0);
+    await row(page, 1).locator(".get").click();
+    await settle(page);
+    assert.deepEqual(await calls(page, "clip_transfer"), [{ id: all[1] }]);
+    assert.equal((await metas(page))[1], "Waiting for Phone\u2026");
+    // It comes back: the button works again.
+    await change(page, 0, { home_there: true });
+    assert.ok(await row(page, 0).locator(".get").isEnabled());
+  });
+
+test("two devices: a failed transfer and Enter wait for the device too, and ticked items say where", "popup.html",
+  { config: { sync: { ...linked, several: true }, history: [
+    { text: "Here", copied_ms: Date.now() - 2 * MIN },
+    { kind: "file", text: "a.pdf", file_count: 1, file_bytes: 219136, from_phone: true, away: true,
+      home: "Tablet", home_there: false, transfer: { state: "failed", done: 0, total: 1 } },
+  ] } }, async (page) => {
+    assert.ok(await row(page, 1).locator(".retry").isDisabled());
+    assert.equal((await metas(page))[1], "Transfer failed");
+    await press(page, "ArrowDown", "ArrowDown", "Enter");
+    assert.equal(await page.textContent("#toast"), "Tablet is not connected");
+    assert.equal(await count(page, "clip_transfer"), 0);
+    await change(page, 1, { home_there: true });
+    await row(page, 1).locator(".retry").click();
+    await settle(page);
+    assert.equal(await count(page, "clip_transfer"), 1);
+    await change(page, 1, { transfer: null });
+    await press(page, "Space", "ArrowUp", "Space", "Enter"); // both rows
+    assert.equal(await page.textContent("#toast"),
+      "Some items are still on your phone or tablet. Press Transfer first.");
+    assert.equal(await count(page, "clip_paste"), 0);
+  });
+
+test("a row keeps its Cancel button while its device comes and goes", "popup.html",
+  { config: { sync: { ...linked, several: true }, history: [
+    { kind: "file", text: "a.pdf", file_count: 1, file_bytes: 219136, from_phone: true, away: true,
+      home: "Tablet", home_there: true, transfer: { state: "moving", done: 5, total: 10 } },
+  ] } }, async (page) => {
+    await page.evaluate(() => { window.__kept = document.querySelector(".row .cancel"); });
+    await change(page, 0, { home_there: false });
+    assert.ok(await page.evaluate(() => window.__kept.isConnected));
+    assert.equal((await metas(page))[0], "Transferring 50%");
+    await change(page, 0, { transfer: null });
+    assert.ok(await row(page, 0).locator(".get").isDisabled());
+  });
+
 test("pasting ticked items with one still on the phone asks for Transfer first", "popup.html", synced,
   async (page) => {
     const all = await ids(page);
@@ -1542,6 +1603,7 @@ test("Phone sound buttons and slider send what was pressed", "index.html", { con
     { do: "previous" }, { do: "play_pause" }, { do: "next" }, { do: "set_muted", muted: true },
     { do: "set_volume", percent: 65 },
   ]);
+  assert.ok((await calls(page, "phone_sound_do")).every((c) => c.id === "p1"), "and to the one that is shown");
   // Shown at once, before the phone has said so.
   assert.equal(await page.getAttribute("#snd-mute", "aria-pressed"), "true");
   assert.equal(await page.textContent("#snd-pct"), "65%");

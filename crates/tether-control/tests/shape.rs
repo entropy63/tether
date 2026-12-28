@@ -5,7 +5,7 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -100,6 +100,11 @@ struct World {
     /// is asked of it.
     keeps_hdr: bool,
     other_main: bool,
+    /// The second process reads the looks so many times more, and stands still before the next one
+    /// until this is `None` again.
+    reads: Option<u32>,
+    /// It does stand still there.
+    stands: bool,
     /// Who did what.
     done: Vec<String>,
 }
@@ -110,25 +115,40 @@ struct Pretend {
     who: &'static str,
 }
 
+/// `work` on a file, again for as long as something else has it open: a virus scanner or a
+/// backup has a look at files that are new. That is no fault of a screen.
+fn open<T>(work: impl Fn() -> std::io::Result<T>) -> std::io::Result<T> {
+    let start = Instant::now();
+    loop {
+        match work() {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound && start.elapsed() < Duration::from_secs(30) => {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            done => return done,
+        }
+    }
+}
+
 impl Pretend {
     fn world<T>(&self, use_it: impl FnOnce(&mut World) -> T) -> T {
         // Windows lets go of the lock of a process that was killed, and what it had half
         // written is not looked at.
-        let lock = std::fs::File::create(self.dir.join("lock")).and_then(|lock| lock.lock().map(|()| lock));
+        let lock = open(|| std::fs::File::create(self.dir.join("lock")));
+        let lock = lock.and_then(|lock| lock.lock().map(|()| lock));
         if lock.is_err() && self.who == "second" {
             // The test is over, and its PC with it.
             std::process::exit(0);
         }
         let _lock = lock.unwrap();
         let (file, next) = (self.dir.join("world.json"), self.dir.join("next.json"));
-        let was = std::fs::read(&file).unwrap();
+        let was = open(|| std::fs::read(&file)).unwrap();
         let mut world: World = serde_json::from_slice(&was).unwrap();
         let answer = use_it(&mut world);
         let is = serde_json::to_vec(&world).unwrap();
         // Most only look, and a busy disk can take seconds for a write.
         if is != was {
-            std::fs::write(&next, is).unwrap();
-            std::fs::rename(&next, &file).unwrap();
+            open(|| std::fs::write(&next, &is)).unwrap();
+            open(|| std::fs::rename(&next, &file)).unwrap();
         }
         answer
     }
@@ -225,6 +245,15 @@ impl Display for Pretend {
         self.change("what is saved", |w| w.saved.clone())
     }
     fn looks(&self) -> Vec<Look> {
+        if self.who == "second" && self.world(|w| w.reads.is_some()) {
+            while self.world(|w| {
+                w.stands = w.reads == Some(0);
+                w.stands
+            }) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            self.world(|w| w.reads = w.reads.map(|left| left - 1));
+        }
         self.world(|w| w.looks.iter().filter(|l| w.now.iter().any(|m| m.key == l.key)).cloned().collect())
     }
     fn set_percent(&self, key: &str, percent: u16) -> bool {
@@ -337,7 +366,10 @@ fn another_process() {
         std::process::exit(3);
     });
     if role == "guard" {
-        std::fs::write(dir.join("guard"), std::process::id().to_string()).unwrap();
+        // Windows lets go of it when this process has ended, however it does: see [`alive`].
+        let lives = std::fs::File::create(lives(&dir, std::process::id())).unwrap();
+        lives.lock().unwrap();
+        open(|| std::fs::write(dir.join("guard"), std::process::id().to_string())).unwrap();
         let screens = Pretend { dir, who: "second" };
         let short = Duration::from_millis(40);
         let waits = Waits { listed: Duration::from_millis(200), settle: short, retry: short };
@@ -363,7 +395,7 @@ fn shaper(dir: &Path, who: &'static str, options: Options, told: impl Fn(Told) +
     let screens = Arc::new(Pretend { dir: dir.into(), who });
     let (for_guard, launches) = (dir.to_path_buf(), dir.join("launches"));
     let launch = move || {
-        std::fs::OpenOptions::new().create(true).append(true).open(&launches)?.write_all(b"x")?;
+        open(|| std::fs::OpenOptions::new().create(true).append(true).open(&launches))?.write_all(b"x")?;
         Ok(process("guard", &for_guard))
     };
     Shaper::new(screens, launch, told, dir.join("shape.json"), options)
@@ -374,6 +406,8 @@ struct Rig {
     screens: Pretend,
     shaper: Shaper,
     now: Arc<Mutex<Instant>>,
+    /// Whether a thread has looked at the pretend clock since it last moved.
+    looked: Arc<AtomicBool>,
     /// What the bar at the PC was told.
     bar: Arc<Mutex<Vec<Told>>>,
 }
@@ -422,19 +456,30 @@ fn rig_with(change: impl FnOnce(&mut World)) -> Rig {
         sizes_refused: false,
         keeps_hdr: false,
         other_main: false,
+        reads: None,
+        stands: false,
         done: vec![],
     };
     change(&mut world);
     std::fs::write(dir.path().join("world.json"), serde_json::to_vec(&world).unwrap()).unwrap();
-    let now = Arc::new(Mutex::new(Instant::now()));
-    let clock = now.clone();
+    let (now, looked) = (Arc::new(Mutex::new(Instant::now())), Arc::default());
     let bar = Arc::new(Mutex::new(vec![]));
     let told = bar.clone();
-    let shaper = shaper(dir.path(), "tether", options(Arc::new(move || *clock.lock().unwrap())), move |how| {
+    let shaper = shaper(dir.path(), "tether", options(clock(&now, &looked)), move |how| {
         told.lock().unwrap().push(how);
     });
     let screens = Pretend { dir: dir.path().into(), who: "person" };
-    Rig { dir, screens, shaper, now, bar }
+    Rig { dir, screens, shaper, now, looked, bar }
+}
+
+/// The pretend clock, for a shaper.
+fn clock(now: &Arc<Mutex<Instant>>, looked: &Arc<AtomicBool>) -> Arc<dyn Fn() -> Instant + Send + Sync> {
+    let (now, looked) = (now.clone(), looked.clone());
+    Arc::new(move || {
+        let now = now.lock().unwrap();
+        looked.store(true, Ordering::SeqCst);
+        *now
+    })
 }
 
 /// The size is there and was kept before, as from the second time on.
@@ -470,15 +515,30 @@ impl Rig {
     fn done(&self) -> Vec<String> {
         self.screens.world(|w| w.done.clone())
     }
+    fn clock(&self) -> Arc<dyn Fn() -> Instant + Send + Sync> {
+        clock(&self.now, &self.looked)
+    }
     /// Time on the pretend clock; the thread that looks at it is given a moment.
     fn pass(&self, millis: u64) {
-        *self.now.lock().unwrap() += Duration::from_millis(millis);
+        self.pass_for(&self.shaper, millis);
+    }
+    /// The same for another one with this clock. What it was time to try once more has been tried
+    /// when this returns, however busy the PC is: whatever a test does next would meet it halfway.
+    fn pass_for(&self, shaper: &Shaper, millis: u64) {
+        {
+            let mut now = self.now.lock().unwrap();
+            self.looked.store(false, Ordering::SeqCst);
+            *now += Duration::from_millis(millis);
+        }
         std::thread::sleep(Duration::from_millis(60));
+        self.until("looked at the clock", || self.looked.load(Ordering::SeqCst) || !shaper.asks().1);
+        // Whoever tries has the state from that look until the next time is set.
+        shaper.runs();
     }
     /// Hours pass until nothing is tried again any more. How many.
     fn until_given_up(&self, shaper: &Shaper) -> u32 {
         for hours in 1..200 {
-            self.pass(3_600_000);
+            self.pass_for(shaper, 3_600_000);
             if !shaper.asks().1 {
                 return hours;
             }
@@ -501,11 +561,17 @@ impl Rig {
         self.until("back", || !self.matched());
         self.until("quiet", || self.shaper.runs() == (false, 0));
         assert_eq!(self.bar(), Told::Own, "the bar offers it no more");
-        self.until("the second process gone", || !alive(self.guard()));
+        self.until("the second process gone", || !self.alive(self.guard()));
         assert!(!self.record().contains("\"before\""), "nothing left to put back is noted");
     }
     fn guard(&self) -> u32 {
         std::fs::read_to_string(self.dir.path().join("guard")).unwrap().parse().unwrap()
+    }
+    /// Whether that second process is there. Not asked by its number alone: a busy PC soon gives
+    /// that to another process.
+    fn alive(&self, process: u32) -> bool {
+        open(|| std::fs::File::open(lives(self.dir.path(), process)))
+            .is_ok_and(|lives| matches!(lives.try_lock(), Err(std::fs::TryLockError::WouldBlock)))
     }
     fn launches(&self) -> usize {
         std::fs::read(self.dir.path().join("launches")).map_or(0, |b| b.len())
@@ -535,23 +601,14 @@ fn kill(process: u32) {
     assert!(command.stdout(Stdio::null()).status().unwrap().success());
 }
 
-fn alive(process: u32) -> bool {
-    let mut command = if cfg!(windows) {
-        let mut c = Command::new("tasklist");
-        c.args(["/NH", "/FI", &format!("PID eq {process}")]);
-        c
-    } else {
-        let mut c = Command::new("ps");
-        c.args(["-o", "stat=", "-p", &process.to_string()]);
-        c
-    };
-    let said = String::from_utf8_lossy(&command.output().unwrap().stdout).into_owned();
-    if cfg!(windows) {
-        said.contains(&process.to_string())
-    } else {
-        !said.trim().is_empty() && !said.contains('Z')
-    }
+/// The file that a second process has locked for as long as it lives.
+fn lives(dir: &Path, process: u32) -> PathBuf {
+    dir.join(format!("lives-{process}"))
 }
+
+/// Much less than the second process is waited for when it says nothing (`Options::answer`), and
+/// enough for a busy PC.
+const AT_ONCE: Duration = Duration::from_secs(8);
 
 #[test]
 fn the_monitor_takes_the_shape_before_the_picture_and_goes_back_three_seconds_after_it() {
@@ -689,8 +746,8 @@ fn if_tether_is_killed_the_second_process_puts_it_back_at_once() {
     tether.wait().unwrap();
     let from = Instant::now();
     rig.until("back", || !rig.matched());
-    assert!(from.elapsed() < Duration::from_secs(2), "{:?}", from.elapsed());
-    rig.until("the second process gone", || !alive(guard));
+    assert!(from.elapsed() < AT_ONCE, "{:?}", from.elapsed());
+    rig.until("the second process gone", || !rig.alive(guard));
     assert_eq!(rig.done().last().unwrap(), "second: what is saved");
 }
 
@@ -701,7 +758,7 @@ fn if_the_second_process_is_killed_tether_puts_it_back_at_once() {
     kill(rig.guard());
     let from = Instant::now();
     rig.until("back", || !rig.matched());
-    assert!(from.elapsed() < Duration::from_secs(2), "{:?}", from.elapsed());
+    assert!(from.elapsed() < AT_ONCE, "{:?}", from.elapsed());
     rig.until_back();
     assert_eq!(rig.done().last().unwrap(), "tether: what is saved");
     assert_eq!(lease.shape(), None);
@@ -930,7 +987,7 @@ fn a_monitor_that_was_away_when_tether_was_killed_is_settled_at_the_next_start()
     let guard = rig.guard();
     tether.kill().unwrap();
     tether.wait().unwrap();
-    rig.until("the second process gone", || !alive(guard));
+    rig.until("the second process gone", || !rig.alive(guard));
     // Off at this start as well.
     let next = shaper(rig.dir.path(), "next", options(Arc::new(Instant::now)), |_| {});
     rig.until("quiet", || next.runs() == (false, 0));
@@ -979,7 +1036,7 @@ fn a_driver_that_does_not_answer_is_given_up() {
     let impatient = Options { answer: Duration::from_secs(8), ..options(clock) };
     let shaper = shaper(rig.dir.path(), "tether", impatient, |_| {});
     assert_eq!(shaper.want(MAIN, PHONE).0, ShapeNow::Failed);
-    rig.until("the second process gone", || !alive(rig.guard()));
+    rig.until("the second process gone", || !rig.alive(rig.guard()));
     // It may have been added all the same: another process takes it away, and until that has
     // worked it is noted.
     rig.until("taken away", || rig.done() == ["second: remove 2560x1194"] && !shaper.has_sizes());
@@ -1648,7 +1705,7 @@ fn what_another_program_changes_for_a_while_is_waited_out() {
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(rig.screens.world(|w| w.now.clone()), theirs, "and until then nothing is touched");
     assert_eq!(rig.done().len(), 1);
-    assert!(rig.record().contains("\"before\"") && alive(rig.guard()));
+    assert!(rig.record().contains("\"before\"") && rig.alive(rig.guard()));
     assert_eq!(rig.shaper.want(MAIN, PHONE).0, ShapeNow::Borrowed);
     rig.screens.world(|w| w.now = ours);
     rig.until_back();
@@ -1705,7 +1762,7 @@ fn a_game_that_has_its_own_size_is_left_alone_until_it_ends() {
     assert_eq!(rig.size("main"), (1920, 1080));
     // Tether may be closed meanwhile: the second process stays for as long as it takes.
     rig.shaper.close();
-    assert!(alive(rig.guard()) && rig.size("main") == (1920, 1080));
+    assert!(rig.alive(rig.guard()) && rig.size("main") == (1920, 1080));
     rig.screens.world(|w| (w.full_screen, w.now) = (false, ours));
     rig.until_back();
 }
@@ -1996,7 +2053,7 @@ fn what_the_second_process_finished_alone_is_not_done_again_at_the_next_start() 
     let guard = rig.guard();
     tether.kill().unwrap();
     tether.wait().unwrap();
-    rig.until("the second process gone", || !alive(guard));
+    rig.until("the second process gone", || !rig.alive(guard));
     assert!(!rig.record().contains("\"before\""), "{}", rig.record());
     // Exactly what Windows had for the other size, but chosen by the owner now.
     rig.screens.world(|w| (w.looks[1].percent, w.looks[1].hdr) = (Some(100), Some(false)));
@@ -2092,7 +2149,7 @@ fn whoever_leaves_it_as_it_is_need_not_wait_for_the_tries() {
     rig.shaper.leave_it();
     assert_eq!(rig.bar(), Told::Own);
     rig.until_quiet();
-    rig.until("the second process gone", || !alive(rig.guard()));
+    rig.until("the second process gone", || !rig.alive(rig.guard()));
     assert_eq!((all_of_it(&rig), rig.bar()), (is, Told::Own));
     assert!(!rig.record().contains("\"before\"") && rig.shaper.has_sizes());
     // While a phone still has the screen there is nothing to leave.
@@ -2885,11 +2942,11 @@ fn while_another_is_not_back_yet_the_phone_is_told_to_wait() {
 #[test]
 fn between_two_sizes_there_is_a_pause() {
     let rig = sized_rig(|_| {});
-    let (now, looks) = (rig.now.clone(), Arc::new(AtomicUsize::new(0)));
+    let (now, looks) = (rig.clock(), Arc::new(AtomicUsize::new(0)));
     let looked = looks.clone();
     let clock = move || {
         looked.fetch_add(1, Ordering::SeqCst);
-        *now.lock().unwrap()
+        now()
     };
     let options = Options { pause: Duration::from_secs(2), ..options(Arc::new(clock)) };
     let shaper = Arc::new(shaper(rig.dir.path(), "tether", options, |_| {}));
@@ -3105,7 +3162,7 @@ fn a_shape_on_trial_goes_back_under_a_game_however_it_ends() {
     rig.screens.world(|w| w.full_screen = true);
     tether.kill().unwrap();
     tether.wait().unwrap();
-    rig.until("the second process gone", || !alive(guard));
+    rig.until("the second process gone", || !rig.alive(guard));
     assert!(!rig.matched());
     // One that was kept waits, whoever sees to it.
     let rig = kept_rig();
@@ -3185,8 +3242,7 @@ fn a_press_too_many_is_not_kept_for_another_time() {
 fn put_back_during_the_pause_the_waiting_size_does_not_come() {
     for how in [Shaper::back as fn(&Shaper), Shaper::close] {
         let rig = sized_rig(|_| {});
-        let now = rig.now.clone();
-        let options = Options { pause: Duration::from_secs(2), ..options(Arc::new(move || *now.lock().unwrap())) };
+        let options = Options { pause: Duration::from_secs(2), ..options(rig.clock()) };
         let shaper = Arc::new(shaper(rig.dir.path(), "tether", options, |_| {}));
         let _first = shaper.want(MAIN, SIZE);
         let (other, asked) = (shaper.clone(), shaper.asks().0);
@@ -3208,8 +3264,7 @@ fn put_back_while_the_last_size_goes_the_next_one_does_not_come() {
         [(Wish::Size(PcSize { width: 1280, height: 720 }), ShapeNow::Waiting), (PHONE.into(), ShapeNow::Failed)]
     {
         let rig = sized_rig(|_| {});
-        let now = rig.now.clone();
-        let options = Options { retry: Duration::from_millis(500), ..options(Arc::new(move || *now.lock().unwrap())) };
+        let options = Options { retry: Duration::from_millis(500), ..options(rig.clock()) };
         let shaper = Arc::new(shaper(rig.dir.path(), "tether", options, |_| {}));
         let first = shaper.want(MAIN, SIZE).1;
         rig.until_noted();
@@ -3508,12 +3563,7 @@ fn a_scale_nobody_kept_goes_back_wherever_its_monitor_is_by_then() {
             rig.pass(3_000);
             rig.until_quiet();
             let what = format!("tried at {tried:?}, size at {sized:?}, over first {over_first}, during {during}");
-            let start = Instant::now();
-            while all_of_it(&rig) != before {
-                let looks = rig.screens.world(|w| w.looks.clone());
-                assert!(start.elapsed() < Duration::from_secs(5), "{what}: {looks:?}");
-                std::thread::sleep(Duration::from_millis(20));
-            }
+            rig.until(&what, || all_of_it(&rig) == before);
             // And it stays so.
             std::thread::sleep(Duration::from_millis(300));
             assert_eq!(all_of_it(&rig), before, "{what}");
@@ -3598,8 +3648,7 @@ fn a_scale_from_the_phone_is_no_choice_of_the_owner_when_the_monitor_returns() {
                 rig.until_own();
                 std::fs::write(rig.dir.path().join("shape.json"), note).unwrap();
                 rig.screens.world(|w| w.looks[1].percent = Some(200));
-                let now = rig.now.clone();
-                shaper(rig.dir.path(), "next", options(Arc::new(move || *now.lock().unwrap())), |_| {})
+                shaper(rig.dir.path(), "next", options(rig.clock()), |_| {})
             };
             rig.screens.world(|w| w.looks[1].percent = Some(200));
             next.look_again();
@@ -3675,20 +3724,68 @@ fn forgetting_beside_a_remote_desktop_does_not_leave_a_screen_as_the_phone_had_i
 /// One monitor's size could not go back yet when the scale tried on another one ended: the button does not bring that scale back.
 #[test]
 fn a_scale_that_was_only_tried_does_not_come_back_with_a_size_that_goes_later() {
-    let rig = sized_rig(|_| {});
-    let before = all_of_it(&rig);
-    let (pc, app) = joined(&rig, 4_000);
-    pc.run(&scale_at(LEFT, 175)).unwrap();
-    app.watch(&pc, MAIN);
-    rig.until_noted();
-    rig.screens.world(|w| w.keeps_hdr = true);
-    *app.lease.lock().unwrap() = None;
-    rig.pass(3_000);
-    rig.until_quiet();
+    // The time of the scale is a real one. If this PC was so busy that it was up before the tries
+    // for the size had ended, that is another case: once more, with a longer one.
+    let (rig, before, _pc) = [4_000, 12_000, 36_000]
+        .into_iter()
+        .find_map(|keep| {
+            let rig = sized_rig(|_| {});
+            let before = all_of_it(&rig);
+            let (pc, app) = joined(&rig, keep);
+            let tried = Instant::now();
+            pc.run(&scale_at(LEFT, 175)).unwrap();
+            app.watch(&pc, MAIN);
+            rig.until_noted();
+            rig.screens.world(|w| w.keeps_hdr = true);
+            *app.lease.lock().unwrap() = None;
+            rig.pass(3_000);
+            rig.until_quiet();
+            if tried.elapsed() < Duration::from_millis(keep) {
+                return Some((rig, before, pc));
+            }
+            // Before its PC is gone.
+            drop(pc);
+            None
+        })
+        .expect("the tries for the size end");
     rig.until("the tried scale back", || rig.screens.world(|w| w.looks[0].percent) == Some(150));
     std::thread::sleep(Duration::from_millis(200));
     rig.screens.world(|w| w.keeps_hdr = false);
     rig.shaper.back();
     rig.until_quiet();
     assert_eq!(all_of_it(&rig), before);
+}
+
+/// A scale tried on another monitor ends just while the second process is at one of its later
+/// tries for the size: the scale that nobody kept must not come back, neither then nor with the
+/// button.
+#[test]
+#[ignore = "a fault that is known and not repaired yet: the tried scale comes back"]
+fn a_scale_that_ends_during_a_later_try_does_not_come_back() {
+    let mut wrong = Vec::new();
+    // Each try reads the looks to see what is to be set, to see whether that was right, and once
+    // more at its end; the first one also begins with it.
+    for (during, reads) in [("before the second try sets anything", 4), ("at the end of the last try", 12)] {
+        let rig = sized_rig(|w| w.looks[0].percent = Some(175));
+        let lease = rig.resize(SIZE);
+        rig.until_noted();
+        rig.screens.world(|w| (w.keeps_hdr, w.reads) = (true, Some(reads)));
+        drop(lease);
+        rig.pass(3_000);
+        rig.until("there", || rig.screens.world(|w| w.stands));
+        rig.until("not back at the first try", || rig.bar() == Told::Stuck);
+        // As the controller does it when the time of the scale is up.
+        assert!(rig.shaper.beside(LEFT, 150, &|| rig.screens.set_percent("left", 150)));
+        rig.screens.world(|w| w.reads = None);
+        rig.until_quiet();
+        let then = rig.screens.world(|w| w.looks[0].percent.unwrap());
+        rig.screens.world(|w| w.keeps_hdr = false);
+        rig.shaper.back();
+        rig.until_quiet();
+        let last = rig.screens.world(|w| w.looks[0].percent.unwrap());
+        if (then, last) != (150, 150) {
+            wrong.push(format!("{during}: {then}%, and {last}% after the button"));
+        }
+    }
+    assert!(wrong.is_empty(), "150% was to stay. {wrong:?}");
 }

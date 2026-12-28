@@ -24,6 +24,7 @@ fn a_0_1_0_settings_file_keeps_every_choice() {
     // What 0.1.0 did not have starts at the usual values: not the "damaged file" ones.
     assert_eq!(settings.clipboard, ClipboardSettings::default());
     assert_eq!(settings.claude, ClaudeSettings::default());
+    assert_eq!(settings.tray_phone, None);
 
     // Loading alone changes nothing, and saving keeps everything 0.1.0 wrote.
     assert_eq!(std::fs::read_to_string(&path).unwrap(), OLD);

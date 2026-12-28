@@ -42,8 +42,9 @@ struct AppAround(AppHandle);
 
 impl Around for AppAround {
     fn phone(&self) -> Option<PhoneNow> {
-        let phone = self.0.try_state::<Phones>()?.tray_phone();
+        let phone = self.0.try_state::<Phones>()?.tray_phone(None);
         phone.paired.then_some(PhoneNow {
+            id: Fingerprint::from_hex(&phone.id),
             name: phone.name,
             connected: phone.connected,
             battery: phone.battery,
@@ -62,7 +63,7 @@ impl Around for AppAround {
 
     fn send_file(&self, path: &Path) -> Result<bool, String> {
         let app = self.0.try_state::<App>().ok_or("Tether is still starting.")?;
-        tray_view::send_file(&self.0, &app, path)
+        tray_view::send_file(&self.0, &app, path, None)
     }
 
     fn own_folders(&self) -> Vec<PathBuf> {

@@ -94,6 +94,108 @@ test("removing the last phone offers to remove the rule",
     assert.ok(!(await shows(page, "ph-rule")));
   });
 
+test("eight devices: no code, and it says why",
+  { rule: true, phones: Array.from({ length: 8 }, (_, i) => ({ id: String(i).repeat(64), name: "Device " + i })) },
+  async (page) => {
+    await go(page);
+    assert.ok(await page.isDisabled("#ph-show"));
+    assert.equal(await page.textContent("#ph-full"), "This PC can keep 8 devices. Remove one first.");
+    await page.evaluate(() => window.__phones.leaves(0));
+    await settle(page);
+    assert.ok(await page.isEnabled("#ph-show"));
+    assert.ok(!(await shows(page, "ph-full")));
+  });
+
+const PAIR = { rule: true, phones: [
+  { id: "a".repeat(64), name: "Phone", battery: 80 }, { id: "b".repeat(64), name: "Tablet", connected: false }] };
+
+test("one device: the page is as it was", { rule: true, phones: [{ name: "Phone", battery: 80 }] }, async (page) => {
+  await go(page);
+  assert.equal(await page.textContent("#ph-title"), "Phones");
+  assert.equal(await page.textContent(".ph-row small"), "Paired 24 Dec 2026 \u00b7 Connected");
+  assert.equal(await page.locator(".ph-rename").count(), 0);
+  await click(page, ".ph-remove");
+  assert.equal((await calls(page, "phones_remove")).length, 1, "no question");
+});
+
+test("two devices: state, battery, and Remove asks first", PAIR, async (page) => {
+  await go(page);
+  assert.equal(await page.textContent("#ph-title"), "Phones and tablets");
+  assert.deepEqual(await page.$$eval(".ph-row small", (s) => s.map((x) => x.textContent)),
+    ["Connected, battery 80%", "Paired 24 December 2026", "Not connected", "Paired 24 December 2026"]);
+  await page.locator(".ph-remove").nth(1).click();
+  assert.equal(await page.textContent("#ph-gone-title"), "Remove Tablet?");
+  assert.equal(await page.evaluate(() => document.activeElement.id), "ph-gone-no");
+  await page.keyboard.press("Escape");
+  assert.deepEqual(await calls(page, "phones_remove"), []);
+  await page.locator(".ph-remove").nth(1).click();
+  await click(page, "#ph-gone-yes");
+  assert.deepEqual(await calls(page, "phones_remove"), [{ id: "b".repeat(64) }]);
+});
+
+test("a device is renamed, and a name in use is refused", PAIR, async (page) => {
+  await go(page);
+  await page.locator(".ph-rename").nth(1).click();
+  assert.equal(await page.inputValue("#ph-name"), "Tablet");
+  await page.fill("#ph-name", "Phone");
+  await page.keyboard.press("Enter");
+  await settle(page);
+  assert.equal(await page.textContent("#ph-name-no"), "Phone is already used for another device.");
+  await page.fill("#ph-name", "Kitchen");
+  await click(page, "#ph-name-save");
+  assert.deepEqual(await page.$$eval(".ph-name", (n) => n.map((x) => x.textContent)), ["Phone", "Kitchen"]);
+});
+
+test("a second Phone is told apart before it is allowed", PAIR, async (page) => {
+  await go(page);
+  await page.evaluate(() => window.__phones.ask("Phone", false, "Phone 2"));
+  await settle(page);
+  assert.equal(await page.textContent("#ph-ask-text"),
+    "A phone or tablet showed the code. Allow it only if it is yours.");
+  assert.equal(await page.textContent("#ph-ask-same"),
+    "You already have a device called Phone. This one becomes Phone 2.");
+});
+
+test("a question comes before whatever was open", PAIR, async (page) => {
+  await go(page);
+  for (const [opens, dialog] of [[".ph-remove", "ph-gone"], [".ph-rename", "ph-naming"]]) {
+    await page.locator(opens).nth(1).click();
+    assert.ok(await shows(page, dialog));
+    await page.evaluate(() => window.__phones.ask("Phone", false, "Phone 2"));
+    await settle(page);
+    assert.ok(!(await shows(page, dialog)));
+    assert.equal(await page.evaluate(() => document.activeElement.id), "ph-deny");
+    await click(page, "#ph-deny");
+  }
+});
+
+test("an empty name gives a device its own back, and the focus stays where it was", {
+  rule: true, phones: [{ id: "a".repeat(64), name: "Phone" }, { id: "b".repeat(64), name: "Kitchen", own: "Tablet" }],
+}, async (page) => {
+  await go(page);
+  const at = () => page.evaluate(() => document.activeElement.getAttribute("aria-label"));
+  await page.locator(".ph-rename").nth(1).click();
+  assert.equal(await page.textContent("#ph-name-own"), "It calls itself Tablet. Leave this empty to use that name.");
+  await page.fill("#ph-name", "");
+  await page.keyboard.press("Enter");
+  await settle(page);
+  assert.deepEqual(await calls(page, "phones_rename"), [{ id: "b".repeat(64), name: "" }]);
+  assert.deepEqual(await page.$$eval(".ph-name", (n) => n.map((x) => x.textContent)), ["Phone", "Tablet"]);
+  assert.equal(await at(), "Rename Tablet");
+  // Another battery is no reason to lose it either.
+  await page.evaluate(() => window.__phones.charge(0, 79));
+  await settle(page);
+  assert.equal(await at(), "Rename Tablet");
+});
+
+test("one device that was renamed can get its own name back", {
+  rule: true, phones: [{ name: "Kitchen", own: "Phone" }],
+}, async (page) => {
+  await go(page);
+  assert.equal(await page.locator(".ph-rename").count(), 1);
+  assert.equal(await page.textContent(".ph-row small"), "Paired 24 Dec 2026 \u00b7 Connected");
+});
+
 test("Ring calls the phone and says that it rings", { rule: true, phones: [{}] }, async (page) => {
   await go(page);
   assert.ok(!(await shows(page, "ph-ring")));
@@ -585,6 +687,43 @@ test("other pages still switch", {}, async (page) => {
     await settle(page);
     await page.screenshot({ path: path.join(OUT, scheme, "pc-phones-allow-waited.png") });
     await page.context().close();
+  }
+  // Several devices: the list, and each window over it.
+  const id = (n) => String(n).repeat(64);
+  const LONG = "Workshop computer upstairs tablet two";
+  for (const scheme of ["dark", "black", "light"]) {
+    const TWO = [{ id: id(1), name: "Phone", battery: 80 }, { id: id(2), name: "Phone 2", own: "Phone", connected: false }];
+    for (const [name, phones, act, viewport] of [
+      ["phones-one", [{ id: id(1), name: "Phone", battery: 80 }], null],
+      ["phones-one-renamed", [{ id: id(1), name: "Kitchen", own: "Phone" }], null],
+      ["phones-two-same-name", TWO, null],
+      ["phones-two-long", [TWO[0], { id: id(2), name: LONG, battery: 7 }], null],
+      ["phones-two-narrow", [TWO[0], { id: id(2), name: LONG, battery: 7 }], null, { width: 680, height: 440 }],
+      ["phones-eight", Array.from({ length: 8 }, (_, i) => (
+        { id: id(i), name: i === 3 ? LONG : "Device " + (i + 1), connected: i % 3 === 0, battery: i ? 40 + i : null })), null,
+        { width: 780, height: 1040 }],
+      ["phones-rename", TWO, (page) => page.locator(".ph-rename").nth(1).click()],
+      ["phones-rename-taken", TWO, async (page) => {
+        await page.locator(".ph-rename").nth(1).click();
+        await page.fill("#ph-name", "Phone");
+        await page.keyboard.press("Enter");
+      }],
+      ["phones-remove", [TWO[0], { id: id(2), name: LONG }], (page) => page.locator(".ph-remove").nth(1).click()],
+      ["phones-ask-same-name", [TWO[0]], (page) => page.evaluate(() => window.__phones.ask("Phone", false, "Phone 2"))],
+    ]) {
+      const page = await open(browser, "index.html", { config: { phones: { rule: true, phones } }, scheme,
+        viewport: viewport || { width: 780, height: 600 }, scale: 1.5 });
+      await go(page);
+      if (act) await act(page);
+      await settle(page);
+      await page.mouse.move(1, 1);
+      await page.screenshot({ path: path.join(OUT, scheme, name + ".png") });
+      if (page.problems.length) {
+        failed += 1;
+        console.log(page.problems.join("\n"));
+      }
+      await page.context().close();
+    }
   }
   await browser.close();
   console.log("pictures in " + OUT);

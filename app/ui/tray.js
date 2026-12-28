@@ -11,6 +11,10 @@
   let state = null;
   let dragging = false;
   let note = "";
+  let shownId = null; // stays the same while the window is open, whatever plays or connects
+  let asks = 0; // numbers the questions: only the answer to the last one counts
+  let drawn = ""; // what is in that list
+  let list = ""; // the list that is open: "devices", "send" or none
 
   const shown = () => !tray.hidden;
 
@@ -21,10 +25,13 @@
     if (shown() && state) fit();
   }
 
+  // Words that name a device are only for two or more.
+  const several = () => !!state.devices && state.devices.length > 1;
+
   // Why the phone cannot be told anything, or "".
   function away() {
     if (!state.paired) return "Pair your phone in Settings.";
-    if (!state.connected) return "Phone not connected.";
+    if (!state.connected) return several() ? state.name + " is not connected." : "Phone not connected.";
     return "";
   }
 
@@ -48,10 +55,13 @@
     const open = send.state === "waiting" || send.state === "moving";
     const percent = send.total ? Math.floor((100 * send.done) / send.total) : 0;
     const name = send.name;
+    const to = send.to ? " to " + send.to : "";
+    const wait = (send.to ? send.there : state.connected) ? ""
+      : "Waiting for " + (send.to || "the phone") + " to come back";
     $("t-file-text").textContent = {
-      waiting: state.connected ? "Sending " + name : "Waiting for the phone to come back",
-      moving: state.connected ? "Sending " + name + ", " + percent + "%" : "Waiting for the phone to come back",
-      done: "Sent " + name,
+      waiting: wait || "Sending " + name + to,
+      moving: wait || "Sending " + name + to + ", " + percent + "%",
+      done: "Sent " + name + to,
       cancelled: "Stopped sending " + name,
       failed: name + " could not be read",
     }[send.state];
@@ -60,8 +70,85 @@
     $("t-file-bar").value = percent;
   }
 
+  function rows(devices, second, pick) {
+    // Made again only when it differs: a press that is under way must not lose its button.
+    const key = JSON.stringify([list, shownId, devices]);
+    if (key === drawn) return;
+    drawn = key;
+    const at = [...$("t-devices-rows").children].indexOf(document.activeElement);
+    $("t-devices-rows").replaceChildren(...devices.map((d) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      const name = document.createElement("span");
+      name.textContent = d.name;
+      const small = document.createElement("small");
+      small.textContent = second(d);
+      b.append(name, small);
+      if (list === "devices") b.setAttribute("aria-pressed", String(d.id === shownId));
+      b.addEventListener("click", () => pick(d));
+      return b;
+    }));
+    // Drawn again while the keyboard was in it.
+    if (at >= 0) $("t-devices-rows").children[Math.min(at, devices.length - 1)].focus();
+  }
+
+  const there = (d) => (d.connected ? "Connected" : "Not connected");
+  const gets = (d) => (d.connected ? "Connected" : "Gets it when it is back");
+
+  function renderList() {
+    if (!several()) list = "";
+    $("t-devices").hidden = !list;
+    $("t-pick").setAttribute("aria-expanded", String(list === "devices"));
+    const sends = list === "send";
+    $("t-devices").setAttribute("aria-label", sends ? "Send to" : "Devices");
+    $("t-devices-title").textContent = sends ? "Send to" : "";
+    $("t-devices-title").hidden = $("t-devices-cancel").hidden = !sends;
+    if (list === "devices") rows(state.devices, there, (d) => choose(d.id));
+    // The one shown comes first.
+    const first = (d) => (d.id === shownId ? 0 : 1);
+    if (sends) rows([...state.devices].sort((a, b) => first(a) - first(b)), gets, sendTo);
+  }
+
+  function open(which) {
+    const had = $("t-devices").contains(document.activeElement);
+    const from = list === "send" ? "t-send" : "t-pick";
+    list = which;
+    renderList();
+    if (list) ($("t-devices-rows").querySelector("[aria-pressed=true]") || $("t-devices-rows").firstChild).focus();
+    else if (had) $(from).focus();
+    fit();
+  }
+
+  // Closed without a choice.
+  function leave(next = "") {
+    const sends = list === "send";
+    open(next);
+    if (sends) run("tray_send_to", { id: null });
+  }
+
+  async function sendTo(device) {
+    open("");
+    if ((await run("tray_send_to", { id: device.id })) === "transfer") tap("On " + device.name);
+  }
+
+  const tap = (where) => say(where + ", open Tether, Clipboard, and tap Transfer.");
+
+  async function choose(id) {
+    asks += 1; // an answer on its way is about the one before
+    shownId = id;
+    open("");
+    await run("tray_choose", { id });
+    // It is shown also when it could not be saved.
+    if (note) await load();
+  }
+
   function render() {
     if (!state || !shown()) return;
+    $("t-pick").hidden = !several();
+    renderList();
+    $("t-playing").hidden = !state.playing;
+    $("t-playing-text").textContent = state.playing ? state.playing.name + " is playing." : "";
+    $("t-ring-text").textContent = several() ? "Ring " + state.name : "Ring my phone";
     const why = away();
     $("t-name").textContent = state.name || "No phone paired";
     $("t-dot").className = "dot" + (state.connected ? " ok" : "");
@@ -87,15 +174,18 @@
     const audio = state.audio;
     $("t-audio").disabled = !audio.chosen;
     $("t-audio").setAttribute("aria-checked", String(audio.chosen && !audio.paused));
-    $("t-audio-state").textContent = audio.chosen ? audio.text : "Choose your phone in Settings";
+    $("t-audio-state").textContent = !audio.chosen ? "Choose your phone in Settings"
+      : (audio.device ? audio.device + ": " : "") + audio.text;
     $("t-reconnect").hidden = !audio.can_reconnect;
 
     $("t-sync").setAttribute("aria-checked", String(state.sync));
-    $("t-sync-state").textContent = !state.sync ? "Off" : state.connected ? "On" : "On, waiting for the phone";
+    $("t-sync-state").textContent = !state.sync ? "Off" : state.connected ? "On"
+      : "On, waiting for " + (several() ? state.name : "the phone");
 
     $("t-ring").disabled = !!why;
-    // A file goes through the shared history, so it needs sync and a phone.
-    $("t-send").disabled = !!why || !state.sync;
+    // A file goes through the shared history, so it needs sync and a phone; with several,
+    // the one that is shown need not be the one that gets it.
+    $("t-send").disabled = (!several() && !!why) || !state.sync;
     $("t-send").title = !state.sync ? "Turn on clipboard sync to send files" : "";
     showSend(state.send);
     say(note);
@@ -103,7 +193,11 @@
   }
 
   async function load() {
-    state = await invoke("tray_state");
+    const mine = ++asks;
+    const next = await invoke("tray_state", { id: shownId });
+    if (mine !== asks) return;
+    state = next;
+    shownId = state.id || null;
     render();
   }
 
@@ -119,7 +213,7 @@
     }
   }
 
-  const media = (action) => run("phone_sound_do", { action });
+  const media = (action) => run("phone_sound_do", { id: shownId, action });
 
   $("t-prev").addEventListener("click", () => media({ do: "previous" }));
   $("t-play").addEventListener("click", () => media({ do: "play_pause" }));
@@ -141,20 +235,27 @@
   $("t-sync").addEventListener("click", () =>
     run("set_clipboard_option", { name: "sync", value: $("t-sync").getAttribute("aria-checked") !== "true" }));
   $("t-ring").addEventListener("click", async () => {
-    if ((await run("phones_ring", { id: state.id })) === true) say("Ringing your phone.");
-    else if (!note) say("The phone could not be rung.");
+    const name = several() ? state.name : "";
+    if ((await run("phones_ring", { id: state.id })) === true) say("Ringing " + (name || "your phone") + ".");
+    else if (!note) say((name || "The phone") + " could not be rung.");
   });
   $("t-send").addEventListener("click", async () => {
-    if ((await run("tray_send_file")) === "transfer") say("On your phone, open Tether, Clipboard, and tap Transfer.");
+    const answer = await run("tray_send_file");
+    if (answer === "transfer") tap("On your phone");
+    if (answer === "choose") open("send");
   });
   $("t-file-stop").addEventListener("click", () => run("tray_stop_send"));
+  $("t-pick").addEventListener("click", () => leave(list === "devices" ? "" : "devices"));
+  $("t-devices-cancel").addEventListener("click", () => leave());
+  $("t-playing-show").addEventListener("click", () => choose(state.playing.id));
   $("t-settings").addEventListener("click", () => run("tray_settings"));
   $("t-history").addEventListener("click", () => run("tray_history"));
 
   document.addEventListener("keydown", (e) => {
     if (shown() && e.key === "Escape") {
       e.preventDefault();
-      invoke("popup_hide");
+      if (list) leave();
+      else invoke("popup_hide");
     }
   });
 
@@ -168,6 +269,8 @@
     await listen("tray-show", async () => {
       dragging = false;
       note = "";
+      shownId = null;
+      list = "";
       height = 0;
       view(true);
       await load();
