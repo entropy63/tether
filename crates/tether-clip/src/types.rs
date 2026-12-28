@@ -111,6 +111,8 @@ pub struct Item {
     pub from_phone: bool,
     /// The content is still on the other device and can be fetched with Transfer.
     pub away: bool,
+    /// The key of the device it is on. `None`: not known, or the content is here.
+    pub home: Option<String>,
     /// Small PNG, images only.
     pub thumb: Option<std::sync::Arc<Vec<u8>>>,
 }

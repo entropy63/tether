@@ -11,6 +11,7 @@
   let explaining = false; // showing what the firewall rule is, before adding it
   let onPage = false;
   let asked = null; // the id of the question on screen
+  let waited = false; // its Allow did not work at first
   let sent = 0; // numbers the requests, so a late answer cannot undo a newer one
   let taken = 0;
   let seconds = 0;
@@ -252,6 +253,11 @@
     $("ph-tv-missing").hidden = !tv.missing;
   }
 
+  // Rust decides both; the page only says so.
+  const WAIT = "This PC was just used from a phone, so Allow does not work yet. " +
+    "It will in half a minute at most. Press it here on the PC: a phone cannot.";
+  const HERE = "Press Allow here on the PC: a phone cannot.";
+
   function renderQuestion() {
     const q = onPage ? view.question : null;
     $("ph-ask").hidden = !q;
@@ -259,7 +265,12 @@
       asked = null;
       return;
     }
-    if (q.id === asked) return;
+    const again = q.id === asked;
+    waited = q.wait || (again && waited);
+    $("ph-yes").disabled = q.wait;
+    $("ph-ask-wait").hidden = !waited;
+    $("ph-ask-wait").textContent = !waited ? "" : q.wait ? WAIT : HERE;
+    if (again) return;
     asked = q.id;
     $("ph-ask-title").textContent = "Allow " + q.name + "?";
     // Enter pressed out of habit must not let a phone in.
@@ -321,7 +332,7 @@
     } else if (e.key === "Tab") {
       // Keep the focus inside the box.
       e.preventDefault();
-      $(document.activeElement === $("ph-deny") ? "ph-yes" : "ph-deny").focus();
+      $(document.activeElement === $("ph-deny") && !$("ph-yes").disabled ? "ph-yes" : "ph-deny").focus();
     }
   });
   $("ph-remove-rule").addEventListener("click", () => call("phones_remove_rule", {}, $("ph-remove-rule")));

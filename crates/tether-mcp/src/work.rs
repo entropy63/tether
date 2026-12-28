@@ -156,7 +156,14 @@ impl<M: Machine, A: Around> Works for Work<M, A> {
             Call::OpenApp { id } => {
                 const NONE: &str = "There is no such app. list_apps lists the apps and their ids.";
                 let name = self.apps()?.into_iter().find(|a| a.id == id).ok_or(NONE)?.name;
-                self.run(Command::OpenApp { id }, NONE)?;
+                let open = Command::OpenApp { id };
+                self.controller.run(&open).map_err(|e| match e {
+                    CommandError::Invalid => NONE,
+                    CommandError::Unavailable => {
+                        "Not now: this PC is locked, or it asks the person whether a new phone may pair."
+                    }
+                    CommandError::Failed => "Windows did not do that.",
+                })?;
                 done(format!("opened {}", short(&name)))
             }
             Call::SetDisplayScale { percent, screen, keep } => self.scale(percent, screen, keep),
@@ -514,7 +521,11 @@ impl<M: Machine, A: Around> Work<M, A> {
         let file = files::may_send(path, &self.around.own_folders()).map_err(refused)?;
         let true_name = short(&file.file_name().unwrap_or_default().to_string_lossy());
         let now = self.around.send_file(&file).map_err(|words| refused(&words))?;
-        let how = if now { "The phone is fetching it." } else { "It is in the phone's clipboard list, to be fetched." };
+        let how = if now {
+            "The phone fetches it now, or when it is back."
+        } else {
+            "It is in the phone's clipboard list, to be fetched."
+        };
         done_with(format!("sent {true_name} to the phone"), json!({ "done": true, "how": how }))
     }
 

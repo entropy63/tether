@@ -45,6 +45,10 @@ pub trait Handler: Send + Sync + 'static {
     fn state(&self) -> State;
     /// `command` has already passed [`Command::is_valid`].
     fn run(&self, command: &Command) -> Result<(), CommandError>;
+    /// As [`Handler::run`], for one that asks which phone it was.
+    fn run_for(&self, _phone: Fingerprint, command: &Command) -> Result<(), CommandError> {
+        self.run(command)
+    }
     fn pc_name(&self) -> String;
     /// Network cards to wake, preferably the one the phone reached (`reached`).
     fn wake_targets(&self, reached: Ipv4Addr) -> Vec<WakeTarget>;
@@ -677,7 +681,7 @@ fn state_for(shared: &Shared, phone: Fingerprint) -> State {
 }
 
 fn run(shared: &Shared, phone: Fingerprint, command: &Command) -> Response {
-    let result = if command.is_valid() { shared.handler.run(command) } else { Err(CommandError::Invalid) };
+    let result = if command.is_valid() { shared.handler.run_for(phone, command) } else { Err(CommandError::Invalid) };
     match result {
         Ok(()) => {
             log::info!("link: did {}", name_of(command));

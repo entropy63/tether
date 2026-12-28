@@ -9,9 +9,11 @@ use std::time::Duration;
 use serde_json::Value;
 use tauri::{AppHandle, Manager};
 use tether_clip::{Limits, Store};
+use tether_link::Fingerprint;
 use tether_sync::{Effects, Hub, Library, Sending, Sent, Transfer};
 
 use crate::history::{limits, now_ms, Clip};
+use crate::phones::Phones;
 use crate::{commands, popup, reading, App};
 
 /// While a transfer moves, the popup is told at most this often.
@@ -38,10 +40,17 @@ impl Library for AppLibrary {
     }
 }
 
+/// The last file sent from the phone controls, and the device it is for.
+#[derive(Clone)]
+struct Last {
+    id: String,
+    name: String,
+    to: Fingerprint,
+}
+
 pub struct Sync {
     hub: Hub<AppLibrary>,
-    /// The last file sent from the phone controls: its id and name.
-    sent: Mutex<Option<(String, String)>>,
+    sent: Mutex<Option<Last>>,
     /// A progress update is already on its way to the popup.
     drawing: AtomicBool,
 }
@@ -53,10 +62,10 @@ pub fn start(app: &AppHandle, folder: PathBuf, on: bool) {
     app.manage(Sync { hub, sent: Mutex::default(), drawing: AtomicBool::new(false) });
 }
 
-/// One message from a paired phone. May block for most of a minute.
-pub fn handle(app: &AppHandle, body: Value) -> Option<Value> {
+/// One message from this paired phone. May block for most of a minute.
+pub fn handle(app: &AppHandle, phone: Fingerprint, body: Value) -> Option<Value> {
     let sync = app.try_state::<Sync>()?;
-    let (reply, effects) = sync.hub.handle(body, now_ms);
+    let (reply, effects) = sync.hub.handle(phone, body, now_ms);
     act(app, &sync, effects);
     Some(reply)
 }
@@ -111,45 +120,54 @@ pub fn set_on(app: &AppHandle, on: bool) {
     popup::history_changed(app);
 }
 
-/// Transfer was pressed on an item whose content is on the phone.
+/// Transfer was pressed on an item whose content is on a phone.
 pub fn fetch(app: &AppHandle, id: &str) -> Result<(), String> {
-    let asked = app.try_state::<Sync>().is_some_and(|s| s.hub.want(id));
+    let paired = app.try_state::<Phones>().map(|p| p.paired()).unwrap_or_default();
+    let asked = app.try_state::<Sync>().is_some_and(|s| s.hub.want(id, &paired));
     if !asked {
-        return Err("This cannot be fetched. Check that sync is on.".into());
+        return Err("This cannot be fetched. Check that sync is on and a phone is paired.".into());
     }
     popup::history_changed(app);
     Ok(())
 }
 
-/// Have the phone fetch a one-file item at once. `false` when the phone app cannot:
-/// it has the item with a Transfer button all the same.
-pub fn send(app: &AppHandle, id: &str, name: String) -> bool {
+/// Have the device `to` fetch a one-file item, at once or when it is back. `false` when its
+/// app cannot: it has the item with a Transfer button all the same.
+pub fn send(app: &AppHandle, to: Fingerprint, id: &str, name: String) -> bool {
     let Some(sync) = app.try_state::<Sync>() else { return false };
-    let offered = sync.hub.offer(id);
+    let offered = sync.hub.offer(to, id);
     let mut sent = sync.sent.lock().unwrap_or_else(|p| p.into_inner());
-    *sent = offered.then(|| (id.to_owned(), name));
+    *sent = offered.then(|| Last { id: id.to_owned(), name, to });
     offered
 }
 
-/// The name of the last file sent, and how far it has got.
-pub fn sending(app: &AppHandle) -> Option<(String, Sent)> {
+/// The name of the last file sent, the device it is for, and how far it has got.
+pub fn sending(app: &AppHandle) -> Option<(String, Fingerprint, Sent)> {
     let sync = app.try_state::<Sync>()?;
     let sent = sync.sent.lock().unwrap_or_else(|p| p.into_inner());
-    let (id, name) = sent.as_ref()?;
-    Some((name.clone(), sync.hub.sending(id)?))
+    let Last { id, name, to } = sent.as_ref()?;
+    Some((name.clone(), *to, sync.hub.sending(*to, id)?))
 }
 
 /// Stop the send, or forget one that has ended.
 pub fn stop_send(app: &AppHandle) {
     let Some(sync) = app.try_state::<Sync>() else { return };
     let last = sync.sent.lock().unwrap_or_else(|p| p.into_inner()).clone();
-    let Some((id, _)) = last else { return };
-    if sync.hub.sending(&id).is_some_and(|s| matches!(s.state, Sending::Waiting | Sending::Moving)) {
-        sync.hub.withdraw(&id);
+    let Some(Last { id, to, .. }) = last else { return };
+    if sync.hub.sending(to, &id).is_some_and(|s| matches!(s.state, Sending::Waiting | Sending::Moving)) {
+        sync.hub.withdraw(to, &id);
     } else {
         *sync.sent.lock().unwrap_or_else(|p| p.into_inner()) = None;
     }
     popup::phone_changed(app);
+}
+
+/// This phone was removed: nothing waits for it any more. Waits for nothing itself.
+pub fn forget(app: &AppHandle, phone: Fingerprint) {
+    if let Some(sync) = app.try_state::<Sync>() {
+        sync.hub.forget(phone);
+    }
+    popup::history_changed(app);
 }
 
 pub fn stop(app: &AppHandle, id: &str) {

@@ -257,9 +257,10 @@
       </div>
       <p class="note err" id="ph-error" role="alert" hidden></p>
       <div class="scrim ph-ask" id="ph-ask" hidden>
-        <div class="dialog" role="alertdialog" aria-modal="true" aria-labelledby="ph-ask-title" aria-describedby="ph-ask-text">
+        <div class="dialog" role="alertdialog" aria-modal="true" aria-labelledby="ph-ask-title" aria-describedby="ph-ask-text ph-ask-wait">
           <h2 id="ph-ask-title"></h2>
           <p id="ph-ask-text">A phone showed the code. Allow it only if it is yours.</p>
+          <p id="ph-ask-wait" aria-live="polite" hidden></p>
           <div class="btns">
             <button type="button" class="bt" id="ph-deny">Don&#8217;t allow</button>
             <button type="button" class="bt pri" id="ph-yes">Allow</button>

@@ -393,7 +393,7 @@ impl Replica {
         let id = &change.id;
         Ok(match body {
             _ if store.has(id) => Some(Arrived::Nothing),
-            ChangeBody::Files { .. } => Some(Arrived::Away { thumb: Vec::new() }),
+            ChangeBody::Files { .. } => Some(Arrived::Away { thumb: Vec::new(), home: None }),
             ChangeBody::Text { hash, .. } | ChangeBody::Image { hash, .. } if store.find_hash(hash).is_some() => {
                 Some(Arrived::Nothing)
             }
@@ -411,7 +411,7 @@ impl Replica {
                 };
                 if *len > wire::AUTO_IMAGE || self.hold_pictures {
                     let thumb = if wire::is_thumb(&small) { small } else { Vec::new() };
-                    Some(Arrived::Away { thumb })
+                    Some(Arrived::Away { thumb, home: None })
                 } else {
                     let png = self.get_whole(link, id, Part::Image, now)?;
                     wire::picture(png, small).filter(|c| content_hash(c) == *hash).map(Arrived::Full)

@@ -58,9 +58,29 @@ fn the_tools_of_the_design_are_all_there_each_with_its_switch() {
 fn what_the_design_never_allows_is_not_in_the_list() {
     for action in ACTIONS {
         for never in [
-            "mouse", "key_", "keyboard", "type", "touch", "gamepad", "camera", "preview", "pair", "firewall",
-            "setting", "wipe", "clear", "delete", "remove", "add_", "copy", "paste", "size", "resolution", "shape",
-            "width", "height",
+            "mouse",
+            "key_",
+            "keyboard",
+            "type",
+            "touch",
+            "gamepad",
+            "camera",
+            "preview",
+            "pair",
+            "firewall",
+            "setting",
+            "wipe",
+            "clear",
+            "delete",
+            "remove",
+            "add_",
+            "copy",
+            "paste",
+            "size",
+            "resolution",
+            "shape",
+            "width",
+            "height",
         ] {
             assert!(!action.id.contains(never), "{} is one of the things that are never there", action.id);
             let field = action.fields.iter().find(|f| f.name.contains(never));

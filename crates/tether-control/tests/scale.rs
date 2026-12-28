@@ -122,7 +122,9 @@ fn watch(rig: &Rig) {
 #[test]
 fn a_scale_not_kept_before_a_size_comes_back_with_the_screens_own() {
     // Another scale for the size, or none.
-    for (another, sets) in [(None, vec!["scale 0 0 125"]), (Some(175), vec!["scale 0 0 125", "scale 0 0 175", "scale 0 0 125"])] {
+    for (another, sets) in
+        [(None, vec!["scale 0 0 125"]), (Some(175), vec!["scale 0 0 125", "scale 0 0 175", "scale 0 0 125"])]
+    {
         for seen in [true, false] {
             let mut rig = quick();
             *rig.app.size.lock().unwrap() = Some(true);
@@ -151,7 +153,10 @@ fn a_scale_not_kept_before_a_size_comes_back_with_the_screens_own() {
     watch(&rig);
     assert_eq!(scale(&mut rig).undo.map(|u| u.percent), Some(150));
     wait_until(|| rig.pc.input().len() == 2);
-    assert_eq!((rig.pc.take_input(), told(&rig)), (vec!["scale 0 0 125".into(), "scale 0 0 150".into()], (vec![], vec![])));
+    assert_eq!(
+        (rig.pc.take_input(), told(&rig)),
+        (vec!["scale 0 0 125".into(), "scale 0 0 150".into()], (vec![], vec![]))
+    );
 }
 
 /// N10: between looking and setting, the size may have gone back.

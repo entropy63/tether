@@ -110,7 +110,7 @@
     phones_leave: () => commands.phones_cancel(),
     phones_answer({ id, allow }) {
       const asked = state.question;
-      if (!asked || asked.id !== id) return view();
+      if (!asked || asked.id !== id || (allow && asked.wait)) return view();
       state.question = null;
       if (allow) state.phones.push(phone({ name: asked.name }));
       return view();
@@ -218,9 +218,15 @@
       window.__mock.emit("phones", null);
     },
     // A phone has shown the right code and waits for the person.
-    ask(name) {
+    // `wait`: one that is paired already has just used the PC.
+    ask(name, wait = false) {
       state.code = null;
-      state.question = { id: ++questions, name };
+      state.question = { id: ++questions, name, wait };
+      window.__mock.emit("phones", null);
+    },
+    // That was long enough ago.
+    waited() {
+      state.question.wait = false;
       window.__mock.emit("phones", null);
     },
     // Nobody answered in time.

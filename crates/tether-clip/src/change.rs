@@ -114,7 +114,8 @@ pub enum Arrived {
     /// Complete: text or picture.
     Full(Content),
     /// The content stays on the other device (files, big pictures); `thumb` may be empty.
-    Away { thumb: Vec<u8> },
+    /// `home` is the key of that device, where there can be more than one.
+    Away { thumb: Vec<u8>, home: Option<String> },
     /// Nothing came: fine when the item is already here.
     Nothing,
 }

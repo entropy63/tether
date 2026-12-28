@@ -157,6 +157,11 @@ struct Slot {
     plugging: Option<Plugging>,
     /// A thread waits for the phone to come back.
     waiting: bool,
+    /// How many questions are open that no phone may answer: some programs make clicks and
+    /// keys of a controller.
+    resting: u32,
+    /// When anything was last pressed on it. What is held is said again all the time.
+    acted: Option<Instant>,
     /// Tether is ending.
     closed: bool,
     /// Whether the PC was locked, and when that was asked.
@@ -339,10 +344,14 @@ impl Seats {
                 locked
             }
         };
+        let resting = slot.resting > 0;
+        let state = PadState { buttons: state.buttons & !LEAVE, ..*state };
+        if !resting && state != PadState::default() {
+            slot.acted = Some(now);
+        }
         let seated = slot.of(phone, connection).ok_or(PadNo::Taken)?;
         seated.heard = now;
-        let done =
-            if locked { seated.let_go() } else { seated.set(&PadState { buttons: state.buttons & !LEAVE, ..*state }) };
+        let done = if locked || resting { seated.let_go() } else { seated.set(&state) };
         if locked {
             seated.pad.hush();
         }
@@ -368,6 +377,24 @@ impl Seats {
             return Err(PadNo::Failed);
         }
         Ok(seated.rest)
+    }
+
+    /// Let go of everything, and press nothing until [`Seats::rested`]. The controller stays in,
+    /// so no game loses it.
+    pub fn rest(&self) {
+        let mut slot = self.slot();
+        slot.resting += 1;
+        if slot.seated.as_mut().is_some_and(|s| s.let_go().is_err()) {
+            slot.seated = None;
+        }
+    }
+
+    pub fn rested(&self) {
+        self.slot().resting -= 1;
+    }
+
+    pub fn acted(&self) -> Option<Instant> {
+        self.slot().acted
     }
 
     /// The person closed the page.

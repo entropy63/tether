@@ -11,8 +11,8 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use tether_control::shape::{
-    guard, leave, Display, Layout, Lease, Left, Leftover, Look, Mode, Monitor, Options, Placed, Refused, Shaper, Size, Sizes, Told,
-    Waits, Wish,
+    guard, leave, Display, Layout, Lease, Left, Leftover, Look, Mode, Monitor, Options, Placed, Refused, Shaper, Size,
+    Sizes, Told, Waits, Wish,
 };
 use tether_link::screen::{PcSize, PhoneShape, ScreenAsk, ScreenNo, ScreenSource, ShapeNow};
 use tether_link::Handler;
@@ -24,7 +24,18 @@ const SIZE: PcSize = PcSize { width: 1920, height: 1080 };
 
 fn monitor(key: &str, x: i32, height: i32) -> Monitor {
     let region = [0, 0, 2560, height];
-    Monitor { key: key.into(), x, y: 0, width: 2560, height, signal: (2560, 1440), rate: 240_000, region, able: true, ..Monitor::default() }
+    Monitor {
+        key: key.into(),
+        x,
+        y: 0,
+        width: 2560,
+        height,
+        signal: (2560, 1440),
+        rate: 240_000,
+        region,
+        able: true,
+        ..Monitor::default()
+    }
 }
 
 /// What the pretend PC is like.
@@ -148,7 +159,8 @@ impl Pretend {
             if w.other_main {
                 (to[0].x, to[1].x) = (0, 2560);
             }
-            for (was, is) in w.now.iter().zip(&to).filter(|(was, is)| (was.width, was.height) != (is.width, is.height)) {
+            for (was, is) in w.now.iter().zip(&to).filter(|(was, is)| (was.width, was.height) != (is.width, is.height))
+            {
                 if let Some(look) = w.looks.iter_mut().find(|l| l.key == was.key && is.key == was.key) {
                     (look.percent, look.hdr) = (Some(100), look.hdr.map(|_| false));
                 }
@@ -534,7 +546,11 @@ fn alive(process: u32) -> bool {
         c
     };
     let said = String::from_utf8_lossy(&command.output().unwrap().stdout).into_owned();
-    if cfg!(windows) { said.contains(&process.to_string()) } else { !said.trim().is_empty() && !said.contains('Z') }
+    if cfg!(windows) {
+        said.contains(&process.to_string())
+    } else {
+        !said.trim().is_empty() && !said.contains('Z')
+    }
 }
 
 #[test]
@@ -1146,7 +1162,8 @@ fn for_a_while(rig: &Rig) -> Layout {
     rig.screens.world(|w| {
         // Windows has a scale of its own for that size.
         w.looks[1].percent = Some(110);
-        let own = Monitor { width: 1920, height: 1080, signal: (1920, 1080), region: [0, 0, 1920, 1080], ..w.now[1].clone() };
+        let own =
+            Monitor { width: 1920, height: 1080, signal: (1920, 1080), region: [0, 0, 1920, 1080], ..w.now[1].clone() };
         std::mem::replace(&mut w.now, vec![monitor("left", -2560, 1440), own])
     })
 }
@@ -1484,7 +1501,13 @@ fn another_monitors_size_for_a_while_is_not_saved_for_good() {
     let rig = kept_rig();
     let lease = rig.want();
     rig.screens.world(|w| w.saved = w.now.clone());
-    let theirs = Monitor { width: 1280, height: 720, signal: (1280, 720), region: [0, 0, 1280, 720], ..monitor("left", -1280, 1440) };
+    let theirs = Monitor {
+        width: 1280,
+        height: 720,
+        signal: (1280, 720),
+        region: [0, 0, 1280, 720],
+        ..monitor("left", -1280, 1440)
+    };
     rig.screens.world(|w| w.now[0] = theirs.clone());
     drop(lease);
     rig.pass(3_000);
@@ -1891,7 +1914,8 @@ fn what_the_owner_has_set_since_is_not_overwritten_by_a_note_that_is_left_over()
         let theirs = owner_sets(&rig);
         let bar = Arc::new(Mutex::new(Told::Stuck));
         let told = bar.clone();
-        let next = shaper(rig.dir.path(), "next", options(Arc::new(Instant::now)), move |how| *told.lock().unwrap() = how);
+        let next =
+            shaper(rig.dir.path(), "next", options(Arc::new(Instant::now)), move |how| *told.lock().unwrap() = how);
         rig.until("quiet", || next.runs() == (false, 0));
         assert_eq!(all_of_it(&rig), theirs, "{:?}", rig.done());
         assert!(!rig.record().contains("\"before\""), "the note goes");
@@ -2591,7 +2615,13 @@ fn a_size_waits_for_a_game_or_another_program_and_then_goes_back() {
         let ours = {
             rig.until_noted();
             rig.screens.world(|w| {
-                let other = Monitor { width: 1280, height: 720, signal: (1280, 720), region: [0, 0, 1280, 720], ..w.now[1].clone() };
+                let other = Monitor {
+                    width: 1280,
+                    height: 720,
+                    signal: (1280, 720),
+                    region: [0, 0, 1280, 720],
+                    ..w.now[1].clone()
+                };
                 std::mem::replace(&mut w.now[1], other)
             })
         };
@@ -3032,7 +3062,11 @@ fn a_look_that_is_not_told_when_the_monitor_returns_is_not_a_choice() {
         sized_given_up(&rig);
         let looks = rig.screens.world(|w| {
             let looks = w.looks.clone();
-            if all { w.looks.clear() } else { w.looks[1].percent = None }
+            if all {
+                w.looks.clear()
+            } else {
+                w.looks[1].percent = None
+            }
             looks
         });
         rig.shaper.look_again();
@@ -3170,7 +3204,9 @@ fn put_back_during_the_pause_the_waiting_size_does_not_come() {
 
 #[test]
 fn put_back_while_the_last_size_goes_the_next_one_does_not_come() {
-    for (wish, word) in [(Wish::Size(PcSize { width: 1280, height: 720 }), ShapeNow::Waiting), (PHONE.into(), ShapeNow::Failed)] {
+    for (wish, word) in
+        [(Wish::Size(PcSize { width: 1280, height: 720 }), ShapeNow::Waiting), (PHONE.into(), ShapeNow::Failed)]
+    {
         let rig = sized_rig(|_| {});
         let now = rig.now.clone();
         let options = Options { retry: Duration::from_millis(500), ..options(Arc::new(move || *now.lock().unwrap())) };
@@ -3622,7 +3658,10 @@ fn forgetting_beside_a_remote_desktop_does_not_leave_a_screen_as_the_phone_had_i
     let before = all_of_it(&rig);
     left_while_away(&rig);
     plug_in(&rig);
-    rig.screens.world(|w| w.now[1] = Monitor { width: 1280, height: 720, signal: (1280, 720), region: [0, 0, 1280, 720], ..w.now[1].clone() });
+    rig.screens.world(|w| {
+        w.now[1] =
+            Monitor { width: 1280, height: 720, signal: (1280, 720), region: [0, 0, 1280, 720], ..w.now[1].clone() }
+    });
     rig.shaper.look_again();
     rig.until_quiet();
     assert!(!rig.shaper.forget());

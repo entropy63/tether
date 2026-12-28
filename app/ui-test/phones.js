@@ -160,10 +160,10 @@ test("a missing rule is said, with the same Allow button", { phones: [{ connecte
   assert.ok(await shows(page, "ph-qr"));
 });
 
-const asked = async (page, name) => {
+const asked = async (page, name, wait = false) => {
   await go(page);
   await click(page, "#ph-show");
-  await page.evaluate((n) => window.__phones.ask(n), name);
+  await page.evaluate(([n, w]) => window.__phones.ask(n, w), [name, wait]);
   await settle(page);
 };
 
@@ -199,6 +199,53 @@ test("Enter, Escape and Don't allow all say no", { rule: true }, async (page) =>
   assert.deepEqual(await calls(page, "phones_answer"),
     [{ id: 1, allow: false }, { id: 2, allow: false }, { id: 3, allow: false }]);
   assert.ok(!(await shows(page, "ph-list")));
+});
+
+const focused = (page) => page.evaluate(() => document.activeElement.id);
+const WAIT = "This PC was just used from a phone, so Allow does not work yet. It will in half a minute at most. Press it here on the PC: a phone cannot.";
+const HERE = "Press Allow here on the PC: a phone cannot.";
+
+test("Allow waits after a phone has used the PC, says why, and works by itself afterwards", { rule: true }, async (page) => {
+  await asked(page, "Phone", true);
+  assert.ok(await page.isDisabled("#ph-yes"));
+  assert.equal(await page.textContent("#ph-ask-wait"), WAIT);
+  assert.ok(await page.isEnabled("#ph-deny"));
+  assert.equal(await focused(page), "ph-deny");
+  await page.keyboard.press("Tab");
+  assert.equal(await focused(page), "ph-deny", "the focus stays inside the box");
+  await page.evaluate(() => document.getElementById("ph-yes").click());
+  assert.deepEqual(await calls(page, "phones_answer"), []);
+  await page.evaluate(() => window.__phones.waited());
+  await settle(page);
+  assert.ok(await page.isEnabled("#ph-yes"));
+  assert.equal(await page.textContent("#ph-ask-wait"), HERE);
+  await page.keyboard.press("Tab");
+  assert.equal(await focused(page), "ph-yes");
+  await page.keyboard.press("Enter");
+  await settle(page);
+  assert.deepEqual(await calls(page, "phones_answer"), [{ id: 1, allow: true }]);
+  // The next question starts anew.
+  await page.evaluate(() => window.__phones.ask("Phone"));
+  await settle(page);
+  assert.ok(!(await shows(page, "ph-ask-wait")));
+  assert.ok(await page.isEnabled("#ph-yes"));
+});
+
+test("Don't allow works at once also while Allow waits", { rule: true }, async (page) => {
+  await asked(page, "Phone", true);
+  await click(page, "#ph-deny");
+  assert.deepEqual(await calls(page, "phones_answer"), [{ id: 1, allow: false }]);
+  assert.ok(!(await shows(page, "ph-ask")));
+});
+
+test("the keys for media and volume, which a phone has too, press nothing", { rule: true }, async (page) => {
+  await asked(page, "Phone");
+  await page.keyboard.press("Tab");
+  assert.equal(await focused(page), "ph-yes");
+  for (const key of ["MediaPlayPause", "MediaTrackNext", "AudioVolumeUp", "AudioVolumeMute"]) await page.keyboard.press(key);
+  await settle(page);
+  assert.deepEqual(await calls(page, "phones_answer"), []);
+  assert.ok(await shows(page, "ph-ask"));
 });
 
 test("an unanswered question goes away", { rule: true }, async (page) => {
@@ -530,6 +577,13 @@ test("other pages still switch", {}, async (page) => {
       viewport: { width: 780, height: 600 } });
     await asked(page, "Galaxy S23 Ultra");
     await page.screenshot({ path: path.join(OUT, scheme, "pc-phones-allow.png") });
+    await click(page, "#ph-deny");
+    await page.evaluate(() => window.__phones.ask("Galaxy S23 Ultra", true));
+    await settle(page);
+    await page.screenshot({ path: path.join(OUT, scheme, "pc-phones-allow-waits.png") });
+    await page.evaluate(() => window.__phones.waited());
+    await settle(page);
+    await page.screenshot({ path: path.join(OUT, scheme, "pc-phones-allow-waited.png") });
     await page.context().close();
   }
   await browser.close();

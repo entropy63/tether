@@ -287,13 +287,10 @@ impl Capture {
             video_device.CreateVideoProcessorInputView(&last, &enumerator, &in_desc, Some(&mut input))?;
             let mut out = Vec::with_capacity(RING);
             for _ in 0..RING {
-                let picture =
-                    texture(&device, width, height, DXGI_FORMAT_NV12, D3D11_BIND_RENDER_TARGET.0 as u32)?;
+                let picture = texture(&device, width, height, DXGI_FORMAT_NV12, D3D11_BIND_RENDER_TARGET.0 as u32)?;
                 let out_desc = D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC {
                     ViewDimension: D3D11_VPOV_DIMENSION_TEXTURE2D,
-                    Anonymous: D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC_0 {
-                        Texture2D: D3D11_TEX2D_VPOV { MipSlice: 0 },
-                    },
+                    Anonymous: D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC_0 { Texture2D: D3D11_TEX2D_VPOV { MipSlice: 0 } },
                 };
                 let mut view = None;
                 video_device.CreateVideoProcessorOutputView(&picture, &enumerator, &out_desc, Some(&mut view))?;

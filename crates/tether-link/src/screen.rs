@@ -220,7 +220,10 @@ pub enum End {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Packet {
     /// One H.264 picture (Annex B). A `key` one carries what a decoder needs to start.
-    Video { key: bool, data: Vec<u8> },
+    Video {
+        key: bool,
+        data: Vec<u8>,
+    },
     Notice(Notice),
     /// Where the mouse pointer is, in 65535ths of the screen; `None` when it is not
     /// on this screen. Apart from the video, so that moving it costs next to nothing.
@@ -358,7 +361,15 @@ impl ChildSource {
             child,
             told,
             packets,
-            info: ScreenInfo { screens: Vec::new(), screen: 0, width: 0, height: 0, fps: 0, shape: None, trial_left: None },
+            info: ScreenInfo {
+                screens: Vec::new(),
+                screen: 0,
+                width: 0,
+                height: 0,
+                fps: 0,
+                shape: None,
+                trial_left: None,
+            },
         };
         match source.packets.recv_timeout(START) {
             Ok(Packet::Info(info)) => source.info = info,
@@ -527,7 +538,15 @@ mod tests {
         let old: OldAsk = serde_json::from_str(&json).unwrap();
         assert_eq!(old, OldAsk { screen: Some(1), height: 720, fps: 30 });
 
-        let info = ScreenInfo { screens: vec![], screen: 0, width: 1544, height: 720, fps: 30, shape: Some(ShapeNow::Trial), trial_left: Some(14) };
+        let info = ScreenInfo {
+            screens: vec![],
+            screen: 0,
+            width: 1544,
+            height: 720,
+            fps: 30,
+            shape: Some(ShapeNow::Trial),
+            trial_left: Some(14),
+        };
         let json = serde_json::to_string(&info).unwrap();
         assert!(json.ends_with(r#""shape":"trial","trial_left":14}"#), "{json}");
         let old: OldInfo = serde_json::from_str(&json).unwrap();
@@ -544,7 +563,9 @@ mod tests {
 
     #[test]
     fn data_per_hour_stays_within_the_plan() {
-        let gb = |height, fps| f64::from(ScreenAsk { screen: None, height, fps, shape: None, size: None }.bitrate()) * 3600.0 / 8e9;
+        let gb = |height, fps| {
+            f64::from(ScreenAsk { screen: None, height, fps, shape: None, size: None }.bitrate()) * 3600.0 / 8e9
+        };
         assert!(gb(540, 10) < 0.25);
         assert!(gb(720, 15) < 0.7);
         assert!(gb(720, 30) < 1.2);

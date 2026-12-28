@@ -170,6 +170,10 @@ fn apps_are_listed_and_only_those_can_be_opened() {
     for id in ["Paint", "0000000000000000", "calc.exe", "https://example.com", "C:\\Windows\\System32\\cmd.exe"] {
         assert!(all.no("open_app", json!({ "id": id })).starts_with("There is no such app"), "{id}");
     }
+    // It is there, but not now: Claude must not take it for removed.
+    all.rig.pc.pc().front = Some(tether_link::types::Blocked::LockScreen);
+    assert!(all.no("open_app", json!({ "id": id("Paint") })).starts_with("Not now"));
+    all.rig.pc.pc().front = None;
     all.rig.hooks.admin.store(true, std::sync::atomic::Ordering::SeqCst);
     assert!(all.no("list_apps", json!({})).contains("administrator"));
 }

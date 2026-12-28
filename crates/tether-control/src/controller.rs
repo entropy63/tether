@@ -48,9 +48,9 @@ pub trait Hooks: Send + Sync + 'static {
     fn input_allowed(&self) -> bool {
         true
     }
-    /// Answer a clipboard sync message from a paired phone (see `tether-sync`).
+    /// Answer a clipboard sync message from this paired phone (see `tether-sync`).
     /// `None`: this app does not sync.
-    fn sync(&self, _body: Value) -> Option<Value> {
+    fn sync(&self, _phone: Fingerprint, _body: Value) -> Option<Value> {
         None
     }
     /// Whether phones may watch the screen now; `None` when this app cannot show it.
@@ -143,6 +143,8 @@ pub struct Options {
     /// How long after a phone's last word its gamepad stays plugged in when the link was
     /// lost, so that a short gap does not pause the game.
     pub pad_grace: Duration,
+    /// "Allow" for a new device does not count for this long after a phone has used the PC.
+    pub allow_after: Duration,
     /// Reading the Start menu and opening apps.
     pub apps: AppTimes,
     pub clock: Arc<dyn Fn() -> SystemTime + Send + Sync>,
@@ -165,6 +167,7 @@ impl Default for Options {
             scale_keep: Duration::from_secs(15),
             mixer_look: Duration::from_millis(500),
             pad_grace: Duration::from_secs(10),
+            allow_after: Duration::from_secs(30),
             apps: AppTimes::default(),
             clock: Arc::new(SystemTime::now),
         }
@@ -176,6 +179,8 @@ struct Slot {
     /// Bumped by every new or cancelled timer, so an older waiter leaves.
     generation: u64,
     timer: Option<Timer>,
+    /// The phone that set it. `None`: it was set on this PC.
+    by: Option<Fingerprint>,
 }
 
 /// So often, and with such a pause, is a scale put back that could not be at its time.
@@ -344,9 +349,27 @@ impl<M: Machine> Inner<M> {
         self.machine.has_apps() && self.may_input()
     }
 
-    /// Behind the lock screen nobody sees what starts.
+    /// Behind the lock screen nobody sees what starts. And a program could answer the question
+    /// that no phone may. Asked right before a start, which counts from here on.
     fn may_start(&self) -> bool {
-        self.may_open() && self.machine.input_blocked(false) != Some(Blocked::LockScreen)
+        self.may_open() && self.machine.input_blocked(false) != Some(Blocked::LockScreen) && self.input.starts_app()
+    }
+
+    /// Until this is dropped no phone presses anything here, and what they hold is let go.
+    fn rest(&self) -> Rest<'_, M> {
+        self.input.rest(&self.machine);
+        self.pads.rest();
+        Rest(self)
+    }
+}
+
+/// See [`Inner::rest`].
+struct Rest<'a, M: Machine>(&'a Inner<M>);
+
+impl<M: Machine> Drop for Rest<'_, M> {
+    fn drop(&mut self) {
+        self.0.input.rested();
+        self.0.pads.rested();
     }
 }
 
@@ -521,8 +544,23 @@ impl<M: Machine> Controller<M> {
         self.phone_sound().is_some_and(|s| self.inner.media.push(s.phone, action, self.inner.options.media_linger))
     }
 
-    /// The phone was removed: nothing of it stays pressed or waiting.
+    /// Drop the timer if this phone set it. Whether it did.
+    fn forget_timer_of(&self, phone: Fingerprint) -> bool {
+        let mut slot = lock(&self.inner.slot);
+        if slot.by != Some(phone) || slot.timer.is_none() {
+            return false;
+        }
+        slot.generation += 1;
+        slot.timer = None;
+        self.inner.slot_changed.notify_all();
+        true
+    }
+
+    /// The phone was removed: nothing of it stays pressed or waiting, and no timer of it runs.
     pub fn forget_phone(&self, phone: Fingerprint) {
+        if self.forget_timer_of(phone) {
+            self.inner.hooks.timer_changed();
+        }
         self.inner.input.release(&self.inner.machine, phone);
         self.inner.pads.forget(phone);
         self.inner.calls.forget(phone);
@@ -648,6 +686,13 @@ impl<M: Machine> Controller<M> {
         self.inner.start_menu.open(&self.app_shell(), &self.inner.options.apps, id, move || inner.may_start())
     }
 
+    /// For how long "Allow" for a new device does not count yet, because a phone has just used
+    /// this PC. It cannot grow while the question is open: nothing is taken from phones then.
+    pub fn allow_in(&self) -> Duration {
+        let acted = self.inner.input.acted().max(self.inner.pads.acted());
+        acted.map_or(Duration::ZERO, |at| self.inner.options.allow_after.saturating_sub(at.elapsed()))
+    }
+
     /// Whether anything of the Start menu is kept, and how many threads read it (for tests).
     #[doc(hidden)]
     pub fn start_menu_holds(&self) -> (bool, usize) {
@@ -681,12 +726,17 @@ impl<M: Machine> Controller<M> {
 
     /// As `Command::StartTimer`; gives the number of the new timer.
     pub fn start_timer(&self, minutes: u32, then: TimerAction) -> Result<u64, CommandError> {
+        self.start_timer_by(None, minutes, then)
+    }
+
+    fn start_timer_by(&self, by: Option<Fingerprint>, minutes: u32, then: TimerAction) -> Result<u64, CommandError> {
         let now = (self.inner.options.clock)();
         let total = Duration::from_secs(u64::from(minutes) * 60);
         let generation = {
             let mut slot = lock(&self.inner.slot);
             slot.generation += 1;
             slot.timer = Some(Timer::new(then, total, now));
+            slot.by = by;
             self.inner.slot_changed.notify_all();
             slot.generation
         };
@@ -803,8 +853,8 @@ fn wait_for_timer<M: Machine>(inner: &Arc<Inner<M>>, generation: u64) {
 }
 
 impl<M: Machine> Handler for Controller<M> {
-    fn sync(&self, _phone: Fingerprint, body: Value) -> Option<Value> {
-        self.inner.hooks.sync(body)
+    fn sync(&self, phone: Fingerprint, body: Value) -> Option<Value> {
+        self.inner.hooks.sync(phone, body)
     }
 
     fn state(&self) -> State {
@@ -857,11 +907,19 @@ impl<M: Machine> Handler for Controller<M> {
         let shape = ask.shape.filter(|_| self.match_shape() == Some(true));
         let size = ask.size.filter(|_| shape.is_none() && self.pc_size() == Some(true));
         let open = || self.inner.hooks.screen(&ScreenAsk { shape, size, ..*ask });
-        if shape.is_some() || size.is_some() { self.inner.with_another_size(open) } else { open() }
+        if shape.is_some() || size.is_some() {
+            self.inner.with_another_size(open)
+        } else {
+            open()
+        }
     }
 
     fn screen_sizes(&self, _phone: Fingerprint, screen: Option<u32>) -> Option<ScreenSizes> {
-        if self.pc_size() == Some(true) { self.inner.hooks.screen_sizes(screen) } else { None }
+        if self.pc_size() == Some(true) {
+            self.inner.hooks.screen_sizes(screen)
+        } else {
+            None
+        }
     }
 
     fn pad(
@@ -957,6 +1015,15 @@ impl<M: Machine> Handler for Controller<M> {
         Some((ring, self.inner.hooks.phone_audio_paused()))
     }
 
+    fn run_for(&self, phone: Fingerprint, command: &Command) -> Result<(), CommandError> {
+        match command {
+            Command::StartTimer { minutes, then } if command.is_valid() => {
+                self.start_timer_by(Some(phone), *minutes, *then).map(|_| ())
+            }
+            _ => self.run(command),
+        }
+    }
+
     fn run(&self, command: &Command) -> Result<(), CommandError> {
         if !command.is_valid() {
             return Err(CommandError::Invalid);
@@ -1038,6 +1105,9 @@ impl<M: Machine> Handler for Controller<M> {
     }
 
     fn approve_pairing(&self, name: &str) -> bool {
+        // The answer is for the person at the PC. A phone that is paired already must not be able
+        // to give it, and Windows cannot tell its clicks from real ones.
+        let _rest = self.inner.rest();
         // No lock is held here: the person may take a while.
         self.inner.hooks.approve_pairing(name)
     }

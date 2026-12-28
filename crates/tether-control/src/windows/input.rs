@@ -42,8 +42,8 @@ use windows::Win32::UI::Input::Pointer::{
     POINTER_FLAG_UP, POINTER_FLAG_UPDATE, POINTER_INFO, POINTER_TOUCH_INFO,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, GetForegroundWindow, GetSystemMetrics, GetWindowThreadProcessId, WindowFromPoint, PT_TOUCH, SM_SWAPBUTTON,
-    TOUCH_MASK_CONTACTAREA, TOUCH_MASK_ORIENTATION, TOUCH_MASK_PRESSURE,
+    GetCursorPos, GetForegroundWindow, GetSystemMetrics, GetWindowThreadProcessId, WindowFromPoint, PT_TOUCH,
+    SM_SWAPBUTTON, TOUCH_MASK_CONTACTAREA, TOUCH_MASK_ORIENTATION, TOUCH_MASK_PRESSURE,
 };
 
 fn mouse(dx: i32, dy: i32, data: i32, flags: MOUSE_EVENT_FLAGS) -> INPUT {
@@ -116,9 +116,8 @@ fn touch_screen() -> Option<HSYNTHETICPOINTERDEVICE> {
     DEVICE
         .get_or_init(|| {
             // SAFETY: asks for a device; it is never destroyed while in use.
-            let made = unsafe {
-                CreateSyntheticPointerDevice(PT_TOUCH, u32::from(MAX_FINGERS), POINTER_FEEDBACK_DEFAULT)
-            };
+            let made =
+                unsafe { CreateSyntheticPointerDevice(PT_TOUCH, u32::from(MAX_FINGERS), POINTER_FEEDBACK_DEFAULT) };
             made.ok().map(|d| d.0 as isize)
         })
         .map(|d| HSYNTHETICPOINTERDEVICE(d as *mut _))

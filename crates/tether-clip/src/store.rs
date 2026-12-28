@@ -69,6 +69,7 @@ struct Meta {
     sync: SyncMeta,
     from_phone: bool,
     away: bool,
+    home: Option<String>,
 }
 
 impl Meta {
@@ -101,6 +102,7 @@ impl Meta {
             sync: e.sync,
             from_phone: e.from_phone,
             away: false,
+            home: None,
         };
         match e.body {
             Body::Text { head, blob } => {
@@ -125,8 +127,9 @@ impl Meta {
                 m.file_count = u32::try_from(paths.len()).unwrap_or(u32::MAX);
                 m.file_bytes = bytes;
             }
-            Body::Away { names, bytes, width, height, thumb } => {
+            Body::Away { names, bytes, width, height, thumb, home } => {
                 m.away = true;
+                m.home = home;
                 (m.width, m.height) = (width, height);
                 m.thumb = thumb;
                 let joined: Vec<&str> = names.iter().map(|n| n.0.as_str()).collect();
@@ -679,6 +682,7 @@ impl Store {
             file_bytes: m.file_bytes,
             from_phone: m.from_phone,
             away: m.away,
+            home: m.home.clone(),
             thumb: m.thumb.as_ref().and_then(|t| self.read_blob(id, "thumb", t).ok()).map(Arc::new),
         }
     }

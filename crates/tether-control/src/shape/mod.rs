@@ -9,11 +9,12 @@ mod place;
 use serde::{Deserialize, Serialize};
 use tether_link::screen::{PcSize, PhoneShape};
 
-pub use hold::{
-    alike, exactly, guard, is_kept, put_back, standing, Display, Held, Left, Look, Outcome, Placed, Refused, Size, Sizes, Spent, Waits,
-};
 #[cfg(windows)]
 pub(crate) use hold::near;
+pub use hold::{
+    alike, exactly, guard, is_kept, put_back, standing, Display, Held, Left, Look, Outcome, Placed, Refused, Size,
+    Sizes, Spent, Waits,
+};
 pub use keeper::{leave, Lease, Leftover, Options, Shaper, Told};
 pub use place::{changed, plan, size, with_size};
 
@@ -76,5 +77,16 @@ pub type Layout = Vec<Monitor>;
 #[cfg(test)]
 pub(crate) fn monitor(key: &str, x: i32, y: i32, width: i32, height: i32) -> Monitor {
     let region = [0, 0, width, height];
-    Monitor { key: key.into(), x, y, width, height, signal: (width, height), rate: 240_000, region, able: true, ..Monitor::default() }
+    Monitor {
+        key: key.into(),
+        x,
+        y,
+        width,
+        height,
+        signal: (width, height),
+        rate: 240_000,
+        region,
+        able: true,
+        ..Monitor::default()
+    }
 }

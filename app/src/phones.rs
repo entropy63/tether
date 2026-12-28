@@ -114,8 +114,8 @@ impl Hooks for AppHooks {
         shape::keep(&self.0, keep)
     }
 
-    fn sync(&self, body: Value) -> Option<Value> {
-        crate::sync::handle(&self.0, body)
+    fn sync(&self, phone: Fingerprint, body: Value) -> Option<Value> {
+        crate::sync::handle(&self.0, phone, body)
     }
 
     fn pad_refused(&self, _why: PadNo) {
@@ -244,6 +244,8 @@ pub struct CodeView {
 pub struct QuestionView {
     id: u64,
     name: String,
+    /// "Allow" does not count yet: a phone has just used this PC.
+    wait: bool,
 }
 
 #[derive(Serialize)]
@@ -371,6 +373,10 @@ impl Phones {
     /// The same controller that answers the phones, for Claude.
     pub fn controller(&self) -> Arc<Controller<SystemMachine>> {
         self.controller.clone()
+    }
+
+    pub fn paired(&self) -> Vec<Fingerprint> {
+        self.store().phones().iter().map(|p| p.fingerprint).collect()
     }
 
     /// The paired phones that are connected now: only these can be rung.
@@ -522,10 +528,10 @@ impl Phones {
                     std::fs::rename(&self.key_path, self.key_path.with_extension("bad"))
                         .map_err(|_| "The old pairing key could not be moved aside.".to_string())?;
                 }
-                let old: Vec<Fingerprint> = self.store().phones().iter().map(|p| p.fingerprint).collect();
-                for phone in old {
-                    PhoneStore::remove(&self.store, phone)
-                        .map_err(|_| "Could not save. Is the disk full?".to_string())?;
+                for phone in self.paired() {
+                    let removed = PhoneStore::remove(&self.store, phone);
+                    crate::sync::forget(&self.app, phone);
+                    removed.map_err(|_| "Could not save. Is the disk full?".to_string())?;
                 }
                 new_key(&self.key_path)?
             }
@@ -614,11 +620,16 @@ impl Phones {
             note: screen::note(),
             note_back: screen::stuck(),
             shape_sizes: shape::has_sizes(&self.app),
-            question: self.approval.question().map(|q| QuestionView { id: q.id, name: q.name }),
+            question: self.approval.question().map(|q| QuestionView { id: q.id, name: q.name, wait: self.waits() }),
             phones,
             code,
             key_lost,
         }
+    }
+
+    /// Whether "Allow" does not count yet.
+    fn waits(&self) -> bool {
+        !self.controller.allow_in().is_zero()
     }
 
     fn tv_view(&self) -> TvView {
@@ -648,7 +659,7 @@ fn watch(app: AppHandle, shown: u64) {
     std::thread::spawn(move || {
         let phones = app.state::<Phones>();
         let mut quiet_since = None;
-        let mut was = (true, false);
+        let mut was = (true, false, false);
         loop {
             std::thread::sleep(Duration::from_millis(500));
             let visible = on_screen(&app);
@@ -660,10 +671,11 @@ fn watch(app: AppHandle, shown: u64) {
             if !visible && (showing(&link) || phones.approval.question().is_some()) {
                 phones.close(&mut link);
             }
-            let now = (showing(&link), phones.approval.question().is_some());
+            let asking = phones.approval.question().is_some();
+            let now = (showing(&link), asking, asking && phones.waits());
             let busy = now.0 || phones.approval.holding(LINGER);
             drop(link);
-            // The code went, or a question came or went.
+            // The code went, a question came or went, or "Allow" works from now on.
             if now != was {
                 was = now;
                 changed(&app);
@@ -824,7 +836,7 @@ pub fn phones_leave(phones: State<'_, Phones>) -> PhonesView {
 
 #[tauri::command(async)]
 pub fn phones_answer(phones: State<'_, Phones>, id: u64, allow: bool) -> PhonesView {
-    phones.approval.answer(id, allow);
+    phones.approval.answer(id, allow, phones.controller.allow_in());
     phones.view(false)
 }
 
@@ -923,11 +935,10 @@ pub fn phones_remove(phones: State<'_, Phones>, id: String) -> Result<PhonesView
                 PhoneStore::remove(&phones.store, phone)
             }
         };
-        // A timer may be that phone's doing.
-        phones.controller.cancel_timer();
         phones.settle(&mut link);
         removed
     };
+    crate::sync::forget(&phones.app, phone);
     removed.map_err(|_| "The phone is removed for now, but that could not be saved. Is the disk full?".to_string())?;
     log::info!("phones: a phone was removed");
     phones.sound_changed();
@@ -944,7 +955,9 @@ pub fn phones_remove_rule(phones: State<'_, Phones>) -> Result<PhonesView, Strin
 /// The switch "Let the phone see this screen". Turning it off ends any viewing.
 #[tauri::command(async)]
 pub fn phones_set_screen(app: AppHandle, on: bool) -> Result<PhonesView, String> {
-    app.state::<App>().update(&app, |s| s.screen_share = on).map_err(|_| "Could not save the setting. Is the disk full?")?;
+    app.state::<App>()
+        .update(&app, |s| s.screen_share = on)
+        .map_err(|_| "Could not save the setting. Is the disk full?")?;
     screen::set_allowed(on);
     Ok(app.state::<Phones>().view(false))
 }
@@ -952,7 +965,9 @@ pub fn phones_set_screen(app: AppHandle, on: bool) -> Result<PhonesView, String>
 /// The switch "Let phones change the screen's size while they watch".
 #[tauri::command(async)]
 pub fn phones_set_shape(app: AppHandle, on: bool) -> Result<PhonesView, String> {
-    app.state::<App>().update(&app, |s| s.match_shape = on).map_err(|_| "Could not save the setting. Is the disk full?")?;
+    app.state::<App>()
+        .update(&app, |s| s.match_shape = on)
+        .map_err(|_| "Could not save the setting. Is the disk full?")?;
     shape::set_allowed(&app, on);
     Ok(app.state::<Phones>().view(false))
 }
@@ -960,7 +975,10 @@ pub fn phones_set_shape(app: AppHandle, on: bool) -> Result<PhonesView, String> 
 #[tauri::command(async)]
 pub fn phones_forget_shapes(app: AppHandle) -> Result<PhonesView, String> {
     if !shape::forget(&app) {
-        return Err("Not all of them could be removed. Turn on every monitor, close what fills the screen, and try again.".into());
+        return Err(
+            "Not all of them could be removed. Turn on every monitor, close what fills the screen, and try again."
+                .into(),
+        );
     }
     Ok(app.state::<Phones>().view(false))
 }

@@ -6,6 +6,7 @@ use std::path::Path;
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
 use tether_core::StatusKind;
+use tether_link::Fingerprint;
 use tether_sync::Sending;
 
 use crate::history::{limits, Clip};
@@ -52,7 +53,12 @@ pub fn tray_state(handle: AppHandle, app: State<'_, App>) -> TrayState {
             text: status.text_short(),
         },
         sync: settings.clipboard.sync,
-        send: sync::sending(&handle).map(|(name, s)| FileSend { name, done: s.done, total: s.total, state: s.state }),
+        send: sync::sending(&handle).map(|(name, _, s)| FileSend {
+            name,
+            done: s.done,
+            total: s.total,
+            state: s.state,
+        }),
     }
 }
 
@@ -87,9 +93,12 @@ pub fn tray_send_file(handle: AppHandle, app: State<'_, App>) -> Result<Option<&
     Ok(Some(if send_file(&handle, &app, &path)? { "sending" } else { "transfer" }))
 }
 
-/// Send the file at `path` to the phone. `true`: the phone is fetching it. `false`: it
-/// waits on the phone for a tap (an older phone app).
+/// Send the file at `path` to the phone. `true`: the phone fetches it, now or when it is
+/// back. `false`: it waits on the phone for a tap (an older phone app).
 pub fn send_file(handle: &AppHandle, app: &App, path: &Path) -> Result<bool, String> {
+    // Before the file is added: nothing is, when nobody is there to have it.
+    let to = handle.try_state::<Phones>().and_then(|p| Fingerprint::from_hex(&p.tray_phone().id));
+    let to = to.ok_or("No phone is paired.")?;
     let clip = handle.try_state::<Clip>().ok_or("The history is not ready")?;
     let id = clip
         .add_file(path, &limits(&app.settings().clipboard))
@@ -98,7 +107,7 @@ pub fn send_file(handle: &AppHandle, app: &App, path: &Path) -> Result<bool, Str
     sync::changed(handle);
     commands::push_state(handle);
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    Ok(sync::send(handle, &id, name))
+    Ok(sync::send(handle, to, &id, name))
 }
 
 #[tauri::command(async)]

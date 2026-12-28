@@ -14,8 +14,8 @@ use tether_control::{
     AppShell, Contact, Controller, Hooks, Machine, Options, Pad, PadDriver, PadError, Scale, SoundSession, StartApp,
 };
 use tether_link::client::{self, LinkError, PcRecord};
-use tether_link::screen::{ListedSize, ScreenAsk, ScreenNo, ScreenSizes, ScreenSource};
 use tether_link::pad::PadState;
+use tether_link::screen::{ListedSize, ScreenAsk, ScreenNo, ScreenSizes, ScreenSource};
 use tether_link::server::{Server, ServerOptions};
 use tether_link::types::{AudioOutput, Blocked, Key, Mic, Modifier, MouseButton, PadNo, Stats};
 use tether_link::{Command, CommandError, Fingerprint, Identity, PhoneStore, Projection, Session};
@@ -478,6 +478,8 @@ pub struct FakeApp {
     /// Names asked about; `decline` turns the answer to no.
     pub asked: Arc<Mutex<Vec<String>>>,
     pub decline: Arc<AtomicBool>,
+    /// Asks in the place of the two above, and blocks like the real one.
+    pub question: Arc<Mutex<Option<Asks>>>,
     /// Tether was run as administrator.
     pub admin: Arc<AtomicBool>,
     /// Whether the screen may be watched; `None`: this PC cannot show it.
@@ -507,6 +509,7 @@ pub struct FakeApp {
 }
 
 type Does = Box<dyn Fn() + Send>;
+type Asks = Arc<dyn Fn(&str) -> bool + Send + Sync>;
 
 impl Hooks for FakeApp {
     fn timer_changed(&self) {
@@ -574,6 +577,10 @@ impl Hooks for FakeApp {
         Ok(())
     }
     fn approve_pairing(&self, name: &str) -> bool {
+        let question = self.question.lock().unwrap().clone();
+        if let Some(asks) = question {
+            return asks(name);
+        }
         self.asked.lock().unwrap().push(name.to_string());
         !self.decline.load(Ordering::SeqCst)
     }

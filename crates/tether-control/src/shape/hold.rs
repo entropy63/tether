@@ -336,7 +336,11 @@ fn stands(display: &dyn Display, now: &Layout, saved: Option<&Layout>, held: &He
         return Stands::Theirs;
     }
     // A game may have the monitor's own size as well, and give ours back at its end.
-    if told(mine) == told(entry) && !display.full_screen() { Stands::Settled } else { Stands::Passing }
+    if told(mine) == told(entry) && !display.full_screen() {
+        Stands::Settled
+    } else {
+        Stands::Passing
+    }
 }
 
 /// From now on `held` says what everything is to become, and what is someone else's by now
@@ -668,7 +672,8 @@ fn not_yet_so(display: &dyn Display, held: &Held) -> Vec<Look> {
     let (now, looks) = (display.now().unwrap_or_default(), display.looks());
     let differs = |l: &&Look| {
         let is = looks.iter().find(|n| n.key == l.key).map_or((None, None), |n| (n.percent, n.hdr));
-        find(&now, &l.key).is_some() && ((l.percent.is_some() && l.percent != is.0) || (l.hdr.is_some() && l.hdr != is.1))
+        find(&now, &l.key).is_some()
+            && ((l.percent.is_some() && l.percent != is.0) || (l.hdr.is_some() && l.hdr != is.1))
     };
     held.looks.iter().filter(differs).cloned().collect()
 }
@@ -715,9 +720,13 @@ pub(super) fn left_over(display: &dyn Display, held: &Held) -> Option<(Left, Str
     let looks = display.looks();
     let is = |l: &Look| looks.iter().find(|n| n.key == l.key).cloned();
     let clear = || held.looks.iter().filter(|l| !held.unclear.contains(&l.key));
-    let hdr = clear().find_map(|l| is(l)?.hdr.filter(|is| l.hdr.is_some_and(|was| was != *is)).map(|h| (Left::Hdr(h), l)));
-    let scale =
-        || clear().find_map(|l| is(l)?.percent.filter(|is| l.percent.is_some_and(|was| was != *is)).map(|p| (Left::Scale(p), l)));
+    let hdr =
+        clear().find_map(|l| is(l)?.hdr.filter(|is| l.hdr.is_some_and(|was| was != *is)).map(|h| (Left::Hdr(h), l)));
+    let scale = || {
+        clear().find_map(|l| {
+            is(l)?.percent.filter(|is| l.percent.is_some_and(|was| was != *is)).map(|p| (Left::Scale(p), l))
+        })
+    };
     if let Some((what, look)) = hdr.or_else(scale) {
         return Some((what, look.key.clone()));
     }
@@ -778,22 +787,41 @@ pub(super) fn take_away(display: &dyn Display, sizes: &dyn Sizes, all: Vec<Size>
 pub(super) enum Order {
     /// Be ready to change to `held.ours`; `add` its size to the driver's list first, once
     /// those in `room` are gone from it.
-    Hold { held: Box<Held>, add: bool, room: Vec<Size>, note: PathBuf },
+    Hold {
+        held: Box<Held>,
+        add: bool,
+        room: Vec<Size>,
+        note: PathBuf,
+    },
     Go,
     /// `asked`: now, whatever another program is doing. `forget`: the size goes as well.
-    Back { asked: bool, forget: bool },
+    Back {
+        asked: bool,
+        forget: bool,
+    },
     /// A person leaves the screen as it is.
     Leave,
     /// The person says that the shape on trial looks right.
     Kept,
     /// See [`Held::scale`].
-    Scaled { percent: Option<u16>, own: Option<u16> },
+    Scaled {
+        percent: Option<u16>,
+        own: Option<u16>,
+    },
     /// See [`Held::beside`].
-    Beside { key: String, percent: u16 },
+    Beside {
+        key: String,
+        percent: u16,
+    },
     /// Take these sizes off the driver's list.
-    Forget { sizes: Vec<Size> },
+    Forget {
+        sizes: Vec<Size>,
+    },
     /// Put this back. Tether could not, and is being closed.
-    Finish { held: Box<Held>, note: PathBuf },
+    Finish {
+        held: Box<Held>,
+        note: PathBuf,
+    },
 }
 
 /// And back.
@@ -803,20 +831,38 @@ pub(super) enum Word {
     /// The driver can be asked for the size: Tether is to note that before it is.
     Adding,
     /// Everything is as `held` says, with the windows as they are.
-    Ready { windows: Vec<Placed> },
+    Ready {
+        windows: Vec<Placed>,
+    },
     /// The monitor was seen in the phone's shape.
     On,
-    Settled { windows: Vec<Placed>, looks: Vec<Look> },
+    Settled {
+        windows: Vec<Placed>,
+        looks: Vec<Look>,
+    },
     /// Not back yet, but seen to. `passing`: it is another program's for a while.
-    Waiting { passing: bool },
+    Waiting {
+        passing: bool,
+    },
     /// `left`: the size that was to go as well is still in the list. `held` says what
     /// everything was to become.
-    Back { outcome: Outcome, left: bool, held: Box<Held> },
+    Back {
+        outcome: Outcome,
+        left: bool,
+        held: Box<Held>,
+    },
     /// It cannot. `outcome`: whether everything is as before. `left`: a size that was added
     /// for it is still in the list. `never`: this monitor will never take one.
-    No { why: String, outcome: Outcome, left: bool, never: bool },
+    No {
+        why: String,
+        outcome: Outcome,
+        left: bool,
+        never: bool,
+    },
     /// Those that are still in the list.
-    Forgotten { left: Vec<Size> },
+    Forgotten {
+        left: Vec<Size>,
+    },
 }
 
 /// How long the second process waits for what, so that tests need not.

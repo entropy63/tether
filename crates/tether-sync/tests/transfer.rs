@@ -9,43 +9,15 @@ use common::*;
 use serde_json::{json, Value};
 use tether_clip::{Content, Store, Tab};
 use tether_link::LinkError;
-use tether_sync::{wire, Channel, Progress, Sending, SyncError, TransferState};
+use tether_sync::{wire, Progress, Sending, SyncError, TransferState};
 
 const MB: usize = 1024 * 1024;
-
-fn bytes(len: usize, seed: u8) -> Vec<u8> {
-    (0..len).map(|i| (i as u8).wrapping_mul(31).wrapping_add((i >> 11) as u8).wrapping_add(seed)).collect()
-}
-
-fn write(dir: &Path, name: &str, data: &[u8]) -> PathBuf {
-    fs::create_dir_all(dir).unwrap();
-    let path = dir.join(name);
-    fs::write(&path, data).unwrap();
-    path
-}
 
 fn paths_of(store: &Store, id: &str) -> Vec<PathBuf> {
     match store.content(id).unwrap() {
         Content::Files { paths, .. } => paths.into_iter().map(PathBuf::from).collect(),
         other => panic!("not files: {other:?}"),
     }
-}
-
-fn leftovers(dir: &Path) -> Vec<String> {
-    let Ok(entries) = fs::read_dir(dir) else { return Vec::new() };
-    entries.map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).filter(|n| n.ends_with(".part")).collect()
-}
-
-fn upload(rig: &mut Rig, link: &mut dyn Channel, id: &str) -> Result<Progress, SyncError> {
-    let time = rig.time.clone();
-    let clock = move || time.now();
-    rig.phone.replica.upload_step(&rig.phone.store, link, id, &clock)
-}
-
-fn download(rig: &mut Rig, link: &mut dyn Channel, id: &str, folder: &Path) -> Result<Progress, SyncError> {
-    let time = rig.time.clone();
-    let clock = move || time.now();
-    rig.phone.replica.download_step(&mut rig.phone.store, link, id, folder, &clock)
 }
 
 #[test]
@@ -103,7 +75,7 @@ fn a_big_picture_from_the_phone_comes_when_the_pc_asks() {
     let id = rig.copy_phone(image(11 * MB, 4));
     rig.sync();
     assert!(rig.pc().item(&id).unwrap().away);
-    assert!(rig.pc.hub.want(&id));
+    assert!(rig.pc.hub.want(&id, &[PHONE]));
     let mut link = rig.channel();
     let time = rig.time.clone();
     let news = rig.phone.replica.waiter().wait(&mut link, 1, &move || time.now()).unwrap();
@@ -135,7 +107,7 @@ fn phone_files_arrive_on_the_pc_after_transfer_under_safe_names() {
     write(&downloads, "report.pdf", b"mine");
 
     // The connection breaks every few pieces; each time it carries on.
-    assert!(rig.pc.hub.want(&id));
+    assert!(rig.pc.hub.want(&id, &[PHONE]));
     let mut breaks = 0;
     let mut link = rig.channel();
     link.left = Some(7);
@@ -248,7 +220,7 @@ fn cancelling_leaves_nothing_behind_and_can_be_asked_again() {
     rig.sync();
     let downloads = rig.dir.path().join("pc-downloads");
     let mut link = rig.channel();
-    rig.pc.hub.want(&id);
+    rig.pc.hub.want(&id, &[PHONE]);
     upload(&mut rig, &mut link, &id).unwrap();
     upload(&mut rig, &mut link, &id).unwrap();
     assert_eq!(rig.pc.hub.transfers()[0].1.state, TransferState::Moving);
@@ -256,7 +228,7 @@ fn cancelling_leaves_nothing_behind_and_can_be_asked_again() {
     assert!(leftovers(&downloads).is_empty());
     assert_eq!(upload(&mut rig, &mut link, &id).unwrap(), Progress::Cancelled);
     // Asked again, it works.
-    rig.pc.hub.want(&id);
+    rig.pc.hub.want(&id, &[PHONE]);
     loop {
         if upload(&mut rig, &mut link, &id).unwrap() == Progress::Done {
             break;
@@ -272,7 +244,7 @@ fn a_file_that_is_gone_or_a_folder_that_cannot_be_written_fails_cleanly() {
     let id = rig.copy_phone(files(std::slice::from_ref(&a)));
     rig.sync();
     let mut link = rig.channel();
-    rig.pc.hub.want(&id);
+    rig.pc.hub.want(&id, &[PHONE]);
     fs::remove_file(&a).unwrap();
     assert_eq!(upload(&mut rig, &mut link, &id).unwrap(), Progress::Gone);
     assert_eq!(rig.pc.hub.transfers()[0].1.state, TransferState::Failed);
@@ -280,7 +252,7 @@ fn a_file_that_is_gone_or_a_folder_that_cannot_be_written_fails_cleanly() {
     // Where the folder should be there is a file: as a disk that refuses.
     write(&rig.dir.path().join("phone-files"), "gone.bin", &bytes(1000, 1));
     fs::write(rig.dir.path().join("pc-downloads"), "in the way").unwrap();
-    rig.pc.hub.want(&id);
+    rig.pc.hub.want(&id, &[PHONE]);
     assert_eq!(upload(&mut rig, &mut link, &id), Err(SyncError::Refused(wire::Why::Full)));
     assert_eq!(rig.pc.hub.transfers()[0].1.state, TransferState::Failed);
     assert!(rig.pc().item(&id).unwrap().away);
@@ -301,7 +273,7 @@ fn switched_off_nothing_moves() {
 
 fn send(rig: &Rig, body: Value) -> Value {
     let time = rig.time.clone();
-    rig.pc.hub.handle(body, move || time.now()).0
+    rig.pc.hub.handle(PHONE, body, move || time.now()).0
 }
 
 fn ask(rig: &Rig, mut body: Value) -> Value {
@@ -367,7 +339,7 @@ fn hostile_file_names_stay_in_the_folder() {
     let item = json!({"id": id, "kind": "file", "history": {"on": true, "at": rig.time.now()},
         "body": {"type": "files", "files": listed}});
     assert_eq!(ask(&rig, json!({"op": "push", "changes": [item]}))["done"][0], id);
-    assert!(rig.pc.hub.want(id));
+    assert!(rig.pc.hub.want(id, &[PHONE]));
     for n in 0..names.len() {
         let reply =
             ask(&rig, json!({"op": "put", "id": id, "part": {"file": n}, "offset": 0, "total": 1, "data": "QQ=="}));
@@ -400,7 +372,7 @@ fn a_file_far_bigger_than_announced_is_refused() {
     let a = write(&source, "note.txt", b"small");
     let id = rig.copy_phone(files(std::slice::from_ref(&a)));
     rig.sync();
-    assert!(rig.pc.hub.want(&id));
+    assert!(rig.pc.hub.want(&id, &[PHONE]));
 
     // It grows by more than the slack before it is sent.
     fs::write(&a, vec![1u8; 17 * MB]).unwrap();
@@ -412,7 +384,7 @@ fn a_file_far_bigger_than_announced_is_refused() {
 
     // A little growth is still fine.
     fs::write(&a, b"small, and a line more").unwrap();
-    assert!(rig.pc.hub.want(&id));
+    assert!(rig.pc.hub.want(&id, &[PHONE]));
     loop {
         match upload(&mut rig, &mut link, &id).unwrap() {
             Progress::Done => break,
@@ -421,14 +393,6 @@ fn a_file_far_bigger_than_announced_is_refused() {
         }
     }
     assert!(!rig.pc().item(&id).unwrap().away);
-}
-
-fn wait(rig: &mut Rig, link: &mut dyn Channel, takes_files: bool) -> tether_sync::News {
-    let time = rig.time.clone();
-    let clock = move || time.now();
-    let waiter = rig.phone.replica.waiter();
-    let waiter = if takes_files { waiter.taking_files() } else { waiter };
-    waiter.wait(link, 0, &clock).unwrap()
 }
 
 fn copy_to_send(rig: &mut Rig, path: &Path) -> String {
@@ -444,9 +408,9 @@ fn a_sent_file_is_offered_and_counted_until_the_phone_has_it() {
     let id = copy_to_send(&mut rig, &path);
     // An app that has not said it takes files is offered nothing.
     wait(&mut rig, &mut link, false);
-    assert!(!rig.pc.hub.offer(&id));
+    assert!(!rig.pc.hub.offer(PHONE, &id));
     wait(&mut rig, &mut link, true);
-    assert!(rig.pc.hub.offer(&id));
+    assert!(rig.pc.hub.offer(PHONE, &id));
     assert_eq!(wait(&mut rig, &mut link, true).offered, vec![id.clone()]);
     // Told once, so a phone that is slow to start is not spun.
     assert!(wait(&mut rig, &mut link, true).offered.is_empty());
@@ -460,21 +424,21 @@ fn a_sent_file_is_offered_and_counted_until_the_phone_has_it() {
         if step.unwrap() == Progress::Done {
             break;
         }
-        let sent = rig.pc.hub.sending(&id).unwrap();
+        let sent = rig.pc.hub.sending(PHONE, &id).unwrap();
         part_way |= sent.state == Sending::Moving && sent.done > 0 && sent.done < sent.total;
     }
     assert!(part_way);
-    let sent = rig.pc.hub.sending(&id).unwrap();
+    let sent = rig.pc.hub.sending(PHONE, &id).unwrap();
     assert_eq!((sent.done, sent.total, sent.state), (200_000, 200_000, Sending::Done));
     assert_eq!(fs::read(&paths_of(&rig.phone.store, &id)[0]).unwrap(), data);
     // Sent again although the phone has it: it comes again, beside the first.
-    assert!(rig.pc.hub.offer(&id));
+    assert!(rig.pc.hub.offer(PHONE, &id));
     let time = rig.time.clone();
     let clock = move || time.now();
     while rig.phone.replica.download_again_step(&mut rig.phone.store, &mut link, &id, &folder, &clock).unwrap()
         != Progress::Done
     {}
-    assert_eq!(rig.pc.hub.sending(&id).unwrap().state, Sending::Done);
+    assert_eq!(rig.pc.hub.sending(PHONE, &id).unwrap().state, Sending::Done);
 }
 
 #[test]
@@ -487,23 +451,23 @@ fn a_send_can_be_stopped_on_either_side() {
     rig.sync();
     let folder = rig.dir.path().join("phone-downloads");
     // On the PC.
-    assert!(rig.pc.hub.offer(&id));
+    assert!(rig.pc.hub.offer(PHONE, &id));
     assert_eq!(download(&mut rig, &mut link, &id, &folder).unwrap(), Progress::Going { done: 45_000, total: 200_000 });
-    rig.pc.hub.withdraw(&id);
+    rig.pc.hub.withdraw(PHONE, &id);
     assert_eq!(download(&mut rig, &mut link, &id, &folder).unwrap(), Progress::Cancelled);
     assert!(leftovers(&folder).is_empty());
-    assert!(rig.pc.hub.sending(&id).is_none());
+    assert!(rig.pc.hub.sending(PHONE, &id).is_none());
     // On the phone.
-    assert!(rig.pc.hub.offer(&id));
+    assert!(rig.pc.hub.offer(PHONE, &id));
     download(&mut rig, &mut link, &id, &folder).unwrap();
     let time = rig.time.clone();
     let clock = move || time.now();
     rig.phone.replica.refuse_offer(&mut link, &id, &folder, &clock).unwrap();
-    assert_eq!(rig.pc.hub.sending(&id).unwrap().state, Sending::Cancelled);
+    assert_eq!(rig.pc.hub.sending(PHONE, &id).unwrap().state, Sending::Cancelled);
     assert!(leftovers(&folder).is_empty());
     // A file that has gone from the PC.
-    assert!(rig.pc.hub.offer(&id));
+    assert!(rig.pc.hub.offer(PHONE, &id));
     fs::remove_file(&path).unwrap();
     assert_eq!(download(&mut rig, &mut link, &id, &folder).unwrap(), Progress::Gone);
-    assert_eq!(rig.pc.hub.sending(&id).unwrap().state, Sending::Failed);
+    assert_eq!(rig.pc.hub.sending(PHONE, &id).unwrap().state, Sending::Failed);
 }
