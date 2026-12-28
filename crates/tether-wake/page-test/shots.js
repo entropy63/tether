@@ -62,7 +62,7 @@ const stop = child => new Promise(r => { child.on('exit', r); child.kill(); });
     await shot('No answer');
     await stop(child);
     await page.click('button');
-    await say('No connection to the laptop. Is Tailscale on?');
+    await say('No connection to the computer that stays at home. Is Tailscale on?');
     await shot('No connection');
 
     child = await helper('wakes');
@@ -86,7 +86,7 @@ const stop = child => new Promise(r => { child.on('exit', r); child.kill(); });
     await context.close();
   }
 
-  // Small, laptop, calm motion.
+  // Small, wide, calm motion.
   const child = await helper('wakes');
   for (const [width, height] of [[360, 640], [420, 900], [1280, 800], [740, 360]]) {
     const page = await browser.newPage({viewport: {width, height}, reducedMotion: 'reduce'});
@@ -94,7 +94,7 @@ const stop = child => new Promise(r => { child.on('exit', r); child.kill(); });
     const good = await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth &&
       document.querySelector('button').getBoundingClientRect().height >= 72);
     check(`${width} x ${height}`, good);
-    if (width === 1280) { const file = path.join(out, 'laptop.png'); await page.screenshot({path: file}); }
+    if (width === 1280) { const file = path.join(out, 'wide.png'); await page.screenshot({path: file}); }
     await page.click('button');
     check('calm motion', await page.evaluate(() => getComputedStyle(document.querySelector('.fill')).transitionDuration === '0s'));
     // Hidden: no questions at all.

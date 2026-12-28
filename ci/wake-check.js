@@ -1,5 +1,6 @@
 // Fails unless the wake helper can be given to another computer as it is: movable in
-// memory (as pe-check.py), only DLLs that every Windows has, no path of this PC.
+// memory (as pe-check.py), only DLLs that every Windows has, no path of this PC, and
+// made for no PC: that would be behind the end of the program (see src/trailer.rs).
 // Usage: node wake-check.js tether-wake.exe <texts that must not be inside...>
 'use strict';
 const fs = require('fs');
@@ -42,6 +43,11 @@ if (directory(13)[0]) for (let p = at(directory(13)[0]); data.readUInt32LE(p + 4
 const known = /^(kernel32|kernelbase|ntdll|user32|advapi32|shell32|ole32|oleaut32|combase|ws2_32|iphlpapi|comctl32|bcryptprimitives|bcrypt|userenv|api-ms-win-(core|crt)-[a-z0-9-]+)\.dll$/;
 for (const dll of dlls) if (!known.test(dll) || dll.startsWith('api-ms-win-crt')) problems.push('needs ' + dll);
 
+// Behind the last section there is nothing.
+let end = 0;
+for (let s = table; s < table + sections * 40; s += 40) end = Math.max(end, data.readUInt32LE(s + 16) + data.readUInt32LE(s + 20));
+if (data.length !== end) problems.push(data.length > end ? 'something is behind its end: made for one PC?' : 'it is cut off');
+
 // `load config`: where Windows looks for these DLLs. 0x800 is System32 only.
 if (data.readUInt16LE(at(directory(10)[0]) + 78) !== 0x800) problems.push('DLLs are not limited to System32');
 
@@ -49,7 +55,8 @@ if (data.readUInt16LE(at(directory(10)[0]) + 78) !== 0x800) problems.push('DLLs 
 if (!data.includes('SetDefaultDllDirectories\0')) problems.push('later DLLs are not limited');
 
 const lower = data.toString('latin1').toLowerCase(), wide = data.toString('utf16le').toLowerCase(), odd = data.subarray(1).toString('utf16le').toLowerCase();
-for (const word of [...texts, ':\\users\\']) {
+// A path can be written with either slash.
+for (const word of [...texts, ':\\users\\'].flatMap(t => [t.replaceAll('/', '\\'), t.replaceAll('\\', '/')])) {
   const w = word.toLowerCase();
   if (lower.includes(w) || wide.includes(w) || odd.includes(w)) problems.push('holds a text it must not');
 }

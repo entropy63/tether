@@ -20,6 +20,20 @@ pub struct Card {
     pub up: bool,
     /// Tailscale's own adapter.
     pub tailscale: bool,
+    /// Only where it was asked for, as the next one.
+    pub link: Link,
+    /// It leads out of the home network. The lower the number, the sooner Windows
+    /// takes it.
+    pub way_out: Option<u32>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Link {
+    /// Not real hardware, or neither of these two.
+    #[default]
+    Other,
+    Wired,
+    Wifi,
 }
 
 /// One of our addresses, and where to send from it.
@@ -95,7 +109,7 @@ mod tests {
     use super::*;
 
     fn card(ip: [u8; 4], prefix: u8) -> Card {
-        Card { mac: Some([2, 0, 0, 0, 0, 9]), ipv4: vec![(ip.into(), prefix)], up: true, tailscale: false }
+        Card { mac: Some([2, 0, 0, 0, 0, 9]), ipv4: vec![(ip.into(), prefix)], up: true, ..Card::default() }
     }
 
     #[test]

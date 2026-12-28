@@ -5,26 +5,28 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::packet::{self, Card};
+use crate::pc::Pc;
 use crate::server::World;
-use crate::{pc, probe, values};
+use crate::{probe, values};
 
 /// How long the PC has to take a connection.
 const ANSWERS_WITHIN: Duration = Duration::from_secs(1);
 
 pub struct Real {
+    pc: Pc,
     start: Instant,
     cards: fn() -> Vec<Card>,
 }
 
 impl Real {
-    pub fn new(cards: fn() -> Vec<Card>) -> Real {
-        Real { start: Instant::now(), cards }
+    pub fn new(pc: Pc, cards: fn() -> Vec<Card>) -> Real {
+        Real { pc, start: Instant::now(), cards }
     }
 }
 
 impl World for Real {
     fn name(&self) -> &str {
-        pc::NAME
+        &self.pc.name
     }
     fn welcome(&self, from: Ipv4Addr) -> bool {
         values::is_tailscale(from)
@@ -33,10 +35,10 @@ impl World for Real {
         self.start.elapsed()
     }
     fn awake(&self) -> bool {
-        probe::any_opens(&pc::doors(), ANSWERS_WITHIN)
+        probe::any_opens(&self.pc.doors(), ANSWERS_WITHIN)
     }
     fn send(&self) {
-        packet::send(&packet::sources(&(self.cards)()), &packet::PORTS, &packet::magic(pc::mac()));
+        packet::send(&packet::sources(&(self.cards)()), &packet::PORTS, &packet::magic(self.pc.mac));
     }
 }
 
@@ -105,7 +107,7 @@ mod tests {
 
     #[test]
     fn only_tailscale_may_ask() {
-        let real = Real::new(Vec::new);
+        let real = Real::new(crate::pc::pretend(), Vec::new);
         for (from, yes) in [("100.101.102.103", true), ("192.168.1.5", false), ("127.0.0.1", false), ("8.8.8.8", false)]
         {
             assert_eq!(real.welcome(from.parse().unwrap()), yes, "{from}");

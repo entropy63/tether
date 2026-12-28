@@ -1,11 +1,17 @@
-//! What the values of the PC look like. Also used by `build.rs`.
+//! What the values of the PC look like.
 
 use std::net::Ipv4Addr;
 
-// Only `build.rs` and the tests use the names and the check.
-#[cfg_attr(not(test), allow(dead_code))]
-pub const VARIABLES: [&str; 5] =
-    ["TETHER_WAKE_NAME", "TETHER_WAKE_MAC", "TETHER_WAKE_LAN", "TETHER_WAKE_AWAY", "TETHER_WAKE_PORT"];
+pub const FIELDS: [&str; 5] = ["name", "mac", "lan", "away", "port"];
+
+pub fn is_name(name: &str) -> bool {
+    !name.trim().is_empty() && name.chars().count() <= 63 && !name.chars().any(char::is_control)
+}
+
+/// An address that belongs to one card, not to a group and not to none.
+pub fn is_one_card(mac: [u8; 6]) -> bool {
+    mac != [0; 6] && mac[0] & 1 == 0
+}
 
 pub fn parse_mac(text: &str) -> Option<[u8; 6]> {
     let mut out = [0; 6];
@@ -25,18 +31,17 @@ pub fn is_tailscale(ip: Ipv4Addr) -> bool {
     ip.octets()[0] == 100 && (64..128).contains(&ip.octets()[1])
 }
 
-/// The name of the first variable that is wrong.
-#[cfg_attr(not(test), allow(dead_code))]
+/// The name of the first field that is wrong.
 pub fn check([name, mac, lan, away, port]: [&str; 5]) -> Result<(), &'static str> {
     let good = [
-        !name.trim().is_empty() && name.chars().count() <= 63 && !name.chars().any(char::is_control),
-        parse_mac(mac).is_some_and(|m| m != [0; 6] && m[0] & 1 == 0),
+        is_name(name),
+        parse_mac(mac).is_some_and(is_one_card),
         lan.parse::<Ipv4Addr>().is_ok_and(|ip| ip.is_private()),
         away.parse::<Ipv4Addr>().is_ok_and(is_tailscale),
         port.parse::<u16>().is_ok_and(|p| p != 0),
     ];
     match good.iter().position(|g| !g) {
-        Some(i) => Err(VARIABLES[i]),
+        Some(i) => Err(FIELDS[i]),
         None => Ok(()),
     }
 }
@@ -61,9 +66,9 @@ mod tests {
         for (i, bad) in ["", "02:00", "8.8.8.8", "192.168.1.10", "0"].into_iter().enumerate() {
             let mut values = GOOD;
             values[i] = bad;
-            assert_eq!(check(values), Err(VARIABLES[i]));
+            assert_eq!(check(values), Err(FIELDS[i]));
             values[i] = "";
-            assert_eq!(check(values), Err(VARIABLES[i]));
+            assert_eq!(check(values), Err(FIELDS[i]));
         }
     }
 

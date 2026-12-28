@@ -36,8 +36,9 @@ use windows::Win32::System::SystemInformation::{GetSystemDirectoryW, GetSystemWi
 use windows::Win32::UI::Shell::{FOLDERID_ProgramFiles, SHGetKnownFolderPath, KF_FLAG_DEFAULT};
 
 use super::adapters;
-use crate::pc;
+use crate::pc::Pc;
 use crate::setup::{self, Computer, Failure, Traces, FOLDER, PROGRAM, SERVICE, TITLE};
+use crate::trailer;
 
 const NO_WINDOW: u32 = 0x0800_0000;
 
@@ -45,12 +46,12 @@ const NO_WINDOW: u32 = 0x0800_0000;
 pub fn as_administrator(install: bool) -> i32 {
     let done = (|| {
         let folder = program_folder().ok_or(Failure::Folder)?;
-        let bytes = if install { Own::open().map_err(|_| Failure::Copy)?.bytes } else { Vec::new() };
-        let mut computer = Real { folder, bytes };
         if install {
-            setup::install(&mut computer)
+            let own = Own::open().map_err(|_| Failure::Copy)?;
+            setup::install(&mut Real::with(folder, own.bytes)?)
         } else {
-            setup::remove(&mut computer)
+            // Any copy may do this, also one that knows no PC.
+            setup::remove(&mut Real::only(folder))
         }
     })();
     done.map_or_else(|failure| failure as i32, |()| 0)
@@ -75,6 +76,15 @@ impl Own {
         held.read_to_end(&mut bytes)?;
         Ok(Own { path, bytes, _held: held })
     }
+}
+
+/// The PC in this program's own file.
+pub fn own_pc() -> Option<Pc> {
+    pc_in(&Own::open().ok()?.bytes).ok()
+}
+
+fn pc_in(bytes: &[u8]) -> Result<Pc, Failure> {
+    trailer::read(bytes).map_err(|_| Failure::Broken)?.ok_or(Failure::NoPc)
 }
 
 fn from_windows(fill: impl Fn(&mut [u16]) -> u32) -> Option<PathBuf> {
@@ -160,7 +170,7 @@ fn is(error: &windows::core::Error, code: WIN32_ERROR) -> bool {
 
 /// What is here of an install. Needs no rights.
 pub fn traces() -> Traces {
-    program_folder().map_or_else(Traces::default, |folder| Real { folder, bytes: Vec::new() }.traces())
+    program_folder().map_or_else(Traces::default, |folder| Real::only(folder).traces())
 }
 
 /// Is `file` the installed program? Only administrators can exchange that one.
@@ -236,9 +246,22 @@ fn netsh(arguments: &[String]) -> bool {
 struct Real {
     folder: PathBuf,
     bytes: Vec<u8>,
+    /// The card of the PC that `bytes` are made for.
+    mac: Option<[u8; 6]>,
 }
 
 impl Real {
+    /// To install these bytes. Which PC they are for comes from nowhere else.
+    fn with(folder: PathBuf, bytes: Vec<u8>) -> Result<Real, Failure> {
+        let mac = Some(pc_in(&bytes)?.mac);
+        Ok(Real { folder, bytes, mac })
+    }
+
+    /// To look and to remove.
+    fn only(folder: PathBuf) -> Real {
+        Real { folder, bytes: Vec::new(), mac: None }
+    }
+
     fn program(&self) -> PathBuf {
         self.folder.join(PROGRAM)
     }
@@ -284,7 +307,7 @@ fn wide(text: &str) -> Vec<u16> {
 
 impl Computer for Real {
     fn is_the_pc(&mut self) -> bool {
-        is_the_pc()
+        self.mac.is_some_and(is_the_pc)
     }
 
     fn traces(&mut self) -> Traces {
@@ -476,31 +499,42 @@ impl Computer for Real {
 }
 
 /// Does this computer have the network card that is to be woken?
-pub fn is_the_pc() -> bool {
-    adapters::list().iter().any(|card| card.mac == Some(pc::mac()))
+pub fn is_the_pc(mac: [u8; 6]) -> bool {
+    adapters::list().iter().any(|card| card.mac == Some(mac))
 }
 
 #[cfg(test)]
-mod tests {
+pub mod testing {
     use super::*;
 
     /// A folder of its own for one test, gone afterwards.
-    struct Place(PathBuf);
+    pub struct Place(pub PathBuf);
 
     impl Place {
-        fn new(name: &str) -> Place {
+        pub fn new(name: &str) -> Place {
             let path = std::env::temp_dir().join(format!("tether-wake-test-{}-{name}", std::process::id()));
             fs::create_dir_all(&path).unwrap();
             Place(path)
-        }
-        fn computer(&self, bytes: &[u8]) -> Real {
-            Real { folder: self.0.join(FOLDER), bytes: bytes.to_vec() }
         }
     }
 
     impl Drop for Place {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::testing::Place;
+    use super::*;
+    use crate::pc::pretend;
+    use crate::trailer::{made_for, pretend_program};
+
+    impl Place {
+        fn computer(&self, bytes: &[u8]) -> Real {
+            Real { bytes: bytes.to_vec(), ..Real::only(self.0.join(FOLDER)) }
         }
     }
 
@@ -551,6 +585,31 @@ mod tests {
         second.remove_files().unwrap();
         assert!(!second.folder.exists());
         second.remove_files().unwrap();
+    }
+
+    #[test]
+    fn what_is_installed_knows_its_pc() {
+        let place = Place::new("knows");
+        let file = made_for(&pretend_program(), &pretend()).unwrap();
+        let mut computer = Real::with(place.0.join(FOLDER), file.clone()).unwrap();
+        assert_eq!(computer.mac, Some(pretend().mac));
+        computer.lay_down().unwrap();
+        computer.swap().unwrap();
+        // As the service finds it.
+        let installed = Own::of(computer.program()).unwrap();
+        assert_eq!(installed.bytes, file);
+        assert_eq!(pc_in(&installed.bytes), Ok(pretend()));
+    }
+
+    #[test]
+    fn only_a_whole_file_with_a_pc_is_installed() {
+        let refused = |bytes: Vec<u8>| Real::with(PathBuf::new(), bytes).err();
+        let mut file = made_for(&pretend_program(), &pretend()).unwrap();
+        assert_eq!(refused(pretend_program()), Some(Failure::NoPc));
+        assert_eq!(refused(file.clone()), None);
+        file.pop();
+        assert_eq!(refused(file), Some(Failure::Broken));
+        assert_eq!(own_pc(), None, "the tests are for everybody");
     }
 
     #[test]
@@ -634,6 +693,6 @@ mod tests {
     fn there_is_nothing_of_it_here() {
         assert_eq!(traces(), Traces::default());
         assert!(!is_leaving());
-        assert!(!is_the_pc(), "the tests use a made-up card");
+        assert!(!is_the_pc(pretend().mac), "the tests use a made-up card");
     }
 }

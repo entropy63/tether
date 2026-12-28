@@ -481,7 +481,7 @@ mod tests {
             "Not answering. It is asleep, off, or Tether is closed.",
             "Waking... this can take up to a minute.",
             "It did not answer. If it is shut down or unplugged, only its power button helps.",
-            "No connection to the laptop. Is Tailscale on?",
+            "No connection to the computer that stays at home. Is Tailscale on?",
         ] {
             assert!(PAGE.contains(state), "{state}");
         }

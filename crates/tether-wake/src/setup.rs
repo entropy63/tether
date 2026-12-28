@@ -38,11 +38,15 @@ pub enum Failure {
     Left,
     /// Windows would not limit where DLLs come from.
     Unsafe,
+    /// The file for everybody knows no PC, so there is nothing to install.
+    NoPc,
+    /// The file itself cannot be read, or its end is not as it was made.
+    Broken,
     Unknown,
 }
 
 impl Failure {
-    pub const ALL: [Failure; 13] = [
+    pub const ALL: [Failure; 15] = [
         Failure::Refused,
         Failure::NotStarted,
         Failure::ThisIsThePc,
@@ -55,6 +59,8 @@ impl Failure {
         Failure::Start,
         Failure::Left,
         Failure::Unsafe,
+        Failure::NoPc,
+        Failure::Broken,
         Failure::Unknown,
     ];
 

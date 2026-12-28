@@ -18,10 +18,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
     MessageBoxW, IDOK, MB_OK, MB_OKCANCEL, MB_SERVICE_NOTIFICATION, MB_SETFOREGROUND, MESSAGEBOX_STYLE, SW_HIDE,
 };
 
-use super::{install, own_address};
+use super::{install, make, own_address};
+use crate::pc::Pc;
 use crate::setup::{Failure, PORT, PROGRAM};
 use crate::texts::{self, Button, Text};
-use crate::{pc, probe};
+use crate::{probe, trailer};
 
 /// The number of the first button. Smaller ones are Windows' own, such as for Esc.
 const FIRST: i32 = 100;
@@ -31,14 +32,36 @@ pub fn by_hand() {
     if let Some(system) = install::system_folder() {
         let _ = std::env::set_current_dir(system);
     }
-    if install::is_the_pc() {
+    let own = install::Own::open().ok();
+    match own.map(|own| (trailer::read(&own.bytes), own)) {
+        Some((Ok(Some(pc)), own)) => for_a_pc(own, &pc),
+        Some((Ok(None), own)) => for_everybody(&own),
+        Some((Err(_), _)) | None => {
+            show(&texts::failed(Failure::Broken));
+        }
+    }
+}
+
+/// The file that knows no PC: it makes one that does, and never installs anything.
+fn for_everybody(own: &install::Own) {
+    let after = match show(&texts::for_everybody(install::traces())) {
+        Button::Make => match make::for_this_pc(&own.path, &own.bytes) {
+            Ok(made) => texts::made(&made.path, made.only_wifi),
+            Err(make::NotMade::Missing(what)) => texts::missing(&what),
+            Err(make::NotMade::Folder) => texts::not_written(),
+        },
+        Button::Remove => remove(&own.path),
+        _ => return,
+    };
+    show(&after);
+}
+
+/// The file for one PC, on the computer that stays at home.
+fn for_a_pc(own: install::Own, pc: &Pc) {
+    if install::is_the_pc(pc.mac) {
         show(&texts::failed(Failure::ThisIsThePc));
         return;
     }
-    let Ok(own) = install::Own::open() else {
-        show(&texts::failed(Failure::Copy));
-        return;
-    };
     let program = install::program_folder().map(|folder| folder.join(PROGRAM));
     let same = program.and_then(|p| std::fs::read(p).ok()).is_some_and(|bytes| bytes == own.bytes);
     let path = own.path.clone();
@@ -49,7 +72,7 @@ pub fn by_hand() {
     let traces = install::traces();
     let ip = own_address();
     let answering = same && traces.whole() && answers(ip, 1);
-    let after = match show(&texts::first(pc::NAME, traces, same, ip, answering)) {
+    let after = match show(&texts::first(&pc.name, traces, same, ip, answering)) {
         Button::Install | Button::Update => match elevated(&path, "--install") {
             Ok(()) => {
                 let ip = own_address();
@@ -57,15 +80,19 @@ pub fn by_hand() {
             }
             Err(failure) => texts::failed(failure),
         },
-        Button::Remove => match elevated(&path, "--remove") {
-            Ok(()) => texts::removed(),
-            Err(failure) => texts::failed(failure),
-        },
+        Button::Remove => remove(&path),
         Button::Copy => return copy(ip),
-        Button::Close => return,
+        Button::Close | Button::Make => return,
     };
     if show(&after) == Button::Copy {
         copy(own_address().or(ip));
+    }
+}
+
+fn remove(program: &Path) -> Text {
+    match elevated(program, "--remove") {
+        Ok(()) => texts::removed(),
+        Err(failure) => texts::failed(failure),
     }
 }
 

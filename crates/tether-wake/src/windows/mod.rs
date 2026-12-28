@@ -4,6 +4,7 @@ mod adapters;
 mod boxes;
 mod install;
 mod listen;
+mod make;
 mod service;
 
 use std::net::Ipv4Addr;

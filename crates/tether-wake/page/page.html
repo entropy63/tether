@@ -58,10 +58,10 @@ const words = {
   off: 'Not answering. It is asleep, off, or Tether is closed.',
   waking: 'Waking... this can take up to a minute.',
   missed: 'It did not answer. If it is shut down or unplugged, only its power button helps.',
-  lost: 'No connection to the laptop. Is Tailscale on?'
+  lost: 'No connection to the computer that stays at home. Is Tailscale on?'
 };
 const say = document.querySelector('#say'), fill = document.querySelector('.fill');
-// What the laptop said last, and whether a wake has ended without an answer.
+// What the helper said last, and whether a wake has ended without an answer.
 let last = '', missed = false, timer = 0, turn = 0, request = null;
 
 function show(mode, since) {

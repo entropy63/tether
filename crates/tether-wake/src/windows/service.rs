@@ -12,7 +12,7 @@ use windows::Win32::System::Services::{
     SERVICE_WIN32_OWN_PROCESS,
 };
 
-use super::{adapters, listen, own_address, Event};
+use super::{adapters, install, listen, own_address, Event};
 use crate::server::{Helper, PATIENCE};
 use crate::setup::PORT;
 use crate::worlds::Real;
@@ -61,7 +61,9 @@ unsafe extern "system" fn main(_: u32, _: *mut PWSTR) {
     let Ok(handle) = (unsafe { RegisterServiceCtrlHandlerExW(w!("TetherWake"), Some(control), None) }) else { return };
     tell(handle, status(SERVICE_RUNNING, true));
     let well = STOP.get().is_some_and(|stop| {
-        let helper = Helper::new(Real::new(adapters::list), PATIENCE);
+        // Its own file, which only administrators can change, says which PC.
+        let Some(pc) = install::own_pc() else { return false };
+        let helper = Helper::new(Real::new(pc, adapters::list), PATIENCE);
         listen::run(own_address, PORT, stop, &helper)
     });
     tell(handle, status(SERVICE_STOPPED, well));

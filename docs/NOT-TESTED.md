@@ -357,16 +357,23 @@ a game on the real PC, shows:
 - Another phone wanting the controller, the driver missing, off and too old, and Tether started as
   administrator, each with its sentence on the page.
 
-## Wake helper for the laptop (0.12.0)
+## Wake helper for the computer that stays at home (0.12.0)
 
 The answers, the rules, the files and the order of the steps are tested, the packets only to
-receivers on the same machine, and the page against a pretend PC. Only the real laptop shows:
+receivers on the same machine, and the page against a pretend PC. Making the file for a PC is
+tested with a real program and real network cards, but without its boxes. Only the real computers
+show:
 
+- The boxes of the program for everybody on the PC: "Make the file for this PC", the file beside it,
+  and what is said on Wi-Fi only, without a network card or without Tailscale.
+- Its "Remove" on the computer where Tether Wake is installed.
+- A PC whose home address is on a virtual switch (Hyper-V): it is told that no card was found.
+- Whether Windows or a virus scanner minds a program that is not signed and writes another one.
 - Installing, updating and removing: the boxes, Windows' question, the service under LocalService
   with its one privilege, the firewall rule, and "Copy address".
-- That the PC wakes: from sleep and from hibernation, sent over the laptop's Wi-Fi and by cable, and
-  with virtual network cards on the laptop.
-- The service at Windows' start before Tailscale is up, after the laptop itself slept, and when
+- That the PC wakes: from sleep and from hibernation, sent over the helper's Wi-Fi and by cable, and
+  with virtual network cards on the helper.
+- The service at Windows' start before Tailscale is up, after the helper itself slept, and when
   Tailscale is switched off and on.
 - The page in Chrome and Samsung Internet on the phone, and its icon on the home screen. Over plain
   http it is a shortcut, not an installed app.
