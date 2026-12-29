@@ -450,6 +450,114 @@ test("the phone may see the screen only once it is switched on", {}, async (page
   await page.waitForFunction(() => document.getElementById("ph-screen").getAttribute("aria-checked") === "false");
 });
 
+const admin = (page) => page.evaluate(() => {
+  const its = (id) => document.getElementById(id);
+  return {
+    on: its("ph-admin").getAttribute("aria-checked"), off: its("ph-admin").getAttribute("aria-disabled"),
+    note: its("ph-admin-note").textContent,
+  };
+});
+/** With the mouse, also while it does nothing: `click` waits until something can be pressed. */
+const press = async (page) => {
+  await page.click("#ph-admin", { force: true });
+  await settle(page);
+};
+const NOTHING = { on: "false", off: "false", note: "" };
+const ON = { on: "true", off: "false", note: "" };
+
+test("administrator windows are off until the switch is pressed here, and off again at once", {}, async (page) => {
+  await go(page);
+  assert.deepEqual(await admin(page), NOTHING);
+  const words = await page.textContent("#ph-admin-row");
+  assert.match(words, /Let the phone control administrator windows/);
+  assert.match(words, /For programs that run as administrator\. While this is on, whoever uses a paired phone can change anything on this PC\./);
+  await click(page, "#ph-admin");
+  assert.deepEqual(await admin(page), ON);
+  await click(page, "#ph-admin");
+  assert.deepEqual(await admin(page), NOTHING);
+  assert.deepEqual(await calls(page, "phones_set_admin"), [{ on: true }, { on: false }]);
+});
+
+test("while a phone has just used this PC the switch waits, says why, and then works by itself", {
+  admin: { wait: 1 },
+}, async (page) => {
+  await go(page);
+  let is = await admin(page);
+  assert.equal(is.off, "true");
+  assert.match(is.note, /^This PC was just used from a phone, so this cannot be turned on yet\./);
+  assert.match(is.note, /a phone cannot\.$/);
+  await page.locator("#ph-admin").focus();
+  await page.keyboard.press("Enter");
+  await press(page);
+  assert.deepEqual(await calls(page, "phones_set_admin"), []);
+  await page.evaluate(() => window.__phones.uses(0));
+  await page.waitForTimeout(1100);
+  assert.deepEqual(await admin(page), NOTHING);
+  // One look, and none after it.
+  const looks = (await calls(page, "phones_state")).length;
+  assert.equal(looks, 2);
+  await page.waitForTimeout(1300);
+  assert.equal((await calls(page, "phones_state")).length, looks);
+});
+
+test("used from a phone since the page was drawn, the switch stays off and says why", {}, async (page) => {
+  await go(page);
+  await page.evaluate(() => window.__phones.uses(30));
+  await click(page, "#ph-admin");
+  const is = await admin(page);
+  assert.deepEqual([is.on, is.off], ["false", "true"]);
+  assert.match(is.note, /^This PC was just used from a phone/);
+});
+
+test("on, it can be turned off however much a phone does", { admin: { says: "on", wait: 30 } }, async (page) => {
+  await go(page);
+  assert.deepEqual(await admin(page), ON);
+  await click(page, "#ph-admin");
+  assert.deepEqual(await calls(page, "phones_set_admin"), [{ on: false }]);
+  assert.equal((await admin(page)).on, "false");
+});
+
+test("while Windows asks it can be turned off again", { asks: true }, async (page) => {
+  await go(page);
+  await click(page, "#ph-admin");
+  assert.deepEqual(await admin(page), { on: "true", off: "false", note: "Waiting for Windows\u2026" });
+  await click(page, "#ph-admin");
+  assert.deepEqual(await admin(page), NOTHING);
+  await page.evaluate(() => window.__phones.windows());
+  await settle(page);
+  assert.deepEqual(await admin(page), NOTHING);
+});
+
+test("a no to Windows, a helper that fails and a restart are each said in a sentence", {}, async (page) => {
+  await go(page);
+  for (const [says, note] of [
+    ["refused", "Windows did not get permission, so this stays off."],
+    ["failed", "The helper for this could not start, so this stays off."],
+    ["ended", "This stopped by itself. Turn it on again here."],
+    ["restarted", "Off since the restart. Turn it on again here."],
+  ]) {
+    await page.evaluate((s) => window.__phones.admin({ says: s }), says);
+    await settle(page);
+    assert.deepEqual(await admin(page), { on: "false", off: "false", note });
+  }
+  await click(page, "#ph-admin");
+  assert.deepEqual(await admin(page), ON);
+});
+
+test("with Tether as administrator the switch only says so", { admin: { says: "admin" } }, async (page) => {
+  await go(page);
+  const is = await admin(page);
+  assert.deepEqual([is.on, is.off], ["false", "true"]);
+  assert.match(is.note, /^Tether itself runs as administrator, and then a phone has no mouse and keyboard\./);
+  await press(page);
+  assert.deepEqual(await calls(page, "phones_set_admin"), []);
+});
+
+test("where Windows makes no difference there is no such switch", { admin: null }, async (page) => {
+  await go(page);
+  assert.ok(!(await shows(page, "ph-admin-row")) && (await shows(page, "ph-screen")));
+});
+
 test("a monitor may take the phone's shape only once it is switched on", { shape: false }, async (page) => {
   await go(page);
   const on = (is) => page.waitForFunction(
@@ -654,6 +762,22 @@ test("other pages still switch", {}, async (page) => {
         failed += 1;
         console.log(page.problems.join("\n"));
       }
+      await page.context().close();
+    }
+  }
+  // Each state of the switch for administrator windows.
+  for (const scheme of ["dark", "black", "light"]) {
+    for (const [name, admin, viewport] of [
+      ["off", {}], ["on", { says: "on" }], ["waits", { wait: 30 }], ["starting", { says: "starting" }],
+      ["restarted", { says: "restarted" }], ["refused", { says: "refused" }], ["failed", { says: "failed" }],
+      ["ended", { says: "ended" }], ["as-admin", { says: "admin" }], ["waits-narrow", { wait: 30 }, { width: 680, height: 440 }],
+    ]) {
+      const page = await open(browser, "index.html", { scheme, viewport: viewport || { width: 780, height: 500 }, scale: 1.5,
+        config: { phones: { rule: true, phones: [{}], screen: true, shape: true, admin } } });
+      await go(page);
+      await page.evaluate(() => document.getElementById("ph-admin-row").scrollIntoView({ block: "center" }));
+      await page.mouse.move(1, 1);
+      await page.screenshot({ path: path.join(OUT, scheme, "pc-admin-" + name + ".png") });
       await page.context().close();
     }
   }

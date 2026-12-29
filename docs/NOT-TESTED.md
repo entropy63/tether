@@ -473,3 +473,32 @@ see that the view keeps its size. Only a real phone shows:
   without drawing it itself.
 - TalkBack: that it finds the label and says what it does. Its own gestures take two fingers, so
   with it on the preview may not be pinched.
+
+## Administrator windows from the phone (PC 0.16.0, and the shield on the phone)
+
+The messages, the pipe, both checks of who is at its ends, the letting go when either side ends, the
+switch, and that Claude's tools reach none of it are tested, also between two real processes. In those
+tests the helper has ordinary rights and presses nothing. It was never started with administrator
+rights, so only a real try on Windows shows:
+
+- That the helper starts at all: whether Windows names Tether as its parent after "runas", as the
+  helper insists on. If not, the switch says that the helper could not start.
+- Mouse, wheel, keys, held keys, text and the touchpad's drag in Task Manager, the registry editor
+  and an administrator's terminal. "Full screen, Touch" there: Microsoft says that `SendInput` reaches
+  programs of the same or a lower level, and does not say it about synthetic touch.
+- That a finger lands where it should on a second screen and with another scale.
+- That ordinary windows, the Start menu, the on-screen keyboard and games go on as before with the
+  switch on.
+- That the sentence "Windows doesn't allow this on administrator windows" is gone with the switch on,
+  is there without it, and still shows for Windows' own question and the lock screen.
+- Windows' question on a PC that asks: yes, no, and leaving it open while the switch is turned off.
+- A PC whose person is no administrator, and one with "Administrator protection": there the helper
+  runs as somebody else and is turned away; the switch then says that it could not start.
+- After a restart of the PC: that it is on again without a question where Windows never asks, and
+  "Off since the restart" where it does.
+- Ending Tether, the helper or both in Task Manager while a button and a key are held.
+- An update of Tether while the switch is on: that the installer is not stopped by the helper's
+  `tether.exe`, which it may not end itself but which ends with Tether.
+- Whether an antivirus or a game's anti-cheat minds the helper.
+- The delay for a hand. Measured is the way to a helper with ordinary rights and back.
+- On the phone: whether the shield is easy to see, and TalkBack on it.

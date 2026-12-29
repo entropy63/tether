@@ -40,6 +40,8 @@
       color: { effect: "Solid Color", color: "#F6000F" }, missing: false,
     }, config.tv),
     screen: !!config.screen,
+    // Phones may use administrator windows. `null`: there is no such switch here.
+    admin: config.admin === null ? null : Object.assign({ says: "off", wait: 0 }, config.admin),
     // Undefined: no monitor here can take a phone's shape.
     shape: config.shape ?? null,
     shape_sizes: !!config.shapeSizes,
@@ -69,6 +71,7 @@
     lights: state.lights,
     tv: state.tv,
     screen: state.screen,
+    admin: state.admin,
     shape: state.shape,
     shape_sizes: state.shape_sizes,
     note: state.note,
@@ -161,6 +164,23 @@
       state.screen = on;
       return view();
     },
+    async phones_set_admin({ on }) {
+      if (!on) {
+        state.admin.says = "off";
+        return view();
+      }
+      // As in Rust: a phone has used this PC since the page was drawn.
+      if (state.admin.wait) return view();
+      state.admin.says = "starting";
+      if (config.asks) {
+        window.__mock.emit("phones", null);
+        await new Promise((r) => { window.__phones.windows = r; });
+        if (state.admin.says !== "starting") return view();
+      }
+      state.admin.says = config.answer || "on";
+      window.__mock.emit("phones", null);
+      return view();
+    },
     phones_set_shape({ on }) {
       state.shape = on;
       return view();
@@ -214,6 +234,15 @@
     shape(on, watched = true) {
       state.shaped = on;
       state.watched = watched;
+    },
+    // How the switch for administrator windows is now.
+    admin(is) {
+      Object.assign(state.admin, is);
+      window.__mock.emit("phones", null);
+    },
+    // A phone uses this PC, and the page does not know.
+    uses(wait) {
+      state.admin.wait = wait;
     },
     // The name of the screen that has the size.
     on(name) {

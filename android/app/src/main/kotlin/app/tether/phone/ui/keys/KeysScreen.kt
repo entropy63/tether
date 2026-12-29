@@ -114,7 +114,12 @@ data class KeysUi(
     val screen: Boolean? = null,
     /** The PC is there and too old to smooth the pointer. */
     val oldForSmooth: Boolean = false,
+    /** What this phone does reaches administrator windows too. */
+    val adminWindows: Boolean = false,
 )
+
+/** What the shield says to those who cannot see it. */
+internal const val ADMIN_WINDOWS = "Administrator windows can be controlled"
 
 /** What the toggles and the Start key ask for, and when a finger left the pad. */
 class KeysActions(
@@ -419,7 +424,8 @@ private fun Header(
         val shown = if (ui.screen == null) others else others + 1
         val most = (room(if (preview) others + 1 else shown) / (title + SHORT_NAME)).coerceIn(0.8f, 1.3f)
         TextUpTo(most) {
-            val named = room(shown) - title * minOf(LocalDensity.current.fontScale, most) >= 24.dp
+            val shield = if (ui.adminWindows) SHIELD + CHIP_GAP else 0.dp
+            val named = room(shown) - shield - title * minOf(LocalDensity.current.fontScale, most) >= 24.dp
             HeaderRow(ui, named, toggleScreen, tuning, toggleTuning, air)
         }
     }
@@ -427,6 +433,9 @@ private fun Header(
 
 private const val TITLE = "Keys"
 private val HEADER_GAP = 8.dp
+/** Between the dot, the PC's name and the shield. */
+private val CHIP_GAP = 7.dp
+private val SHIELD = 15.dp
 private val LOW_WINDOW = 320.dp
 
 private val HEADER_SHAPE = RoundedCornerShape(12.dp)
@@ -454,10 +463,12 @@ private fun HeaderRow(
                     .headerChip(colors.card)
                     .then(if (named) Modifier else Modifier.semantics { contentDescription = ui.pcName }),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                horizontalArrangement = Arrangement.spacedBy(CHIP_GAP),
             ) {
                 Dot(if (ui.enabled || ui.needsUpdate) colors.ok else colors.muted)
-                if (named) Label(ui.pcName, inter(12.5f, 650), color = colors.muted, lines = 1)
+                // The name gives way, the shield never does.
+                if (named) Label(ui.pcName, inter(12.5f, 650), Modifier.weight(1f, fill = false), colors.muted, lines = 1)
+                if (ui.adminWindows) Glyph(R.drawable.ic_shield, SHIELD, colors.accent, ADMIN_WINDOWS)
             }
         }
         if (air != null) {

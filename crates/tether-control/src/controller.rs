@@ -708,6 +708,21 @@ impl<M: Machine> Controller<M> {
         acted.map_or(Duration::ZERO, |at| self.inner.options.allow_after.saturating_sub(at.elapsed()))
     }
 
+    /// Let go of everything that phones hold with the mouse, the keyboard and the touch
+    /// screen, do this, and take their input again: from here on another process may press
+    /// what they press.
+    pub fn swap_input(&self, change: impl FnOnce()) {
+        struct Rested<'a>(&'a Input);
+        impl Drop for Rested<'_> {
+            fn drop(&mut self) {
+                self.0.rested();
+            }
+        }
+        self.inner.input.rest(&self.inner.machine);
+        let _rested = Rested(&self.inner.input);
+        change();
+    }
+
     /// Whether anything of the Start menu is kept, and how many threads read it (for tests).
     #[doc(hidden)]
     pub fn start_menu_holds(&self) -> (bool, usize) {
@@ -914,6 +929,7 @@ impl<M: Machine> Handler for Controller<M> {
             match_shape: screen.and_then(|_| self.match_shape()),
             pc_size: screen.and_then(|_| self.pc_size()),
             gamepad: input,
+            admin_windows: input && machine.admin_windows(),
         }
     }
 

@@ -5,11 +5,14 @@ use std::path::Path;
 use tether_link::types::{AudioOutput, Blocked, Key, Mic, Modifier, MouseButton, Stats};
 use tether_link::{CommandError, Projection};
 
+use crate::admin::AdminInput;
 use crate::machine::{Contact, Machine, Scale};
 use crate::net::Adapter;
 
 #[derive(Default)]
-pub struct SystemMachine;
+pub struct SystemMachine {
+    pub admin: AdminInput,
+}
 
 impl Machine for SystemMachine {
     fn pc_name(&self) -> String {
@@ -128,6 +131,29 @@ pub fn run_as_administrator() -> bool {
 
 pub fn public_network() -> bool {
     false
+}
+
+/// Only Windows has such windows.
+pub mod admin_helper {
+    use crate::admin::{Own, StartNo, Started, Starter};
+
+    pub struct Helper;
+
+    impl Starter for Helper {
+        fn own(&self) -> Own {
+            Own::Enough
+        }
+        fn silent(&self) -> bool {
+            false
+        }
+        fn start(&self) -> Result<Started, StartNo> {
+            Err(StartNo::Failed)
+        }
+    }
+
+    pub fn serve(_name: Option<&str>) -> i32 {
+        1
+    }
 }
 
 pub mod firewall {

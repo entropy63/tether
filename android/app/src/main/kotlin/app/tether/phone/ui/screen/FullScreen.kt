@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -72,6 +73,7 @@ import app.tether.phone.ui.Glyph
 import app.tether.phone.ui.Immersive
 import app.tether.phone.ui.Label
 import app.tether.phone.ui.TextUpTo
+import app.tether.phone.ui.keys.ADMIN_WINDOWS
 import app.tether.phone.ui.keys.TouchFeel
 import app.tether.phone.ui.keys.TypingField
 import app.tether.phone.ui.keys.fingers
@@ -216,6 +218,7 @@ fun FullScreenContent(
                 shape,
                 // Without a picture there is nothing they are in the way of.
                 mayFade = !menu && words(ui.screen.phase) == null,
+                shield = ui.adminWindows,
             ) { touched ->
                 SideButton(R.drawable.ic_more, "Options", menu, touched) { menu = !menu }
                 SideButton(R.drawable.ic_keyboard, "Keyboard", false, touched) {
@@ -239,6 +242,9 @@ internal val Faded = SemanticsPropertyKey<Boolean>("Faded")
 
 private const val FADES_AFTER_MS = 3_000L
 
+/** Under them, while administrator windows can be used. */
+private val SHIELD = 26.dp
+
 /** The side buttons: their size, between them, and from the edges of the phone. */
 private val SIDE = 48.dp
 private val GAP = 10.dp
@@ -252,12 +258,15 @@ private fun SideButtons(
     room: () -> IntSize,
     shape: Float,
     mayFade: Boolean,
+    /** Shown under them; a finger there is one on the picture. */
+    shield: Boolean,
     buttons: @Composable (touched: Modifier) -> Unit,
 ) {
     val density = LocalDensity.current
-    val covers by remember(shape, density) {
+    val high = SIDE * 2 + GAP + if (shield) GAP + SHIELD else 0.dp
+    val covers by remember(shape, density, high) {
         derivedStateOf {
-            with(density) { onPicture(room().toSize(), shape, (EDGE + SIDE).toPx(), (EDGE + SIDE * 2 + GAP).toPx()) }
+            with(density) { onPicture(room().toSize(), shape, (EDGE + SIDE).toPx(), (EDGE + high).toPx()) }
         }
     }
     /** How many fingers are on them. */
@@ -295,7 +304,15 @@ private fun SideButtons(
             .semantics { this[Faded] = faded }
             .graphicsLayer { this.alpha = alpha },
         Arrangement.spacedBy(GAP),
-    ) { buttons(touched) }
+        Alignment.CenterHorizontally,
+    ) {
+        buttons(touched)
+        if (shield) {
+            Box(Modifier.size(SHIELD).clip(CircleShape).background(SHADE), Alignment.Center) {
+                Glyph(R.drawable.ic_shield, 15.dp, Color.White, ADMIN_WINDOWS)
+            }
+        }
+    }
 }
 
 /** Whether TalkBack or the like is on: what it reads out should be seen as well. */

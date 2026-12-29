@@ -88,6 +88,8 @@ data class PaneUi(
     val screens: List<PcScreen> = screen.info?.screens.orEmpty(),
     /** The one of [screens] in the picture, or asked for. */
     val shown: PcScreen? = screens.firstOrNull { it.id == screen.info?.screen },
+    /** What this phone does reaches administrator windows too. */
+    val adminWindows: Boolean = false,
 )
 
 /** A place to draw on has come ([here]) or gone. */

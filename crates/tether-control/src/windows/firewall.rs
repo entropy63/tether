@@ -4,10 +4,11 @@
 //! Reading needs no rights. Changing needs administrator rights, so Windows asks
 //! the person each time; nothing here is done unless they pressed a button for it.
 
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::{Path, PathBuf};
 
 use windows::core::{w, BSTR, HSTRING, PCWSTR};
-use windows::Win32::Foundation::{CloseHandle, ERROR_CANCELLED, WAIT_OBJECT_0};
+use windows::Win32::Foundation::{ERROR_CANCELLED, HANDLE, WAIT_OBJECT_0};
 use windows::Win32::NetworkManagement::WindowsFirewall::{
     INetFwPolicy2, NetFwPolicy2, NET_FW_ACTION_ALLOW, NET_FW_PROFILE2_PRIVATE, NET_FW_RULE_DIR_IN,
 };
@@ -67,8 +68,9 @@ fn system_folder() -> Result<PathBuf, Error> {
     Ok(PathBuf::from(String::from_utf16_lossy(&buffer[..length])))
 }
 
-/// Run one of Windows' own tools with administrator rights and wait for it.
-fn elevated(program: &Path, arguments: &str) -> Result<u32, Error> {
+/// Start a program with administrator rights. Windows asks the person, unless it is set
+/// not to: then this waits for the answer.
+pub(super) fn start_elevated(program: &Path, arguments: &str) -> Result<OwnedHandle, Error> {
     let _com = Com::new(COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
     let file = HSTRING::from(program.as_os_str());
     let arguments = HSTRING::from(arguments);
@@ -81,29 +83,36 @@ fn elevated(program: &Path, arguments: &str) -> Result<u32, Error> {
         nShow: SW_HIDE.0,
         ..Default::default()
     };
-    // SAFETY: the strings outlive the call; the handle is closed below.
+    // SAFETY: the strings outlive the call; the handle is ours to close.
     unsafe {
         ShellExecuteExW(&mut info).map_err(|e| {
             if e.code() == ERROR_CANCELLED.to_hresult() {
                 Error::Refused
             } else {
-                log::warn!("firewall: could not start the tool, windows code {:#x}", e.code().0);
+                log::warn!("could not start with administrator rights, windows code {:#x}", e.code().0);
                 Error::Failed
             }
         })?;
-        let process = info.hProcess;
-        if process.is_invalid() {
+        if info.hProcess.is_invalid() {
             return Err(Error::Failed);
         }
-        let mut code = 1;
-        let ended = WaitForSingleObject(process, 60_000) == WAIT_OBJECT_0;
-        let read = ended && GetExitCodeProcess(process, &mut code).is_ok();
-        let _ = CloseHandle(process);
-        if read {
-            Ok(code)
-        } else {
-            Err(Error::Failed)
-        }
+        Ok(OwnedHandle::from_raw_handle(info.hProcess.0))
+    }
+}
+
+/// Run one of Windows' own tools with administrator rights and wait for it.
+fn elevated(program: &Path, arguments: &str) -> Result<u32, Error> {
+    let owned = start_elevated(program, arguments)?;
+    let process = HANDLE(owned.as_raw_handle());
+    let mut code = 1;
+    // SAFETY: the handle is open until the end of this.
+    let read = unsafe {
+        WaitForSingleObject(process, 60_000) == WAIT_OBJECT_0 && GetExitCodeProcess(process, &mut code).is_ok()
+    };
+    if read {
+        Ok(code)
+    } else {
+        Err(Error::Failed)
     }
 }
 

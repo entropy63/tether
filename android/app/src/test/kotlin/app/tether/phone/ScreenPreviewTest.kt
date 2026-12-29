@@ -19,6 +19,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -707,9 +709,10 @@ class ScreenPreviewTest {
         size: Pair<Int, Int> = 1280 to 720,
         direction: LayoutDirection = LayoutDirection.Ltr,
         text: Float = 1f,
+        adminWindows: Boolean = false,
     ) {
         val info = ScreenInfo(screens, 0, size.first, size.second).takeIf { phase == ScreenPhase.Showing }
-        val pane = PaneUi(ScreenUi(phase, info), Quality.WIFI, screens = screens, shown = screens[0])
+        val pane = PaneUi(ScreenUi(phase, info), Quality.WIFI, screens = screens, shown = screens[0], adminWindows = adminWindows)
         at = pointer
         compose.setContent {
             val density = LocalDensity.current.density
@@ -1048,6 +1051,53 @@ class ScreenPreviewTest {
         compose.mainClock.advanceTimeBy(5_000)
         assertFalse("not with the menu open", faded())
         compose.onNodeWithText("Exit full screen").assertExists()
+    }
+
+    private val shield get() = compose.onNodeWithContentDescription("Administrator windows can be controlled")
+
+    @Test
+    @Config(qualifiers = "w800dp-h400dp-land-xhdpi")
+    fun a_shield_under_the_buttons_says_that_administrator_windows_can_be_controlled() {
+        val sent = mutableListOf<InputEvent>()
+        full(touch = true, sent, size = OWN, adminWindows = true)
+        val at = shield.assertIsDisplayed().getBoundsInRoot()
+        val above = compose.onNodeWithContentDescription("Keyboard").getBoundsInRoot()
+        assertTrue(at.top >= above.bottom && at.left >= above.left && at.right <= above.right)
+        // It is nothing to press: the finger is one on the picture under it.
+        shield.performTouchInput {
+            down(center)
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(listOf(TouchPhase.Down, TouchPhase.Up), sent.map { (it as InputEvent.Touch).phase })
+    }
+
+    @Test
+    @Config(qualifiers = "w800dp-h400dp-land-xhdpi")
+    fun without_that_switch_there_is_no_shield() {
+        full(touch = true, mutableListOf(), size = OWN)
+        shield.assertDoesNotExist()
+    }
+
+    @Test
+    fun the_shield_comes_and_goes_with_what_the_pc_says() {
+        val tools = tools(FakeScreenPort(ScreenPhase.Unavailable))
+        tools.prefs.on = false
+        val state = SampleState.copy(input = true, screen = true)
+        var link by mutableStateOf(LinkUi(Phase.Online, "My-PC", state))
+        compose.setContent {
+            TetherTheme(dark = true) {
+                KeysTab(link, { InputSession(NoInput, CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined) { 0L } }, {}, screen = tools)
+            }
+        }
+        shield.assertDoesNotExist()
+        link = link.copy(state = state.copy(adminWindows = true))
+        shield.assertIsDisplayed()
+        // Away, nothing is known of it.
+        link = link.copy(phase = Phase.Off)
+        shield.assertDoesNotExist()
+        link = link.copy(phase = Phase.Online, state = state)
+        shield.assertDoesNotExist()
     }
 
     @Test

@@ -588,6 +588,33 @@ class ScreenshotTest(private val theme: String) {
         shots("keys")
     }
 
+    /** The PC lets this phone use administrator windows. */
+    @Test
+    fun keys_admin() {
+        show { WithBar(Tab.Keys) { KeysScreen(previewing.copy(adminWindows = true), {}, preview = { pane() }) } }
+        shots("keys-admin")
+    }
+
+    @Test
+    @Config(qualifiers = "w384dp-h824dp-xhdpi")
+    fun keys_admin_long_name() {
+        val ui = previewing.copy(pcName = "Workshop computer", adminWindows = true)
+        show { WithBar(Tab.Keys) { KeysScreen(ui, {}, preview = { pane() }) } }
+        shots("keys-admin-long")
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h711dp-xhdpi")
+    fun keys_admin_on_a_narrow_phone() {
+        var text by mutableStateOf(1f)
+        val ui = previewing.copy(adminWindows = true)
+        show { sized(text) { WithBar(Tab.Keys) { KeysScreen(ui, {}, preview = { pane() }) } } }
+        shots("keys-admin-narrow")
+        black = false
+        text = 1.3f
+        shots("keys-admin-narrow-text-130")
+    }
+
     private val twoScreens = listOf(PcScreen(0, "Main screen", true), PcScreen(1, "Screen 2", false))
 
     private val pane: @Composable () -> Unit = { Pane(twoScreens) }
@@ -1004,15 +1031,29 @@ class ScreenshotTest(private val theme: String) {
         text: Float = 1f,
         screens: List<PcScreen> = listOf(PcScreen(0, "Main screen", true), PcScreen(1, "TV", false)),
         pointer: Pair<Float, Float> = 0.5f to 0.5f,
+        adminWindows: Boolean = false,
         act: () -> Unit = {},
     ) {
         val ui = ScreenUi(ScreenPhase.Showing, ScreenInfo(screens, 0, size.first, size.second), pointer)
-        show { sized(text) { FullScreenContent(PaneUi(ui, Quality.WIFI), touch, { _, _ -> }, FullActions(), menu, match) } }
+        show { sized(text) { FullScreenContent(PaneUi(ui, Quality.WIFI, adminWindows = adminWindows), touch, { _, _ -> }, FullActions(), menu, match) } }
         // There is no video here: something to see where it is.
         if (match.can != null) surface(compose.activity.window.decorView)!!.foreground = Desktop
         act()
-        shot(name)
+        if (adminWindows) shots(name) else shot(name)
     }
+
+    @Test
+    @Config(qualifiers = "w824dp-h384dp-land-xhdpi")
+    fun full_screen_admin() = full("full-screen-admin", touch = false, menu = false, adminWindows = true)
+
+    @Test
+    @Config(qualifiers = "w824dp-h384dp-land-xhdpi")
+    fun full_screen_admin_menu() = full("full-screen-admin-menu", touch = true, menu = true, adminWindows = true)
+
+    @Test
+    @Config(qualifiers = "w824dp-h384dp-land-xhdpi")
+    fun full_screen_admin_on_the_picture() =
+        full("full-screen-admin-match", touch = false, menu = false, matched, phone, adminWindows = true)
 
     @Test
     @Config(qualifiers = "w824dp-h384dp-land-xhdpi")

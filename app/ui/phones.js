@@ -269,6 +269,42 @@
     await call("phones_set_screen", { on: $("ph-screen").getAttribute("aria-checked") !== "true" });
   });
 
+  // What Rust says of the switch for administrator windows, where words help.
+  const ADMIN = {
+    starting: "Waiting for Windows\u2026",
+    restarted: "Off since the restart. Turn it on again here.",
+    refused: "Windows did not get permission, so this stays off.",
+    failed: "The helper for this could not start, so this stays off.",
+    ended: "This stopped by itself. Turn it on again here.",
+    admin: "Tether itself runs as administrator, and then a phone has no mouse and keyboard. " +
+      "Quit Tether and start it normally.",
+  };
+  const ADMIN_WAIT = "This PC was just used from a phone, so this cannot be turned on yet. " +
+    "It can in half a minute at most. Press it here on the PC: a phone cannot.";
+  let adminTimer = null;
+
+  function renderAdmin() {
+    const admin = view.admin;
+    clearTimeout(adminTimer);
+    $("ph-admin-row").hidden = !admin;
+    if (!admin) return;
+    // Turning it off works always, also while Windows still asks.
+    const on = admin.says === "on" || admin.says === "starting";
+    const waits = !on && admin.says !== "admin" && admin.wait > 0;
+    $("ph-admin").setAttribute("aria-checked", String(on));
+    $("ph-admin").setAttribute("aria-disabled", String(waits || admin.says === "admin"));
+    const note = waits ? ADMIN_WAIT : ADMIN[admin.says] || "";
+    // Not said again when it is the same.
+    if ($("ph-admin-note").textContent !== note) $("ph-admin-note").textContent = note;
+    // Looks once more, when it can be turned on.
+    if (waits) adminTimer = setTimeout(() => { if (onPage) refresh(false); }, admin.wait * 1000);
+  }
+
+  $("ph-admin").addEventListener("click", () => {
+    if ($("ph-admin").getAttribute("aria-disabled") === "true") return;
+    call("phones_set_admin", { on: $("ph-admin").getAttribute("aria-checked") !== "true" });
+  });
+
   $("ph-shape").addEventListener("click", async () => {
     await call("phones_set_shape", { on: $("ph-shape").getAttribute("aria-checked") !== "true" });
   });
@@ -400,6 +436,7 @@
     renderLights();
     renderTv();
     $("ph-screen").setAttribute("aria-checked", String(!!view.screen));
+    renderAdmin();
     $("ph-shape-row").hidden = view.shape === null;
     $("ph-shape").setAttribute("aria-checked", String(!!view.shape));
     $("ph-shapes-row").hidden = !view.shape_sizes;

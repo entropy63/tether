@@ -3,6 +3,7 @@
 
 mod adapters;
 mod adlx;
+pub mod admin;
 mod audio;
 mod com;
 mod display;
@@ -25,6 +26,7 @@ pub use stats::report as stats_report;
 use tether_link::types::{AudioOutput, Blocked, Key, Mic, Modifier, MouseButton, PadNo, Stats};
 use tether_link::{CommandError, Projection};
 
+use crate::admin::{Act, AdminInput};
 use crate::machine::{AppShell, Contact, Machine, Scale, SoundSession};
 use crate::net::Adapter;
 use crate::pad::{Pad, PadDriver};
@@ -32,9 +34,19 @@ use crate::pad::{Pad, PadDriver};
 pub use adapters::public_network;
 pub use input::run_as_administrator;
 
-/// Holds nothing: every call asks Windows afresh, from whatever thread it is on.
+/// Every call asks Windows afresh, from whatever thread it is on.
 #[derive(Default)]
-pub struct SystemMachine;
+pub struct SystemMachine {
+    /// The mouse, the keyboard and the touch screen go through this. They are the phones'
+    /// alone: nothing but [`crate::input`] uses them.
+    pub admin: AdminInput,
+}
+
+impl SystemMachine {
+    fn act(&self, act: Act) -> Result<(), CommandError> {
+        self.admin.act(act, input::act)
+    }
+}
 
 /// Log which step Windows refused, by its code only.
 fn refused(what: &str, e: windows::core::Error) -> CommandError {
@@ -113,16 +125,19 @@ impl Machine for SystemMachine {
         pad::plug()
     }
     fn input_blocked(&self, at_pointer: bool) -> Option<Blocked> {
-        input::blocked(at_pointer)
+        input::blocked(at_pointer, self.admin.on())
+    }
+    fn admin_windows(&self) -> bool {
+        self.admin.on()
     }
     fn buttons_swapped(&self) -> bool {
         input::swapped()
     }
     fn mouse_button(&self, button: MouseButton, down: bool) -> Result<(), CommandError> {
-        input::button(button, down)
+        self.act(Act::Button { button, down })
     }
     fn modifier(&self, modifier: Modifier, down: bool) -> Result<(), CommandError> {
-        input::modifier(modifier, down)
+        self.act(Act::Modifier { modifier, down })
     }
     fn scales(&self) -> Vec<Scale> {
         scale::all()
@@ -134,25 +149,25 @@ impl Machine for SystemMachine {
         scale::set(x, y, percent)
     }
     fn touch(&self, contacts: &[Contact]) -> Result<(), CommandError> {
-        input::touch(contacts)
+        self.act(Act::Touch(contacts.to_vec()))
     }
     fn mask_tap(&self) -> Result<(), CommandError> {
-        input::mask_tap()
+        self.act(Act::MaskTap)
     }
     fn mouse_click(&self, button: MouseButton) -> Result<(), CommandError> {
-        input::click(button)
+        self.act(Act::Click(button))
     }
     fn mouse_move(&self, dx: i32, dy: i32) -> Result<(), CommandError> {
-        input::move_by(dx, dy)
+        self.act(Act::Move { dx, dy })
     }
     fn mouse_wheel(&self, dy: i32) -> Result<(), CommandError> {
-        input::wheel(dy)
+        self.act(Act::Wheel(dy))
     }
     fn key(&self, key: Key) -> Result<(), CommandError> {
-        input::key(key)
+        self.act(Act::Key(key))
     }
     fn type_text(&self, text: &str) -> Result<(), CommandError> {
-        input::type_text(text)
+        self.act(Act::Text(text.into()))
     }
     fn has_stats(&self) -> bool {
         true
@@ -174,5 +189,55 @@ impl Machine for SystemMachine {
     }
     fn set_sound_sessions(&self, app: &str, volume: Option<u8>, muted: Option<bool>) -> Result<(), CommandError> {
         mixer::set(app, volume, muted)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::admin::Link;
+    use std::sync::{Arc, Mutex};
+    use tether_link::types::TouchPhase;
+
+    /// Takes everything down, and nothing is pressed for real.
+    #[derive(Clone, Default)]
+    struct Down(Arc<Mutex<Vec<Act>>>);
+
+    impl Link for Down {
+        fn ask(&mut self, message: &[u8]) -> Option<u8> {
+            self.0.lock().unwrap().push(Act::read(message)?);
+            Some(1)
+        }
+    }
+
+    #[test]
+    fn with_the_helper_there_nothing_of_the_input_is_done_here() {
+        let (pc, down) = (SystemMachine::default(), Down::default());
+        assert!(!pc.admin_windows());
+        pc.admin.set(Some(Box::new(down.clone())));
+        // From here on all of it goes to `down`; without this, nothing below may run.
+        assert!(pc.admin_windows());
+        let finger = Contact { slot: 0, phase: TouchPhase::Down, x: 1, y: 2 };
+        pc.mouse_button(MouseButton::Left, false).unwrap();
+        pc.mouse_click(MouseButton::Middle).unwrap();
+        pc.mouse_move(0, 0).unwrap();
+        pc.mouse_wheel(0).unwrap();
+        pc.key(Key::A).unwrap();
+        pc.modifier(Modifier::Shift, false).unwrap();
+        pc.mask_tap().unwrap();
+        pc.type_text("x").unwrap();
+        pc.touch(&[finger]).unwrap();
+        let all = [
+            Act::Button { button: MouseButton::Left, down: false },
+            Act::Click(MouseButton::Middle),
+            Act::Move { dx: 0, dy: 0 },
+            Act::Wheel(0),
+            Act::Key(Key::A),
+            Act::Modifier { modifier: Modifier::Shift, down: false },
+            Act::MaskTap,
+            Act::Text("x".into()),
+            Act::Touch(vec![finger]),
+        ];
+        assert!(*down.0.lock().unwrap() == all);
     }
 }

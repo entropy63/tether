@@ -51,6 +51,23 @@ val SampleState = PcState(
     phoneAudioPaused = false,
 )
 
+class AdminWindowsTest {
+    /** Said by a newer PC only, and remembered with the rest. */
+    @Test
+    fun only_a_pc_that_says_so_lets_administrator_windows_be_controlled() {
+        assertFalse(SampleState.adminWindows)
+        val old = SampleState.toJson().replace(""","admin_windows":false""", "")
+        assertFalse("admin_windows" in old)
+        assertEquals(SampleState, Answers.storedState(old))
+        val on = SampleState.copy(adminWindows = true)
+        assertEquals(on, Answers.storedState(on.toJson()))
+        for (odd in listOf("null", "1", "\"on\"", "{}")) {
+            val said = on.toJson().replace("\"admin_windows\":true", "\"admin_windows\":$odd")
+            assertEquals(odd, false, Answers.storedState(said)?.adminWindows)
+        }
+    }
+}
+
 class CommandTest {
     private val all = listOf(
         Command.Sleep to """{"do":"sleep"}""",

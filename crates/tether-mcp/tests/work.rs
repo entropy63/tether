@@ -58,6 +58,62 @@ impl All {
     }
 }
 
+/// With "Let the phone control administrator windows" on, Claude still has nothing of it.
+#[test]
+fn no_tool_reaches_the_helper_for_administrator_windows_or_turns_it_on() {
+    use tether_actions::{Action, Value, ACTIONS};
+    use tether_control::admin::{AdminSays, AdminSwitch};
+    let all = all();
+    let helper = common::FakeHelper::default();
+    let around = common::FakeAround(all.rig.controller.clone());
+    let switch = AdminSwitch::new(all.rig.pc.1.clone(), helper.clone(), around);
+    // Every tool with every word it knows, and with as little and as much as it takes.
+    let every = || {
+        let mut carried = std::collections::HashSet::new();
+        for action in ACTIONS {
+            let words = action.fields.iter().filter_map(|f| match f.value {
+                Value::Word(words) => Some(words.len()),
+                _ => None,
+            });
+            for n in 0..words.max().unwrap_or(1) {
+                for full in [false, true] {
+                    let mut values = serde_json::Map::new();
+                    for f in action.fields.iter().filter(|f| full || f.needed) {
+                        let value = match f.value {
+                            Value::Number { from, .. } => json!(from),
+                            Value::Flag => json!(true),
+                            Value::Word(words) => json!(words[n % words.len()]),
+                            Value::Text { .. } => json!("x"),
+                        };
+                        values.insert(f.name.into(), value);
+                    }
+                    // Some want at least one of what they can do without.
+                    let Ok(call) = Call::read(action.id, &values) else { continue };
+                    let said = match all.work.carry(call) {
+                        Ok(done) => done.value.to_string(),
+                        Err(no) => no.words,
+                    };
+                    assert!(
+                        !said.contains("admin_") && !said.contains("administrator window"),
+                        "{}: {said}",
+                        action.id
+                    );
+                    carried.insert(action.id);
+                }
+            }
+        }
+        assert_eq!(carried.len(), ACTIONS.len());
+    };
+    every();
+    assert_eq!((switch.says(), all.rig.pc.1.on()), (Some(AdminSays::Off), false));
+    switch.turn_on(Duration::ZERO);
+    every();
+    assert_eq!((switch.says(), all.rig.pc.1.on()), (Some(AdminSays::On), true));
+    assert_eq!(helper.0.take_input(), [""; 0]);
+    let words = |a: &Action| format!("{} {} {}", a.id, a.title, a.about).to_lowercase();
+    assert!(ACTIONS.iter().all(|a| !words(a).contains("administrator")));
+}
+
 #[test]
 fn pc_status_tells_what_the_pc_can_tell() {
     let pc = FakeMachine::default();

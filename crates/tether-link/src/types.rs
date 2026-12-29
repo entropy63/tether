@@ -781,6 +781,9 @@ pub struct State {
     /// The phone may be a controller for the PC's games ([`Request::Pad`]): the PC knows
     /// how, and phones may use its mouse and keyboard. Says nothing about the driver.
     pub gamepad: bool,
+    /// The phone's mouse, keyboard and touches reach windows with administrator rights too:
+    /// a switch on the PC. `false` from an older PC.
+    pub admin_windows: bool,
 }
 
 /// How to wake the PC: read by the PC itself and stored on the phone.

@@ -437,6 +437,7 @@ fn main() {
         match_shape: None,
         pc_size: Some(true),
         gamepad: true,
+        admin_windows: std::env::args().any(|a| a == "--admin"),
     };
     let handler = Arc::new(Fake {
         state: Mutex::new(state),

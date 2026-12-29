@@ -17,10 +17,11 @@ use serde::Serialize;
 use serde_json::Value;
 use tauri::{AppHandle, Emitter, Manager, State, Window, WindowEvent};
 use tether_clip::Protector;
+use tether_control::admin::{AdminSays, AdminSwitch, Around};
 use tether_control::approval::{Approval, ANSWER_TIME};
 use tether_control::{
-    firewall, net, public_network, run_as_administrator, Controller, Hooks, LightsSetting, Machine, PadSays,
-    SystemMachine,
+    admin_helper, firewall, net, public_network, run_as_administrator, Controller, Hooks, LightsSetting, Machine,
+    PadSays, SystemMachine,
 };
 use tether_core::StatusKind;
 use tether_link::screen::{ScreenAsk, ScreenNo, ScreenSizes, ScreenSource};
@@ -172,6 +173,24 @@ impl Hooks for AppHooks {
     }
 }
 
+/// What the switch for administrator windows needs of the app.
+struct AdminAround {
+    app: AppHandle,
+    controller: Arc<Controller<SystemMachine>>,
+}
+
+impl Around for AdminAround {
+    fn swap(&self, change: &mut dyn FnMut()) {
+        self.controller.swap_input(change);
+    }
+    fn keep(&self, on: bool) -> bool {
+        self.app.try_state::<App>().is_some_and(|a| a.update(&self.app, |s| s.admin_windows = on).is_ok())
+    }
+    fn changed(&self) {
+        changed(&self.app);
+    }
+}
+
 pub fn changed(app: &AppHandle) {
     if app.get_webview_window(window::LABEL).is_some() {
         // The window may be gone by the time this runs; that is fine.
@@ -196,6 +215,8 @@ struct Link {
 pub struct Phones {
     app: AppHandle,
     controller: Arc<Controller<SystemMachine>>,
+    /// Phones may use windows with administrator rights.
+    admin: AdminSwitch,
     store: Arc<Mutex<PhoneStore>>,
     key_path: PathBuf,
     link: Mutex<Link>,
@@ -304,6 +325,8 @@ pub struct PhonesView {
     screen: bool,
     /// Phones may change the screen's size; `None` where Tether cannot.
     shape: Option<bool>,
+    /// Phones may use windows with administrator rights; `None` where there is no such switch.
+    admin: Option<AdminView>,
     /// The screens are not back as they were, and whether Tether can still try.
     note: Option<String>,
     note_back: bool,
@@ -318,6 +341,13 @@ pub struct PhonesView {
     public_network: bool,
     /// This PC is on Tailscale, but its firewall rules are from before 0.10.0.
     away_missing: bool,
+}
+
+#[derive(Serialize)]
+pub struct AdminView {
+    says: AdminSays,
+    /// Turning it on does not count for so many seconds: a phone has just used this PC.
+    wait: u64,
 }
 
 /// What TV mode does, and what it can be told to do.
@@ -535,6 +565,7 @@ impl Phones {
     /// written gets to the disk.
     pub fn stop(&self) {
         self.controller.stop();
+        self.admin.stop();
         if let Err(e) = PhoneStore::save(&self.store) {
             log::error!("phones: the list is not saved: {}", e.kind());
         }
@@ -685,6 +716,10 @@ impl Phones {
             tv: self.tv_view(),
             screen: screen::allowed(),
             shape: shape::size_option(&self.app),
+            admin: self
+                .admin
+                .says()
+                .map(|says| AdminView { says, wait: self.controller.allow_in().as_millis().div_ceil(1000) as u64 }),
             note: screen::note(),
             note_back: screen::stuck(),
             shape_sizes: shape::has_sizes(&self.app),
@@ -781,7 +816,15 @@ pub fn start(app: &AppHandle, data: &Path, local: &Path) {
     if run_as_administrator() {
         log::warn!("phones: run as administrator, so the phone's mouse and keyboard are off");
     }
-    let controller = Arc::new(Controller::new(SystemMachine, AppHooks(app.clone()), local.join("phone-control.json")));
+    let machine = SystemMachine::default();
+    let input = machine.admin.clone();
+    let controller = Arc::new(Controller::new(machine, AppHooks(app.clone()), local.join("phone-control.json")));
+    let around = AdminAround { app: app.clone(), controller: controller.clone() };
+    let admin = AdminSwitch::new(input, admin_helper::Helper, around);
+    if app.try_state::<App>().is_some_and(|a| a.settings().admin_windows) {
+        let admin = admin.clone();
+        std::thread::spawn(move || admin.at_start(true));
+    }
     let store = PhoneStore::load(data.join("phones.json"));
     let paired = !store.phones().is_empty();
     let key_path = local.join("phone-key.bin");
@@ -797,6 +840,7 @@ pub fn start(app: &AppHandle, data: &Path, local: &Path) {
     app.manage(Phones {
         app: app.clone(),
         controller,
+        admin,
         store: Arc::new(Mutex::new(store)),
         key_path,
         link: Mutex::new(link),
@@ -897,7 +941,7 @@ pub fn phones_gamepad() -> PadSays {
     if run_as_administrator() {
         PadSays::Admin
     } else {
-        PadSays::Driver(SystemMachine.pad_driver())
+        PadSays::Driver(SystemMachine::default().pad_driver())
     }
 }
 
@@ -1157,6 +1201,22 @@ pub fn screen_stop(app: AppHandle) {
         log::warn!("screen: stopped, but the switch could not be saved");
     }
     changed(&app);
+}
+
+/// The person pressed the switch at the PC. Turning it on waits for Windows' question; while a
+/// phone has just used this PC it does nothing, and the page says why.
+#[tauri::command(async)]
+pub fn phones_set_admin(phones: State<'_, Phones>, on: bool) -> Result<PhonesView, String> {
+    let saved = if on { phones.admin.turn_on(phones.controller.allow_in()) } else { phones.admin.turn_off() };
+    if !saved && on {
+        return Err("This is on, but only until Tether ends: the choice could not be saved. Is the disk full?".into());
+    }
+    if !saved {
+        return Err("This is off now, but may be on again after a restart: the choice could not be saved. \
+                    Is the disk full?"
+            .into());
+    }
+    Ok(phones.view(false))
 }
 
 #[tauri::command(async)]
