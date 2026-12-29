@@ -115,6 +115,9 @@ fun ScreenPreview(
     var shaped by remember { mutableStateOf<ScreenSession?>(null) }
     // The one that was asked for with another size.
     var sized by remember { mutableStateOf<ScreenSession?>(null) }
+    // Kept without the small picture too: in full screen, and while there is no room for it. Another PC
+    // begins whole.
+    val zoom = remember(known) { PreviewZoom() }
     val active = inline || full
     val context = LocalContext.current
 
@@ -259,6 +262,7 @@ fun ScreenPreview(
             run = run,
             pick = { picking = true },
             pointer = pointer,
+            zoom = zoom,
         )
     }
     if (full) {

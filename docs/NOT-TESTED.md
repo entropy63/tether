@@ -452,3 +452,24 @@ a game on the real PC, shows:
 - That the screen goes off 10 minutes after the last touch.
 - Another phone wanting the controller, the driver missing, off and too old, and Tether started as
   administrator, each with its sentence on the page.
+
+## Zoom of the small preview (phone 0.12.0)
+
+The fingers, the arithmetic, the label and what reaches the PC are tested, and the pictures show a
+drawing in place of the video. That Android only places and scales the video's surface, and neither
+makes it anew nor gives it other buffers, is read from its source for Android 12 and 16; the tests
+see that the view keeps its size. Only a real phone shows:
+
+- Real video while two fingers zoom and one moves: no black picture, no flicker, and no restart.
+- That the enlarged video stays inside the preview and never lies over the buttons or the touch
+  area, also during the slide of the keyboard. On Android 12 to 14, and later where the phone leaves
+  that switched off, its surface is not cut: it reaches further under the page, and only the hole in
+  the page keeps the rest out of sight.
+- That the video and the arrow move together, and whether an edge of the preview shows a thin line.
+- How it feels: whether 5 times is enough, whether 720p is still readable then, and whether the
+  view follows the pointer too early or too late at 12 % from the edge.
+- The label: whether it is in the way in the corner, and easy to hit.
+- What it costs in battery, and whether the phone still hands the enlarged video to its screen
+  without drawing it itself.
+- TalkBack: that it finds the label and says what it does. Its own gestures take two fingers, so
+  with it on the preview may not be pinched.

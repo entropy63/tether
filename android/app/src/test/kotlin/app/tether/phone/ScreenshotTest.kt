@@ -17,6 +17,8 @@ import app.tether.phone.screen.ListedSize
 import app.tether.phone.screen.PcSize
 import app.tether.phone.screen.PcSizes
 import app.tether.phone.ui.screen.PreviewSettings
+import androidx.compose.ui.test.pinch
+import app.tether.phone.ui.screen.PreviewZoom
 import app.tether.phone.ui.screen.ScreenPane
 import app.tether.phone.ui.screen.ScreenPicker
 import app.tether.phone.ui.screen.ScreenPickerSheet
@@ -711,6 +713,8 @@ class ScreenshotTest(private val theme: String) {
         page: KeysUi = previewing,
         layout: PadLayout = PadLayout(),
         air: AirUi? = null,
+        /** Two fingers on the picture, a third from its left and top, made it so many times as large. */
+        zoomed: Float = 1f,
     ) {
         val screens = listOf(
             PcScreen(0, "Main screen", true, 0, 0, size.first, size.second), PcScreen(1, "Screen 2", false, 2560, 0, 2560, 1440),
@@ -721,12 +725,13 @@ class ScreenshotTest(private val theme: String) {
             screens, screens[0],
         )
         black = false
+        val zoom = PreviewZoom()
         val content = @Composable {
             sized(text) {
                 Phone {
                     KeysScreen(
                         page, {}, settings = PadSettings(layout), air = air,
-                        preview = { inline -> if (inline) ScreenPane(ui, { _, _ -> }, {}, {}) },
+                        preview = { inline -> if (inline) ScreenPane(ui, { _, _ -> }, {}, {}, zoom = zoom) },
                     )
                 }
             }
@@ -734,7 +739,11 @@ class ScreenshotTest(private val theme: String) {
         if (first) show(content) else scene = content
         first = false
         compose.insets(compose.activity, navigation = 16, keyboard = keyboard, status = 30)
-        surface(compose.activity.window.decorView)?.foreground = Desktop
+        surface(compose.activity.window.decorView)?.foreground = if (zoomed > 1f) Letter else Desktop
+        if (zoomed > 1f) compose.onNodeWithTag("preview").performTouchInput {
+            val here = Offset(width / 3f, height / 3f)
+            pinch(here - Offset(20f, 0f), here - Offset(20f * zoomed, 0f), here + Offset(20f, 0f), here + Offset(20f * zoomed, 0f))
+        }
         shots(name)
     }
 
@@ -760,6 +769,22 @@ class ScreenshotTest(private val theme: String) {
     @Test
     @Config(qualifiers = "w360dp-h780dp-xhdpi")
     fun the_page_with_the_picture_on_a_narrow_phone() = pages(360)
+
+    @Test
+    @Config(qualifiers = "w384dp-h824dp-xhdpi")
+    fun the_picture_zoomed() {
+        page("zoom-little", zoomed = 1.2f)
+        page("zoom-picture", zoomed = 2.4f)
+        page("zoom-most", zoomed = 6f)
+        page("zoom-typing", zoomed = 2.4f, keyboard = 330)
+        page("zoom-upright", zoomed = 2.4f, size = 720 to 1280)
+        page("zoom-large-text", zoomed = 2.4f, text = 2f)
+    }
+
+    // Beside another app: the full screen button stands beside the picture.
+    @Test
+    @Config(qualifiers = "w384dp-h540dp-xhdpi")
+    fun the_picture_zoomed_in_a_low_window() = page("zoom-low", zoomed = 2.4f)
 
     /** Every state of the page while the phone's keyboard is open. */
     private fun typing(name: String, keyboard: Int) {
@@ -942,6 +967,26 @@ class ScreenshotTest(private val theme: String) {
             box(0xFFE4E9F2, 0.02f, 0.03f, 0.98f, 0.08f)
             box(0xFFE4E9F2, 0f, 0.94f, 1f, 1f)
             for (i in 0..4) box(0xFF8B7CFF, 0.44f + i * 0.025f, 0.955f, 0.455f + i * 0.025f, 0.985f)
+        }
+
+        override fun setAlpha(alpha: Int) = Unit
+        override fun setColorFilter(filter: ColorFilter?) = Unit
+        @Deprecated("Deprecated in Java")
+        override fun getOpacity() = PixelFormat.OPAQUE
+    }
+
+    /** The same with a page of writing, to see what of it is shown, and how large. */
+    private object Letter : Drawable() {
+        override fun draw(canvas: Canvas) {
+            Desktop.bounds = bounds
+            Desktop.draw(canvas)
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+            val (wide, high) = bounds.width() to bounds.height()
+            paint.textSize = minOf(wide, high) / 16f
+            for (line in 1..11) {
+                paint.color = if (line % 4 == 1) 0xFF5B4BDF.toInt() else 0xFF20242C.toInt()
+                canvas.drawText("$line. Notes on the enlarged picture", 0.05f * wide, (0.09f + line * 0.07f) * high, paint)
+            }
         }
 
         override fun setAlpha(alpha: Int) = Unit

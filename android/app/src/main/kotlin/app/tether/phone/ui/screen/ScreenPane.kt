@@ -19,6 +19,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -27,6 +30,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.keepScreenOn
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.platform.testTag
@@ -109,6 +113,7 @@ fun ScreenPane(
     pointer: () -> Pair<Float, Float>? = { ui.screen.pointer },
     /** The phone's keyboard is up: the picture stands alone, only a scale on trial keeps its buttons. */
     typing: Boolean = keyboardOpen(),
+    zoom: PreviewZoom = remember { PreviewZoom() },
 ) {
     val colors = LocalColors.current
     val info = ui.screen.info
@@ -119,6 +124,7 @@ fun ScreenPane(
         known != null -> known.width.toFloat() / known.height
         else -> 16f / 9f
     }
+    SideEffect { if (info != null) zoom.shows(info.screen, shape) }
     BoxWithConstraints(modifier.fillMaxWidth()) {
     // Short of room (a low window): without the row, and the full screen button beside the
     // picture. Its place is kept free also while there is no picture.
@@ -149,11 +155,18 @@ fun ScreenPane(
                         .size(width, width / shape)
                         .clipToBounds()
                         .testTag("preview")
-                        .semantics { contentDescription = "The PC's screen" },
+                        .semantics { contentDescription = "The PC's screen" }
+                        // None of it is for the PC.
+                        .then(if (message == null) Modifier.pointerInput(zoom) { zoom.fingers(this) } else Modifier),
                 ) {
                     if (!ui.waiting) {
-                        Picture(onSurface)
-                        Pointer(pointer)
+                        Box(Modifier.fillMaxSize().enlarged(zoom).testTag("enlarged")) { Picture(onSurface) }
+                        // The arrow stays as small as it is.
+                        Pointer { pointer()?.let { zoom.part.place(it) } }
+                    }
+                    if (message == null) {
+                        FollowPointer(zoom, pointer)
+                        ZoomLabel(zoom, Modifier.align(AbsoluteAlignment.TopLeft))
                     }
                 }
                 if (message != null) {
