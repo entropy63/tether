@@ -914,6 +914,8 @@ impl<M: Machine> Handler for Controller<M> {
             match_shape: screen.and_then(|_| self.match_shape()),
             pc_size: screen.and_then(|_| self.pc_size()),
             gamepad: input,
+            // And this, by how that phone came here.
+            invite: None,
         }
     }
 
@@ -1129,6 +1131,14 @@ impl<M: Machine> Handler for Controller<M> {
         let _rest = self.inner.rest();
         // No lock is held here: the person may take a while.
         self.inner.hooks.approve_pairing_as(name, becomes)
+    }
+
+    fn may_invite(&self) -> bool {
+        true
+    }
+
+    fn invite_addresses(&self) -> Vec<Ipv4Addr> {
+        net::pairing_addresses(&self.inner.machine.adapters())
     }
 
     fn phone_removed(&self, phone: Fingerprint) {

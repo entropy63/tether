@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use serde::Serialize;
 use serde_json::json;
 use tether_link::client::{self, Closer, LinkError, PcRecord, Ways};
-use tether_link::types::{Battery, InputEvent, PhoneMedia};
+use tether_link::types::{Battery, InputEvent, InviteNow, PhoneMedia};
 use tether_link::{wol, Command, Identity, Session};
 
 type Sessions = Mutex<HashMap<i64, Arc<Mutex<Session>>>>;
@@ -168,6 +168,28 @@ pub fn media_report(handle: i64, media: &str) -> String {
 /// Blocks up to `secs` seconds. `ok` is a list such as `[{"do":"play_pause"}]`.
 pub fn media_wait(handle: i64, secs: u32) -> String {
     with(handle, |s| s.media_wait(secs))
+}
+
+/// `ok` is a code to add another device with, `{is: "shown", code, secs}`, or why there is
+/// none, `{is: "no", why}`. The code is a secret, and ends with this session.
+pub fn invite(handle: i64) -> String {
+    with(handle, |s| {
+        Ok(match s.invite()? {
+            Ok((code, secs)) => json!({ "is": "shown", "code": code.to_text(), "secs": secs }),
+            Err(why) => json!({ "is": "no", "why": why }),
+        })
+    })
+}
+
+/// Blocks up to `secs` seconds. `ok` is how that code stands: see [`InviteNow`].
+pub fn invite_wait(handle: i64, secs: u32) -> String {
+    with(handle, |s| s.invite_wait(secs))
+}
+
+/// Let the device of question `id` in, or not. `ok` is as for [`invite_wait`].
+pub fn invite_answer(handle: i64, id: i64, allow: bool) -> String {
+    let id = u64::try_from(id).unwrap_or(0);
+    with(handle, |s| -> Result<InviteNow, LinkError> { s.invite_answer(id, allow) })
 }
 
 /// Blocks up to `secs` seconds. `ok` is the PC's volume mixer once it differs from

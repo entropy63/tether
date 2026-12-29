@@ -115,6 +115,13 @@
         : phone.battery == null ? "Connected" : "Connected, battery " + phone.battery + "%";
       about.textContent = "Paired " + day(phone.paired_at, "long");
       who.append(name, now, about);
+      // Not allowed here but on that device.
+      if (phone.added_with) {
+        const by = document.createElement("small");
+        by.className = "ph-by";
+        by.textContent = "Added with " + phone.added_with;
+        who.append(by);
+      }
     } else {
       about.textContent = "Paired " + day(phone.paired_at) + (phone.connected ? " \u00b7 Connected" : "");
       who.append(name, about);
@@ -128,7 +135,7 @@
     // The only one needs no name of its own here, but it can get its own one back.
     if (several() || phone.own) right.append(button("ph-rename", PEN, "Rename", phone, () => askName(phone)));
     right.append(button("ph-remove", TRASH, "Remove", phone, (b) =>
-      several() ? askGone(phone) : call("phones_remove", { id: phone.id }, b)));
+      several() ? askGone(phone) : call("phones_remove", { id: phone.id, withAdded: false }, b)));
     item.dataset.id = phone.id;
     item.append(tile, who, right);
     return item;
@@ -140,7 +147,23 @@
   function askGone(phone) {
     about = phone.id;
     $("ph-gone-title").textContent = "Remove " + phone.name + "?";
+    // Ticked each time: a stolen phone could have left another one behind.
+    $("ph-gone-too").checked = true;
+    nameAdded();
     $("ph-gone").showModal();
+  }
+
+  const listed = (names) =>
+    names.length < 2 ? names.join("") : names.slice(0, -1).join(", ") + " and " + names[names.length - 1];
+
+  // What the device of the question let in, also what came while it is open.
+  function nameAdded() {
+    const phone = view.phones.find((p) => p.id === about);
+    const added = (phone && phone.added) || [];
+    $("ph-gone-added").hidden = !added.length;
+    if (!added.length) return;
+    $("ph-gone-names").textContent = "Also remove " + listed(added);
+    $("ph-gone-why").textContent = (added.length === 1 ? "It was" : "They were") + " added with " + phone.name + ".";
   }
 
   function askName(phone) {
@@ -173,7 +196,7 @@
   $("ph-gone-no").addEventListener("click", () => $("ph-gone").close());
   $("ph-gone-yes").addEventListener("click", () => {
     $("ph-gone").close();
-    call("phones_remove", { id: about });
+    call("phones_remove", { id: about, withAdded: !$("ph-gone-added").hidden && $("ph-gone-too").checked });
   });
   $("ph-name-cancel").addEventListener("click", () => $("ph-naming").close());
   $("ph-naming-form").addEventListener("submit", async (e) => {
@@ -212,6 +235,7 @@
     if (kind) focusRow(id, kind);
     // The one it is about was removed elsewhere.
     if (!view.phones.some((p) => p.id === about)) closeWindows();
+    else nameAdded();
     $("ph-list").hidden = !view.phones.length;
     $("ph-none").hidden = view.phones.length > 0;
     $("ph-away").hidden = view.phones.every((p) => p.connected);

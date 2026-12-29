@@ -39,6 +39,14 @@ object Native {
     /** Blocks. The PC's volume mixer once it differs from the list `seen`. */
     external fun mixerWait(handle: Long, secs: Int, seen: Long): String
 
+    /** A code for another device: a secret, and over with this connection. */
+    external fun invite(handle: Long): String
+
+    /** Blocks up to `secs` seconds, until a device has scanned that code or it is over. */
+    external fun inviteWait(handle: Long, secs: Int): String
+
+    external fun inviteAnswer(handle: Long, id: Long, allow: Boolean): String
+
     /** The apps of the PC's Start menu, or `null` when it is still the list `seen`. */
     external fun apps(handle: Long, seen: Long): String
 

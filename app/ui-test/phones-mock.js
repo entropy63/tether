@@ -25,7 +25,7 @@
 
   const phone = (o) => Object.assign({
     id: "ab".repeat(32), name: "Galaxy S23 Ultra", paired_at: Date.UTC(2026, 11, 24, 12) / 1000, connected: true,
-    battery: null, own: null,
+    battery: null, own: null, added_with: null, added: [],
   }, o);
 
   const state = {
@@ -127,8 +127,10 @@
       state.notice = null;
       return notice;
     },
-    phones_remove({ id }) {
-      state.phones = state.phones.filter((p) => p.id !== id);
+    phones_remove({ id, withAdded }) {
+      const gone = state.phones.find((p) => p.id === id);
+      const too = withAdded ? gone.added : [];
+      state.phones = state.phones.filter((p) => p !== gone && !too.includes(p.name));
       return view();
     },
     phones_rename({ id, name }) {
@@ -254,6 +256,13 @@
     // Nobody answered in time.
     giveUp() {
       state.question = null;
+      window.__mock.emit("phones", null);
+    },
+    // A paired one let another one in: nothing on this page did it.
+    adds(n, o) {
+      const by = state.phones[n];
+      by.added = [...by.added, o.name];
+      state.phones.push(phone({ added_with: by.name, ...o }));
       window.__mock.emit("phones", null);
     },
     pair(o) {

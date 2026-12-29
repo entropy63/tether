@@ -3,7 +3,11 @@ package app.tether.phone
 import app.tether.phone.data.PcStore
 import app.tether.phone.link.Answer
 import app.tether.phone.link.Command
+import app.tether.phone.link.InviteFeed
+import app.tether.phone.link.InviteStop
+import app.tether.phone.link.InviteUi
 import app.tether.phone.link.LinkCode
+import app.tether.phone.link.LinkInvitePort
 import app.tether.phone.link.LinkMixerPort
 import app.tether.phone.link.Mic
 import app.tether.phone.link.MixerFeed
@@ -14,12 +18,15 @@ import app.tether.phone.link.PcRepository
 import app.tether.phone.link.Phase
 import app.tether.phone.link.Projection
 import app.tether.phone.link.TimerAction
+import app.tether.phone.ui.setup.decodeQr
 import app.tether.phone.ui.setup.pcNameInCode
+import app.tether.phone.ui.setup.qrSquares
 import app.tether.phone.widget.WidgetButton
 import app.tether.phone.widget.WidgetButtons
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -130,6 +137,75 @@ class NativeCoreTest {
                 "lock", "sleep", "restart", "shut_down", "set_app_volume", "set_app_muted",
             ).forEach { check("\"do\":\"$it\"" in log) { "$it missing from the PC's log" } }
         } finally {
+            scope.cancel()
+            fake.destroy()
+        }
+    }
+
+    /** The first phone shows the code, the second scans the picture of it, the first allows it. */
+    @Test
+    fun a_phone_adds_a_tablet_through_the_real_core() {
+        val program = System.getProperty("tether.fakePc")
+        assumeNotNull(program)
+        val pcFolder = folder.newFolder("invite pc")
+        val fake = ProcessBuilder(program, "127.0.0.1", pcFolder.path).inheritIO().start()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        var feed: InviteFeed? = null
+        try {
+            val qr = File(pcFolder, "qr.txt")
+            val wifi = object : Network {
+                override fun useWifi() = true
+                override fun watch(onChange: () -> Unit) {}
+                override fun stopWatching() {}
+            }
+            fun device(name: String) = PcStore(folder.newFolder(name), FlipBox()).let {
+                it to PcRepository(NativeLink(), it, wifi, scope, Dispatchers.IO, System::currentTimeMillis) { true }
+            }
+            val (store, phone) = device("first phone")
+            val (_, tablet) = device("tablet")
+            fun code() = InviteFeed(LinkInvitePort(NativeLink(), store, wifi) { true }, System::currentTimeMillis)
+                .also { feed = it; it.start() }
+            runBlocking {
+                withTimeout(10_000) { while (qr.length() == 0L) delay(100) }
+                assertEquals(Answer.Ok(Unit), phone.pair(qr.readText(), "Phone"))
+                phone.setVisible(true)
+                assertEquals(true, withTimeout(10_000) { phone.ui.first { it.phase == Phase.Online } }.state?.invite)
+                // The pretend PC shows its own code again after a second; then it may show none.
+                delay(1_500)
+                val busy = withTimeout(10_000) { code().ui.first { it is InviteUi.Over } }
+                assertEquals(InviteUi.Over(InviteStop.Busy), busy)
+                File(pcFolder, "no-code").writeText("")
+                delay(1_500)
+
+                val shows = code()
+                val shown = withTimeout(10_000) { shows.ui.first { it is InviteUi.Code } } as InviteUi.Code
+                val squares = qrSquares(shown.code)
+                // As a camera sees it: 8 points for each square, and the white edge.
+                val side = (squares.width + 8) * 8
+                val seen = ByteArray(side * side) {
+                    val x = it % side / 8 - 4
+                    val y = it / side / 8 - 4
+                    val black = x in 0 until squares.width && y in 0 until squares.height && squares[x, y]
+                    if (black) 0 else -1
+                }
+                val scanned = decodeQr(seen, side, side, side)
+                assertEquals(shown.code, scanned)
+                assertEquals("Test-PC", pcNameInCode(scanned!!))
+                val pairing = scope.async { tablet.pair(scanned, "Phone") }
+                val asks = withTimeout(10_000) { shows.ui.first { it is InviteUi.Question } } as InviteUi.Question
+                assertEquals("Phone" to "Phone 2", asks.name to asks.becomes)
+                shows.answer(asks.id, true)
+                assertEquals(InviteUi.Added("Phone 2"), withTimeout(10_000) { shows.ui.first { it is InviteUi.Added } })
+                assertEquals(Answer.Ok(Unit), pairing.await())
+                // The tablet controls the PC now.
+                tablet.setVisible(true)
+                withTimeout(10_000) { tablet.ui.first { it.phase == Phase.Online } }
+                assertEquals(17, (tablet.run(Command.SetVolume(17)) as Answer.Ok).value.volume)
+                tablet.setVisible(false)
+                phone.setVisible(false)
+            }
+        } finally {
+            feed?.stop()
             scope.cancel()
             fake.destroy()
         }

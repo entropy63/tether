@@ -89,6 +89,8 @@ data class SettingsUi(
     /** Away addresses the PC has named, and one entered by hand. */
     val awayFromPc: List<String> = emptyList(),
     val awayByHand: String = "",
+    /** `null` hides the tile. */
+    val addDevice: AddDevice? = null,
 )
 
 class SettingsActions(
@@ -109,6 +111,7 @@ class SettingsActions(
     val pcSound: (Boolean) -> Unit = {},
     val addTile: (QuickTile) -> Unit = {},
     val saveAway: (String) -> Unit = {},
+    val addDevice: () -> Unit = {},
 )
 
 @Composable
@@ -194,6 +197,8 @@ fun SettingsScreen(ui: SettingsUi, actions: SettingsActions, modifier: Modifier 
                     Label("Remove this PC", inter(13f, 700))
                 }
             }
+
+            ui.addDevice?.let { AddDeviceTile(it, actions.addDevice) }
 
             WidgetTile(ui.widgetButtons, ui.widgetsPlaced, actions.addWidget, actions.toggleWidgetButton)
             SmallWidgetTile(ui.smallWidgets, actions.addSmall, actions.changeSmall)

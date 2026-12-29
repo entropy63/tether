@@ -30,6 +30,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.tether.phone.BuildConfig
 import app.tether.phone.TetherApp
 import app.tether.phone.clip.Clipboard
+import app.tether.phone.link.InviteFeed
 import app.tether.phone.link.LinkCode
 import app.tether.phone.link.awayAddresses
 import app.tether.phone.link.Phase
@@ -50,6 +51,8 @@ import app.tether.phone.ui.pad.GamepadPage
 import app.tether.phone.ui.settings.SettingsActions
 import app.tether.phone.ui.settings.SettingsScreen
 import app.tether.phone.ui.settings.SettingsUi
+import app.tether.phone.ui.settings.addDevice
+import app.tether.phone.ui.setup.InvitePage
 import app.tether.phone.ui.setup.PairState
 import app.tether.phone.ui.setup.PairingFlow
 import app.tether.phone.ui.setup.Permission
@@ -69,7 +72,7 @@ fun phoneName(context: Context): String =
     Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME)
         ?.takeIf { it.isNotBlank() } ?: Build.MODEL
 
-private enum class Screen { Home, Apps, Pad, Clipboard, Keys, Stats, Settings, PairAgain }
+private enum class Screen { Home, Apps, Pad, Clipboard, Keys, Stats, Settings, PairAgain, AddDevice }
 
 @Composable
 fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCheck = rememberPhoneCheck()) {
@@ -97,6 +100,8 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
     var screen by rememberSaveable { mutableStateOf(Screen.Home) }
     var mixerOpen by rememberSaveable { mutableStateOf(false) }
     val homeScroll = rememberScrollState()
+    /** The code on "Add a phone or tablet". Not kept: rebuilt from nothing, the app shows no code. */
+    var invite by remember { mutableStateOf<InviteFeed?>(null) }
     /** The rows of "Keys" are being arranged. */
     var arranging by rememberSaveable { mutableStateOf(false) }
     /** The screen's direction when the air mouse was switched on; `null` while it is off, as each time the app starts. */
@@ -147,9 +152,22 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
     if (screen == Screen.Pad && (unpaired || link.phase == Phase.Forgotten)) {
         LaunchedEffect(Unit) { screen = Screen.Home }
     }
+    if (screen == Screen.AddDevice && (unpaired || link.phase == Phase.Forgotten || invite == null)) {
+        LaunchedEffect(Unit) { screen = Screen.Settings }
+    }
+    // Lasting access for another device: only whoever unlocks this phone gives that, each time.
+    fun addDevice() {
+        if (!check.available) return
+        check.ask("Add a phone or tablet") {
+            if (it == CheckResult.Passed) {
+                invite = app.inviteFeed()
+                screen = Screen.AddDevice
+            }
+        }
+    }
     val bare = typing || arranging && onKeys
     // The pages under the bar run to the bottom edge; everything else stays clear of it.
-    val underBar = !unpaired && screen != Screen.PairAgain && !bare
+    val underBar = !unpaired && screen != Screen.PairAgain && screen != Screen.AddDevice && !bare
     val sides = if (underBar) WindowInsetsSides.Horizontal + WindowInsetsSides.Top
     else WindowInsetsSides.Horizontal + WindowInsetsSides.Vertical
     Box(
@@ -183,6 +201,15 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
                     }
                 },
             )
+
+            screen == Screen.AddDevice -> {
+                fun close() {
+                    screen = Screen.Settings
+                    invite = null
+                }
+                BackHandler { close() }
+                invite?.let { InvitePage(it, SystemClock::elapsedRealtime, again = ::addDevice, close = ::close) }
+            }
 
             // It covers everything: there is nothing to be composed under it.
             screen == Screen.Pad -> GamepadPage(
@@ -232,7 +259,7 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
                         Screen.Keys -> Tab.Keys
                         Screen.Stats -> Tab.Stats
                         Screen.Settings -> Tab.Settings
-                        Screen.PairAgain -> null
+                        Screen.PairAgain, Screen.AddDevice -> null
                     },
                     onSelect = {
                         screen = when (it) {
@@ -268,6 +295,7 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
                                 smallWidgets = small,
                                 pcSound = prefs.pcSound,
                                 tileSaid = tileSaid,
+                                addDevice = addDevice(link, screenLock),
                             ),
                             SettingsActions(
                                 checkCopies = clipboard::allowLogs,
@@ -296,6 +324,7 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
                                 dots = { on -> unlessOff("Show passwords", on, app.settings::setDots) },
                                 lockHistory = { on -> unlessOff("Turn off the lock", on, app.settings::setLockHistory) },
                                 setup = setup,
+                                addDevice = ::addDevice,
                                 addTile = { tile -> addTile(context, tile) { tileSaid = it } },
                                 saveAway = { address ->
                                     app.store.saveAwayByHand(address)

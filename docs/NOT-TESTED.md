@@ -268,6 +268,26 @@ whether its state really follows the sound is itself untested.
 - `ci/memory.ps1` names each process; run it on a real PC to see which helper is the
   extra one.
 
+## Adding a device from a phone
+
+The PC's half, the phone's half and both together were tested over loopback with two pretend
+phones, and a drawn code was read again by the app's own decoder. Only real devices show:
+
+- That the tablet's camera reads the code off the phone's screen: at arm's length, with the
+  phone dimmed, and with a display that flickers or is folded.
+- Android's own box for the fingerprint or PIN before the code, also with the PIN in place of
+  the finger, and that the page comes up after it.
+- That the page is black in screenshots, in recordings and in the recent apps list, and that the
+  screen stays on for the two minutes.
+- That the code ends when the phone is locked, when another app is opened and when the phone
+  loses the Wi-Fi. The PC notices a lost Wi-Fi only after up to 20 seconds.
+- A phone that is connected over Tailscale: the tile says that it works at home only, and the PC
+  refuses. The refusal is tested by itself, without a real connection over Tailscale. A
+  Tailscale subnet router at home makes a phone look like one at home: the PC cannot tell.
+- The Phones page of the installed app with a device that was added this way, and removing both.
+- A `phones.json` with `added_by` in it read by an installed older Tether. That it is ignored is
+  tested with the older fields only. An older Tether drops it when it writes the list again.
+
 ## Phone control (PC half)
 
 The rules are tested against a pretend PC, over the real encrypted link on one machine.

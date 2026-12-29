@@ -44,6 +44,7 @@ fn pair(app_data: &Path, local: &Path, phone: &Path) -> Result<(), String> {
         name: "Test phone".into(),
         paired_at: now() / 1000,
         own: None,
+        added_by: None,
     };
     PhoneStore::add(&Mutex::new(PhoneStore::load(app_data.join("phones.json"))), record).map_err(say)
 }

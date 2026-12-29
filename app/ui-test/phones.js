@@ -87,7 +87,7 @@ test("removing the last phone offers to remove the rule",
     assert.equal(await page.textContent(".ph-row small"), "Paired 24 Dec 2026");
     assert.ok(!(await shows(page, "ph-rule")));
     await click(page, ".ph-remove");
-    assert.deepEqual(await calls(page, "phones_remove"), [{ id: "ab".repeat(32) }]);
+    assert.deepEqual(await calls(page, "phones_remove"), [{ id: "ab".repeat(32), withAdded: false }]);
     assert.ok(await shows(page, "ph-none"));
     assert.ok(await shows(page, "ph-rule"));
     await click(page, "#ph-remove-rule");
@@ -130,7 +130,56 @@ test("two devices: state, battery, and Remove asks first", PAIR, async (page) =>
   assert.deepEqual(await calls(page, "phones_remove"), []);
   await page.locator(".ph-remove").nth(1).click();
   await click(page, "#ph-gone-yes");
-  assert.deepEqual(await calls(page, "phones_remove"), [{ id: "b".repeat(64) }]);
+  assert.deepEqual(await calls(page, "phones_remove"), [{ id: "b".repeat(64), withAdded: false }]);
+});
+
+const ADDED = { rule: true, phones: [
+  { id: "a".repeat(64), name: "Phone", added: ["Tablet"] },
+  { id: "b".repeat(64), name: "Tablet", added_with: "Phone" },
+  { id: "c".repeat(64), name: "Laptop" }] };
+
+test("a device that a phone let in says so", ADDED, async (page) => {
+  await go(page);
+  assert.deepEqual(await page.$$eval(".ph-row", (rows) => rows.map((r) => {
+    const by = r.querySelector(".ph-by");
+    return by && by.textContent;
+  })), [null, "Added with Phone", null]);
+});
+
+test("removing a phone offers what it let in, and does it unless that is unticked", ADDED, async (page) => {
+  await go(page);
+  const remove = (n) => page.locator(".ph-remove").nth(n).click();
+  await remove(1);
+  assert.ok(!(await shows(page, "ph-gone-added")), "the tablet let nothing in");
+  await click(page, "#ph-gone-no");
+  await remove(0);
+  assert.ok(await shows(page, "ph-gone-added"));
+  assert.equal(await page.textContent("#ph-gone-names"), "Also remove Tablet");
+  assert.equal(await page.textContent("#ph-gone-why"), "It was added with Phone.");
+  assert.ok(await page.isChecked("#ph-gone-too"));
+  assert.equal(await page.evaluate(() => document.activeElement.id), "ph-gone-no");
+  await page.uncheck("#ph-gone-too");
+  await click(page, "#ph-gone-no");
+  // Ticked again: a no is not remembered.
+  await remove(0);
+  assert.ok(await page.isChecked("#ph-gone-too"));
+  // It adds another one while the question is open.
+  await page.evaluate(() => window.__phones.adds(0, { id: "d".repeat(64), name: "Watch" }));
+  await settle(page);
+  assert.equal(await page.textContent("#ph-gone-names"), "Also remove Tablet and Watch");
+  assert.equal(await page.textContent("#ph-gone-why"), "They were added with Phone.");
+  await click(page, "#ph-gone-yes");
+  assert.deepEqual(await calls(page, "phones_remove"), [{ id: "a".repeat(64), withAdded: true }]);
+  assert.deepEqual(await page.$$eval(".ph-name", (n) => n.map((x) => x.textContent)), ["Laptop"]);
+});
+
+test("removing a phone alone leaves what it let in", ADDED, async (page) => {
+  await go(page);
+  await page.locator(".ph-remove").nth(0).click();
+  await page.uncheck("#ph-gone-too");
+  await click(page, "#ph-gone-yes");
+  assert.deepEqual(await calls(page, "phones_remove"), [{ id: "a".repeat(64), withAdded: false }]);
+  assert.deepEqual(await page.$$eval(".ph-name", (n) => n.map((x) => x.textContent)), ["Tablet", "Laptop"]);
 });
 
 test("a device is renamed, and a name in use is refused", PAIR, async (page) => {
@@ -709,6 +758,12 @@ test("other pages still switch", {}, async (page) => {
         await page.keyboard.press("Enter");
       }],
       ["phones-remove", [TWO[0], { id: id(2), name: LONG }], (page) => page.locator(".ph-remove").nth(1).click()],
+      ["phones-added-with", [{ ...TWO[0], added: ["Tablet"] }, { ...TWO[1], added_with: "Phone" }], null],
+      ["phones-remove-with-added", [{ ...TWO[0], added: ["Tablet"] }, { ...TWO[1], added_with: "Phone" }],
+        (page) => page.locator(".ph-remove").first().click()],
+      ["phones-remove-with-long-names",
+        [{ ...TWO[0], added: ["Tablet", LONG, "Laptop"] }, { ...TWO[1], added_with: LONG }],
+        (page) => page.locator(".ph-remove").first().click()],
       ["phones-ask-same-name", [TWO[0]], (page) => page.evaluate(() => window.__phones.ask("Phone", false, "Phone 2"))],
     ]) {
       const page = await open(browser, "index.html", { config: { phones: { rule: true, phones } }, scheme,

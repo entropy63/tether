@@ -163,6 +163,42 @@ class AppRootTest {
     }
 
     @Test
+    fun a_code_for_another_device_comes_only_after_the_screen_lock() {
+        check.available = true
+        // The screen lock is looked at when the app comes back.
+        compose.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.STARTED)
+        compose.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+        // An older PC cannot do it.
+        says(SampleState)
+        click("Settings")
+        compose.onNodeWithTag("add device").assertDoesNotExist()
+        says(SampleState.copy(invite = true))
+        fun press() {
+            compose.onNodeWithTag("add device").performScrollTo()
+            compose.onNodeWithTag("add device").performSemanticsAction(SemanticsActions.OnClick)
+            compose.waitForIdle()
+        }
+        press()
+        assertEquals(listOf("Add a phone or tablet"), check.asked)
+        compose.onNodeWithTag("add device").assertExists()
+        compose.runOnUiThread { check.answer(CheckResult.Cancelled) }
+        compose.waitForIdle()
+        compose.onNodeWithTag("add device").assertExists()
+        press()
+        compose.runOnUiThread { check.answer(CheckResult.Passed) }
+        compose.waitForIdle()
+        // The page: there is no PC here, and it says so. It covers the bar.
+        compose.onNodeWithTag("add device").assertDoesNotExist()
+        compose.onNodeWithText("Clipboard").assertDoesNotExist()
+        until("no code") { compose.onAllNodesWithText("Not added").fetchSemanticsNodes().isNotEmpty() }
+        back()
+        compose.onNodeWithTag("add device").assertExists()
+        // Each code asks again.
+        press()
+        assertEquals(3, check.asked.size)
+    }
+
+    @Test
     fun the_sync_switch_tells_the_clipboard() {
         click("Clipboard")
         click("Turn on")

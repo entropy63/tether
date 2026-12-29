@@ -344,7 +344,7 @@ class PairingTest {
 
     @Test
     fun a_declined_pairing_says_so() {
-        assertTrue(pairError(LinkCode.Declined).startsWith("The PC did not allow this phone"))
+        assertTrue(pairError(LinkCode.Declined).startsWith("This phone was not allowed"))
         assertEquals(LinkCode.Declined, LinkCode.of("declined"))
     }
 

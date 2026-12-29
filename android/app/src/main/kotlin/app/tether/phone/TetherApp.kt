@@ -28,6 +28,8 @@ import app.tether.phone.ui.screen.ScreenTools
 import app.tether.phone.data.PcStore
 import app.tether.phone.data.Settings
 import app.tether.phone.data.ThemeChoice
+import app.tether.phone.link.InviteFeed
+import app.tether.phone.link.LinkInvitePort
 import app.tether.phone.link.LinkMixerPort
 import app.tether.phone.link.MixerFeed
 import app.tether.phone.link.AndroidNetwork
@@ -87,6 +89,12 @@ class TetherApp : Application() {
     /** For one opening of the PC's volume mixer. */
     fun mixerFeed() = MixerFeed(
         LinkMixerPort(link, store, AndroidNetwork(this)) { hasLocalNetwork(this) },
+    )
+
+    /** For one code that another device scans. */
+    fun inviteFeed() = InviteFeed(
+        LinkInvitePort(link, store, AndroidNetwork(this)) { hasLocalNetwork(this) },
+        SystemClock::elapsedRealtime,
     )
 
     /** What is kept of the PC's apps: their names and icons, and which are pinned. */

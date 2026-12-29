@@ -16,8 +16,9 @@ use crate::pairing::PairCode;
 use crate::store::{clean_name, clean_text};
 use crate::timed::Timed;
 use crate::types::{
-    is_app_id, AppIcon, AppList, Battery, Blocked, Envelope, InputEvent, MediaAction, Mixer, PadAsk, PadNo, PcInfo,
-    PhoneMedia, Refusal, Request, Response, State, Stats, WakeTarget, MAX_APP_ID, MAX_AWAY, MAX_MIXER_APPS,
+    is_app_id, AppIcon, AppList, Battery, Blocked, Envelope, InputEvent, InviteNo, InviteNow, MediaAction, Mixer,
+    PadAsk, PadNo, PcInfo, PhoneMedia, Refusal, Request, Response, State, Stats, WakeTarget, MAX_APP_ID, MAX_AWAY,
+    MAX_INVITE_WAIT_SECS, MAX_MIXER_APPS,
 };
 use crate::{discovery, frame, tls, Command, DISCOVERY_PORT, PROTOCOL};
 
@@ -506,6 +507,42 @@ impl Session {
     pub fn sync(&mut self, body: Value, wait: Duration) -> Result<Value, LinkError> {
         match self.request_within(Request::Sync { body }, REPLY_TIMEOUT + wait)? {
             Response::Sync { body } => Ok(body),
+            _ => Err(LinkError::Protocol),
+        }
+    }
+
+    /// A code to add another device with, and for how many seconds it works. It ends with
+    /// this session. Only to a PC whose [`State::invite`] is `Some(true)`.
+    pub fn invite(&mut self) -> Result<Result<(PairCode, u64), InviteNo>, LinkError> {
+        match self.request(Request::Invite)? {
+            Response::Invite { code, secs } => Ok(Ok((PairCode::parse(&code).ok_or(LinkError::Protocol)?, secs))),
+            Response::NoInvite { why } => Ok(Err(why)),
+            _ => Err(LinkError::Protocol),
+        }
+    }
+
+    /// How that code stands, as soon as a device has shown it or it is over, or after `secs`.
+    pub fn invite_wait(&mut self, secs: u32) -> Result<InviteNow, LinkError> {
+        let secs = secs.min(MAX_INVITE_WAIT_SECS);
+        self.invite_now(Request::InviteWait { secs }, Duration::from_secs(u64::from(secs)))
+    }
+
+    /// Let the device of question `id` in, or not.
+    pub fn invite_answer(&mut self, id: u64, allow: bool) -> Result<InviteNow, LinkError> {
+        self.invite_now(Request::InviteAnswer { id, allow }, Duration::ZERO)
+    }
+
+    fn invite_now(&mut self, request: Request, wait: Duration) -> Result<InviteNow, LinkError> {
+        // What a device calls itself went through the PC, and is made fit to show here too.
+        let fit = |now| match now {
+            InviteNow::Asks { id, name, becomes, secs } => {
+                InviteNow::Asks { id, name: clean_name(&name), becomes: becomes.map(|b| clean_name(&b)), secs }
+            }
+            InviteNow::Added { name } => InviteNow::Added { name: clean_name(&name) },
+            now => now,
+        };
+        match self.request_within(request, REPLY_TIMEOUT + wait)? {
+            Response::InviteNow { now } => Ok(fit(now)),
             _ => Err(LinkError::Protocol),
         }
     }

@@ -2,6 +2,8 @@
 
 mod pretend;
 
+use std::net::Ipv4Addr;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use pretend::common::{self, wait_until, FakeMachine};
@@ -10,8 +12,10 @@ use serde_json::{json, Value as Json};
 use tether_actions::Call;
 use tether_clip::{Capture, Content};
 use tether_control::{Scale, StartApp};
-use tether_link::types::{Battery, GpuStats, MediaAction, PhoneMedia, Stats, Usage};
-use tether_link::{Fingerprint, Handler};
+use tether_link::client;
+use tether_link::server::{Server, ServerOptions};
+use tether_link::types::{Battery, GpuStats, InviteNow, MediaAction, PhoneMedia, Stats, Usage};
+use tether_link::{Fingerprint, Handler, Identity, PhoneStore, Session};
 use tether_mcp::desk::{Done, No, Works};
 use tether_mcp::work::Work;
 
@@ -85,6 +89,40 @@ fn pc_status_tells_what_the_pc_can_tell() {
     let timer = all.value("pc_status", json!({}))["timer"].clone();
     assert_eq!(timer["then"], "sleep");
     assert!(timer["seconds_left"].as_u64().unwrap() > 1700);
+}
+
+/// Adding a device is for the person with the phone. Claude hears nothing of it, and has
+/// nothing to do it with: no name of the phones' own requests is a tool.
+#[test]
+fn a_code_on_a_phone_is_nothing_for_claude() {
+    let all = all();
+    let store = Arc::new(Mutex::new(PhoneStore::load(all.rig.dir.path().join("phones.json"))));
+    let options = ServerOptions { port: 0, discovery_port: 0, loopback_only: true };
+    let pc: Arc<dyn Handler> = all.rig.controller.clone();
+    let server = Server::start(options, &Identity::generate().unwrap(), store, pc).unwrap();
+    let code = server.open_pairing(vec![Ipv4Addr::LOCALHOST]).unwrap().to_text();
+    let phone = Identity::generate().unwrap();
+    let record = client::pair(&phone, &code, "Phone").unwrap();
+    let mut session = Session::open(&phone, &record).unwrap();
+    assert_eq!(session.state().unwrap().invite, Some(true), "the phone is told");
+    let (code, _) = session.invite().unwrap().unwrap();
+
+    let mut told = String::new();
+    for tool in ["pc_status", "phone_status"] {
+        told += &all.value(tool, json!({})).to_string();
+    }
+    for tool in tether_actions::ACTIONS {
+        told += &format!("{} {}", tool.id, tool.schema());
+    }
+    let told = told.to_lowercase();
+    for word in ["invit", "pairing", "tether1:", "added with", &code.secret.to_lowercase()] {
+        assert!(!told.contains(word), "{word}");
+    }
+    for name in ["invite", "invite_wait", "invite_answer", "pair", "add_device", "phones_answer", "phones_remove"] {
+        assert!(Call::read(name, &Default::default()).is_err(), "{name}");
+    }
+    // Nor did any of that touch the code.
+    assert!(matches!(session.invite_wait(0).unwrap(), InviteNow::Open { .. }));
 }
 
 #[test]

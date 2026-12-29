@@ -5,6 +5,8 @@
 //! phone is paired and the firewall rule is there (without the rule Windows would
 //! ask with its own pop-up and could make a wider one). A code works only while the
 //! Phones page is on screen, and a phone that shows it still needs the person's yes.
+//! A paired phone can show a code of its own (see `tether-link`): that one and its question
+//! are the phone's, and nothing here shows, answers or closes them.
 //! Nothing here logs a key, a secret or a code.
 
 use std::io::ErrorKind;
@@ -232,6 +234,10 @@ pub struct PhoneRow {
     battery: Option<u8>,
     /// What it calls itself, where that is not `name`.
     own: Option<String>,
+    /// The name of the device that let this one in; `None` for one allowed here.
+    added_with: Option<String>,
+    /// The names of all that it let in itself, or through one of those.
+    added: Vec<String>,
 }
 
 /// The phone whose media sound can be controlled from here.
@@ -650,8 +656,8 @@ impl Phones {
         let (phones, code, key_lost) = {
             let link = self.link();
             let server = link.server.as_ref();
-            let phones: Vec<PhoneRow> = self
-                .store()
+            let store = self.store();
+            let phones: Vec<PhoneRow> = store
                 .phones()
                 .iter()
                 .map(|p| {
@@ -664,9 +670,12 @@ impl Phones {
                         connected,
                         battery: battery.map(|b| b.percent),
                         own: p.own.clone(),
+                        added_with: store.added_with(p),
+                        added: store.added_through(p.fingerprint).iter().map(|a| a.name.clone()).collect(),
                     }
                 })
                 .collect();
+            drop(store);
             let seconds = server.and_then(Server::pairing_remaining);
             let code = seconds.zip(link.qr.clone()).map(|(seconds, picture)| CodeView { picture, seconds });
             (phones, code, link.key_lost)
@@ -699,6 +708,20 @@ impl Phones {
             code,
             key_lost,
         }
+    }
+
+    /// Take one device off the list. It is out also if that could not be saved.
+    fn remove(&self, phone: Fingerprint) -> std::io::Result<bool> {
+        let removed = match &self.link().server {
+            // Tells the controller as well.
+            Some(server) => server.remove_phone(phone),
+            None => {
+                self.controller.forget_phone(phone);
+                PhoneStore::remove(&self.store, phone)
+            }
+        };
+        crate::sync::forget(&self.app, phone);
+        removed
     }
 
     fn becomes(&self) -> MutexGuard<'_, Option<String>> {
@@ -1044,23 +1067,18 @@ pub fn phones_rename(phones: State<'_, Phones>, id: String, name: String) -> Res
     Ok(phones.view(false))
 }
 
+/// `with_added`: and every device that this one let in.
 #[tauri::command(async)]
-pub fn phones_remove(phones: State<'_, Phones>, id: String) -> Result<PhonesView, String> {
+pub fn phones_remove(phones: State<'_, Phones>, id: String, with_added: bool) -> Result<PhonesView, String> {
     let phone = Fingerprint::from_hex(&id).ok_or("Unknown phone")?;
-    let removed = {
-        let mut link = phones.link();
-        let removed = match &link.server {
-            // Tells the controller as well.
-            Some(server) => server.remove_phone(phone),
-            None => {
-                phones.controller.forget_phone(phone);
-                PhoneStore::remove(&phones.store, phone)
-            }
-        };
-        phones.settle(&mut link);
-        removed
-    };
-    crate::sync::forget(&phones.app, phone);
+    // First, so that it lets in no more. Then looked at again each time: one of the others may
+    // just be letting another one in.
+    let mut removed = phones.remove(phone);
+    let next = || phones.store().added_through(phone).first().map(|p| p.fingerprint);
+    while let Some(next) = with_added.then(next).flatten() {
+        removed = removed.and(phones.remove(next));
+    }
+    phones.settle(&mut phones.link());
     removed.map_err(|_| "The phone is removed for now, but that could not be saved. Is the disk full?".to_string())?;
     log::info!("phones: a phone was removed");
     phones.sound_changed();

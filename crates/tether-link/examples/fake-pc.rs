@@ -18,6 +18,9 @@
 //! pulled. Whenever other buttons are held it writes the whole pad to `<folder>/pad.log`.
 //! While there is a file `<folder>/locked` it says that the PC is locked, and with a reason such
 //! as `no_driver` in `<folder>/pad-no` it refuses.
+//!
+//! A paired phone can add another device. Only one code is open at a time, so while there is a
+//! file `<folder>/no-code` it shows none of its own.
 
 use std::io::Write;
 use std::net::Ipv4Addr;
@@ -43,6 +46,7 @@ use tether_link::{Command, CommandError, Identity, PhoneStore, Projection, State
 mod bands;
 
 struct Fake {
+    address: Ipv4Addr,
     state: Mutex<State>,
     log: PathBuf,
     asked: AtomicBool,
@@ -384,6 +388,12 @@ impl Handler for Fake {
     fn approve_pairing(&self, _name: &str) -> bool {
         true
     }
+    fn may_invite(&self) -> bool {
+        true
+    }
+    fn invite_addresses(&self) -> Vec<Ipv4Addr> {
+        vec![self.address]
+    }
     fn pc_name(&self) -> String {
         "Test-PC".into()
     }
@@ -437,8 +447,11 @@ fn main() {
         match_shape: None,
         pc_size: Some(true),
         gamepad: true,
+        // The server fills this in.
+        invite: None,
     };
     let handler = Arc::new(Fake {
+        address,
         state: Mutex::new(state),
         log: folder.join("commands.log"),
         asked: AtomicBool::new(false),
@@ -448,7 +461,9 @@ fn main() {
     let identity = Identity::generate().expect("identity");
     let server = Server::start(ServerOptions::default(), &identity, store, handler).expect("server");
     loop {
-        if server.pairing_remaining().is_none() {
+        if folder.join("no-code").exists() {
+            server.close_pairing();
+        } else if server.pairing_remaining().is_none() {
             let code = server.open_pairing(vec![address]).expect("code");
             std::fs::write(folder.join("qr.txt"), code.to_text()).expect("qr.txt");
         }

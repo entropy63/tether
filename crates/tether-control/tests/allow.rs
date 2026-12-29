@@ -14,8 +14,8 @@ use tether_control::approval::Approval;
 use tether_control::{PadDriver, StartApp};
 use tether_link::client::{self, LinkError, PadStream};
 use tether_link::pad::PadState;
-use tether_link::types::{InputEvent, Key, Modifier, MouseButton, PadAsk, TouchPhase};
-use tether_link::{Command, CommandError, Handler, Identity};
+use tether_link::types::{InputEvent, InviteEnd, InviteNo, InviteNow, Key, Modifier, MouseButton, PadAsk, TouchPhase};
+use tether_link::{Command, CommandError, Handler, Identity, PairCode};
 
 const LEFT: InputEvent = InputEvent::Click { button: MouseButton::Left };
 const LONG: Duration = Duration::from_secs(600);
@@ -109,6 +109,47 @@ fn a_paired_phone_cannot_press_allow() {
         rig.session.input(vec![LEFT]).unwrap();
         assert_eq!(rig.pc.take_input(), ["Left click"], "{way}");
     }
+}
+
+/// The way a phone answers about a code of its own is no way to answer here.
+#[test]
+fn a_paired_phone_cannot_answer_a_question_of_the_pc() {
+    let mut rig = rig();
+    // Its own code is ended by the one at the PC, and it has the numbers of real questions.
+    rig.session.invite().unwrap().unwrap();
+    let mut window = second_phone_asks(&rig);
+    let over = InviteNow::Over { why: InviteEnd::Replaced };
+    let at_pc = window.approval.question().unwrap().id;
+    for id in (0..50).chain([at_pc, u64::MAX]) {
+        assert_eq!(rig.session.invite_answer(id, true).unwrap(), over);
+    }
+    // Nor does it get another code to try with, or see the question.
+    assert_eq!(rig.session.invite().unwrap().unwrap_err(), InviteNo::Busy);
+    assert_eq!(rig.session.invite_wait(0).unwrap(), over);
+    assert!(window.is_open());
+    assert!(window.says_no());
+    assert!(!window.paired());
+    assert_eq!(names(&rig), ["Phone"]);
+}
+
+/// And the other way round: what a phone is asked never comes up at the PC.
+#[test]
+fn a_question_on_a_phone_is_not_asked_at_the_pc() {
+    let mut rig = rig();
+    assert_eq!(rig.session.state().unwrap().invite, Some(true));
+    let asked = rig.app.becomes.lock().unwrap().len();
+    let (code, _) = rig.session.invite().unwrap().unwrap();
+    assert_eq!(code.addresses, [Ipv4Addr::new(192, 168, 1, 10)], "the PC at home");
+    let here = PairCode { addresses: vec![Ipv4Addr::LOCALHOST], ..code }.to_text();
+    let second = std::thread::spawn(move || client::pair(&Identity::generate().unwrap(), &here, "Tablet"));
+    let now = rig.session.invite_wait(10).unwrap();
+    let InviteNow::Asks { id, .. } = now else { panic!("{now:?}") };
+    // The phone's mouse goes on working: nothing it does there answers this one.
+    rig.session.input(vec![LEFT]).unwrap();
+    assert_eq!(rig.session.invite_answer(id, true).unwrap(), InviteNow::Added { name: "Tablet".into() });
+    second.join().unwrap().unwrap();
+    assert_eq!(rig.app.becomes.lock().unwrap().len(), asked);
+    assert_eq!(names(&rig), ["Phone", "Tablet"]);
 }
 
 fn names(rig: &Rig) -> Vec<String> {
