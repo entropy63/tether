@@ -24,6 +24,18 @@ pub struct PairedPhone {
     /// What the device calls itself, where that is not `name`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub own: Option<String>,
+    /// Another device let this one in. `None`: the person at the PC did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub added_by: Option<AddedBy>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct AddedBy {
+    /// What that device was called then.
+    pub name: String,
+    /// That device first, then the one that had let it in, and so on. All of them stay named
+    /// when one is removed: what a stolen phone added must be found through others too.
+    pub chain: Vec<Fingerprint>,
 }
 
 /// Why a device did not get another name.
@@ -93,6 +105,37 @@ impl PhoneStore {
         self.phones.iter().any(|p| p.fingerprint == fp)
     }
 
+    /// How `phone` is written down as the one that let a device in. `None`: it is not paired.
+    pub fn adder(&self, phone: Fingerprint) -> Option<AddedBy> {
+        let by = self.phones.iter().find(|p| p.fingerprint == phone)?;
+        let mut chain = vec![phone];
+        for older in by.added_by.iter().flat_map(|a| &a.chain) {
+            if !chain.contains(older) {
+                chain.push(*older);
+            }
+        }
+        Some(AddedBy { name: by.name.clone(), chain })
+    }
+
+    /// Every device that `phone` let in, or that one of those did, and so on.
+    pub fn added_through(&self, phone: Fingerprint) -> Vec<&PairedPhone> {
+        let through =
+            |p: &&PairedPhone| p.fingerprint != phone && p.added_by.as_ref().is_some_and(|a| a.chain.contains(&phone));
+        self.phones.iter().filter(through).collect()
+    }
+
+    /// The name of the device that let this one in: as it is called now, if it is still here.
+    pub fn added_with(&self, phone: &PairedPhone) -> Option<String> {
+        let by = phone.added_by.as_ref()?;
+        let now = self.phones.iter().find(|p| by.chain.first() == Some(&p.fingerprint));
+        Some(now.map_or_else(|| by.name.clone(), |p| p.name.clone()))
+    }
+
+    /// Whether the device that lets `phone` in is not paired, or not any more.
+    fn is_let_in_by_nobody(&self, phone: &PairedPhone) -> bool {
+        phone.added_by.as_ref().is_some_and(|a| !a.chain.first().is_some_and(|by| self.is_paired(*by)))
+    }
+
     /// Whether every place is taken.
     pub fn is_full(&self) -> bool {
         self.phones.len() >= MAX_PHONES
@@ -104,7 +147,8 @@ impl PhoneStore {
     }
 
     /// Adds or renames. The phone is paired once this has written it; an error means that it
-    /// is not, or not under the new name. That is so too when the list is full.
+    /// is not, or not under the new name. That is so too when the list is full, and when the
+    /// device that lets it in is not paired, also if it was removed meanwhile.
     pub fn add(store: &Mutex<Self>, phone: PairedPhone) -> io::Result<()> {
         let disk = lock(store).disk.clone();
         let _writing = lock(&disk.writing);
@@ -112,6 +156,9 @@ impl PhoneStore {
             let mut list = lock(store);
             if list.is_full_for(phone.fingerprint) {
                 return Err(io::Error::other("the list is full"));
+            }
+            if list.is_let_in_by_nobody(&phone) {
+                return Err(io::Error::other("not let in by a paired phone"));
             }
             list.adding = Some(phone.fingerprint);
             (list.with(&phone), std::mem::take(&mut list.unsaved))
@@ -124,7 +171,7 @@ impl PhoneStore {
             list.unsaved |= unsaved;
             return Err(e);
         }
-        if !wanted {
+        if !wanted || list.is_let_in_by_nobody(&phone) {
             // The removal waits for its turn to write it out again.
             return Err(io::Error::other("removed meanwhile"));
         }
@@ -168,6 +215,10 @@ impl PhoneStore {
         let shown = given.map_or_else(|| self.free_name(phone.fingerprint, &phone.name), |p| p.name.clone());
         let own = std::mem::replace(&mut phone.name, shown);
         phone.own = (own != phone.name).then_some(own);
+        // One that was in already owes nothing to the phone whose code it used this time.
+        if let Some(was) = self.phones.iter().find(|p| p.fingerprint == phone.fingerprint) {
+            phone.added_by = phone.added_by.and_then(|_| was.added_by.clone());
+        }
         let mut next = self.phones.clone();
         next.retain(|p| p.fingerprint != phone.fingerprint);
         next.push(phone);
@@ -291,7 +342,118 @@ mod tests {
     use super::*;
 
     fn phone(n: u8) -> PairedPhone {
-        PairedPhone { fingerprint: Fingerprint([n; 32]), name: format!("p{n}"), paired_at: n.into(), own: None }
+        PairedPhone {
+            fingerprint: Fingerprint([n; 32]),
+            name: format!("p{n}"),
+            paired_at: n.into(),
+            own: None,
+            added_by: None,
+        }
+    }
+
+    /// `n`, let in by `by`.
+    fn let_in(s: &Mutex<PhoneStore>, by: u8, n: u8) -> io::Result<()> {
+        let added_by = lock(s).adder(Fingerprint([by; 32]));
+        assert!(added_by.is_some());
+        PhoneStore::add(s, PairedPhone { added_by, ..phone(n) })
+    }
+
+    fn through(s: &Mutex<PhoneStore>, n: u8) -> Vec<String> {
+        lock(s).added_through(Fingerprint([n; 32])).iter().map(|p| p.name.clone()).collect()
+    }
+
+    fn with(s: &Mutex<PhoneStore>, n: u8) -> Option<String> {
+        let list = lock(s);
+        let found = list.phones().iter().find(|p| p.fingerprint == Fingerprint([n; 32])).cloned();
+        list.added_with(&found.unwrap())
+    }
+
+    #[test]
+    fn what_a_phone_let_in_is_found_however_far_and_after_a_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("phones.json");
+        let s = Mutex::new(PhoneStore::load(&path));
+        PhoneStore::add(&s, phone(1)).unwrap();
+        PhoneStore::add(&s, phone(5)).unwrap();
+        let_in(&s, 1, 2).unwrap();
+        let_in(&s, 2, 3).unwrap();
+        let_in(&s, 3, 4).unwrap();
+        let s = Mutex::new(PhoneStore::load(&path));
+        assert_eq!(through(&s, 1), ["p2", "p3", "p4"]);
+        assert_eq!(through(&s, 3), ["p4"]);
+        assert!(through(&s, 5).is_empty() && through(&s, 4).is_empty());
+        assert_eq!((with(&s, 1), with(&s, 3).as_deref()), (None, Some("p2")));
+        // One between them is removed alone: the first is still answerable for the rest.
+        PhoneStore::remove(&s, Fingerprint([2; 32])).unwrap();
+        assert_eq!(through(&s, 1), ["p3", "p4"]);
+        assert_eq!(with(&s, 3).as_deref(), Some("p2"), "the name it had");
+        PhoneStore::rename(&s, Fingerprint([3; 32]), "Tablet").unwrap();
+        assert_eq!(with(&s, 4).as_deref(), Some("Tablet"));
+    }
+
+    #[test]
+    fn pairing_again_does_not_change_who_let_it_in_unless_it_was_at_the_pc() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Mutex::new(PhoneStore::load(dir.path().join("phones.json")));
+        PhoneStore::add(&s, phone(1)).unwrap();
+        PhoneStore::add(&s, phone(2)).unwrap();
+        let_in(&s, 1, 2).unwrap();
+        assert_eq!(with(&s, 2), None, "the person at the PC had let it in");
+        let_in(&s, 1, 3).unwrap();
+        let_in(&s, 2, 3).unwrap();
+        assert_eq!(with(&s, 3).as_deref(), Some("p1"));
+        PhoneStore::add(&s, phone(3)).unwrap();
+        assert_eq!(with(&s, 3), None);
+    }
+
+    #[test]
+    fn a_removed_phone_lets_nobody_in() {
+        let slow = Slow::with(&[1, 2]);
+        let by = lock(&slow.store).adder(Fingerprint([1; 32]));
+        let new = || PairedPhone { added_by: by.clone(), ..phone(3) };
+        // Removed while the new one is being written.
+        std::thread::scope(|s| {
+            let adding = s.spawn(|| PhoneStore::add(&slow.store, new()));
+            slow.begun();
+            let removing = s.spawn(|| slow.remove(1));
+            slow.gone(1);
+            slow.end(true);
+            assert!(adding.join().unwrap().is_err());
+            slow.begun();
+            slow.end(true);
+            assert!(removing.join().unwrap().unwrap());
+        });
+        assert_eq!((slow.listed(), slow.on_disk()), (vec!["p2".into()], vec!["p2".into()]));
+        // Or before: nothing is written at all.
+        assert!(PhoneStore::add(&slow.store, new()).is_err());
+        assert!(lock(&slow.begun).try_recv().is_err());
+        assert_eq!(lock(&slow.store).adder(Fingerprint([1; 32])), None);
+    }
+
+    /// 0.15.0 reads the list with this.
+    #[test]
+    fn an_older_tether_reads_the_list_with_an_added_device() {
+        #[derive(Deserialize)]
+        struct Old {
+            phones: Vec<OldPhone>,
+        }
+        #[derive(Deserialize)]
+        struct OldPhone {
+            fingerprint: Fingerprint,
+            name: String,
+            paired_at: u64,
+            #[serde(default)]
+            own: Option<String>,
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("phones.json");
+        let s = Mutex::new(PhoneStore::load(&path));
+        PhoneStore::add(&s, phone(1)).unwrap();
+        let_in(&s, 1, 2).unwrap();
+        let old: Old = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let two = &old.phones[1];
+        assert_eq!((two.fingerprint, two.name.as_str(), two.paired_at), (Fingerprint([2; 32]), "p2", 2));
+        assert_eq!(two.own, None);
     }
 
     #[test]

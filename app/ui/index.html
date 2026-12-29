@@ -181,6 +181,10 @@
           <span id="l-screen">Let the phone see this screen<small>Only the paired phone, and only while you watch on it. A bar with Stop shows here meanwhile.</small></span>
           <div class="r"><button type="button" class="sw" role="switch" id="ph-screen" aria-labelledby="l-screen"></button></div>
         </div>
+        <div class="fr" id="ph-admin-row" hidden>
+          <span><span id="l-admin">Let the phone control administrator windows</span><small id="ph-admin-about">For programs that run as administrator. While this is on, whoever uses a paired phone can change anything on this PC.</small><small id="ph-admin-note" role="status"></small></span>
+          <div class="r"><button type="button" class="sw" role="switch" id="ph-admin" aria-labelledby="l-admin" aria-describedby="ph-admin-about ph-admin-note"></button></div>
+        </div>
         <div class="fr" id="ph-shape-row" hidden>
           <span id="l-shape">Let phones change the screen&#8217;s size while they watch<small>For &#8220;PC resolution&#8221; and &#8220;Match phone&#8221; on the phone. The screen goes back to its own size when you stop watching.</small></span>
           <div class="r"><button type="button" class="sw" role="switch" id="ph-shape" aria-labelledby="l-shape"></button></div>
@@ -204,6 +208,19 @@
           <div class="fr">
             <span><span id="ph-pad-title"></span><small id="ph-pad-about"></small></span>
             <div class="r"><button type="button" class="bt pri" id="ph-pad-get" hidden>Open download page</button></div>
+          </div>
+        </div>
+      </div>
+      <div id="ph-heat-part" hidden>
+        <h2>Stats</h2>
+        <div class="set">
+          <div class="fr">
+            <span><span id="l-heat">Show the processor&#8217;s temperature on the phone</span><small id="ph-heat-about">Windows gives it only to administrators. While a phone shows Stats, a small part of Tether with these rights reads it, and nothing else.</small><small id="ph-heat-note" class="say" role="status"></small></span>
+            <div class="r"><button type="button" class="sw" role="switch" id="ph-heat" aria-labelledby="l-heat" aria-describedby="ph-heat-about ph-heat-note"></button></div>
+          </div>
+          <div class="fr" id="ph-driver-row" hidden>
+            <span><span id="ph-driver-title">A driver is missing</span><small id="ph-driver-about">PawnIO, made by namazso, is a driver that lets programs read a PC&#8217;s hardware. It can reach deep into this PC, and the anti-cheat of some games may object to it.</small><small id="ph-driver-note" class="say" role="status"></small></span>
+            <div class="r"><button type="button" class="bt pri" id="ph-driver-get" aria-describedby="ph-driver-about ph-driver-note">Install the driver</button></div>
           </div>
         </div>
       </div>
@@ -272,6 +289,10 @@
       <dialog class="dialog" id="ph-gone" aria-labelledby="ph-gone-title" aria-describedby="ph-gone-text">
         <h2 id="ph-gone-title"></h2>
         <p id="ph-gone-text">It can no longer reach this PC, from now on.</p>
+        <label class="ph-too" id="ph-gone-added" hidden>
+          <input type="checkbox" id="ph-gone-too" aria-describedby="ph-gone-why">
+          <span><span id="ph-gone-names"></span><small id="ph-gone-why"></small></span>
+        </label>
         <div class="btns">
           <button type="button" class="bt" id="ph-gone-no" autofocus>Cancel</button>
           <button type="button" class="bt pri" id="ph-gone-yes">Remove</button>

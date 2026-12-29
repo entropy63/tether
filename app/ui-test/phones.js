@@ -87,7 +87,7 @@ test("removing the last phone offers to remove the rule",
     assert.equal(await page.textContent(".ph-row small"), "Paired 24 Dec 2026");
     assert.ok(!(await shows(page, "ph-rule")));
     await click(page, ".ph-remove");
-    assert.deepEqual(await calls(page, "phones_remove"), [{ id: "ab".repeat(32) }]);
+    assert.deepEqual(await calls(page, "phones_remove"), [{ id: "ab".repeat(32), withAdded: false }]);
     assert.ok(await shows(page, "ph-none"));
     assert.ok(await shows(page, "ph-rule"));
     await click(page, "#ph-remove-rule");
@@ -130,7 +130,56 @@ test("two devices: state, battery, and Remove asks first", PAIR, async (page) =>
   assert.deepEqual(await calls(page, "phones_remove"), []);
   await page.locator(".ph-remove").nth(1).click();
   await click(page, "#ph-gone-yes");
-  assert.deepEqual(await calls(page, "phones_remove"), [{ id: "b".repeat(64) }]);
+  assert.deepEqual(await calls(page, "phones_remove"), [{ id: "b".repeat(64), withAdded: false }]);
+});
+
+const ADDED = { rule: true, phones: [
+  { id: "a".repeat(64), name: "Phone", added: ["Tablet"] },
+  { id: "b".repeat(64), name: "Tablet", added_with: "Phone" },
+  { id: "c".repeat(64), name: "Laptop" }] };
+
+test("a device that a phone let in says so", ADDED, async (page) => {
+  await go(page);
+  assert.deepEqual(await page.$$eval(".ph-row", (rows) => rows.map((r) => {
+    const by = r.querySelector(".ph-by");
+    return by && by.textContent;
+  })), [null, "Added with Phone", null]);
+});
+
+test("removing a phone offers what it let in, and does it unless that is unticked", ADDED, async (page) => {
+  await go(page);
+  const remove = (n) => page.locator(".ph-remove").nth(n).click();
+  await remove(1);
+  assert.ok(!(await shows(page, "ph-gone-added")), "the tablet let nothing in");
+  await click(page, "#ph-gone-no");
+  await remove(0);
+  assert.ok(await shows(page, "ph-gone-added"));
+  assert.equal(await page.textContent("#ph-gone-names"), "Also remove Tablet");
+  assert.equal(await page.textContent("#ph-gone-why"), "It was added with Phone.");
+  assert.ok(await page.isChecked("#ph-gone-too"));
+  assert.equal(await page.evaluate(() => document.activeElement.id), "ph-gone-no");
+  await page.uncheck("#ph-gone-too");
+  await click(page, "#ph-gone-no");
+  // Ticked again: a no is not remembered.
+  await remove(0);
+  assert.ok(await page.isChecked("#ph-gone-too"));
+  // It adds another one while the question is open.
+  await page.evaluate(() => window.__phones.adds(0, { id: "d".repeat(64), name: "Watch" }));
+  await settle(page);
+  assert.equal(await page.textContent("#ph-gone-names"), "Also remove Tablet and Watch");
+  assert.equal(await page.textContent("#ph-gone-why"), "They were added with Phone.");
+  await click(page, "#ph-gone-yes");
+  assert.deepEqual(await calls(page, "phones_remove"), [{ id: "a".repeat(64), withAdded: true }]);
+  assert.deepEqual(await page.$$eval(".ph-name", (n) => n.map((x) => x.textContent)), ["Laptop"]);
+});
+
+test("removing a phone alone leaves what it let in", ADDED, async (page) => {
+  await go(page);
+  await page.locator(".ph-remove").nth(0).click();
+  await page.uncheck("#ph-gone-too");
+  await click(page, "#ph-gone-yes");
+  assert.deepEqual(await calls(page, "phones_remove"), [{ id: "a".repeat(64), withAdded: false }]);
+  assert.deepEqual(await page.$$eval(".ph-name", (n) => n.map((x) => x.textContent)), ["Tablet", "Laptop"]);
 });
 
 test("a device is renamed, and a name in use is refused", PAIR, async (page) => {
@@ -450,6 +499,293 @@ test("the phone may see the screen only once it is switched on", {}, async (page
   await page.waitForFunction(() => document.getElementById("ph-screen").getAttribute("aria-checked") === "false");
 });
 
+const admin = (page) => page.evaluate(() => {
+  const its = (id) => document.getElementById(id);
+  return {
+    on: its("ph-admin").getAttribute("aria-checked"), off: its("ph-admin").getAttribute("aria-disabled"),
+    note: its("ph-admin-note").textContent,
+  };
+});
+/** With the mouse, also while it does nothing: `click` waits until something can be pressed. */
+const press = async (page) => {
+  await page.click("#ph-admin", { force: true });
+  await settle(page);
+};
+const NOTHING = { on: "false", off: "false", note: "" };
+const ON = { on: "true", off: "false", note: "" };
+
+test("administrator windows are off until the switch is pressed here, and off again at once", {}, async (page) => {
+  await go(page);
+  assert.deepEqual(await admin(page), NOTHING);
+  const words = await page.textContent("#ph-admin-row");
+  assert.match(words, /Let the phone control administrator windows/);
+  assert.match(words, /For programs that run as administrator\. While this is on, whoever uses a paired phone can change anything on this PC\./);
+  await click(page, "#ph-admin");
+  assert.deepEqual(await admin(page), ON);
+  await click(page, "#ph-admin");
+  assert.deepEqual(await admin(page), NOTHING);
+  assert.deepEqual(await calls(page, "phones_set_admin"), [{ on: true }, { on: false }]);
+});
+
+test("while a phone has just used this PC the switch waits, says why, and then works by itself", {
+  admin: { wait: 1 },
+}, async (page) => {
+  await go(page);
+  let is = await admin(page);
+  assert.equal(is.off, "true");
+  assert.match(is.note, /^This PC was just used from a phone, so this cannot be turned on yet\./);
+  assert.match(is.note, /a phone cannot\.$/);
+  await page.locator("#ph-admin").focus();
+  await page.keyboard.press("Enter");
+  await press(page);
+  assert.deepEqual(await calls(page, "phones_set_admin"), []);
+  await page.evaluate(() => window.__phones.uses(0));
+  await page.waitForTimeout(1100);
+  assert.deepEqual(await admin(page), NOTHING);
+  // One look, and none after it.
+  const looks = (await calls(page, "phones_state")).length;
+  assert.equal(looks, 2);
+  await page.waitForTimeout(1300);
+  assert.equal((await calls(page, "phones_state")).length, looks);
+});
+
+test("used from a phone since the page was drawn, the switch stays off and says why", {}, async (page) => {
+  await go(page);
+  await page.evaluate(() => window.__phones.uses(30));
+  await click(page, "#ph-admin");
+  const is = await admin(page);
+  assert.deepEqual([is.on, is.off], ["false", "true"]);
+  assert.match(is.note, /^This PC was just used from a phone/);
+});
+
+test("on, it can be turned off however much a phone does", { admin: { says: "on", wait: 30 } }, async (page) => {
+  await go(page);
+  assert.deepEqual(await admin(page), ON);
+  await click(page, "#ph-admin");
+  assert.deepEqual(await calls(page, "phones_set_admin"), [{ on: false }]);
+  assert.equal((await admin(page)).on, "false");
+});
+
+test("while Windows asks it can be turned off again", { asks: true }, async (page) => {
+  await go(page);
+  await click(page, "#ph-admin");
+  assert.deepEqual(await admin(page), { on: "true", off: "false", note: "Waiting for Windows\u2026" });
+  await click(page, "#ph-admin");
+  assert.deepEqual(await admin(page), NOTHING);
+  await page.evaluate(() => window.__phones.windows());
+  await settle(page);
+  assert.deepEqual(await admin(page), NOTHING);
+});
+
+test("a no to Windows, a helper that fails and a restart are each said in a sentence", {}, async (page) => {
+  await go(page);
+  for (const [says, note] of [
+    ["refused", "Windows did not get permission, so this stays off."],
+    ["failed", "The helper for this could not start, so this stays off."],
+    ["ended", "This stopped by itself. Turn it on again here."],
+    ["restarted", "Off since the restart. Turn it on again here."],
+  ]) {
+    await page.evaluate((s) => window.__phones.admin({ says: s }), says);
+    await settle(page);
+    assert.deepEqual(await admin(page), { on: "false", off: "false", note });
+  }
+  await click(page, "#ph-admin");
+  assert.deepEqual(await admin(page), ON);
+});
+
+test("with Tether as administrator the switch only says so", { admin: { says: "admin" } }, async (page) => {
+  await go(page);
+  const is = await admin(page);
+  assert.deepEqual([is.on, is.off], ["false", "true"]);
+  assert.match(is.note, /^Tether itself runs as administrator, and then a phone has no mouse and keyboard\./);
+  await press(page);
+  assert.deepEqual(await calls(page, "phones_set_admin"), []);
+});
+
+test("where Windows makes no difference there is no such switch", { admin: null }, async (page) => {
+  await go(page);
+  assert.ok(!(await shows(page, "ph-admin-row")) && (await shows(page, "ph-screen")));
+});
+
+const heat = (page) => page.evaluate(() => {
+  const its = (id) => document.getElementById(id);
+  return {
+    on: its("ph-heat").getAttribute("aria-checked"), off: its("ph-heat").getAttribute("aria-disabled"),
+    note: its("ph-heat-note").textContent,
+  };
+});
+/** The driver's row: its button, whether that does nothing, and what is said under it. */
+const driver = (page) => page.evaluate(() => {
+  const its = (id) => document.getElementById(id);
+  if (!its("ph-driver-row").offsetParent) return null;
+  const get = its("ph-driver-get");
+  return { button: get.textContent, off: get.getAttribute("aria-disabled"), note: its("ph-driver-note").textContent };
+});
+const pressAt = async (page, id) => {
+  await page.click("#" + id, { force: true });
+  await settle(page);
+};
+
+test("the temperature is off until the switch is pressed here, and off again at once", {}, async (page) => {
+  await go(page);
+  assert.deepEqual(await heat(page), NOTHING);
+  assert.equal(await driver(page), null, "nothing about a driver that is there");
+  const words = await page.textContent("#ph-heat-part");
+  assert.match(words, /Show the processor\u2019s temperature on the phone/);
+  assert.match(words, /a small part of Tether with these rights reads it, and nothing else\./);
+  await page.locator("#ph-heat").focus();
+  await page.keyboard.press("Space");
+  await settle(page);
+  assert.deepEqual(await heat(page), ON);
+  await click(page, "#ph-heat");
+  assert.deepEqual(await heat(page), NOTHING);
+  assert.deepEqual(await calls(page, "phones_set_heat"), [{ on: true }, { on: false }]);
+});
+
+test("while a phone has just used this PC neither the temperature nor its driver can be had", {
+  heat: { says: "off", wait: 1 },
+}, async (page) => {
+  await go(page);
+  let is = await heat(page);
+  assert.equal(is.off, "true");
+  assert.match(is.note, /^This PC was just used from a phone, so this cannot be turned on yet\./);
+  await pressAt(page, "ph-heat");
+  assert.deepEqual(await calls(page, "phones_set_heat"), []);
+  await page.evaluate(() => window.__phones.uses(0));
+  await page.waitForTimeout(1100);
+  assert.deepEqual(await heat(page), NOTHING);
+
+  await page.evaluate(() => window.__phones.heat({ says: "missing", wait: 1 }));
+  await settle(page);
+  is = await driver(page);
+  assert.equal(is.off, "true");
+  assert.match(is.note, /^This PC was just used from a phone, so the driver cannot be installed yet\./);
+  await page.locator("#ph-driver-get").focus();
+  await page.keyboard.press("Enter");
+  await pressAt(page, "ph-driver-get");
+  assert.deepEqual(await calls(page, "phones_install_driver"), []);
+  await page.evaluate(() => window.__phones.uses(0));
+  await page.waitForTimeout(1100);
+  assert.deepEqual(await driver(page), { button: "Install the driver", off: "false", note: "" });
+});
+
+test("on, the temperature can be turned off however much a phone does", {
+  heat: { says: "on", on: true, wait: 30 },
+}, async (page) => {
+  await go(page);
+  assert.deepEqual(await heat(page), ON);
+  await click(page, "#ph-heat");
+  assert.deepEqual(await calls(page, "phones_set_heat"), [{ on: false }]);
+  assert.equal((await heat(page)).on, "false");
+});
+
+test("each way the temperature can be is said in a sentence", {}, async (page) => {
+  await go(page);
+  for (const [says, on, off, note] of [
+    ["starting", true, "false", "Waiting for Windows\u2026"],
+    ["empty", true, "false", "This is on, but the driver gives no temperature now. Another program may be using it."],
+    ["restarted", false, "false", "Off since the restart. Turn it on again here."],
+    ["refused", false, "false", "Windows did not get permission, so this stays off."],
+    ["failed", false, "false", "The part that reads it could not start, so this stays off."],
+    ["ended", false, "false", "This stopped by itself. Turn it on again here."],
+    ["processor", false, "true", "Not on this processor: Tether can read it only from AMD Ryzen and its relatives."],
+    ["missing", false, "true", "This needs a driver first."],
+    ["stopped", false, "true", "This needs a driver that runs."],
+    // Its driver went away while it was on: off always works.
+    ["missing", true, "false", "This needs a driver first."],
+  ]) {
+    await page.evaluate((is) => window.__phones.heat(is), { says, on });
+    await settle(page);
+    assert.deepEqual(await heat(page), { on: String(on), off, note }, says);
+    assert.equal((await driver(page)) !== null, says === "missing" || says === "stopped", says);
+  }
+});
+
+test("on a processor without it the switch only says so", { heat: { says: "processor", wait: 30 } }, async (page) => {
+  await go(page);
+  assert.match((await heat(page)).note, /^Not on this processor/);
+  await pressAt(page, "ph-heat");
+  assert.deepEqual(await calls(page, "phones_set_heat"), []);
+});
+
+test("without the driver: who makes it and what it can do, then one press, then the switch", {
+  heat: { says: "missing" },
+}, async (page) => {
+  await go(page);
+  assert.deepEqual(await driver(page), { button: "Install the driver", off: "false", note: "" });
+  const words = await page.textContent("#ph-driver-about");
+  assert.match(words, /^PawnIO, made by namazso, is a driver that lets programs read a PC\u2019s hardware\. /);
+  assert.match(words, /It can reach deep into this PC, and the anti-cheat of some games may object to it\.$/);
+  assert.deepEqual(await calls(page, "phones_install_driver"), [], "nothing without a press");
+  await page.locator("#ph-driver-get").focus();
+  await page.keyboard.press("Enter");
+  await settle(page);
+  assert.deepEqual(await driver(page), { button: "Install the driver", off: "true", note: "Downloading\u2026" });
+  // A second press meanwhile.
+  await pressAt(page, "ph-driver-get");
+  await page.evaluate(() => window.__phones.step());
+  await settle(page);
+  assert.equal((await driver(page)).note, "Installing. Windows may ask you to allow it.");
+  await page.evaluate(() => window.__phones.step());
+  await settle(page);
+  assert.equal((await calls(page, "phones_install_driver")).length, 1);
+  assert.equal(await driver(page), null);
+  // Not turned on by itself, and the keyboard is where it goes on.
+  assert.deepEqual(await heat(page), { on: "false", off: "false", note: "The driver is installed. Now turn this on." });
+  assert.equal(await page.evaluate(() => document.activeElement.id), "ph-heat");
+  await page.keyboard.press("Enter");
+  await settle(page);
+  assert.deepEqual(await heat(page), ON);
+});
+
+test("a half-removed copy is cleaned up only with one more press", {
+  heat: { says: "missing" }, installs: ["blocked", "done"],
+}, async (page) => {
+  await go(page);
+  const steps = async () => {
+    for (let i = 0; i < 2; i++) {
+      await page.evaluate(() => window.__phones.step());
+      await settle(page);
+    }
+  };
+  await click(page, "#ph-driver-get");
+  await steps();
+  assert.deepEqual(await driver(page), { button: "Clean up and install", off: "false",
+    note: "A half-removed copy of PawnIO is in the way. Tether can clean it up and then install the driver." });
+  assert.deepEqual(await calls(page, "phones_clean_driver"), []);
+  await click(page, "#ph-driver-get");
+  await steps();
+  assert.equal((await calls(page, "phones_clean_driver")).length, 1);
+  assert.equal(await driver(page), null);
+});
+
+const INSTALL_ENDS = [
+  ["refused", /^Windows did not get permission, so nothing was installed\.$/],
+  ["offline", /^The driver could not be downloaded\. Check the internet connection, then try again\.$/],
+  ["wrong", /^What was downloaded is not the file that Tether knows, so it was not opened\.$/],
+  ["restart", /^Restart this PC\. /],
+  ["failed", /^The driver could not be installed\. /],
+];
+test("each way the installing can end is said, and it can be pressed again", { heat: { says: "missing" } }, async (page) => {
+  await go(page);
+  for (const [install, note] of INSTALL_ENDS) {
+    await page.evaluate((i) => window.__phones.heat({ install: i }), install);
+    await settle(page);
+    const is = await driver(page);
+    assert.match(is.note, note);
+    assert.deepEqual([is.button, is.off], ["Install the driver", "false"]);
+  }
+  await page.evaluate(() => window.__phones.heat({ says: "stopped", install: "idle" }));
+  await settle(page);
+  assert.equal(await page.textContent("#ph-driver-title"), "The driver does not run");
+  assert.match((await driver(page)).note, /^It is installed\. Restart this PC first;/);
+});
+
+test("where there is no such driver there is no such part", { heat: null }, async (page) => {
+  await go(page);
+  assert.ok(!(await shows(page, "ph-heat-part")) && (await shows(page, "ph-screen")));
+});
+
 test("a monitor may take the phone's shape only once it is switched on", { shape: false }, async (page) => {
   await go(page);
   const on = (is) => page.waitForFunction(
@@ -657,6 +993,49 @@ test("other pages still switch", {}, async (page) => {
       await page.context().close();
     }
   }
+  // Each state of the switch for administrator windows.
+  for (const scheme of ["dark", "black", "light"]) {
+    for (const [name, admin, viewport] of [
+      ["off", {}], ["on", { says: "on" }], ["waits", { wait: 30 }], ["starting", { says: "starting" }],
+      ["restarted", { says: "restarted" }], ["refused", { says: "refused" }], ["failed", { says: "failed" }],
+      ["ended", { says: "ended" }], ["as-admin", { says: "admin" }], ["waits-narrow", { wait: 30 }, { width: 680, height: 440 }],
+    ]) {
+      const page = await open(browser, "index.html", { scheme, viewport: viewport || { width: 780, height: 500 }, scale: 1.5,
+        config: { phones: { rule: true, phones: [{}], screen: true, shape: true, admin } } });
+      await go(page);
+      await page.evaluate(() => document.getElementById("ph-admin-row").scrollIntoView({ block: "center" }));
+      await page.mouse.move(1, 1);
+      await page.screenshot({ path: path.join(OUT, scheme, "pc-admin-" + name + ".png") });
+      await page.context().close();
+    }
+  }
+  // Each state of the switch for the processor's temperature, and of its driver's button.
+  const NO = { says: "missing" };
+  for (const scheme of ["dark", "black", "light"]) {
+    for (const [name, is, viewport] of [
+      ["off", {}], ["on", { says: "on", on: true }], ["waits", { wait: 30 }],
+      ["starting", { says: "starting", on: true }], ["empty", { says: "empty", on: true }],
+      ["restarted", { says: "restarted" }], ["refused", { says: "refused" }], ["failed", { says: "failed" }],
+      ["ended", { says: "ended" }], ["processor", { says: "processor" }], ["missing", NO],
+      ["missing-waits", { ...NO, wait: 30 }], ["stopped", { says: "stopped" }], ["installed", { install: "done" }],
+      ...["downloading", "installing", "blocked", ...INSTALL_ENDS.map((e) => e[0])]
+        .map((install) => ["install-" + install, { ...NO, install }]),
+      ["missing-narrow", NO, { width: 680, height: 440 }],
+      ["blocked-narrow", { ...NO, install: "blocked" }, { width: 680, height: 440 }],
+    ]) {
+      const page = await open(browser, "index.html", { scheme, viewport: viewport || { width: 780, height: 500 }, scale: 1.5,
+        config: { phones: { rule: true, phones: [{}], heat: is } } });
+      await go(page);
+      await page.evaluate(() => document.getElementById("ph-heat-part").scrollIntoView({ block: "center" }));
+      await page.mouse.move(1, 1);
+      await page.screenshot({ path: path.join(OUT, scheme, "pc-heat-" + name + ".png") });
+      if (page.problems.length) {
+        failed += 1;
+        console.log(page.problems.join("\n"));
+      }
+      await page.context().close();
+    }
+  }
   // Each state of the gamepad's driver, where the page shows it.
   for (const scheme of ["dark", "black", "light"]) {
     for (const [driver, viewport] of [
@@ -709,6 +1088,12 @@ test("other pages still switch", {}, async (page) => {
         await page.keyboard.press("Enter");
       }],
       ["phones-remove", [TWO[0], { id: id(2), name: LONG }], (page) => page.locator(".ph-remove").nth(1).click()],
+      ["phones-added-with", [{ ...TWO[0], added: ["Tablet"] }, { ...TWO[1], added_with: "Phone" }], null],
+      ["phones-remove-with-added", [{ ...TWO[0], added: ["Tablet"] }, { ...TWO[1], added_with: "Phone" }],
+        (page) => page.locator(".ph-remove").first().click()],
+      ["phones-remove-with-long-names",
+        [{ ...TWO[0], added: ["Tablet", LONG, "Laptop"] }, { ...TWO[1], added_with: LONG }],
+        (page) => page.locator(".ph-remove").first().click()],
       ["phones-ask-same-name", [TWO[0]], (page) => page.evaluate(() => window.__phones.ask("Phone", false, "Phone 2"))],
     ]) {
       const page = await open(browser, "index.html", { config: { phones: { rule: true, phones } }, scheme,

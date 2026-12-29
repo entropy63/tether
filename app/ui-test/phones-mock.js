@@ -25,7 +25,7 @@
 
   const phone = (o) => Object.assign({
     id: "ab".repeat(32), name: "Galaxy S23 Ultra", paired_at: Date.UTC(2026, 11, 24, 12) / 1000, connected: true,
-    battery: null, own: null,
+    battery: null, own: null, added_with: null, added: [],
   }, o);
 
   const state = {
@@ -40,6 +40,10 @@
       color: { effect: "Solid Color", color: "#F6000F" }, missing: false,
     }, config.tv),
     screen: !!config.screen,
+    // Phones may use administrator windows. `null`: there is no such switch here.
+    admin: config.admin === null ? null : Object.assign({ says: "off", wait: 0 }, config.admin),
+    // Phones may see the processor's temperature, and how its driver's button is.
+    heat: config.heat === null ? null : Object.assign({ says: "off", on: false, install: "idle", wait: 0 }, config.heat),
     // Undefined: no monitor here can take a phone's shape.
     shape: config.shape ?? null,
     shape_sizes: !!config.shapeSizes,
@@ -69,6 +73,8 @@
     lights: state.lights,
     tv: state.tv,
     screen: state.screen,
+    admin: state.admin,
+    heat: state.heat,
     shape: state.shape,
     shape_sizes: state.shape_sizes,
     note: state.note,
@@ -127,8 +133,10 @@
       state.notice = null;
       return notice;
     },
-    phones_remove({ id }) {
-      state.phones = state.phones.filter((p) => p.id !== id);
+    phones_remove({ id, withAdded }) {
+      const gone = state.phones.find((p) => p.id === id);
+      const too = withAdded ? gone.added : [];
+      state.phones = state.phones.filter((p) => p !== gone && !too.includes(p.name));
       return view();
     },
     phones_rename({ id, name }) {
@@ -161,6 +169,41 @@
       state.screen = on;
       return view();
     },
+    async phones_set_admin({ on }) {
+      if (!on) {
+        state.admin.says = "off";
+        return view();
+      }
+      // As in Rust: a phone has used this PC since the page was drawn.
+      if (state.admin.wait) return view();
+      state.admin.says = "starting";
+      if (config.asks) {
+        window.__mock.emit("phones", null);
+        await new Promise((r) => { window.__phones.windows = r; });
+        if (state.admin.says !== "starting") return view();
+      }
+      state.admin.says = config.answer || "on";
+      window.__mock.emit("phones", null);
+      return view();
+    },
+    phones_set_heat({ on }) {
+      if (on && state.heat.wait) return view();
+      Object.assign(state.heat, { on, says: on ? "on" : "off" });
+      window.__mock.emit("phones", null);
+      return view();
+    },
+    // Takes until the test lets each step go on.
+    async phones_install_driver() {
+      if (state.heat.wait) return view();
+      for (const step of ["downloading", "installing"]) {
+        window.__phones.heat({ install: step });
+        await new Promise((r) => { window.__phones.step = r; });
+      }
+      const install = (config.installs || ["done"]).shift();
+      window.__phones.heat(install === "done" ? { install, says: "off" } : { install });
+      return view();
+    },
+    phones_clean_driver: () => commands.phones_install_driver(),
     phones_set_shape({ on }) {
       state.shape = on;
       return view();
@@ -215,6 +258,20 @@
       state.shaped = on;
       state.watched = watched;
     },
+    // How the switch for administrator windows is now.
+    admin(is) {
+      Object.assign(state.admin, is);
+      window.__mock.emit("phones", null);
+    },
+    // How the switch for the temperature and its driver are now.
+    heat(is) {
+      Object.assign(state.heat, is);
+      window.__mock.emit("phones", null);
+    },
+    // A phone uses this PC, and the page does not know.
+    uses(wait) {
+      for (const one of [state.admin, state.heat]) if (one) one.wait = wait;
+    },
     // The name of the screen that has the size.
     on(name) {
       state.on = name;
@@ -254,6 +311,13 @@
     // Nobody answered in time.
     giveUp() {
       state.question = null;
+      window.__mock.emit("phones", null);
+    },
+    // A paired one let another one in: nothing on this page did it.
+    adds(n, o) {
+      const by = state.phones[n];
+      by.added = [...by.added, o.name];
+      state.phones.push(phone({ added_with: by.name, ...o }));
       window.__mock.emit("phones", null);
     },
     pair(o) {

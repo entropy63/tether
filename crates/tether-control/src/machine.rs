@@ -110,6 +110,11 @@ pub trait Machine: Send + Sync + 'static {
     /// Why Windows will not take input now. `at_pointer` also looks at the window
     /// under the pointer, which is where a click or the wheel goes.
     fn input_blocked(&self, at_pointer: bool) -> Option<Blocked>;
+    /// Whether the phones' input reaches windows with administrator rights: the person has
+    /// turned that on at the PC, and the helper for it is there.
+    fn admin_windows(&self) -> bool {
+        false
+    }
     /// Whether the person has swapped the mouse buttons.
     fn buttons_swapped(&self) -> bool;
     /// Press or let go of one of the keys that are held.
@@ -145,6 +150,12 @@ pub trait Machine: Send + Sync + 'static {
     fn has_stats(&self) -> bool;
     /// Read the PC once; what cannot be read is `None`. May take about a second.
     fn stats(&self) -> Stats;
+
+    /// The processor's temperature in whole degrees, where the person has turned that on at the
+    /// PC. Never waits: see [`crate::heat`]. Asking is what has it read.
+    fn cpu_celsius(&self) -> Option<i16> {
+        None
+    }
 
     /// Whether this PC can list and change each app's volume.
     fn has_mixer(&self) -> bool {

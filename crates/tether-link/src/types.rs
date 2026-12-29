@@ -781,6 +781,14 @@ pub struct State {
     /// The phone may be a controller for the PC's games ([`Request::Pad`]): the PC knows
     /// how, and phones may use its mouse and keyboard. Says nothing about the driver.
     pub gamepad: bool,
+    /// The phone's mouse, keyboard and touches reach windows with administrator rights too:
+    /// a switch on the PC. `false` from an older PC.
+    pub admin_windows: bool,
+    /// Whether this phone may ask for a code to add another device ([`Request::Invite`]):
+    /// `None` when the PC cannot, as an older one, `Some(false)` while the phone is not on the
+    /// home network.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub invite: Option<bool>,
 }
 
 /// How to wake the PC: read by the PC itself and stored on the phone.
@@ -840,6 +848,87 @@ pub enum PadNo {
     #[serde(other)]
     Unknown,
 }
+
+/// Why a phone gets no code to add another device with.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum InviteNo {
+    /// The PC shows a code or a question itself, or another phone has one.
+    Busy,
+    /// The PC has as many devices as it can keep.
+    Full,
+    /// The phone is not on the home network.
+    Away,
+    /// This phone has had many codes lately.
+    TooOften,
+    /// The PC cannot do it, or is on no home network.
+    Unavailable,
+    /// From a newer PC.
+    #[serde(other)]
+    Unknown,
+}
+
+/// Why nothing came of a code that a phone was given.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum InviteEnd {
+    Expired,
+    /// The person said no.
+    Declined,
+    /// Nobody answered in time.
+    NoAnswer,
+    /// The new device went away before the answer.
+    Left,
+    /// The PC shows a code of its own now, or this phone asked for another one.
+    Replaced,
+    Full,
+    Failed,
+    /// From a newer PC.
+    #[serde(other)]
+    Unknown,
+}
+
+/// How the code of a phone stands.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
+#[serde(tag = "is", rename_all = "snake_case")]
+pub enum InviteNow {
+    /// No device has shown it yet.
+    Open {
+        secs: u64,
+    },
+    /// A device has shown it, and waits for [`Request::InviteAnswer`].
+    Asks {
+        id: u64,
+        name: String,
+        /// The name it gets on the PC, where another device has `name`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        becomes: Option<String>,
+        secs: u64,
+    },
+    /// The new device is paired, under this name.
+    Added {
+        name: String,
+    },
+    Over {
+        why: InviteEnd,
+    },
+}
+
+/// Never print what a device is called.
+impl std::fmt::Debug for InviteNow {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            InviteNow::Open { .. } => f.write_str("Open"),
+            InviteNow::Asks { id, .. } => write!(f, "Asks {id}"),
+            InviteNow::Added { .. } => f.write_str("Added"),
+            InviteNow::Over { why } => write!(f, "Over {why:?}"),
+        }
+    }
+}
+
+/// Longest a phone may ask the PC to hold a [`Request::InviteWait`], in seconds: short, so
+/// that a phone that lost its network soon loses its code as well.
+pub const MAX_INVITE_WAIT_SECS: u32 = 10;
 
 /// Why the PC refused a request.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -939,6 +1028,20 @@ pub enum Request {
         #[serde(default)]
         screen: Option<u32>,
     },
+    /// A pairing code for another device, to be shown on this phone. It lasts as long as this
+    /// connection and no longer than any other code. Only to a PC whose [`State::invite`] is
+    /// `Some(true)`.
+    Invite,
+    /// Answered when a device has shown the code or it is over, or after `secs` seconds.
+    InviteWait {
+        secs: u32,
+    },
+    /// The answer to the question `id` of [`InviteNow::Asks`], over the connection that asked
+    /// for the code. Answered when the device is paired, or is not.
+    InviteAnswer {
+        id: u64,
+        allow: bool,
+    },
 }
 
 /// Never print the secret or what is being synced.
@@ -961,6 +1064,9 @@ impl std::fmt::Debug for Request {
             Request::Apps { .. } => f.write_str("Apps"),
             Request::AppIcons { .. } => f.write_str("AppIcons"),
             Request::ScreenSizes { .. } => f.write_str("ScreenSizes"),
+            Request::Invite => f.write_str("Invite"),
+            Request::InviteWait { .. } => f.write_str("InviteWait"),
+            Request::InviteAnswer { .. } => f.write_str("InviteAnswer"),
         }
     }
 }
@@ -1022,6 +1128,17 @@ pub enum Response {
     ScreenSizes {
         list: crate::screen::ScreenSizes,
     },
+    /// The text of the QR code, which holds a secret, and how long it works.
+    Invite {
+        code: String,
+        secs: u64,
+    },
+    NoInvite {
+        why: InviteNo,
+    },
+    InviteNow {
+        now: InviteNow,
+    },
 }
 
 /// Never print what is being synced.
@@ -1044,6 +1161,9 @@ impl std::fmt::Debug for Response {
             Response::Apps { .. } => f.write_str("Apps"),
             Response::AppIcons { .. } => f.write_str("AppIcons"),
             Response::ScreenSizes { .. } => f.write_str("ScreenSizes"),
+            Response::Invite { .. } => f.write_str("Invite"),
+            Response::NoInvite { why } => write!(f, "NoInvite {why:?}"),
+            Response::InviteNow { now } => write!(f, "InviteNow {now:?}"),
         }
     }
 }

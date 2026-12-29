@@ -4,6 +4,9 @@ import app.tether.phone.link.Dialer
 import app.tether.phone.link.Link
 import app.tether.phone.link.Network
 import app.tether.phone.link.isAwayAddress
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -131,6 +134,28 @@ class DialerTest {
         phone.wifi = false
         assertTrue("not_home" in dialer.wake(record))
         assertEquals(listOf("wake on wifi"), tried)
+    }
+
+    @Test
+    fun wake_away_from_home_does_not_wait_for_a_call_under_way() {
+        phone.atHome = false
+        val (begun, over) = CountDownLatch(1) to CountDownLatch(1)
+        val slow = Dialer(
+            object : Link by NoLink {
+                override fun dial(identity: ByteArray, record: String, home: Boolean, away: Boolean, typed: String): String {
+                    begun.countDown()
+                    over.await(20, TimeUnit.SECONDS)
+                    return """{"error":"unreachable"}"""
+                }
+            },
+            phone, inFront = { false },
+        )
+        val call = thread { slow.open(ByteArray(1), record) }
+        begun.await(20, TimeUnit.SECONDS)
+        assertTrue("not_home" in slow.wake(record))
+        assertTrue(call.isAlive)
+        over.countDown()
+        call.join()
     }
 
     @Test

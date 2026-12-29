@@ -2,6 +2,8 @@
 
 mod pretend;
 
+use std::net::Ipv4Addr;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use pretend::common::{self, wait_until, FakeMachine};
@@ -10,8 +12,10 @@ use serde_json::{json, Value as Json};
 use tether_actions::Call;
 use tether_clip::{Capture, Content};
 use tether_control::{Scale, StartApp};
-use tether_link::types::{Battery, GpuStats, MediaAction, PhoneMedia, Stats, Usage};
-use tether_link::{Fingerprint, Handler};
+use tether_link::client;
+use tether_link::server::{Server, ServerOptions};
+use tether_link::types::{Battery, GpuStats, InviteNow, MediaAction, PhoneMedia, Stats, Usage};
+use tether_link::{Fingerprint, Handler, Identity, PhoneStore, Session};
 use tether_mcp::desk::{Done, No, Works};
 use tether_mcp::work::Work;
 
@@ -58,6 +62,98 @@ impl All {
     }
 }
 
+impl All {
+    /// Every tool with every word it knows, and with as little and as much as it takes. `look`
+    /// sees what each one says.
+    fn every_tool(&self, look: impl Fn(&str, &str)) {
+        use tether_actions::{Value, ACTIONS};
+        let mut carried = std::collections::HashSet::new();
+        for action in ACTIONS {
+            let words = action.fields.iter().filter_map(|f| match f.value {
+                Value::Word(words) => Some(words.len()),
+                _ => None,
+            });
+            for n in 0..words.max().unwrap_or(1) {
+                for full in [false, true] {
+                    let mut values = serde_json::Map::new();
+                    for f in action.fields.iter().filter(|f| full || f.needed) {
+                        let value = match f.value {
+                            Value::Number { from, .. } => json!(from),
+                            Value::Flag => json!(true),
+                            Value::Word(words) => json!(words[n % words.len()]),
+                            Value::Text { .. } => json!("x"),
+                        };
+                        values.insert(f.name.into(), value);
+                    }
+                    // Some want at least one of what they can do without.
+                    let Ok(call) = Call::read(action.id, &values) else { continue };
+                    let said = match self.work.carry(call) {
+                        Ok(done) => done.value.to_string(),
+                        Err(no) => no.words,
+                    };
+                    look(action.id, &said);
+                    carried.insert(action.id);
+                }
+            }
+        }
+        assert_eq!(carried.len(), ACTIONS.len());
+    }
+}
+
+/// With "Let the phone control administrator windows" on, Claude still has nothing of it.
+#[test]
+fn no_tool_reaches_the_helper_for_administrator_windows_or_turns_it_on() {
+    use tether_actions::{Action, ACTIONS};
+    use tether_control::admin::{AdminSays, AdminSwitch};
+    let all = all();
+    let helper = common::FakeHelper::default();
+    let around = common::FakeAround(all.rig.controller.clone());
+    let switch = AdminSwitch::new(all.rig.pc.1.clone(), helper.clone(), around);
+    let every = || {
+        all.every_tool(|id, said| {
+            assert!(!said.contains("admin_") && !said.contains("administrator window"), "{id}: {said}");
+        });
+    };
+    every();
+    assert_eq!((switch.says(), all.rig.pc.1.on()), (Some(AdminSays::Off), false));
+    switch.turn_on(Duration::ZERO);
+    every();
+    assert_eq!((switch.says(), all.rig.pc.1.on()), (Some(AdminSays::On), true));
+    assert_eq!(helper.0.take_input(), [""; 0]);
+    let words = |a: &Action| format!("{} {} {}", a.id, a.title, a.about).to_lowercase();
+    assert!(ACTIONS.iter().all(|a| !words(a).contains("administrator")));
+}
+
+/// Nor can Claude have the processor's temperature read, or that turned on, or its driver
+/// installed: there is no tool for it, and "pc_status" goes without it.
+#[test]
+fn no_tool_reaches_the_reader_for_the_temperature_or_turns_it_on() {
+    use tether_actions::{Action, ACTIONS};
+    use tether_control::heat::{DriverIs, HeatSays, HeatSwitch};
+    let all = all();
+    let reader = common::FakeReader::default();
+    let around = common::FakeAround(all.rig.controller.clone());
+    let place = Arc::new(common::FakePlace(DriverIs::Ready));
+    let switch = HeatSwitch::new(all.rig.pc.2.clone(), reader.clone(), place, around);
+    let every = || {
+        all.every_tool(|id, said| {
+            let said = said.to_lowercase();
+            assert!(!said.contains("71") && !said.contains("pawnio"), "{id}: {said}");
+        });
+    };
+    every();
+    assert_eq!((switch.view().says, reader.used()), (HeatSays::Off, (0, 0)));
+    // On, and nothing is read until a phone looks.
+    switch.at_start(true);
+    every();
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!((switch.view().says, reader.used()), (HeatSays::On, (0, 0)));
+    let words = |a: &Action| format!("{} {} {}", a.id, a.title, a.about).to_lowercase();
+    for word in ["temperature", "driver", "pawnio"] {
+        assert!(ACTIONS.iter().all(|a| !words(a).contains(word)), "{word}");
+    }
+}
+
 #[test]
 fn pc_status_tells_what_the_pc_can_tell() {
     let pc = FakeMachine::default();
@@ -85,6 +181,40 @@ fn pc_status_tells_what_the_pc_can_tell() {
     let timer = all.value("pc_status", json!({}))["timer"].clone();
     assert_eq!(timer["then"], "sleep");
     assert!(timer["seconds_left"].as_u64().unwrap() > 1700);
+}
+
+/// Adding a device is for the person with the phone. Claude hears nothing of it, and has
+/// nothing to do it with: no name of the phones' own requests is a tool.
+#[test]
+fn a_code_on_a_phone_is_nothing_for_claude() {
+    let all = all();
+    let store = Arc::new(Mutex::new(PhoneStore::load(all.rig.dir.path().join("phones.json"))));
+    let options = ServerOptions { port: 0, discovery_port: 0, loopback_only: true };
+    let pc: Arc<dyn Handler> = all.rig.controller.clone();
+    let server = Server::start(options, &Identity::generate().unwrap(), store, pc).unwrap();
+    let code = server.open_pairing(vec![Ipv4Addr::LOCALHOST]).unwrap().to_text();
+    let phone = Identity::generate().unwrap();
+    let record = client::pair(&phone, &code, "Phone").unwrap();
+    let mut session = Session::open(&phone, &record).unwrap();
+    assert_eq!(session.state().unwrap().invite, Some(true), "the phone is told");
+    let (code, _) = session.invite().unwrap().unwrap();
+
+    let mut told = String::new();
+    for tool in ["pc_status", "phone_status"] {
+        told += &all.value(tool, json!({})).to_string();
+    }
+    for tool in tether_actions::ACTIONS {
+        told += &format!("{} {}", tool.id, tool.schema());
+    }
+    let told = told.to_lowercase();
+    for word in ["invit", "pairing", "tether1:", "added with", &code.secret.to_lowercase()] {
+        assert!(!told.contains(word), "{word}");
+    }
+    for name in ["invite", "invite_wait", "invite_answer", "pair", "add_device", "phones_answer", "phones_remove"] {
+        assert!(Call::read(name, &Default::default()).is_err(), "{name}");
+    }
+    // Nor did any of that touch the code.
+    assert!(matches!(session.invite_wait(0).unwrap(), InviteNow::Open { .. }));
 }
 
 #[test]

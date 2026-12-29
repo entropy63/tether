@@ -7,7 +7,7 @@ use tether_control::{firewall, public_network, Machine, SystemMachine};
 
 #[test]
 fn reading_the_pc_works() {
-    let pc = SystemMachine;
+    let pc = SystemMachine::default();
     assert!(!pc.pc_name().is_empty());
 
     let volume = pc.volume();
@@ -43,7 +43,7 @@ fn reading_the_pc_works() {
 
 #[test]
 fn one_reading_of_the_pc() {
-    let pc = SystemMachine;
+    let pc = SystemMachine::default();
     let started = std::time::Instant::now();
     let stats = pc.stats();
     assert!(started.elapsed() < std::time::Duration::from_secs(10));
@@ -65,7 +65,7 @@ fn one_reading_of_the_pc() {
 #[test]
 #[ignore = "reads the microphone's level and mute"]
 fn reading_the_microphone() {
-    let mic = SystemMachine.mic();
+    let mic = SystemMachine::default().mic();
     assert!(mic.is_none_or(|m| m.volume <= 100));
     println!("a microphone: {}", mic.is_some());
 }

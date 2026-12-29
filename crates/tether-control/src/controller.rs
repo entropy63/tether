@@ -712,6 +712,45 @@ impl<M: Machine> Controller<M> {
         acted.map_or(Duration::ZERO, |at| self.inner.options.allow_after.saturating_sub(at.elapsed()))
     }
 
+    /// What the PC can tell without its reader with administrator rights: for everybody who is
+    /// not a phone.
+    pub fn plain_stats(&self) -> Option<Stats> {
+        self.read_stats(false)
+    }
+
+    /// `heat`: with the processor's temperature, which has the reader for it started.
+    fn read_stats(&self, heat: bool) -> Option<Stats> {
+        let machine = &self.inner.machine;
+        if !machine.has_stats() {
+            return None;
+        }
+        // One at a time, and none queued: a second request is refused.
+        let _one = match self.inner.reading.try_lock() {
+            Ok(guard) => guard,
+            Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => return None,
+        };
+        // First: the reading below takes a while, and the next temperature is read meanwhile.
+        let celsius = heat.then(|| machine.cpu_celsius()).flatten();
+        let stats = machine.stats();
+        Some(stats::tidy(Stats { cpu_celsius: celsius.or(stats.cpu_celsius), ..stats }))
+    }
+
+    /// Let go of everything that phones hold with the mouse, the keyboard and the touch
+    /// screen, do this, and take their input again: from here on another process may press
+    /// what they press.
+    pub fn swap_input(&self, change: impl FnOnce()) {
+        struct Rested<'a>(&'a Input);
+        impl Drop for Rested<'_> {
+            fn drop(&mut self) {
+                self.0.rested();
+            }
+        }
+        self.inner.input.rest(&self.inner.machine);
+        let _rested = Rested(&self.inner.input);
+        change();
+    }
+
     /// Whether anything of the Start menu is kept, and how many threads read it (for tests).
     #[doc(hidden)]
     pub fn start_menu_holds(&self) -> (bool, usize) {
@@ -918,6 +957,9 @@ impl<M: Machine> Handler for Controller<M> {
             match_shape: screen.and_then(|_| self.match_shape()),
             pc_size: screen.and_then(|_| self.pc_size()),
             gamepad: input,
+            admin_windows: input && machine.admin_windows(),
+            // And this, by how that phone came here.
+            invite: None,
         }
     }
 
@@ -998,17 +1040,7 @@ impl<M: Machine> Handler for Controller<M> {
     }
 
     fn stats(&self) -> Option<Stats> {
-        let machine = &self.inner.machine;
-        if !machine.has_stats() {
-            return None;
-        }
-        // One at a time, and none queued: a second request is refused.
-        let _one = match self.inner.reading.try_lock() {
-            Ok(guard) => guard,
-            Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
-            Err(std::sync::TryLockError::WouldBlock) => return None,
-        };
-        Some(stats::tidy(machine.stats()))
+        self.read_stats(true)
     }
 
     fn ringing(&self, phone: Fingerprint) -> Option<u64> {
@@ -1133,6 +1165,14 @@ impl<M: Machine> Handler for Controller<M> {
         let _rest = self.inner.rest();
         // No lock is held here: the person may take a while.
         self.inner.hooks.approve_pairing_as(name, becomes)
+    }
+
+    fn may_invite(&self) -> bool {
+        true
+    }
+
+    fn invite_addresses(&self) -> Vec<Ipv4Addr> {
+        net::pairing_addresses(&self.inner.machine.adapters())
     }
 
     fn phone_removed(&self, phone: Fingerprint) {

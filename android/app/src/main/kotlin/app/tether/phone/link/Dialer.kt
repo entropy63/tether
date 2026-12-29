@@ -69,8 +69,12 @@ class Dialer(
         }
 
     /** The wake packet cannot leave the home network, so elsewhere it says so. */
-    override fun wake(record: String): String = gate.on(wifi = true) { wifi ->
-        if (wifi && nearHome(record)) link.wake(record) else refused(LinkCode.NotHome)
+    override fun wake(record: String): String {
+        // Seen without waiting for the calls that are under way on another network.
+        if (!nearHome(record)) return refused(LinkCode.NotHome)
+        return gate.on(wifi = true) { wifi ->
+            if (wifi) link.wake(record) else refused(LinkCode.NotHome)
+        }
     }
 
     private fun nearHome(record: String): Boolean {

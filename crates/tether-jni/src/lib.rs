@@ -155,6 +155,39 @@ pub extern "system" fn Java_app_tether_phone_core_Native_mediaWait(
 }
 
 #[no_mangle]
+pub extern "system" fn Java_app_tether_phone_core_Native_invite(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) -> jstring {
+    let result = api::invite(handle);
+    out(&mut env, result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_app_tether_phone_core_Native_inviteWait(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    secs: jint,
+) -> jstring {
+    let result = api::invite_wait(handle, secs.max(0) as u32);
+    out(&mut env, result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_app_tether_phone_core_Native_inviteAnswer(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    id: jlong,
+    allow: jboolean,
+) -> jstring {
+    let result = api::invite_answer(handle, id, allow != 0);
+    out(&mut env, result)
+}
+
+#[no_mangle]
 pub extern "system" fn Java_app_tether_phone_core_Native_mixerWait(
     mut env: JNIEnv,
     _class: JClass,

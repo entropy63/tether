@@ -358,7 +358,7 @@ impl<M: Machine, A: Around> Work<M, A> {
             .into_iter()
             .map(|a| json!({ "id": a.id, "name": a.name, "volume": a.volume, "muted": a.muted, "playing": a.playing }))
             .collect();
-        let mut load = serde_json::to_value(self.controller.stats()).unwrap_or_default();
+        let mut load = serde_json::to_value(self.controller.plain_stats()).unwrap_or_default();
         if let Some(load) = load.as_object_mut() {
             // Only for older phones: the same is in `gpus` and `disks`.
             for old in ["gpu_name", "gpu_percent", "gpu_celsius", "disk", "disk_name"] {

@@ -5,6 +5,8 @@
 //! phone is paired and the firewall rule is there (without the rule Windows would
 //! ask with its own pop-up and could make a wider one). A code works only while the
 //! Phones page is on screen, and a phone that shows it still needs the person's yes.
+//! A paired phone can show a code of its own (see `tether-link`): that one and its question
+//! are the phone's, and nothing here shows, answers or closes them.
 //! Nothing here logs a key, a secret or a code.
 
 use std::io::ErrorKind;
@@ -17,10 +19,12 @@ use serde::Serialize;
 use serde_json::Value;
 use tauri::{AppHandle, Emitter, Manager, State, Window, WindowEvent};
 use tether_clip::Protector;
+use tether_control::admin::{AdminSays, AdminSwitch, Around};
 use tether_control::approval::{Approval, ANSWER_TIME};
+use tether_control::heat::{DriverInstall, HeatSwitch, HeatView, InstallSays};
 use tether_control::{
-    firewall, net, public_network, run_as_administrator, Controller, Hooks, LightsSetting, Machine, PadSays,
-    SystemMachine,
+    admin_helper, driver_setup, firewall, heat_reader, net, public_network, run_as_administrator, Controller, Hooks,
+    LightsSetting, Machine, PadSays, SystemMachine,
 };
 use tether_core::StatusKind;
 use tether_link::screen::{ScreenAsk, ScreenNo, ScreenSizes, ScreenSource};
@@ -172,6 +176,36 @@ impl Hooks for AppHooks {
     }
 }
 
+/// What the switch for administrator windows needs of the app.
+struct AdminAround {
+    app: AppHandle,
+    controller: Arc<Controller<SystemMachine>>,
+}
+
+impl Around for AdminAround {
+    fn swap(&self, change: &mut dyn FnMut()) {
+        self.controller.swap_input(change);
+    }
+    fn keep(&self, on: bool) -> bool {
+        self.app.try_state::<App>().is_some_and(|a| a.update(&self.app, |s| s.admin_windows = on).is_ok())
+    }
+    fn changed(&self) {
+        changed(&self.app);
+    }
+}
+
+/// What the switch for the processor's temperature needs of the app.
+struct HeatAround(AppHandle);
+
+impl Around for HeatAround {
+    fn keep(&self, on: bool) -> bool {
+        self.0.try_state::<App>().is_some_and(|a| a.update(&self.0, |s| s.cpu_temperature = on).is_ok())
+    }
+    fn changed(&self) {
+        changed(&self.0);
+    }
+}
+
 pub fn changed(app: &AppHandle) {
     if app.get_webview_window(window::LABEL).is_some() {
         // The window may be gone by the time this runs; that is fine.
@@ -196,6 +230,12 @@ struct Link {
 pub struct Phones {
     app: AppHandle,
     controller: Arc<Controller<SystemMachine>>,
+    /// Phones may use windows with administrator rights.
+    admin: AdminSwitch,
+    /// Phones may see the processor's temperature.
+    heat: HeatSwitch,
+    /// The button for the driver that this needs.
+    driver: DriverInstall,
     store: Arc<Mutex<PhoneStore>>,
     key_path: PathBuf,
     link: Mutex<Link>,
@@ -232,6 +272,10 @@ pub struct PhoneRow {
     battery: Option<u8>,
     /// What it calls itself, where that is not `name`.
     own: Option<String>,
+    /// The name of the device that let this one in; `None` for one allowed here.
+    added_with: Option<String>,
+    /// The names of all that it let in itself, or through one of those.
+    added: Vec<String>,
 }
 
 /// The phone whose media sound can be controlled from here.
@@ -304,6 +348,10 @@ pub struct PhonesView {
     screen: bool,
     /// Phones may change the screen's size; `None` where Tether cannot.
     shape: Option<bool>,
+    /// Phones may use windows with administrator rights; `None` where there is no such switch.
+    admin: Option<AdminView>,
+    /// The processor's temperature for phones; `None` where there is no such switch.
+    heat: Option<HeatRow>,
     /// The screens are not back as they were, and whether Tether can still try.
     note: Option<String>,
     note_back: bool,
@@ -318,6 +366,22 @@ pub struct PhonesView {
     public_network: bool,
     /// This PC is on Tailscale, but its firewall rules are from before 0.10.0.
     away_missing: bool,
+}
+
+#[derive(Serialize)]
+pub struct AdminView {
+    says: AdminSays,
+    /// Turning it on does not count for so many seconds: a phone has just used this PC.
+    wait: u64,
+}
+
+#[derive(Serialize)]
+pub struct HeatRow {
+    #[serde(flatten)]
+    is: HeatView,
+    install: InstallSays,
+    /// As in [`AdminView`], also for the driver's button.
+    wait: u64,
 }
 
 /// What TV mode does, and what it can be told to do.
@@ -535,6 +599,8 @@ impl Phones {
     /// written gets to the disk.
     pub fn stop(&self) {
         self.controller.stop();
+        self.admin.stop();
+        self.heat.stop();
         if let Err(e) = PhoneStore::save(&self.store) {
             log::error!("phones: the list is not saved: {}", e.kind());
         }
@@ -650,8 +716,8 @@ impl Phones {
         let (phones, code, key_lost) = {
             let link = self.link();
             let server = link.server.as_ref();
-            let phones: Vec<PhoneRow> = self
-                .store()
+            let store = self.store();
+            let phones: Vec<PhoneRow> = store
                 .phones()
                 .iter()
                 .map(|p| {
@@ -664,9 +730,12 @@ impl Phones {
                         connected,
                         battery: battery.map(|b| b.percent),
                         own: p.own.clone(),
+                        added_with: store.added_with(p),
+                        added: store.added_through(p.fingerprint).iter().map(|a| a.name.clone()).collect(),
                     }
                 })
                 .collect();
+            drop(store);
             let seconds = server.and_then(Server::pairing_remaining);
             let code = seconds.zip(link.qr.clone()).map(|(seconds, picture)| CodeView { picture, seconds });
             (phones, code, link.key_lost)
@@ -685,6 +754,12 @@ impl Phones {
             tv: self.tv_view(),
             screen: screen::allowed(),
             shape: shape::size_option(&self.app),
+            admin: self.admin.says().map(|says| AdminView { says, wait: self.wait_secs() }),
+            heat: cfg!(windows).then(|| HeatRow {
+                is: self.heat.view(),
+                install: self.driver.says(),
+                wait: self.wait_secs(),
+            }),
             note: screen::note(),
             note_back: screen::stuck(),
             shape_sizes: shape::has_sizes(&self.app),
@@ -701,8 +776,27 @@ impl Phones {
         }
     }
 
+    /// Take one device off the list. It is out also if that could not be saved.
+    fn remove(&self, phone: Fingerprint) -> std::io::Result<bool> {
+        let removed = match &self.link().server {
+            // Tells the controller as well.
+            Some(server) => server.remove_phone(phone),
+            None => {
+                self.controller.forget_phone(phone);
+                PhoneStore::remove(&self.store, phone)
+            }
+        };
+        crate::sync::forget(&self.app, phone);
+        removed
+    }
+
     fn becomes(&self) -> MutexGuard<'_, Option<String>> {
         self.becomes.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// For so many seconds nothing counts that a phone could have pressed.
+    fn wait_secs(&self) -> u64 {
+        self.controller.allow_in().as_millis().div_ceil(1000) as u64
     }
 
     /// Whether "Allow" does not count yet.
@@ -781,7 +875,21 @@ pub fn start(app: &AppHandle, data: &Path, local: &Path) {
     if run_as_administrator() {
         log::warn!("phones: run as administrator, so the phone's mouse and keyboard are off");
     }
-    let controller = Arc::new(Controller::new(SystemMachine, AppHooks(app.clone()), local.join("phone-control.json")));
+    let machine = SystemMachine::default();
+    let (input, seen) = (machine.admin.clone(), machine.heat.clone());
+    let controller = Arc::new(Controller::new(machine, AppHooks(app.clone()), local.join("phone-control.json")));
+    let around = AdminAround { app: app.clone(), controller: controller.clone() };
+    let admin = AdminSwitch::new(input, admin_helper::helper(), around);
+    if app.try_state::<App>().is_some_and(|a| a.settings().admin_windows) {
+        let admin = admin.clone();
+        std::thread::spawn(move || admin.at_start(true));
+    }
+    let place = Arc::new(heat_reader::ThisPc);
+    let heat = HeatSwitch::new(seen, heat_reader::helper(), place.clone(), HeatAround(app.clone()));
+    // Starts no reader: that waits until a phone looks.
+    heat.at_start(app.try_state::<App>().is_some_and(|a| a.settings().cpu_temperature));
+    let told = app.clone();
+    let driver = DriverInstall::new(place, driver_setup::Maker::new(local), move || changed(&told));
     let store = PhoneStore::load(data.join("phones.json"));
     let paired = !store.phones().is_empty();
     let key_path = local.join("phone-key.bin");
@@ -797,6 +905,9 @@ pub fn start(app: &AppHandle, data: &Path, local: &Path) {
     app.manage(Phones {
         app: app.clone(),
         controller,
+        admin,
+        heat,
+        driver,
         store: Arc::new(Mutex::new(store)),
         key_path,
         link: Mutex::new(link),
@@ -897,7 +1008,7 @@ pub fn phones_gamepad() -> PadSays {
     if run_as_administrator() {
         PadSays::Admin
     } else {
-        PadSays::Driver(SystemMachine.pad_driver())
+        PadSays::Driver(SystemMachine::default().pad_driver())
     }
 }
 
@@ -1044,23 +1155,18 @@ pub fn phones_rename(phones: State<'_, Phones>, id: String, name: String) -> Res
     Ok(phones.view(false))
 }
 
+/// `with_added`: and every device that this one let in.
 #[tauri::command(async)]
-pub fn phones_remove(phones: State<'_, Phones>, id: String) -> Result<PhonesView, String> {
+pub fn phones_remove(phones: State<'_, Phones>, id: String, with_added: bool) -> Result<PhonesView, String> {
     let phone = Fingerprint::from_hex(&id).ok_or("Unknown phone")?;
-    let removed = {
-        let mut link = phones.link();
-        let removed = match &link.server {
-            // Tells the controller as well.
-            Some(server) => server.remove_phone(phone),
-            None => {
-                phones.controller.forget_phone(phone);
-                PhoneStore::remove(&phones.store, phone)
-            }
-        };
-        phones.settle(&mut link);
-        removed
-    };
-    crate::sync::forget(&phones.app, phone);
+    // First, so that it lets in no more. Then looked at again each time: one of the others may
+    // just be letting another one in.
+    let mut removed = phones.remove(phone);
+    let next = || phones.store().added_through(phone).first().map(|p| p.fingerprint);
+    while let Some(next) = with_added.then(next).flatten() {
+        removed = removed.and(phones.remove(next));
+    }
+    phones.settle(&mut phones.link());
     removed.map_err(|_| "The phone is removed for now, but that could not be saved. Is the disk full?".to_string())?;
     log::info!("phones: a phone was removed");
     phones.sound_changed();
@@ -1164,6 +1270,48 @@ pub fn screen_stop(app: AppHandle) {
         log::warn!("screen: stopped, but the switch could not be saved");
     }
     changed(&app);
+}
+
+/// The person pressed the switch at the PC. Turning it on waits for Windows' question; while a
+/// phone has just used this PC it does nothing, and the page says why.
+#[tauri::command(async)]
+pub fn phones_set_admin(phones: State<'_, Phones>, on: bool) -> Result<PhonesView, String> {
+    let saved = if on { phones.admin.turn_on(phones.controller.allow_in()) } else { phones.admin.turn_off() };
+    switched(&phones, on, saved)
+}
+
+/// The same for the processor's temperature.
+#[tauri::command(async)]
+pub fn phones_set_heat(phones: State<'_, Phones>, on: bool) -> Result<PhonesView, String> {
+    let saved = if on { phones.heat.turn_on(phones.controller.allow_in()) } else { phones.heat.turn_off() };
+    switched(&phones, on, saved)
+}
+
+fn switched(phones: &Phones, on: bool, saved: bool) -> Result<PhonesView, String> {
+    match (saved, on) {
+        (true, _) => Ok(phones.view(false)),
+        (false, true) => {
+            Err("This is on, but only until Tether ends: the choice could not be saved. Is the disk full?".into())
+        }
+        (false, false) => Err("This is off now, but may be on again after a restart: the choice could not be saved. \
+                               Is the disk full?"
+            .into()),
+    }
+}
+
+/// The person pressed "Install the driver" at the PC. Takes as long as that takes; the page is
+/// told of each step. While a phone has just used this PC it does nothing.
+#[tauri::command(async)]
+pub fn phones_install_driver(phones: State<'_, Phones>) -> PhonesView {
+    phones.driver.install(phones.controller.allow_in());
+    phones.view(false)
+}
+
+/// "Clean up and install", after a half-removed copy was in the way.
+#[tauri::command(async)]
+pub fn phones_clean_driver(phones: State<'_, Phones>) -> PhonesView {
+    phones.driver.clean_up(phones.controller.allow_in());
+    phones.view(false)
 }
 
 #[tauri::command(async)]

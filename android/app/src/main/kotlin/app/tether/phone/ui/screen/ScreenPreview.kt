@@ -81,6 +81,8 @@ fun ScreenPreview(
     p1440: Boolean = false,
     matchShape: Boolean? = null,
     canSize: Boolean? = null,
+    /** What this phone does reaches administrator windows too. */
+    adminWindows: Boolean = false,
     /** It covers the whole phone, or no longer does. */
     onFull: (Boolean) -> Unit = {},
 ) {
@@ -241,7 +243,7 @@ fun ScreenPreview(
     // While no screens are known, only a PC with one says which scale is meant.
     val scale = if (shown == null) scales.singleOrNull()
     else scales.firstOrNull { it.x == shown.x && it.y == shown.y }
-    val pane = PaneUi(ui, quality, waiting = !tapped, scale = scale, screens = screens, shown = shown)
+    val pane = PaneUi(ui, quality, waiting = !tapped, scale = scale, screens = screens, shown = shown, adminWindows = adminWindows)
     val onSurface = remember(decoder) {
         OnSurface { surface, here ->
             if (here) {

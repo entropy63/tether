@@ -8,7 +8,7 @@
 #[cfg(windows)]
 fn main() {
     use tether_control::{Machine, PadDriver, SystemMachine};
-    let driver = SystemMachine.pad_driver();
+    let driver = SystemMachine::default().pad_driver();
     println!("driver: {driver:?}");
     if std::env::args().nth(1).as_deref() != Some("--plug") {
         println!("Nothing was plugged in. With --plug a controller is, for about 25 seconds.");
@@ -77,7 +77,7 @@ mod trial {
         let before: Vec<bool> = (0..4).map(|n| seen(n).is_some()).collect();
         println!("players before: {before:?}");
         let start = Instant::now();
-        let mut pad = match SystemMachine.plug_pad() {
+        let mut pad = match SystemMachine::default().plug_pad() {
             Ok(pad) => pad,
             Err(why) => return println!("plugging in failed after {:?}: {why:?}", start.elapsed()),
         };

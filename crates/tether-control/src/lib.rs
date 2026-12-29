@@ -9,11 +9,13 @@
 //! phone is ever run, opened or put into a link. What it types with its keyboard is
 //! handed to Windows as characters, as a keyboard would, and is never logged.
 
+pub mod admin;
 pub mod approval;
 mod apps;
 pub mod bar;
 mod controller;
 mod glide;
+pub mod heat;
 mod input;
 pub mod lights;
 mod machine;
@@ -46,7 +48,8 @@ pub use start_menu::AppTimes;
 mod windows;
 #[cfg(windows)]
 pub use windows::{
-    firewall, own_window, public_network, run_as_administrator, shape as screens, stats_report, SystemMachine,
+    admin as admin_helper, firewall, heat as heat_reader, own_window, public_network, run_as_administrator,
+    setup as driver_setup, shape as screens, stats_report, SystemMachine,
 };
 #[cfg(windows)]
 pub use windows::{sizes_report, Driver};
@@ -54,4 +57,6 @@ pub use windows::{sizes_report, Driver};
 #[cfg(not(windows))]
 mod other;
 #[cfg(not(windows))]
-pub use other::{firewall, public_network, run_as_administrator, SystemMachine};
+pub use other::{
+    admin_helper, driver_setup, firewall, heat_reader, public_network, run_as_administrator, SystemMachine,
+};

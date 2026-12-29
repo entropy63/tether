@@ -91,4 +91,5 @@ only and needs no admin rights. On Linux, `cargo test` runs the logic tests and
 
 See `docs/NOT-TESTED.md` for what only the real PC and phone can prove.
 
-Inter font: SIL Open Font License, `app/ui/Inter-LICENSE.txt`.
+Inter font: SIL Open Font License, `app/ui/Inter-LICENSE.txt`. The PawnIO module that reads the
+processor's temperature: LGPL-2.1, `app/Third-party-notices.txt`, which is installed with Tether.

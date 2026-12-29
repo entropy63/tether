@@ -13,6 +13,7 @@ log = "0.4"
 png = "0.18"
 
 [target.'cfg(windows)'.dependencies]
+sha2 = "0.11"
 windows-registry = "0.6"
 windows = { version = "0.101", features = [
   "Wdk_Graphics_Direct3D",
@@ -29,20 +30,30 @@ windows = { version = "0.101", features = [
   "Win32_NetworkManagement_Ndis",
   "Win32_NetworkManagement_WindowsFirewall",
   "Win32_Networking_NetworkListManager",
+  "Win32_Networking_WinHttp",
   "Win32_Networking_WinSock",
   "Win32_Security",
+  "Win32_Security_Authorization",
+  "Win32_Security_Cryptography",
+  "Win32_Security_Cryptography_Catalog",
+  "Win32_Security_Cryptography_Sip",
+  "Win32_Security_WinTrust",
   "Win32_Storage_FileSystem",
   "Win32_System_Com",
   "Win32_System_Com_StructuredStorage",
+  "Win32_System_Diagnostics_ToolHelp",
   "Win32_System_IO",
   "Win32_System_LibraryLoader",
   "Win32_System_Ole",
   "Win32_System_Performance",
+  "Win32_System_Pipes",
   "Win32_System_Power",
   "Win32_System_Registry",
+  "Win32_System_Services",
   "Win32_System_Shutdown",
   "Win32_System_StationsAndDesktops",
   "Win32_System_SystemInformation",
+  "Win32_System_SystemServices",
   "Win32_System_Threading",
   "Win32_System_Variant",
   "Win32_UI_Controls",
@@ -56,6 +67,7 @@ windows = { version = "0.101", features = [
 ] }
 
 [dev-dependencies]
+sha2 = "0.11"
 tempfile = "3"
 
 # The trial program's steps are tested against pretend screens.

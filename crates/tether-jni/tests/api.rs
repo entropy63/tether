@@ -33,6 +33,12 @@ impl Handler for Fake {
     fn pc_name(&self) -> String {
         "Test-PC".into()
     }
+    fn may_invite(&self) -> bool {
+        true
+    }
+    fn invite_addresses(&self) -> Vec<Ipv4Addr> {
+        vec![Ipv4Addr::LOCALHOST]
+    }
     fn wake_targets(&self, _: Ipv4Addr) -> Vec<WakeTarget> {
         vec![WakeTarget { mac: "aa:bb:cc:dd:ee:ff".into(), broadcast: "127.255.255.255".into() }]
     }
@@ -106,6 +112,39 @@ fn pair_open_run_close() {
 
     api::close(handle);
     assert_eq!(parse(api::state(handle))["error"], "unreachable");
+}
+
+#[test]
+fn a_phone_shows_a_code_and_lets_another_one_in() {
+    let dir = tempfile::tempdir().unwrap();
+    let pc = Arc::new(Fake::default());
+    let store = Arc::new(Mutex::new(PhoneStore::load(dir.path().join("p.json"))));
+    let identity = tether_link::Identity::generate().unwrap();
+    let options = ServerOptions { port: 0, discovery_port: 0, loopback_only: true };
+    let server = Server::start(options, &identity, store, pc).unwrap();
+    let at_pc = server.open_pairing(vec![Ipv4Addr::LOCALHOST]).unwrap().to_text();
+    let phone = api::new_identity();
+    let record = parse(api::pair(&phone, &at_pc, "Phone"))["ok"].to_string();
+    let handle = parse(api::open(&phone, &record))["ok"]["handle"].as_i64().unwrap();
+    assert_eq!(parse(api::state(handle))["ok"]["invite"], true);
+
+    server.open_pairing(vec![Ipv4Addr::LOCALHOST]).unwrap();
+    assert_eq!(parse(api::invite(handle)), serde_json::json!({ "ok": { "is": "no", "why": "busy" } }));
+    server.close_pairing();
+    let shown = parse(api::invite(handle));
+    assert_eq!((&shown["ok"]["is"], &shown["ok"]["secs"]), (&"shown".into(), &120.into()));
+    assert_eq!(parse(api::invite_wait(handle, 0))["ok"]["is"], "open");
+    let code = shown["ok"]["code"].as_str().unwrap().to_string();
+    let joining = std::thread::spawn(move || parse(api::pair(&api::new_identity(), &code, "Tablet")));
+    let asks = parse(api::invite_wait(handle, 10));
+    assert_eq!((&asks["ok"]["is"], &asks["ok"]["name"]), (&"asks".into(), &"Tablet".into()));
+    let id = asks["ok"]["id"].as_i64().unwrap();
+    assert_eq!(parse(api::invite_answer(handle, -1, true))["ok"]["is"], "asks", "not a question");
+    let added = serde_json::json!({ "ok": { "is": "added", "name": "Tablet" } });
+    assert_eq!(parse(api::invite_answer(handle, id, true)), added);
+    assert_eq!(joining.join().unwrap()["ok"]["name"], "Test-PC");
+    api::close(handle);
+    assert_eq!(parse(api::invite(handle))["error"], "unreachable");
 }
 
 #[test]

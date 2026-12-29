@@ -204,6 +204,15 @@ const UNDO_WINV_FLAG: &str = "--undo-winv";
 const APP_ID: &str = "app.tether.pc";
 
 fn main() {
+    // The helper with administrator rights is this and nothing else: no log, no settings, no
+    // window, nothing of the app.
+    if std::env::args().nth(1).as_deref() == Some(tether_control::admin::FLAG) {
+        std::process::exit(tether_control::admin_helper::serve(std::env::args().nth(2).as_deref()));
+    }
+    // The same goes for the reader of the processor's temperature.
+    if std::env::args().nth(1).as_deref() == Some(tether_control::heat::FLAG) {
+        std::process::exit(tether_control::heat_reader::serve(std::env::args().nth(2).as_deref()));
+    }
     // The go-between for Claude: nothing of the app may start, or touch the running one.
     #[cfg(windows)]
     if std::env::args().nth(1).as_deref() == Some(tether_mcp::FLAG) {
@@ -301,6 +310,10 @@ fn main() {
             phones::phones_set_tv,
             phones::phones_set_tv_color,
             phones::phones_set_screen,
+            phones::phones_set_admin,
+            phones::phones_set_heat,
+            phones::phones_install_driver,
+            phones::phones_clean_driver,
             phones::phones_gamepad,
             phones::phones_gamepad_page,
             phones::screen_stop,

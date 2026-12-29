@@ -26,6 +26,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.padding
 import app.tether.phone.ui.settings.AwayTile
+import app.tether.phone.ui.settings.HelperSaid
+import app.tether.phone.ui.settings.WakeTile
 import app.tether.phone.ui.settings.QuickSettingsTile
 import app.tether.phone.link.ScreenScale
 import app.tether.phone.link.TvSound
@@ -362,6 +364,56 @@ class ScreenshotTest(private val theme: String) {
     }
 
     @Test
+    fun wake_through_another_computer() {
+        var kept by mutableStateOf("")
+        var said by mutableStateOf<HelperSaid?>(null)
+        var text by mutableStateOf(1f)
+        show { sized(text) { Box(Modifier.padding(14.dp)) { WakeTile(kept, said) {} } } }
+        shots("wake-empty")
+        val found = HelperSaid.Found("My-PC")
+        fun now(address: String, next: HelperSaid) {
+            black = false
+            kept = address
+            said = next
+        }
+        now("100.101.102.103", found)
+        shots("wake-found")
+        now("100.101.102.103", HelperSaid.OtherPc("Office-PC", "My-PC"))
+        shots("wake-other-pc")
+        now("laptop.tail1234.ts.net", HelperSaid.NotReached)
+        shots("wake-not-reached")
+        now("100.101.102.103", HelperSaid.NotReached)
+        text = 2f
+        shots("wake-large-text")
+    }
+
+    /** As it sits in Settings, under the tile for the away address. */
+    @Test
+    fun wake_through_another_computer_in_settings() {
+        show {
+            SettingsScreen(
+                SettingsUi(
+                    theme = ThemeChoice.Dark, widgetButtons = WidgetButtons.DEFAULT, pcName = "My-PC",
+                    phase = Phase.Online, pairedAt = null, version = "0.1.0", localNetworkMissing = false,
+                    access = Allowed, awayFromPc = listOf("100.64.0.7"),
+                    wakeHelper = "100.101.102.103", helperSaid = HelperSaid.Found("My-PC"),
+                ),
+                SettingsActions(),
+            )
+        }
+        compose.onNodeWithText("Wake through another computer").performScrollTo()
+        shots("wake-in-settings")
+    }
+
+    @Test
+    fun home_asking_the_other_computer() {
+        show {
+            HomeScreen(homeUi(LinkUi(Phase.Off, "My-PC", null, SampleState, askingHelper = true)), HomeActions())
+        }
+        shots("wake-asking")
+    }
+
+    @Test
     fun home_away_states() {
         show { Home(Phase.NoNetwork) }
         shot("home-no-network")
@@ -586,6 +638,33 @@ class ScreenshotTest(private val theme: String) {
     fun keys() {
         show { WithBar(Tab.Keys) { KeysScreen(KeysUi("My-PC", enabled = true, modifiers = true), {}) } }
         shots("keys")
+    }
+
+    /** The PC lets this phone use administrator windows. */
+    @Test
+    fun keys_admin() {
+        show { WithBar(Tab.Keys) { KeysScreen(previewing.copy(adminWindows = true), {}, preview = { pane() }) } }
+        shots("keys-admin")
+    }
+
+    @Test
+    @Config(qualifiers = "w384dp-h824dp-xhdpi")
+    fun keys_admin_long_name() {
+        val ui = previewing.copy(pcName = "Workshop computer", adminWindows = true)
+        show { WithBar(Tab.Keys) { KeysScreen(ui, {}, preview = { pane() }) } }
+        shots("keys-admin-long")
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h711dp-xhdpi")
+    fun keys_admin_on_a_narrow_phone() {
+        var text by mutableStateOf(1f)
+        val ui = previewing.copy(adminWindows = true)
+        show { sized(text) { WithBar(Tab.Keys) { KeysScreen(ui, {}, preview = { pane() }) } } }
+        shots("keys-admin-narrow")
+        black = false
+        text = 1.3f
+        shots("keys-admin-narrow-text-130")
     }
 
     private val twoScreens = listOf(PcScreen(0, "Main screen", true), PcScreen(1, "Screen 2", false))
@@ -1043,15 +1122,29 @@ class ScreenshotTest(private val theme: String) {
         text: Float = 1f,
         screens: List<PcScreen> = listOf(PcScreen(0, "Main screen", true), PcScreen(1, "TV", false)),
         pointer: Pair<Float, Float> = 0.5f to 0.5f,
+        adminWindows: Boolean = false,
         act: () -> Unit = {},
     ) {
         val ui = ScreenUi(ScreenPhase.Showing, ScreenInfo(screens, 0, size.first, size.second), pointer)
-        show { sized(text) { FullScreenContent(PaneUi(ui, Quality.WIFI), touch, { _, _ -> }, FullActions(), menu, match) } }
+        show { sized(text) { FullScreenContent(PaneUi(ui, Quality.WIFI, adminWindows = adminWindows), touch, { _, _ -> }, FullActions(), menu, match) } }
         // There is no video here: something to see where it is.
         if (match.can != null) surface(compose.activity.window.decorView)!!.foreground = Desktop
         act()
-        shot(name)
+        if (adminWindows) shots(name) else shot(name)
     }
+
+    @Test
+    @Config(qualifiers = "w824dp-h384dp-land-xhdpi")
+    fun full_screen_admin() = full("full-screen-admin", touch = false, menu = false, adminWindows = true)
+
+    @Test
+    @Config(qualifiers = "w824dp-h384dp-land-xhdpi")
+    fun full_screen_admin_menu() = full("full-screen-admin-menu", touch = true, menu = true, adminWindows = true)
+
+    @Test
+    @Config(qualifiers = "w824dp-h384dp-land-xhdpi")
+    fun full_screen_admin_on_the_picture() =
+        full("full-screen-admin-match", touch = false, menu = false, matched, phone, adminWindows = true)
 
     @Test
     @Config(qualifiers = "w824dp-h384dp-land-xhdpi")

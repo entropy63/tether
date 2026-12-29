@@ -115,6 +115,13 @@
         : phone.battery == null ? "Connected" : "Connected, battery " + phone.battery + "%";
       about.textContent = "Paired " + day(phone.paired_at, "long");
       who.append(name, now, about);
+      // Not allowed here but on that device.
+      if (phone.added_with) {
+        const by = document.createElement("small");
+        by.className = "ph-by";
+        by.textContent = "Added with " + phone.added_with;
+        who.append(by);
+      }
     } else {
       about.textContent = "Paired " + day(phone.paired_at) + (phone.connected ? " \u00b7 Connected" : "");
       who.append(name, about);
@@ -128,7 +135,7 @@
     // The only one needs no name of its own here, but it can get its own one back.
     if (several() || phone.own) right.append(button("ph-rename", PEN, "Rename", phone, () => askName(phone)));
     right.append(button("ph-remove", TRASH, "Remove", phone, (b) =>
-      several() ? askGone(phone) : call("phones_remove", { id: phone.id }, b)));
+      several() ? askGone(phone) : call("phones_remove", { id: phone.id, withAdded: false }, b)));
     item.dataset.id = phone.id;
     item.append(tile, who, right);
     return item;
@@ -140,7 +147,23 @@
   function askGone(phone) {
     about = phone.id;
     $("ph-gone-title").textContent = "Remove " + phone.name + "?";
+    // Ticked each time: a stolen phone could have left another one behind.
+    $("ph-gone-too").checked = true;
+    nameAdded();
     $("ph-gone").showModal();
+  }
+
+  const listed = (names) =>
+    names.length < 2 ? names.join("") : names.slice(0, -1).join(", ") + " and " + names[names.length - 1];
+
+  // What the device of the question let in, also what came while it is open.
+  function nameAdded() {
+    const phone = view.phones.find((p) => p.id === about);
+    const added = (phone && phone.added) || [];
+    $("ph-gone-added").hidden = !added.length;
+    if (!added.length) return;
+    $("ph-gone-names").textContent = "Also remove " + listed(added);
+    $("ph-gone-why").textContent = (added.length === 1 ? "It was" : "They were") + " added with " + phone.name + ".";
   }
 
   function askName(phone) {
@@ -173,7 +196,7 @@
   $("ph-gone-no").addEventListener("click", () => $("ph-gone").close());
   $("ph-gone-yes").addEventListener("click", () => {
     $("ph-gone").close();
-    call("phones_remove", { id: about });
+    call("phones_remove", { id: about, withAdded: !$("ph-gone-added").hidden && $("ph-gone-too").checked });
   });
   $("ph-name-cancel").addEventListener("click", () => $("ph-naming").close());
   $("ph-naming-form").addEventListener("submit", async (e) => {
@@ -212,6 +235,7 @@
     if (kind) focusRow(id, kind);
     // The one it is about was removed elsewhere.
     if (!view.phones.some((p) => p.id === about)) closeWindows();
+    else nameAdded();
     $("ph-list").hidden = !view.phones.length;
     $("ph-none").hidden = view.phones.length > 0;
     $("ph-away").hidden = view.phones.every((p) => p.connected);
@@ -267,6 +291,112 @@
 
   $("ph-screen").addEventListener("click", async () => {
     await call("phones_set_screen", { on: $("ph-screen").getAttribute("aria-checked") !== "true" });
+  });
+
+  // What Rust says of the switch for administrator windows, where words help.
+  const ADMIN = {
+    starting: "Waiting for Windows\u2026",
+    restarted: "Off since the restart. Turn it on again here.",
+    refused: "Windows did not get permission, so this stays off.",
+    failed: "The helper for this could not start, so this stays off.",
+    ended: "This stopped by itself. Turn it on again here.",
+    admin: "Tether itself runs as administrator, and then a phone has no mouse and keyboard. " +
+      "Quit Tether and start it normally.",
+  };
+  const ADMIN_WAIT = "This PC was just used from a phone, so this cannot be turned on yet. " +
+    "It can in half a minute at most. Press it here on the PC: a phone cannot.";
+  let adminTimer = null;
+
+  function renderAdmin() {
+    const admin = view.admin;
+    clearTimeout(adminTimer);
+    $("ph-admin-row").hidden = !admin;
+    if (!admin) return;
+    // Turning it off works always, also while Windows still asks.
+    const on = admin.says === "on" || admin.says === "starting";
+    const waits = !on && admin.says !== "admin" && admin.wait > 0;
+    $("ph-admin").setAttribute("aria-checked", String(on));
+    $("ph-admin").setAttribute("aria-disabled", String(waits || admin.says === "admin"));
+    const note = waits ? ADMIN_WAIT : ADMIN[admin.says] || "";
+    // Not said again when it is the same.
+    if ($("ph-admin-note").textContent !== note) $("ph-admin-note").textContent = note;
+    // Looks once more, when it can be turned on.
+    if (waits) adminTimer = setTimeout(() => { if (onPage) refresh(false); }, admin.wait * 1000);
+  }
+
+  $("ph-admin").addEventListener("click", () => {
+    if ($("ph-admin").getAttribute("aria-disabled") === "true") return;
+    call("phones_set_admin", { on: $("ph-admin").getAttribute("aria-checked") !== "true" });
+  });
+
+  // The same for the processor's temperature.
+  const HEAT = {
+    starting: "Waiting for Windows\u2026",
+    empty: "This is on, but the driver gives no temperature now. Another program may be using it.",
+    restarted: ADMIN.restarted,
+    refused: ADMIN.refused,
+    failed: "The part that reads it could not start, so this stays off.",
+    ended: ADMIN.ended,
+    processor: "Not on this processor: Tether can read it only from AMD Ryzen and its relatives.",
+    missing: "This needs a driver first.",
+    stopped: "This needs a driver that runs.",
+  };
+  // And for the button that gets its driver.
+  const INSTALL = {
+    downloading: "Downloading\u2026",
+    installing: "Installing. Windows may ask you to allow it.",
+    refused: "Windows did not get permission, so nothing was installed.",
+    offline: "The driver could not be downloaded. Check the internet connection, then try again.",
+    wrong: "What was downloaded is not the file that Tether knows, so it was not opened.",
+    blocked: "A half-removed copy of PawnIO is in the way. Tether can clean it up and then install the driver.",
+    restart: "Restart this PC. Then the driver is ready, or can be installed.",
+    failed: "The driver could not be installed. Restart this PC, then try again.",
+  };
+  const DRIVER_WAIT = "This PC was just used from a phone, so the driver cannot be installed yet. " +
+    "It can in half a minute at most. Press it here on the PC: a phone cannot.";
+  let heatTimer = null;
+
+  // Not said again when it is the same.
+  function note(id, text) {
+    if ($(id).textContent !== text) $(id).textContent = text;
+  }
+
+  function renderHeat() {
+    const heat = view.heat;
+    clearTimeout(heatTimer);
+    $("ph-heat-part").hidden = !heat;
+    if (!heat) return;
+    const driver = heat.says === "missing" || heat.says === "stopped";
+    const never = driver || heat.says === "processor";
+    // Turning it off works always.
+    const waits = !heat.on && !never && heat.wait > 0;
+    $("ph-heat").setAttribute("aria-checked", String(heat.on));
+    $("ph-heat").setAttribute("aria-disabled", String(!heat.on && (never || waits)));
+    const now = heat.says === "off" && heat.install === "done" ? "The driver is installed. Now turn this on." : "";
+    note("ph-heat-note", waits ? ADMIN_WAIT : HEAT[heat.says] || now);
+
+    const get = $("ph-driver-get");
+    const busy = heat.install === "downloading" || heat.install === "installing";
+    const later = driver && !busy && heat.wait > 0;
+    // The button goes, and the switch is what comes next.
+    if (!driver && document.activeElement === get) $("ph-heat").focus();
+    $("ph-driver-row").hidden = !driver;
+    $("ph-driver-title").textContent = heat.says === "stopped" ? "The driver does not run" : "A driver is missing";
+    get.textContent = heat.install === "blocked" ? "Clean up and install" : "Install the driver";
+    get.setAttribute("aria-disabled", String(busy || later));
+    const off = heat.says === "stopped" ? "It is installed. Restart this PC first; if that does not help, install it again." : "";
+    note("ph-driver-note", later ? DRIVER_WAIT : INSTALL[heat.install] || off);
+    if (waits || later) heatTimer = setTimeout(() => { if (onPage) refresh(false); }, heat.wait * 1000);
+  }
+
+  $("ph-heat").addEventListener("click", () => {
+    if ($("ph-heat").getAttribute("aria-disabled") === "true") return;
+    call("phones_set_heat", { on: $("ph-heat").getAttribute("aria-checked") !== "true" });
+  });
+
+  $("ph-driver-get").addEventListener("click", () => {
+    if ($("ph-driver-get").getAttribute("aria-disabled") === "true") return;
+    call(view.heat.install === "blocked" ? "phones_clean_driver" : "phones_install_driver", {});
   });
 
   $("ph-shape").addEventListener("click", async () => {
@@ -400,6 +530,8 @@
     renderLights();
     renderTv();
     $("ph-screen").setAttribute("aria-checked", String(!!view.screen));
+    renderAdmin();
+    renderHeat();
     $("ph-shape-row").hidden = view.shape === null;
     $("ph-shape").setAttribute("aria-checked", String(!!view.shape));
     $("ph-shapes-row").hidden = !view.shape_sizes;

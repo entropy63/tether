@@ -28,13 +28,17 @@ import app.tether.phone.ui.screen.ScreenTools
 import app.tether.phone.data.PcStore
 import app.tether.phone.data.Settings
 import app.tether.phone.data.ThemeChoice
+import app.tether.phone.link.InviteFeed
+import app.tether.phone.link.LinkInvitePort
 import app.tether.phone.link.LinkMixerPort
 import app.tether.phone.link.MixerFeed
 import app.tether.phone.link.AndroidNetwork
+import app.tether.phone.link.AndroidTailscale
 import app.tether.phone.link.Dialer
 import app.tether.phone.link.Answer
 import app.tether.phone.link.NativeLink
 import app.tether.phone.link.PcRepository
+import app.tether.phone.link.WakeHelper
 import app.tether.phone.quick.QuickSwitches
 import app.tether.phone.ui.clip.HistoryLock
 import app.tether.phone.ui.hasLocalNetwork
@@ -77,9 +81,13 @@ class TetherApp : Application() {
             io = Dispatchers.IO,
             clock = SystemClock::elapsedRealtime,
             onRing = { ringer.ring(it) },
+            helper = wakeHelper,
             localNetworkAllowed = { hasLocalNetwork(this) },
         )
     }
+
+    /** The other computer at home that can wake the PC. */
+    val wakeHelper by lazy { WakeHelper(AndroidTailscale(this)) { store.wakeHelper() } }
 
     /** "Find my phone". */
     val ringer by lazy { Ringer(AndroidRingDevice(this), PrefsRingMemory(this)) }
@@ -87,6 +95,12 @@ class TetherApp : Application() {
     /** For one opening of the PC's volume mixer. */
     fun mixerFeed() = MixerFeed(
         LinkMixerPort(link, store, AndroidNetwork(this)) { hasLocalNetwork(this) },
+    )
+
+    /** For one code that another device scans. */
+    fun inviteFeed() = InviteFeed(
+        LinkInvitePort(link, store, AndroidNetwork(this)) { hasLocalNetwork(this) },
+        SystemClock::elapsedRealtime,
     )
 
     /** What is kept of the PC's apps: their names and icons, and which are pinned. */

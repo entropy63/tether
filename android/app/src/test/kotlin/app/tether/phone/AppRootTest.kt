@@ -162,6 +162,66 @@ class AppRootTest {
         assertNotNull(app.store.record())
     }
 
+    /** Tailscale is not on here, so no laptop is reached. */
+    @Test
+    fun wake_through_another_computer_from_settings_to_the_button() {
+        app.store.saveRecord("""{"pc":"ab","name":"My-PC","addresses":["192.168.77.10"]}""")
+        fun says(part: String) = until(part) {
+            compose.onAllNodesWithText(part, substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        click("Wake")
+        says("Settings can add another computer for it.")
+        click("Settings")
+        compose.onNodeWithTag("Address Tether Wake shows").performScrollTo().performTextInput("http://100.101.102.103:47830/")
+        compose.waitForIdle()
+        // The first belongs to the away address.
+        compose.onAllNodesWithText("Save")[1].performScrollTo().performClick()
+        says("Saved, but not reached.")
+        assertEquals("100.101.102.103", app.store.wakeHelper())
+        click("Home")
+        click("Wake")
+        says("Your other computer can't be reached. Is Tailscale on?")
+        click("Settings")
+        compose.onNodeWithText("100.101.102.103").assertExists()
+        compose.onNodeWithText("Saved, but not reached.", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun a_code_for_another_device_comes_only_after_the_screen_lock() {
+        check.available = true
+        // The screen lock is looked at when the app comes back.
+        compose.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.STARTED)
+        compose.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+        // An older PC cannot do it.
+        says(SampleState)
+        click("Settings")
+        compose.onNodeWithTag("add device").assertDoesNotExist()
+        says(SampleState.copy(invite = true))
+        fun press() {
+            compose.onNodeWithTag("add device").performScrollTo()
+            compose.onNodeWithTag("add device").performSemanticsAction(SemanticsActions.OnClick)
+            compose.waitForIdle()
+        }
+        press()
+        assertEquals(listOf("Add a phone or tablet"), check.asked)
+        compose.onNodeWithTag("add device").assertExists()
+        compose.runOnUiThread { check.answer(CheckResult.Cancelled) }
+        compose.waitForIdle()
+        compose.onNodeWithTag("add device").assertExists()
+        press()
+        compose.runOnUiThread { check.answer(CheckResult.Passed) }
+        compose.waitForIdle()
+        // The page: there is no PC here, and it says so. It covers the bar.
+        compose.onNodeWithTag("add device").assertDoesNotExist()
+        compose.onNodeWithText("Clipboard").assertDoesNotExist()
+        until("no code") { compose.onAllNodesWithText("Not added").fetchSemanticsNodes().isNotEmpty() }
+        back()
+        compose.onNodeWithTag("add device").assertExists()
+        // Each code asks again.
+        press()
+        assertEquals(3, check.asked.size)
+    }
+
     @Test
     fun the_sync_switch_tells_the_clipboard() {
         click("Clipboard")

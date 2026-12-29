@@ -268,6 +268,26 @@ whether its state really follows the sound is itself untested.
 - `ci/memory.ps1` names each process; run it on a real PC to see which helper is the
   extra one.
 
+## Adding a device from a phone
+
+The PC's half, the phone's half and both together were tested over loopback with two pretend
+phones, and a drawn code was read again by the app's own decoder. Only real devices show:
+
+- That the tablet's camera reads the code off the phone's screen: at arm's length, with the
+  phone dimmed, and with a display that flickers or is folded.
+- Android's own box for the fingerprint or PIN before the code, also with the PIN in place of
+  the finger, and that the page comes up after it.
+- That the page is black in screenshots, in recordings and in the recent apps list, and that the
+  screen stays on for the two minutes.
+- That the code ends when the phone is locked, when another app is opened and when the phone
+  loses the Wi-Fi. The PC notices a lost Wi-Fi only after up to 20 seconds.
+- A phone that is connected over Tailscale: the tile says that it works at home only, and the PC
+  refuses. The refusal is tested by itself, without a real connection over Tailscale. A
+  Tailscale subnet router at home makes a phone look like one at home: the PC cannot tell.
+- The Phones page of the installed app with a device that was added this way, and removing both.
+- A `phones.json` with `added_by` in it read by an installed older Tether. That it is ignored is
+  tested with the older fields only. An older Tether drops it when it writes the list again.
+
 ## Phone control (PC half)
 
 The rules are tested against a pretend PC, over the real encrypted link on one machine.
@@ -473,6 +493,81 @@ see that the view keeps its size. Only a real phone shows:
   without drawing it itself.
 - TalkBack: that it finds the label and says what it does. Its own gestures take two fingers, so
   with it on the preview may not be pinched.
+
+## Administrator windows from the phone (PC 0.16.0, and the shield on the phone)
+
+The messages, the pipe, both checks of who is at its ends, the letting go when either side ends, the
+switch, and that Claude's tools reach none of it are tested, also between two real processes. In those
+tests the helper has ordinary rights and presses nothing. It was never started with administrator
+rights, so only a real try on Windows shows:
+
+- That the helper starts at all: whether Windows names Tether as its parent after "runas", as the
+  helper insists on. If not, the switch says that the helper could not start.
+- Mouse, wheel, keys, held keys, text and the touchpad's drag in Task Manager, the registry editor
+  and an administrator's terminal. "Full screen, Touch" there: Microsoft says that `SendInput` reaches
+  programs of the same or a lower level, and does not say it about synthetic touch.
+- That a finger lands where it should on a second screen and with another scale.
+- That ordinary windows, the Start menu, the on-screen keyboard and games go on as before with the
+  switch on.
+- That the sentence "Windows doesn't allow this on administrator windows" is gone with the switch on,
+  is there without it, and still shows for Windows' own question and the lock screen.
+- Windows' question on a PC that asks: yes, no, and leaving it open while the switch is turned off.
+- A PC whose person is no administrator, and one with "Administrator protection": there the helper
+  runs as somebody else and is turned away; the switch then says that it could not start.
+- After a restart of the PC: that it is on again without a question where Windows never asks, and
+  "Off since the restart" where it does.
+- Ending Tether, the helper or both in Task Manager while a button and a key are held.
+- An update of Tether while the switch is on: that the installer is not stopped by the helper's
+  `tether.exe`, which it may not end itself but which ends with Tether.
+- Whether an antivirus or a game's anti-cheat minds the helper.
+- The delay for a hand. Measured is the way to a helper with ordinary rights and back.
+- On the phone: whether the shield is easy to see, and TalkBack on it.
+
+## The processor's temperature (PC, after 0.16.0)
+
+The numbers behind the temperature, the pipe and both checks of who is at its ends, the switch, when
+the reader starts and ends, the order of the installing, and that no phone and none of Claude's tools
+reach any of it are tested, with a pretend driver, a pretend installer and pretend servers. The reader
+had ordinary rights in those tests. The real driver was never loaded, opened, installed or removed by
+them, and nothing was downloaded. Only a real try on Windows shows:
+
+- That the reader starts with administrator rights and takes the driver's library, that the driver takes
+  the module that Tether brings, and that the temperature is the one other monitors show (Tctl/Tdie).
+- The offsets of the first Ryzens and Threadrippers (1600X, 1700X, 1800X, 2700X, 19xx, 29xx). They are
+  from public sources; none of these processors was tried.
+- Another monitor, such as LibreHardwareMonitor or HWiNFO, at the same time: that both go on giving
+  sound values.
+- That the reader is gone from Task Manager about half a minute after Stats is closed on the phone, and
+  comes back within a few seconds.
+- A PC where Windows asks: yes, no, and that it does not ask again until the switch is pressed.
+- The real cost of one reading, and whether sleep and waking the PC leave the driver usable.
+- The whole installing on a PC without PawnIO: the download from GitHub, Windows' question, that the
+  installer runs from the folder nobody can write to, its exit code, and that the driver is found then.
+- "A half-removed copy is in the way" with a real half-removed copy.
+- That the driver is there again after a restart of the PC.
+- Whether an antivirus or a game's anti-cheat minds the driver, the reader or the download.
+- That `Third-party-notices.txt` lies beside `tether.exe` after an installation, and goes with it.
+
+## Wake through another computer (phone, after 0.12.0)
+
+The phone's half talks to a pretend laptop on this machine. The exact bytes it sends were given once to
+the server code of "Tether Wake", which took them, and its answers are what the tests read. No real
+laptop, Tailscale or phone was used. Only those show:
+
+- A press on mobile data with Tailscale on: that the laptop is reached and the PC wakes, from the app
+  and from both kinds of widget, also with Tether closed.
+- That Android gives Tailscale as the network in use, with its 100.x address, also when Tailscale is set
+  to leave the rest of the phone's traffic alone. Tether sends nothing to the laptop without that.
+- The laptop's Tailscale name in place of its address (Tailscale's own names have to be on).
+- Another Wi-Fi than the home one, and one that uses the same numbers as home (192.168.1.x is common).
+  The phone takes that one for home and sends the packet there. In the app the laptop is then asked
+  after all, 8 s later, if the PC is still silent. The widget does not do that, because its time is too
+  short: there it says "Wake sent" and the PC stays asleep. Open the app and press Wake instead.
+- Android 17's local network permission. By Android's source, Tailscale's addresses count as local even
+  through a VPN, so without the permission nothing would get through. Tether asks for it first, as it
+  does for the PC; how a real phone behaves was not seen.
+- Tailscale waking up slowly after the phone slept: the widget waits 7 s in all, the app up to 10 s.
+- TalkBack reading what came of Save.
 
 ## The sharing bar and the preview on a tablet (after PC 0.15.0 and phone 0.12.0)
 
