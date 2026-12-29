@@ -89,6 +89,9 @@ data class SettingsUi(
     /** Away addresses the PC has named, and one entered by hand. */
     val awayFromPc: List<String> = emptyList(),
     val awayByHand: String = "",
+    /** The other computer that can wake the PC, and what came of asking it. */
+    val wakeHelper: String = "",
+    val helperSaid: HelperSaid? = null,
 )
 
 class SettingsActions(
@@ -109,6 +112,7 @@ class SettingsActions(
     val pcSound: (Boolean) -> Unit = {},
     val addTile: (QuickTile) -> Unit = {},
     val saveAway: (String) -> Unit = {},
+    val saveHelper: (String) -> Unit = {},
 )
 
 @Composable
@@ -156,6 +160,7 @@ fun SettingsScreen(ui: SettingsUi, actions: SettingsActions, modifier: Modifier 
             }
 
             AwayTile(ui.awayFromPc, ui.awayByHand, actions.saveAway)
+            WakeTile(ui.wakeHelper, ui.helperSaid, actions.saveHelper)
 
             QuickSettingsTile(ui.tileSaid, actions.addTile)
 

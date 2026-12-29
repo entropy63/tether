@@ -26,6 +26,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.padding
 import app.tether.phone.ui.settings.AwayTile
+import app.tether.phone.ui.settings.HelperSaid
+import app.tether.phone.ui.settings.WakeTile
 import app.tether.phone.ui.settings.QuickSettingsTile
 import app.tether.phone.link.ScreenScale
 import app.tether.phone.link.TvSound
@@ -359,6 +361,56 @@ class ScreenshotTest(private val theme: String) {
             }
         }
         shot("away")
+    }
+
+    @Test
+    fun wake_through_another_computer() {
+        var kept by mutableStateOf("")
+        var said by mutableStateOf<HelperSaid?>(null)
+        var text by mutableStateOf(1f)
+        show { sized(text) { Box(Modifier.padding(14.dp)) { WakeTile(kept, said) {} } } }
+        shots("wake-empty")
+        val found = HelperSaid.Found("My-PC")
+        fun now(address: String, next: HelperSaid) {
+            black = false
+            kept = address
+            said = next
+        }
+        now("100.101.102.103", found)
+        shots("wake-found")
+        now("100.101.102.103", HelperSaid.OtherPc("Office-PC", "My-PC"))
+        shots("wake-other-pc")
+        now("laptop.tail1234.ts.net", HelperSaid.NotReached)
+        shots("wake-not-reached")
+        now("100.101.102.103", HelperSaid.NotReached)
+        text = 2f
+        shots("wake-large-text")
+    }
+
+    /** As it sits in Settings, under the tile for the away address. */
+    @Test
+    fun wake_through_another_computer_in_settings() {
+        show {
+            SettingsScreen(
+                SettingsUi(
+                    theme = ThemeChoice.Dark, widgetButtons = WidgetButtons.DEFAULT, pcName = "My-PC",
+                    phase = Phase.Online, pairedAt = null, version = "0.1.0", localNetworkMissing = false,
+                    access = Allowed, awayFromPc = listOf("100.64.0.7"),
+                    wakeHelper = "100.101.102.103", helperSaid = HelperSaid.Found("My-PC"),
+                ),
+                SettingsActions(),
+            )
+        }
+        compose.onNodeWithText("Wake through another computer").performScrollTo()
+        shots("wake-in-settings")
+    }
+
+    @Test
+    fun home_asking_the_other_computer() {
+        show {
+            HomeScreen(homeUi(LinkUi(Phase.Off, "My-PC", null, SampleState, askingHelper = true)), HomeActions())
+        }
+        shots("wake-asking")
     }
 
     @Test

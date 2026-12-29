@@ -162,6 +162,30 @@ class AppRootTest {
         assertNotNull(app.store.record())
     }
 
+    /** Tailscale is not on here, so no laptop is reached. */
+    @Test
+    fun wake_through_another_computer_from_settings_to_the_button() {
+        app.store.saveRecord("""{"pc":"ab","name":"My-PC","addresses":["192.168.77.10"]}""")
+        fun says(part: String) = until(part) {
+            compose.onAllNodesWithText(part, substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        click("Wake")
+        says("Settings can add another computer for it.")
+        click("Settings")
+        compose.onNodeWithTag("Address Tether Wake shows").performScrollTo().performTextInput("http://100.101.102.103:47830/")
+        compose.waitForIdle()
+        // The first belongs to the away address.
+        compose.onAllNodesWithText("Save")[1].performScrollTo().performClick()
+        says("Saved, but not reached.")
+        assertEquals("100.101.102.103", app.store.wakeHelper())
+        click("Home")
+        click("Wake")
+        says("Your other computer can't be reached. Is Tailscale on?")
+        click("Settings")
+        compose.onNodeWithText("100.101.102.103").assertExists()
+        compose.onNodeWithText("Saved, but not reached.", substring = true).assertDoesNotExist()
+    }
+
     @Test
     fun the_sync_switch_tells_the_clipboard() {
         click("Clipboard")

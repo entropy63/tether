@@ -108,23 +108,29 @@ fun homeUi(link: LinkUi): HomeUi {
     val live = link.state.takeIf { link.phase == Phase.Online }
     // What the PC can do: from the live state, else from the last one seen.
     val shape = live ?: link.lastState ?: Everything
+    // Only where Wake would do something, as below.
+    val asking = link.askingHelper && link.phase in setOf(Phase.Off, Phase.NoAway, Phase.WrongPc, Phase.Connecting, Phase.Waking)
     // Which one is in use is only known now.
     fun known(outputs: List<AudioOutput>) = if (live != null) outputs else outputs.map { it.copy(current = false) }
     return HomeUi(
         pcName = link.pcName.ifBlank { "Your PC" },
-        status = statusText(link.phase),
-        shortStatus = when (link.phase) {
-            Phase.Online -> "On"
-            Phase.Off -> "Can't reach PC"
-            Phase.NoNetwork -> "No network"
-            Phase.NoAway -> "Not at home"
-            Phase.Waking -> "Waking…"
-            Phase.Connecting -> "Connecting…"
-            else -> "Not connected"
+        status = if (asking) "Asking your other computer…" else statusText(link.phase),
+        shortStatus = when {
+            asking -> "Waking…"
+            else -> when (link.phase) {
+                Phase.Online -> "On"
+                Phase.Off -> "Can't reach PC"
+                Phase.NoNetwork -> "No network"
+                Phase.NoAway -> "Not at home"
+                Phase.Waking -> "Waking…"
+                Phase.Connecting -> "Connecting…"
+                else -> "Not connected"
+            }
         },
         dot = when (link.phase) {
             Phase.Online -> StatusDot.Ok
-            Phase.Forgotten, Phase.WrongPc, Phase.Mismatch, Phase.NoPermission -> StatusDot.Warn
+            Phase.WrongPc -> if (asking) StatusDot.Off else StatusDot.Warn
+            Phase.Forgotten, Phase.Mismatch, Phase.NoPermission -> StatusDot.Warn
             else -> StatusDot.Off
         },
         enabled = live != null,
@@ -134,7 +140,7 @@ fun homeUi(link: LinkUi): HomeUi {
             // No packet can be sent from here.
             // Nor would it help a PC that answers but will not talk to this phone.
             Phase.NoNetwork, Phase.NoPermission, Phase.NotPaired, Phase.Forgotten, Phase.Mismatch -> WakeStyle.Disabled
-            else -> WakeStyle.Solid
+            else -> if (asking) WakeStyle.Quiet else WakeStyle.Solid
         },
         volumeShown = shape.volume != null,
         volume = live?.volume,

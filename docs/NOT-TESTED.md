@@ -473,3 +473,24 @@ see that the view keeps its size. Only a real phone shows:
   without drawing it itself.
 - TalkBack: that it finds the label and says what it does. Its own gestures take two fingers, so
   with it on the preview may not be pinched.
+
+## Wake through another computer (phone, after 0.12.0)
+
+The phone's half talks to a pretend laptop on this machine. The exact bytes it sends were given once to
+the server code of "Tether Wake", which took them, and its answers are what the tests read. No real
+laptop, Tailscale or phone was used. Only those show:
+
+- A press on mobile data with Tailscale on: that the laptop is reached and the PC wakes, from the app
+  and from both kinds of widget, also with Tether closed.
+- That Android gives Tailscale as the network in use, with its 100.x address, also when Tailscale is set
+  to leave the rest of the phone's traffic alone. Tether sends nothing to the laptop without that.
+- The laptop's Tailscale name in place of its address (Tailscale's own names have to be on).
+- Another Wi-Fi than the home one, and one that uses the same numbers as home (192.168.1.x is common).
+  The phone takes that one for home and sends the packet there. In the app the laptop is then asked
+  after all, 8 s later, if the PC is still silent. The widget does not do that, because its time is too
+  short: there it says "Wake sent" and the PC stays asleep. Open the app and press Wake instead.
+- Android 17's local network permission. By Android's source, Tailscale's addresses count as local even
+  through a VPN, so without the permission nothing would get through. Tether asks for it first, as it
+  does for the PC; how a real phone behaves was not seen.
+- Tailscale waking up slowly after the phone slept: the widget waits 7 s in all, the app up to 10 s.
+- TalkBack reading what came of Save.

@@ -47,6 +47,8 @@ import app.tether.phone.ui.home.homeUi
 import app.tether.phone.ui.home.micUi
 import app.tether.phone.ui.keys.KeysTab
 import app.tether.phone.ui.pad.GamepadPage
+import app.tether.phone.ui.settings.HelperSaid
+import app.tether.phone.ui.settings.helperSaid
 import app.tether.phone.ui.settings.SettingsActions
 import app.tether.phone.ui.settings.SettingsScreen
 import app.tether.phone.ui.settings.SettingsUi
@@ -62,7 +64,9 @@ import app.tether.phone.widget.TetherWidget
 import app.tether.phone.widget.WidgetButtons
 import app.tether.phone.widget.requestWidget
 import app.tether.phone.widget.widgetsPlaced
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 /** What the person calls this phone, for the PC's list of paired phones. */
 fun phoneName(context: Context): String =
@@ -113,11 +117,24 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
 
     var notice by remember { mutableStateOf<String?>(null) }
     var awayByHand by remember { mutableStateOf(app.store.awayByHand()) }
+    var wakeHelper by remember { mutableStateOf(app.store.wakeHelper()) }
+    var helperSaid by remember { mutableStateOf<HelperSaid?>(null) }
+    /** Goes up with every Save; 0 asks nothing. */
+    var helperAsked by remember { mutableIntStateOf(0) }
+    LaunchedEffect(helperAsked) {
+        if (helperAsked == 0) return@LaunchedEffect
+        helperSaid = HelperSaid.Asking
+        val answer = withContext(Dispatchers.IO) { app.wakeHelper.look() }
+        helperSaid = helperSaid(answer, repository.ui.value.pcName)
+    }
     LaunchedEffect(repository) {
         repository.problems.collect {
             notice = when (it) {
                 LinkCode.Unreachable -> "Cannot reach the PC."
-                LinkCode.NotHome -> "Wake only works on your home Wi-Fi. A sleeping PC can't be woken from outside."
+                LinkCode.NotHome ->
+                    "Wake only works on your home Wi-Fi. A sleeping PC can't be woken from outside. " +
+                        "Settings can add another computer for it."
+                LinkCode.NoHelper -> "Your other computer can't be reached. Is Tailscale on?"
                 LinkCode.NoNetwork -> "No network."
                 else -> "The PC could not do that."
             }
@@ -133,6 +150,13 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
     val unpaired = link.phase == Phase.NotPaired
     val typing = keyboardOpen()
     val onKeys = !unpaired && screen == Screen.Keys
+    // What it said is old when Settings is opened again.
+    LaunchedEffect(screen) {
+        if (screen != Screen.Settings) {
+            helperAsked = 0
+            helperSaid = null
+        }
+    }
     // Leaving the tab ends it; turning the phone or coming back to the app does not.
     LaunchedEffect(onKeys) { if (!onKeys) arranging = false }
     // Back from the apps or the gamepad, Home is where their row is; from anywhere else it begins at its top.
@@ -251,6 +275,8 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
                             SettingsUi(
                                 awayFromPc = app.store.record()?.let(::awayAddresses).orEmpty(),
                                 awayByHand = awayByHand,
+                                wakeHelper = wakeHelper,
+                                helperSaid = helperSaid,
                                 theme = prefs.theme,
                                 widgetButtons = prefs.widgetButtons,
                                 pcName = link.pcName,
@@ -302,6 +328,20 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
                                     awayByHand = address
                                     repository.refresh()
                                     clipboard.networkChanged()
+                                },
+                                saveHelper = { address ->
+                                    app.store.saveWakeHelper(address)
+                                    wakeHelper = address
+                                    helperSaid = null
+                                    when {
+                                        address.isEmpty() -> helperAsked = 0
+                                        // Android would let the question run into nothing.
+                                        localNetwork.state != Permission.Allowed -> {
+                                            helperAsked = 0
+                                            helperSaid = HelperSaid.NotAllowed
+                                        }
+                                        else -> helperAsked++
+                                    }
                                 },
                             ),
                         )

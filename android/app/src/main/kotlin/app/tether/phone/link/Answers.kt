@@ -43,6 +43,8 @@ enum class LinkCode(val wire: String) {
     NoAway("no_away"),
     /** Only the home network will do. */
     NotHome("not_home"),
+    /** Only this app says it: the other computer that is to wake the PC did not answer. */
+    NoHelper("no_helper"),
     ;
 
     companion object {

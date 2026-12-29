@@ -2,3 +2,5 @@
 * text=auto eol=lf
 # Kept byte for byte, with the CRLF that Windows wants.
 *.bat -text
+# Kept byte for byte: what goes over the wire to and from "Tether Wake".
+*.http -text
