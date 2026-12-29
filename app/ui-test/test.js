@@ -1406,6 +1406,15 @@ for (const file of ["index.html", "popup.html"]) {
   });
 }
 
+test("the words of the sharing bar fit beside Stop", "screenbar.html", {}, async (page) => {
+  await page.waitForFunction(() => window.__mock.named("screen_shape").length === 1);
+  assert.equal(await page.locator(".words").textContent(), "Your phone or tablet is viewing this screen");
+  assert.deepEqual(await page.evaluate(() => {
+    const words = document.querySelector(".words");
+    return [document.body.scrollWidth - document.body.clientWidth, words.scrollWidth - words.clientWidth];
+  }), [0, 0]);
+});
+
 test("the sharing bar stops, and offers the screen back only while a monitor has the phone's shape", "screenbar.html", {},
   async (page) => {
     const offered = () => page.locator("#back").isVisible();
@@ -1429,7 +1438,7 @@ test("without a phone the bar only says that the screen is not back, and offers 
     assert.equal(await page.locator(".words").textContent(), "The screen is not as it was before");
     await page.evaluate(() => { window.__phones.shape(true); return window.look(); });
     assert.equal(await page.locator("#stop").isVisible(), true);
-    assert.equal(await page.locator(".words").textContent(), "Your phone is viewing this screen");
+    assert.equal(await page.locator(".words").textContent(), "Your phone or tablet is viewing this screen");
   });
 
 const KEPT = "Windows kept 120 Hz on this screen. You can change it in Windows\u2019 display settings.";
@@ -1437,9 +1446,9 @@ const LONG = "Windows kept a display scale of 150% on the screen \u201cGeneric P
   + "You can change it in Windows\u2019 display settings.";
 
 test("the sharing bar says which size the phone set, and it fits", "screenbar.html",
-  { config: { phones: { shaped: true, size: [3840, 2160] } }, viewport: { width: 590, height: 48 } }, async (page) => {
+  { config: { phones: { shaped: true, size: [3840, 2160] } }, viewport: { width: 650, height: 48 } }, async (page) => {
     await page.waitForSelector("#back:visible");
-    assert.equal(await page.locator(".words").textContent(), "Your phone set this screen to 3840 x 2160");
+    assert.equal(await page.locator(".words").textContent(), "Your phone or tablet set this screen to 3840 x 2160");
     assert.equal(await page.locator("#open").isVisible() || await page.locator("#leave").isVisible(), false);
     const over = () => page.evaluate(() => {
       const words = document.querySelector(".words");
@@ -1448,14 +1457,14 @@ test("the sharing bar says which size the phone set, and it fits", "screenbar.ht
     assert.deepEqual(await over(), [0, 0]);
     await page.click("#back");
     await page.waitForFunction(() => document.getElementById("back").hidden);
-    assert.equal(await page.locator(".words").textContent(), "Your phone is viewing this screen");
+    assert.equal(await page.locator(".words").textContent(), "Your phone or tablet is viewing this screen");
   });
 
 test("with two screens the sharing bar names the one the phone set, and it fits", "screenbar.html",
-  { config: { phones: { shaped: true, size: [3840, 2160], on: "Generic PnP Monitor" } }, viewport: { width: 740, height: 48 } },
+  { config: { phones: { shaped: true, size: [3840, 2160], on: "Generic PnP Monitor" } }, viewport: { width: 800, height: 48 } },
   async (page) => {
     await page.waitForSelector("#back:visible");
-    assert.equal(await page.locator(".words").textContent(), "Your phone set the screen \u201cGeneric PnP Monitor\u201d to 3840 x 2160");
+    assert.equal(await page.locator(".words").textContent(), "Your phone or tablet set the screen \u201cGeneric PnP Monitor\u201d to 3840 x 2160");
     const over = () => page.evaluate(() => {
       const words = document.querySelector(".words");
       return [document.body.scrollWidth - document.body.clientWidth, words.scrollWidth - words.clientWidth];
@@ -1487,7 +1496,7 @@ for (const [note, shaped] of [[KEPT, false], [LONG, true]]) {
 }
 
 test("everything on the wide sharing bar fits", "screenbar.html",
-  { config: { phones: { shaped: true } }, viewport: { width: 500, height: 48 } }, async (page) => {
+  { config: { phones: { shaped: true } }, viewport: { width: 560, height: 48 } }, async (page) => {
     await page.waitForSelector("#back:visible");
     const over = await page.evaluate(() => {
       const words = document.querySelector(".words");

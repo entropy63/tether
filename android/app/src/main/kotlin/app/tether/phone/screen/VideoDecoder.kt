@@ -1,23 +1,30 @@
 package app.tether.phone.screen
 
 import android.media.MediaCodec
-import android.media.MediaFormat
 import android.os.Handler
-import android.os.HandlerThread
+import android.os.Looper
+import android.os.SystemClock
+import android.util.Log
 import android.view.Surface
 
 /**
  * H.264 pictures onto a surface, each shown as soon as it is decoded. The surface
  * comes and goes with the screen; after it comes back, decoding starts again from
  * the next key picture.
+ *
+ * A decoder that fails, or draws nothing for [PATIENCE_MS], gets a second chance from a new key
+ * picture, then the careful one of [Codecs] gets one, and then the viewer is told. Each failure is
+ * in Android's log under [TAG].
  */
-class VideoDecoder : PictureSink {
+class VideoDecoder(private val codecs: Codecs = AndroidCodecs) : PictureSink {
     private class Waiting(val data: ByteArray, val offset: Int, val key: Boolean)
 
     private val lock = Any()
+    private var viewer: PictureSink.Viewer? = null
     private var surface: Surface? = null
-    private var codec: MediaCodec? = null
-    private var thread: HandlerThread? = null
+    private var codec: Codec? = null
+    /** What the codec in use calls; one of an earlier codec is not listened to. */
+    private var ear: Codecs.Heard? = null
     private var width = 0
     private var height = 0
 
@@ -25,10 +32,40 @@ class VideoDecoder : PictureSink {
     private val free = ArrayDeque<Int>()
     private val waiting = ArrayDeque<Waiting>()
 
+    private var failures = 0
+    private var careful = false
+    /** The careful one has drawn: the next viewing begins with it. */
+    private var carefulDraws = false
+    /** Since when this codec draws; 0: it has not yet. */
+    private var drawsSince = 0L
+    private var startedAt = 0L
+
+    private val clock = Handler(Looper.getMainLooper())
+    private var watched = false
+    private val nothingDrawn = Runnable {
+        synchronized(lock) {
+            if (!watched) return@Runnable
+            watched = false
+            if (viewer?.watching != true) return@Runnable
+            if (surface == null) giveUp("there was nowhere to draw for ${PATIENCE_MS / 1000} s")
+            else failed("nothing drawn in ${PATIENCE_MS / 1000} s", null)
+        }
+    }
+
+    override fun begin(viewer: PictureSink.Viewer) {
+        synchronized(lock) {
+            this.viewer = viewer
+            careful = carefulDraws
+            failures = 0
+            unwatch()
+        }
+    }
+
     fun show(on: Surface?) {
         synchronized(lock) {
             if (surface === on) return
             stop()
+            unwatch()
             surface = on
         }
     }
@@ -38,6 +75,7 @@ class VideoDecoder : PictureSink {
         synchronized(lock) {
             if (surface !== on) return
             stop()
+            unwatch()
             surface = null
         }
     }
@@ -46,6 +84,7 @@ class VideoDecoder : PictureSink {
         synchronized(lock) {
             if (width == this.width && height == this.height) return
             stop()
+            unwatch()
             this.width = width
             this.height = height
         }
@@ -53,6 +92,10 @@ class VideoDecoder : PictureSink {
 
     override fun picture(data: ByteArray, offset: Int, key: Boolean): Boolean {
         synchronized(lock) {
+            if (!watched && drawsSince == 0L) {
+                watched = true
+                clock.postDelayed(nothingDrawn, PATIENCE_MS)
+            }
             // Nothing to draw on: the picture is not wanted, and not missed.
             val on = surface ?: return true
             if (codec == null) {
@@ -68,67 +111,97 @@ class VideoDecoder : PictureSink {
         }
     }
 
-    private fun start(on: Surface): Boolean = runCatching {
-        val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
-            setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
-            setInteger(MediaFormat.KEY_PRIORITY, 0)
-            setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, maxOf(width * height, 1 shl 20))
+    private fun start(on: Surface): Boolean {
+        val own = Ear()
+        ear = own
+        startedAt = SystemClock.elapsedRealtime()
+        return try {
+            codec = codecs.open(careful, width, height, on, own)
+            Log.i(TAG, "${codec?.name} starts: ${width}x$height${if (careful) ", careful" else ""}")
+            true
+        } catch (e: Exception) {
+            failed("no start", e)
+            false
         }
-        val own = HandlerThread("tether-video").apply { start() }
-        thread = own
-        val made = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
-        codec = made
-        made.setCallback(callback, Handler(own.looper))
-        made.configure(format, on, null, 0)
-        made.start()
-    }.onFailure { stop() }.isSuccess
+    }
 
-    private val callback = object : MediaCodec.Callback() {
-        override fun onInputBufferAvailable(from: MediaCodec, index: Int) {
-            synchronized(lock) {
-                if (from !== codec) return
-                free.addLast(index)
-                feed()
+    private inner class Ear : Codecs.Heard {
+        override fun room(index: Int) = mine {
+            free.addLast(index)
+            feed()
+        }
+
+        override fun decoded(index: Int, picture: Boolean) = mine {
+            runCatching { codec?.done(index, draw = picture) }
+                .onFailure { return@mine failed("a picture could not be drawn", it) }
+            if (picture && drawsSince == 0L) {
+                drawsSince = SystemClock.elapsedRealtime()
+                carefulDraws = careful
+                unwatch()
+                Log.i(TAG, "${codec?.name} draws, after ${drawsSince - startedAt} ms")
             }
         }
 
-        override fun onOutputBufferAvailable(from: MediaCodec, index: Int, info: MediaCodec.BufferInfo) {
-            synchronized(lock) {
-                if (from !== codec) return
-                runCatching { from.releaseOutputBuffer(index, info.size > 0) }
-            }
-        }
+        override fun error(why: Throwable) = mine { failed("it stopped", why) }
 
-        override fun onError(from: MediaCodec, e: MediaCodec.CodecException) {
-            synchronized(lock) { if (from === codec) stop() }
+        private inline fun mine(act: () -> Unit) {
+            synchronized(lock) { if (ear === this && codec != null) act() }
         }
-
-        override fun onOutputFormatChanged(from: MediaCodec, format: MediaFormat) = Unit
     }
 
     /** Called with [lock] held. False when the codec failed and was dropped. */
     private fun feed(): Boolean {
         val current = codec ?: return false
-        return runCatching {
+        return try {
             while (free.isNotEmpty() && waiting.isNotEmpty()) {
-                val index = free.removeFirst()
                 val next = waiting.removeFirst()
-                val buffer = current.getInputBuffer(index)!!
-                val size = next.data.size - next.offset
-                buffer.clear()
-                buffer.put(next.data, next.offset, size)
-                val flags = if (next.key) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
-                current.queueInputBuffer(index, 0, size, System.nanoTime() / 1000, flags)
+                current.give(free.removeFirst(), next.data, next.offset, next.key)
             }
-        }.onFailure { stop() }.isSuccess
+            true
+        } catch (e: Exception) {
+            failed("a picture could not be given to it", e)
+            false
+        }
+    }
+
+    /** Called with [lock] held. */
+    private fun failed(what: String, why: Throwable?) {
+        val name = codec?.name ?: "decoder"
+        stop()
+        unwatch()
+        failures++
+        val said = "$name, ${width}x$height, failure $failures: $what${why?.let { ": ${words(it)}" }.orEmpty()}"
+        if (failures > 2) return giveUp(said)
+        Log.w(TAG, said)
+        if (failures == 2) careful = true
+        viewer?.needsKey()
+    }
+
+    private fun giveUp(why: String) {
+        Log.w(TAG, "given up: $why")
+        stop()
+        carefulDraws = false
+        viewer?.cannotShow()
+    }
+
+    private fun words(why: Throwable): String = generateSequence(why) { it.cause }.take(3).joinToString(" < ") {
+        val more = (it as? MediaCodec.CodecException)?.let { e -> " ${e.errorCode} ${e.diagnosticInfo}" }.orEmpty()
+        "${it.javaClass.simpleName}$more ${it.message.orEmpty()}"
+    }
+
+    private fun unwatch() {
+        watched = false
+        clock.removeCallbacks(nothingDrawn)
     }
 
     /** Called with [lock] held. */
     private fun stop() {
-        codec?.let { runCatching { it.stop() }; runCatching { it.release() } }
+        // After a good while the next failure is another one, and not the same once more.
+        if (drawsSince != 0L && SystemClock.elapsedRealtime() - drawsSince > GOOD_MS) failures = 0
+        ear = null
+        codec?.stop()
         codec = null
-        thread?.quitSafely()
-        thread = null
+        drawsSince = 0
         free.clear()
         waiting.clear()
     }
@@ -136,6 +209,10 @@ class VideoDecoder : PictureSink {
     fun release() = show(null)
 
     private companion object {
+        const val TAG = "TetherScreen"
         const val MOST_WAITING = 30
+        const val PATIENCE_MS = 8_000L
+        /** Has it drawn for as long, it was a decoder that works. */
+        const val GOOD_MS = 30_000L
     }
 }

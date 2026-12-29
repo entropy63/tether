@@ -9,6 +9,7 @@ mod display;
 pub mod firewall;
 mod input;
 mod mixer;
+pub mod own_window;
 mod pad;
 mod policy;
 mod power;

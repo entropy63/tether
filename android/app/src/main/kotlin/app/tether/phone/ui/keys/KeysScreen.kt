@@ -222,15 +222,20 @@ fun KeysScreen(
         } else {
             val message = (ui.blocked?.let(::blockedMessage) ?: ui.notice)?.let { it to (ui.blocked != null) }
             val layout = settings.layout
-            // Upright only: lying down, the pad would be left no room.
-            val upright = LocalConfiguration.current.orientation != Configuration.ORIENTATION_LANDSCAPE
+            val window = LocalConfiguration.current
+            val upright = window.orientation != Configuration.ORIENTATION_LANDSCAPE
+            // Beside a picture the pad of a phone lying down would be left no room. A tablet has it.
+            val high = upright || window.screenHeightDp >= HIGH
             // While tuning, the picture is off, but not forgotten: its choices are there when it comes back.
-            val inline = upright && !tuning
+            val inline = high && !tuning
             val picture = preview.takeIf { ui.screen == true }
             val shared = picture != null && inline
+            val rowsHigh = layout.under(if (shared) layout.first(typing) else layout.shown(typing), typing)
+            // On a tablet lying down the rows are beside the area, and it is as high as they are.
+            val lying = shared && !upright
             // For a picture as wide as the phone the area gives way further than for a row.
-            val least = if (shared) PadLayout.SMALLEST else PadLayout.ROOMY
-            val under = layout.under(if (shared) layout.first(typing) else layout.shown(typing), typing)
+            val least = if (lying) maxOf(rowsHigh, LYING_AREA) else if (shared) PadLayout.SMALLEST else PadLayout.ROOMY
+            val under = if (lying) 0f else rowsHigh
             val soft = Modifier.offset { IntOffset(0, ((bar.value - if (typing) 0f else 1f) * barHigh[0]).roundToInt()) }
             WithPreview(picture, under.dp, least.dp, inline, Modifier.weight(1f).then(soft)) { inner ->
                 BoxWithConstraints(inner.then(sides).alpha(if (ui.enabled || tuning) 1f else FADED)) {
@@ -238,7 +243,7 @@ fun KeysScreen(
                     val rows = if (upright) under else layout.under(PadRow.entries)
                     val short = maxHeight.value - rows < least
                     // Then the touch area is beside the rows; beside the settings whenever the phone lies down.
-                    val beside = maxWidth >= 480.dp && (short || tuning && !upright)
+                    val beside = maxWidth >= 480.dp && (lying || short || tuning && !upright)
                     val fitted = if (beside || tuning) Fitted(listOf(PadRow.Pad), maxHeight.value)
                     else layout.fit(
                         maxHeight.value, if (typing && shared) PadLayout.LEAST_HEIGHT.toFloat() else least, typing,
@@ -316,6 +321,12 @@ fun KeysScreen(
 
 /** Touchpad settings gets no less than this: its title and some of what scrolls under it. */
 private val LEAST_PANEL = 120.dp
+
+/** So high, in dp, is a window with room for the picture above the rows also when it is wider than high. */
+private const val HIGH = 600
+
+/** What the touch area keeps there, if its rows do not need more. */
+private const val LYING_AREA = 200f
 
 /** How wide the rows are when they stand beside the touch area. */
 private val SIDE = 280.dp

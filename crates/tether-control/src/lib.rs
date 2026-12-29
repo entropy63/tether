@@ -11,6 +11,7 @@
 
 pub mod approval;
 mod apps;
+pub mod bar;
 mod controller;
 mod glide;
 mod input;
@@ -44,7 +45,9 @@ pub use start_menu::AppTimes;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
-pub use windows::{firewall, public_network, run_as_administrator, shape as screens, stats_report, SystemMachine};
+pub use windows::{
+    firewall, own_window, public_network, run_as_administrator, shape as screens, stats_report, SystemMachine,
+};
 #[cfg(windows)]
 pub use windows::{sizes_report, Driver};
 

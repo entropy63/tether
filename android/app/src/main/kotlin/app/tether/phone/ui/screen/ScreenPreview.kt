@@ -10,8 +10,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
@@ -36,6 +38,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.launch
 
 /** What the preview needs of the app. */
 class ScreenTools(
@@ -126,22 +129,29 @@ fun ScreenPreview(
         if (allowed && !wasAllowed) tries++
         wasAllowed = allowed
     }
+    val scope = rememberCoroutineScope()
     LifecycleStartEffect(metered, quality, chosen, tapped, tries, active, wanted) {
-        // The phone may have changed networks since the last look.
-        val now = tools.metered()
-        if (now != metered) {
-            metered = now
-            kept = tools.prefs.quality(now)
-            tapped = !now
-        } else if (tapped && active) {
-            val shape = if (wanted && why == null) phoneShape(context) else null
-            // Looked at now: after the app was away this may run before the page is drawn anew.
-            val other = size.takeIf { shape == null && whySize == null }
-            session = tools.session(decoder, quality.ask(chosen, shape, other))
-            shaped = session.takeIf { shape != null }
-            sized = session.takeIf { other != null }
+        val beginning = scope.launch {
+            // Back in the app this runs before the page is drawn anew. The link looks for the PC
+            // again then, and the preview goes for that moment: a viewing begun here would be
+            // closed at once, and one that begins and ends in no time is work for the PC.
+            repeat(2) { withFrameNanos {} }
+            // The phone may have changed networks since the last look.
+            val now = tools.metered()
+            if (now != metered) {
+                metered = now
+                kept = tools.prefs.quality(now)
+                tapped = !now
+            } else if (tapped && active) {
+                val shape = if (wanted && why == null) phoneShape(context) else null
+                val other = size.takeIf { shape == null && whySize == null }
+                session = tools.session(decoder, quality.ask(chosen, shape, other))
+                shaped = session.takeIf { shape != null }
+                sized = session.takeIf { other != null }
+            }
         }
         onStopOrDispose {
+            beginning.cancel()
             session?.close()
             session = null
             shaped = null

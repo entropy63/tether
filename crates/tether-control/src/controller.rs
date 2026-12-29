@@ -65,6 +65,10 @@ pub trait Hooks: Send + Sync + 'static {
     fn screen(&self, _ask: &ScreenAsk) -> Result<Box<dyn ScreenSource>, ScreenNo> {
         Err(ScreenNo::Unavailable)
     }
+    /// The same, for one that asks which phone it is.
+    fn screen_for(&self, _phone: Fingerprint, ask: &ScreenAsk) -> Result<Box<dyn ScreenSource>, ScreenNo> {
+        self.screen(ask)
+    }
     /// Whether a monitor may take the phone's shape; `None` when this PC cannot do that.
     fn match_shape(&self) -> Option<bool> {
         None
@@ -917,11 +921,11 @@ impl<M: Machine> Handler for Controller<M> {
         }
     }
 
-    fn screen(&self, _phone: Fingerprint, ask: &ScreenAsk) -> Result<Box<dyn ScreenSource>, ScreenNo> {
+    fn screen(&self, phone: Fingerprint, ask: &ScreenAsk) -> Result<Box<dyn ScreenSource>, ScreenNo> {
         // Not allowed any more: the picture still comes, of the monitor as it is.
         let shape = ask.shape.filter(|_| self.match_shape() == Some(true));
         let size = ask.size.filter(|_| shape.is_none() && self.pc_size() == Some(true));
-        let open = || self.inner.hooks.screen(&ScreenAsk { shape, size, ..*ask });
+        let open = || self.inner.hooks.screen_for(phone, &ScreenAsk { shape, size, ..*ask });
         if shape.is_some() || size.is_some() {
             self.inner.with_another_size(open)
         } else {

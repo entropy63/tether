@@ -1,5 +1,6 @@
 package app.tether.phone
 
+import app.tether.phone.ui.screen.words
 import app.tether.phone.ui.screen.PaneUi
 import app.tether.phone.ui.screen.PreviewSettings
 import app.tether.phone.ui.screen.ScreenPane
@@ -236,6 +237,30 @@ class ScreenPreviewTest {
     @Test
     fun a_stream_that_breaks_off_is_said_to_be_lost() {
         assertEquals(ScreenPhase.Lost, session(FakeScreenPort()).ui.value.phase)
+    }
+
+    /** Gives up on the picture after [tries] key pictures. */
+    private class Unable(var tries: Int) : PictureSink {
+        lateinit var viewer: PictureSink.Viewer
+        override fun begin(viewer: PictureSink.Viewer) { this.viewer = viewer }
+        override fun sizes(width: Int, height: Int) = Unit
+        override fun picture(data: ByteArray, offset: Int, key: Boolean): Boolean {
+            if (!key) return false
+            if (--tries > 0) viewer.needsKey() else viewer.cannotShow()
+            return false
+        }
+    }
+
+    @Test
+    fun pictures_that_cannot_be_shown_end_the_viewing_with_words_and_a_tap() {
+        val port = FakeScreenPort(null, bytes(2, 9), bytes(1, 9), bytes(1, 9), bytes(2, 9), bytes(1, 9), bytes(2, 9))
+        val viewing = session(port, Unable(2))
+        // Once for each failure, however many pictures come in between.
+        assertEquals(1, port.keys)
+        assertEquals(1, port.cuts)
+        assertEquals(ScreenPhase.NotDrawn, viewing.ui.value.phase)
+        val (said, again) = words(ScreenPhase.NotDrawn)!!
+        assertTrue(said, again && said.endsWith("Tap to try again."))
     }
 
     private var metered = false

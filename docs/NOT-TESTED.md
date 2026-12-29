@@ -112,7 +112,7 @@ rules above for starting it hold here too. Still open:
 - With something in full screen on the PC when the preview closes, also a film or a presentation, the
   size stays until that ends, and nothing says so, neither on the PC nor on the phone.
 - What another program's window, a game or a remote desktop does with the new size.
-- The bar on the PC, "Your phone set this screen to 1920 x 1080", at a real screen's edge, and with the
+- The bar on the PC, "Your phone or tablet set this screen to 1920 x 1080", at a real screen's edge, and with the
   name of a real screen when there are two.
 - A laptop whose refresh rate changes by itself: the PC might say that the rate is not back though it is.
 - That Windows tells Tether at once when someone changes the screen, and the note goes away by itself.
@@ -473,3 +473,25 @@ see that the view keeps its size. Only a real phone shows:
   without drawing it itself.
 - TalkBack: that it finds the label and says what it does. Its own gestures take two fingers, so
   with it on the preview may not be pinched.
+
+## The sharing bar and the preview on a tablet (after PC 0.15.0 and phone 0.12.0)
+
+The bar ran several hundred times with real windows on a Windows desktop nobody sees
+(`cargo run -p tether --example bar-stress`), with a pretend capture. The decoder's second chances
+run against pretend decoders, and the tablet's pages at 1752 x 2800 in both directions without a
+real video surface. Only the real PC and tablet show:
+
+- Which of it the tablet's fault was. After a try: `adb logcat -s TetherScreen` names the decoder, the
+  size, the error, and how long the first picture took. The PC's log has one line when a viewing begins
+  and one when it ends, with the place of the device in the list, the size, the number of pictures and
+  why it ended.
+- That the tablet's decoder starts and draws at 540, 720, 1080 and 1440 lines, small and in full screen.
+- Whether a decoder holds pictures back until more come: on a still PC screen few do. After 8 seconds
+  without one the app starts over by itself.
+- Android's own decoder in software at 1440 lines and 60 pictures a second: it may be too slow for that.
+- The words "The PC sends its screen, but it can't be shown here" on a device where it is so.
+- The tablet lying down: the picture above, the touch area and the rows side by side below it. How that
+  feels, also with the keyboard up, in split screen, in DeX, and with a keyboard cover.
+- Full screen on a tablet held upright: Android does not let an app turn a large screen, so the picture
+  has black above and below it.
+- The bar on another virtual desktop of Windows: Tether counts it as visible there. Pictures go on.

@@ -612,6 +612,45 @@ class ScreenshotTest(private val theme: String) {
         shot("keys-preview")
     }
 
+    @Composable
+    private fun NotDrawn() = ScreenPane(PaneUi(ScreenUi(ScreenPhase.NotDrawn), Quality.WIFI, screens = twoScreens, shown = twoScreens[0]), { _, _ -> }, {}, {})
+
+    @Test
+    fun keys_preview_not_drawn() {
+        show { WithBar(Tab.Keys) { KeysScreen(previewing, {}, preview = { NotDrawn() }) } }
+        shot("keys-preview-not-drawn")
+    }
+
+    @Test
+    @Config(qualifiers = "w915dp-h412dp-land-xhdpi")
+    fun full_screen_not_drawn() {
+        show {
+            FullScreenContent(PaneUi(ScreenUi(ScreenPhase.NotDrawn), Quality.WIFI, screens = twoScreens, shown = twoScreens[0]), false, { _, _ -> }, FullActions())
+        }
+        shot("full-not-drawn")
+    }
+
+    private fun tablet(name: String) {
+        var works by mutableStateOf(true)
+        show { WithBar(Tab.Keys) { KeysScreen(previewing, {}, preview = { if (works) pane() else NotDrawn() }) } }
+        shot("tablet-$name")
+        works = false
+        shot("tablet-$name-not-drawn")
+    }
+
+    /** 1752 by 2800 pixels. */
+    @Test
+    @Config(qualifiers = "w876dp-h1400dp-port-xhdpi")
+    fun tablet_upright() = tablet("upright")
+
+    @Test
+    @Config(qualifiers = "w1400dp-h876dp-land-xhdpi")
+    fun tablet_lying() = tablet("lying")
+
+    @Test
+    @Config(qualifiers = "w1244dp-h778dp-land-360dpi")
+    fun tablet_lying_with_large_things() = tablet("lying-360")
+
     @Test
     fun keys_preview_with_large_text() {
         show { large { WithBar(Tab.Keys) { KeysScreen(previewing, {}, preview = { pane() }) } }() }

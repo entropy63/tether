@@ -76,8 +76,8 @@ impl Hooks for AppHooks {
         cfg!(windows).then(screen::allowed)
     }
 
-    fn screen(&self, ask: &ScreenAsk) -> Result<Box<dyn ScreenSource>, ScreenNo> {
-        screen::open(&self.0, ask)
+    fn screen_for(&self, phone: Fingerprint, ask: &ScreenAsk) -> Result<Box<dyn ScreenSource>, ScreenNo> {
+        screen::open(&self.0, phone, ask)
     }
 
     fn match_shape(&self) -> Option<bool> {
@@ -1119,6 +1119,13 @@ pub struct Bar {
     note: Option<String>,
 }
 
+/// A device in words for the log: its place in the list, and never its name.
+pub fn device(app: &AppHandle, phone: Fingerprint) -> String {
+    let paired = app.try_state::<Phones>().map(|p| p.paired()).unwrap_or_default();
+    let place = paired.iter().position(|p| *p == phone).map_or("not in the list".into(), |i| (i + 1).to_string());
+    format!("device {place} of {}", paired.len())
+}
+
 /// What the bar is to show.
 #[tauri::command(async)]
 pub fn screen_shape() -> Bar {
@@ -1152,7 +1159,7 @@ pub fn screen_shape_back(app: AppHandle) {
 /// "Stop" on the bar: the viewing ends and the switch goes off.
 #[tauri::command(async)]
 pub fn screen_stop(app: AppHandle) {
-    screen::set_allowed(false);
+    screen::stop();
     if app.state::<App>().update(&app, |s| s.screen_share = false).is_err() {
         log::warn!("screen: stopped, but the switch could not be saved");
     }

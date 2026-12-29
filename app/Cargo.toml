@@ -28,6 +28,16 @@ tether-win = { path = "../crates/tether-win" }
 webview2-com = "0.39"
 windows-core = "0.62"
 
+# Only for examples/bar-stress.rs, which makes its windows on a desktop of its own.
+[target.'cfg(windows)'.dev-dependencies]
+windows = { version = "0.101", features = [
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_System_StationsAndDesktops",
+  "Win32_System_Threading",
+  "Win32_UI_WindowsAndMessaging",
+] }
+
 [[bin]]
 name = "tether"
 path = "src/main.rs"

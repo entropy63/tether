@@ -75,6 +75,7 @@ internal fun words(phase: ScreenPhase): Pair<String, Boolean>? = when (phase) {
     ScreenPhase.NoPicture -> "The PC couldn't make a picture of its screen. Tap to try again." to true
     ScreenPhase.NothingToSee ->
         "The PC has nothing to show. Its screen may be off, or its lid closed. Tap to try again." to true
+    ScreenPhase.NotDrawn -> "The PC sends its screen, but it can't be shown here. Tap to try again." to true
 }
 
 data class PaneUi(
