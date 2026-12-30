@@ -41,9 +41,12 @@ import app.tether.phone.ui.clip.ClipboardTab
 import app.tether.phone.ui.clip.PhoneCheck
 import app.tether.phone.ui.clip.rememberPhoneCheck
 import app.tether.phone.ui.clip.rememberSetupActions
+import app.tether.phone.ui.home.EditHomeScreen
 import app.tether.phone.ui.home.MixerMenu
 import app.tether.phone.ui.home.HomeActions
+import app.tether.phone.ui.home.HomeBox
 import app.tether.phone.ui.home.HomeScreen
+import app.tether.phone.ui.home.homeColumns
 import app.tether.phone.ui.home.homeUi
 import app.tether.phone.ui.home.micUi
 import app.tether.phone.ui.keys.KeysTab
@@ -108,6 +111,8 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
     var invite by remember { mutableStateOf<InviteFeed?>(null) }
     /** The rows of "Keys" are being arranged. */
     var arranging by rememberSaveable { mutableStateOf(false) }
+    /** The boxes of Home are. */
+    var editing by rememberSaveable { mutableStateOf(false) }
     /** The screen's direction when the air mouse was switched on; `null` while it is off, as each time the app starts. */
     var airMouse by remember { mutableStateOf<Int?>(null) }
 
@@ -155,6 +160,7 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
     val unpaired = link.phase == Phase.NotPaired
     val typing = keyboardOpen()
     val onKeys = !unpaired && screen == Screen.Keys
+    val onHome = !unpaired && screen == Screen.Home
     // What it said is old when Settings is opened again.
     LaunchedEffect(screen) {
         if (screen != Screen.Settings) {
@@ -164,6 +170,7 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
     }
     // Leaving the tab ends it; turning the phone or coming back to the app does not.
     LaunchedEffect(onKeys) { if (!onKeys) arranging = false }
+    LaunchedEffect(onHome) { if (!onHome) editing = false }
     // Back from the apps or the gamepad, Home is where their row is; from anywhere else it begins at its top.
     LaunchedEffect(screen) {
         if (screen != Screen.Home && screen != Screen.Apps && screen != Screen.Pad) homeScroll.scrollTo(0)
@@ -189,7 +196,7 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
             }
         }
     }
-    val bare = typing || arranging && onKeys
+    val bare = typing || arranging && onKeys || editing && onHome
     // The pages under the bar run to the bottom edge; everything else stays clear of it.
     val underBar = !unpaired && screen != Screen.PairAgain && screen != Screen.AddDevice && !bare
     val sides = if (underBar) WindowInsetsSides.Horizontal + WindowInsetsSides.Top
@@ -297,6 +304,8 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
                     // The keyboard needs the room, and so does arranging.
                     bar = !bare,
                 ) {
+                    // The one for the width the page has now.
+                    val home = prefs.home.of(homeColumns())
                     when (screen) {
                         Screen.Settings -> SettingsScreen(
                             SettingsUi(
@@ -322,6 +331,7 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
                                 pcSound = prefs.pcSound,
                                 tileSaid = tileSaid,
                                 addDevice = addDevice(link, screenLock),
+                                wideSound = home.isWide(HomeBox.Sound),
                             ),
                             SettingsActions(
                                 checkCopies = clipboard::allowLogs,
@@ -351,6 +361,11 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
                                 lockHistory = { on -> unlessOff("Turn off the lock", on, app.settings::setLockHistory) },
                                 setup = setup,
                                 addDevice = ::addDevice,
+                                editHome = {
+                                    screen = Screen.Home
+                                    editing = true
+                                },
+                                wideSound = { app.settings.setHome(home.resized(HomeBox.Sound, it)) },
                                 addTile = { tile -> addTile(context, tile) { tileSaid = it } },
                                 saveAway = { address ->
                                     app.store.saveAwayByHand(address)
@@ -396,7 +411,12 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
 
                         Screen.Apps -> AppsTab(link, app::appsFeed) { screen = Screen.Home }
 
-                        else -> HomeScreen(
+                        else -> if (editing) EditHomeScreen(
+                            homeUi(link), prefs.home, app.settings::setHome,
+                            done = { editing = false },
+                            phoneName = remember { phoneName(context) },
+                            clock = SystemClock::elapsedRealtime,
+                        ) else HomeScreen(
                             ui = homeUi(link),
                             actions = HomeActions(
                                 wake = repository::wake,
@@ -406,11 +426,13 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
                                 mixer = { mixerOpen = true },
                                 apps = { screen = Screen.Apps },
                                 gamepad = { screen = Screen.Pad },
+                                edit = { editing = true },
                             ),
                             clock = SystemClock::elapsedRealtime,
                             phoneName = remember { phoneName(context) },
                             notice = notice,
                             scroll = homeScroll,
+                            layouts = prefs.home,
                         )
                     }
                 }

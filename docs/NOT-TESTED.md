@@ -590,3 +590,19 @@ real video surface. Only the real PC and tablet show:
 - Full screen on a tablet held upright: Android does not let an app turn a large screen, so the picture
   has black above and below it.
 - The bar on another virtual desktop of Windows: Tether counts it as visible there. Pictures go on.
+
+## Edit Home (phone, after 0.12.0)
+
+Moving, resizing, removing and putting back ran under a pretend finger, a pretend keyboard and the actions
+a screen reader calls, at the sizes of a phone and a tablet. Only a real device shows:
+
+- How dragging feels: holding a box, the short buzz when it is lifted and at every new place, the page moving
+  along at its upper and lower edge, and whether it stays smooth on the phone and on the tablet.
+- Holding a box's title or empty part on Home: that it is found, and that nobody opens Edit Home by accident
+  while scrolling or while resting a finger.
+- The red minus at the left edge of the screen, beside Android's own back gesture.
+- TalkBack: reading a box, its actions (move up, move down, make small or wide, remove), and where it goes on
+  after a box was removed.
+- A real keyboard: Tab from box to box, the arrows and Delete.
+- Turning the device, split screen and DeX while editing: below 640 dp Home is one column, from there two, each
+  with an arrangement of its own.

@@ -5,8 +5,12 @@ import androidx.activity.ComponentActivity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -15,7 +19,9 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
 import app.tether.phone.clip.SyncStatus
+import app.tether.phone.data.Settings
 import app.tether.phone.apps.AppShelf
 import app.tether.phone.link.LinkUi
 import app.tether.phone.link.PcApps
@@ -24,10 +30,14 @@ import app.tether.phone.link.PcState
 import app.tether.phone.link.Phase
 import app.tether.phone.ui.AppRoot
 import app.tether.phone.ui.clip.CheckResult
+import app.tether.phone.ui.home.HomeBox
+import app.tether.phone.ui.home.HomeLayouts
+import app.tether.phone.ui.home.Sight
 import app.tether.phone.ui.theme.TetherTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -114,6 +124,12 @@ class AppRootTest {
         compose.waitForIdle()
     }
 
+    /** The one in the bar: Settings has a group of that name. */
+    private fun home() {
+        compose.onNode(hasText("Home") and isSelectable()).performClick()
+        compose.waitForIdle()
+    }
+
     private fun back() {
         compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
         compose.waitForIdle()
@@ -146,6 +162,58 @@ class AppRootTest {
     }
 
     @Test
+    fun home_is_edited_from_settings_and_from_a_box_and_kept() {
+        says(SampleState)
+        click("Settings")
+        click("Edit Home")
+        // The bar gives its room, as for the rows of Keys.
+        compose.onNodeWithTag("bottom bar").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Remove Projection").performClick()
+        compose.waitForIdle()
+        click("Done")
+        compose.onNodeWithTag("bottom bar").assertExists()
+        compose.onNodeWithText("Projection").assertDoesNotExist()
+        assertFalse(HomeBox.Projection in Settings(app).prefs.value.home.one.seen(0, Sight()))
+
+        compose.onNodeWithText("Power").performTouchInput { longClick() }
+        compose.waitForIdle()
+        compose.onNodeWithTag("put back projection").performClick()
+        compose.waitForIdle()
+        back()
+        compose.onNodeWithText("Projection").assertExists()
+        compose.onNodeWithText("Edit Home").assertDoesNotExist()
+        assertEquals(HomeLayouts(), app.settings.prefs.value.home)
+        // The PC is removed meanwhile: paired again, Home is as ever.
+        compose.onNodeWithText("Power").performTouchInput { longClick() }
+        compose.waitForIdle()
+        compose.runOnUiThread { app.removePc() }
+        compose.waitForIdle()
+        compose.onNodeWithText("Edit Home").assertDoesNotExist()
+        compose.runOnUiThread { app.store.savePaired("""{"pc":"ab","name":"My-PC"}""") }
+        says(SampleState)
+        compose.onNodeWithTag("bottom bar").assertExists()
+    }
+
+    @Test
+    fun the_music_box_in_settings_is_the_size_of_the_sound_box() {
+        says(SampleState)
+        fun width() = compose.onNodeWithContentDescription("Volume").getUnclippedBoundsInRoot().let { it.right - it.left }
+        val small = width()
+        click("Settings")
+        compose.onNodeWithText("Small").assertIsSelected()
+        click("Wide")
+        compose.onNodeWithText("Wide").assertIsSelected()
+        home()
+        assertTrue(width() > small * 1.5f)
+        click("Settings")
+        click("Edit Home")
+        compose.onNodeWithContentDescription("Make Sound small").performClick()
+        compose.waitForIdle()
+        click("Done")
+        assertEquals(small, width())
+    }
+
+    @Test
     fun removing_the_pc_asks_for_the_screen_lock_first() {
         check.available = true
         click("Settings")
@@ -175,10 +243,10 @@ class AppRootTest {
         compose.onNodeWithTag("Address Tether Wake shows").performScrollTo().performTextInput("http://100.101.102.103:47830/")
         compose.waitForIdle()
         // The first belongs to the away address.
-        compose.onAllNodesWithText("Save")[1].performScrollTo().performClick()
+        compose.onAllNodesWithText("Save")[1].performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
         says("Saved, but not reached.")
         assertEquals("100.101.102.103", app.store.wakeHelper())
-        click("Home")
+        home()
         click("Wake")
         says("Your other computer can't be reached. Is Tailscale on?")
         click("Settings")
@@ -227,7 +295,7 @@ class AppRootTest {
         click("Clipboard")
         click("Turn on")
         assertEquals(listOf("sync true"), clipboard.calls)
-        click("Home")
+        home()
         click("Settings")
         compose.waitForIdle()
         click("Sync with PC")

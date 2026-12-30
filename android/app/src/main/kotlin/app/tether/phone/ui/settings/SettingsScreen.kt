@@ -94,6 +94,8 @@ data class SettingsUi(
     val helperSaid: HelperSaid? = null,
     /** `null` hides the tile. */
     val addDevice: AddDevice? = null,
+    /** The box "Sound" on Home. */
+    val wideSound: Boolean = false,
 )
 
 class SettingsActions(
@@ -116,6 +118,8 @@ class SettingsActions(
     val saveAway: (String) -> Unit = {},
     val saveHelper: (String) -> Unit = {},
     val addDevice: () -> Unit = {},
+    val editHome: () -> Unit = {},
+    val wideSound: (Boolean) -> Unit = {},
 )
 
 @Composable
@@ -139,6 +143,8 @@ fun SettingsScreen(ui: SettingsUi, actions: SettingsActions, modifier: Modifier 
                     Button(actions.allowLocalNetwork, kind = ButtonKind.Primary) { Label("Allow", inter(13f, 700)) }
                 }
             }
+
+            HomeTile(ui.wideSound, actions.editHome, actions.wideSound)
 
             Tile(Modifier.fillMaxWidth(), padding = PaddingValues(0.dp)) {
                 SwitchRow("Sync with PC", "Copies appear on both devices.", ui.sync, actions.sync)
@@ -284,6 +290,6 @@ private fun SwitchRow(title: String, why: String, on: Boolean, change: (Boolean)
 }
 
 @Composable
-private fun Divider() {
+internal fun Divider() {
     Box(Modifier.padding(horizontal = 16.dp).fillMaxWidth().height(1.dp).background(LocalColors.current.line))
 }

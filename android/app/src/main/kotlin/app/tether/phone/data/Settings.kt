@@ -1,6 +1,8 @@
 package app.tether.phone.data
 
 import android.content.Context
+import app.tether.phone.ui.home.HomeLayout
+import app.tether.phone.ui.home.HomeLayouts
 import app.tether.phone.widget.WidgetButton
 import app.tether.phone.widget.WidgetButtons
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -24,6 +26,8 @@ data class Prefs(
     val lockHistory: Boolean = true,
     /** The paired PC may play, pause, skip and set the volume here, while sync is on. */
     val pcSound: Boolean = true,
+    /** The boxes of Home, for a narrow page and for a wide one. */
+    val home: HomeLayouts = HomeLayouts(),
 )
 
 class Settings(context: Context) {
@@ -44,6 +48,10 @@ class Settings(context: Context) {
         dots = store.getBoolean(DOTS, true),
         lockHistory = store.getBoolean(LOCK, true),
         pcSound = store.getBoolean(PC_SOUND, true),
+        home = HomeLayouts(
+            HomeLayout.decode(store.getString(HOME_ONE, null), HomeLayout.ONE),
+            HomeLayout.decode(store.getString(HOME_TWO, null), HomeLayout.TWO),
+        ),
     )
 
     fun setTheme(theme: ThemeChoice) = save { putString(THEME, theme.name) }
@@ -66,6 +74,9 @@ class Settings(context: Context) {
 
     fun setPcSound(on: Boolean) = save { putBoolean(PC_SOUND, on) }
 
+    fun setHome(layout: HomeLayout) =
+        save { putString(if (layout.columns.size == 2) HOME_TWO else HOME_ONE, layout.encode()) }
+
     private fun save(edit: android.content.SharedPreferences.Editor.() -> Unit) {
         store.edit().apply(edit).apply()
         _prefs.value = load()
@@ -80,5 +91,7 @@ class Settings(context: Context) {
         const val DOTS = "clip_dots"
         const val LOCK = "clip_lock"
         const val PC_SOUND = "pc_sound"
+        const val HOME_ONE = "home_one"
+        const val HOME_TWO = "home_two"
     }
 }
