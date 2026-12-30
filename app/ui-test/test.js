@@ -901,7 +901,7 @@ test("the two sync switches; the second waits for the first", "index.html", {}, 
 
 test("Clipboard is the first and default page", "index.html", {}, async (page) => {
   assert.deepEqual(await page.$$eval(".side button", (b) => b.map((x) => x.textContent.trim())),
-    ["Clipboard", "Audio", "Phones", "Shortcuts", "Claude", "General"]);
+    ["Clipboard", "Audio", "Stats", "Phones", "Shortcuts", "Claude", "General"]);
   assert.ok(await visible(page, "#page-clipboard"));
   assert.ok(!(await visible(page, "#page-audio")));
   assert.equal(await page.inputValue("#max"), "2");
@@ -1575,6 +1575,291 @@ test("text in Black is readable on everything it stands on", "index.html", { sch
   const poor = pairs.map(([a, b]) => [a + " on " + b, ratio(a, b)]).filter(([, r]) => r < 4.5);
   assert.deepEqual(poor, []);
 });
+
+/* ---------- Stats ---------- */
+
+// The page with a clock of the test's own, so that a minute takes no minute.
+async function statsPage(page) {
+  await page.clock.install();
+  await page.click('[data-page="stats"]');
+  await pass(page, 100);
+}
+async function pass(page, millis) {
+  // In steps: every answer has to arrive before the next is asked for.
+  for (let left = millis; left > 0; left -= 250) await page.clock.runFor(Math.min(250, left));
+  await settle(page);
+}
+const giveStats = (page, stats) => page.evaluate((s) => {
+  window.__mock.look = { seen: true, stats: { ...window.__mock.calm, ...s } };
+}, stats);
+const cardOf = (page, title) => page.locator(".sc", { has: page.getByRole("heading", { name: title, exact: true }) });
+const cardTitles = (page) => page.$$eval(".sc h2", (h) => h.map((x) => x.textContent));
+// Where each piece of a card's first line starts and ends, from 0, a minute ago, to 100, now.
+const spans = (page, title) => cardOf(page, title).locator(".line").first().evaluate((line) =>
+  line.getAttribute("d").split("M").slice(1).map((piece) => {
+    const x = piece.split("L").map((point) => Number(point.split(" ")[0]));
+    return [Math.round(x[0]), Math.round(x.at(-1))];
+  }));
+
+test("this PC is read only while the page Stats is shown", "index.html", {}, async (page) => {
+  await page.clock.install();
+  await pass(page, 5000);
+  assert.equal(await count(page, "pc_stats"), 0);
+  await page.click('[data-page="stats"]');
+  await pass(page, 5000);
+  const read = await count(page, "pc_stats");
+  assert.ok(read >= 4 && read <= 8, read + " readings in five seconds");
+  assert.equal(await page.textContent("#st-live"), "Live");
+  await page.click('[data-page="general"]');
+  await settle(page);
+  const left = await count(page, "pc_stats");
+  await pass(page, 20000);
+  assert.equal(await count(page, "pc_stats"), left);
+  await page.click('[data-page="stats"]');
+  await pass(page, 1000);
+  assert.ok(await count(page, "pc_stats") > left);
+  assert.equal(await page.textContent("#st-live"), "Live");
+});
+
+test("a hidden page and a minimized window stop the readings of Stats until they are back", "index.html", {}, async (page) => {
+  await statsPage(page);
+  const hide = (hidden) => page.evaluate((h) => {
+    Object.defineProperty(document, "hidden", { configurable: true, get: () => h });
+    document.dispatchEvent(new Event("visibilitychange"));
+  }, hidden);
+  await hide(true);
+  let left = await count(page, "pc_stats");
+  await pass(page, 20000);
+  assert.equal(await count(page, "pc_stats"), left);
+  assert.match(await page.textContent("#st-live"), /^Old, from \d\d:\d\d:\d\d$/);
+  await hide(false);
+  await pass(page, 1000);
+  assert.ok(await count(page, "pc_stats") > left);
+  assert.equal(await page.textContent("#st-live"), "Live");
+
+  // The web view says nothing, the answer does: one look, then none.
+  await page.evaluate(() => { window.__mock.look = { seen: false, stats: null }; });
+  await pass(page, 2000);
+  left = await count(page, "pc_stats");
+  await pass(page, 20000);
+  assert.equal(await count(page, "pc_stats"), left);
+  assert.match(await page.textContent("#st-live"), /^Old/);
+  await giveStats(page, {});
+  await emit(page, "stats-look");
+  await pass(page, 1000);
+  assert.ok(await count(page, "pc_stats") > left);
+  assert.equal(await page.textContent("#st-live"), "Live");
+
+  // Back while the answer "not seen" is on its way.
+  await page.evaluate(() => {
+    window.__mock.look = () => {
+      window.__mock.look = { seen: true, stats: window.__mock.calm };
+      window.__mock.emit("stats-look", null);
+      return { seen: false, stats: null };
+    };
+  });
+  await pass(page, 3000);
+  assert.equal(await page.textContent("#st-live"), "Live");
+
+  // The word is for the page Stats alone.
+  await page.click('[data-page="general"]');
+  await settle(page);
+  left = await count(page, "pc_stats");
+  await emit(page, "stats-look");
+  await pass(page, 3000);
+  assert.equal(await count(page, "pc_stats"), left);
+});
+
+test("one reading of Stats at a time, and a late one makes the page old", "index.html", {}, async (page) => {
+  await statsPage(page);
+  await page.evaluate(() => { window.__mock.slow.pc_stats = [6000]; });
+  await pass(page, 1500);
+  const asked = await count(page, "pc_stats");
+  await pass(page, 3500);
+  assert.equal(await count(page, "pc_stats"), asked);
+  assert.match(await page.textContent("#st-live"), /^Old/);
+  // Left and back meanwhile: still the same one.
+  await page.click('[data-page="general"]');
+  await page.click('[data-page="stats"]');
+  await settle(page);
+  assert.equal(await count(page, "pc_stats"), asked);
+  await pass(page, 3000);
+  assert.equal(await page.textContent("#st-live"), "Live");
+});
+
+test("the lines of Stats hold one minute, whatever the readings' pace", "index.html", {}, async (page) => {
+  await statsPage(page);
+  await pass(page, 30000);
+  const [[from, to]] = await spans(page, "Processor");
+  assert.ok(from > 40 && from < 60, "half a minute is half the width: " + from);
+  assert.equal(to, 100);
+  await pass(page, 60000);
+  assert.deepEqual(await spans(page, "Processor"), [[0, 100]]);
+  // A slow PC: far fewer readings, the same minute.
+  await page.evaluate(() => { window.__mock.slow.pc_stats = Array(40).fill(2500); });
+  await pass(page, 70000);
+  assert.deepEqual(await spans(page, "Processor"), [[0, 100]]);
+  const points = await cardOf(page, "Processor").locator(".line").getAttribute("d");
+  assert.ok(points.split("L").length < 40, points.split("L").length + " points");
+});
+
+test("a pause and a missing value are gaps in the lines of Stats", "index.html", {}, async (page) => {
+  await statsPage(page);
+  await pass(page, 10000);
+  await page.click('[data-page="general"]');
+  await pass(page, 10000);
+  await page.click('[data-page="stats"]');
+  await pass(page, 10000);
+  assert.equal((await spans(page, "Processor")).length, 2);
+  await giveStats(page, { cpu_percent: null });
+  await pass(page, 5000);
+  assert.equal(await cardOf(page, "Processor").locator(".ring b").textContent(), "\u2014");
+  assert.ok(!(await cardOf(page, "Processor").locator(".graph i").isVisible()));
+  const [, last] = await spans(page, "Processor");
+  assert.ok(last[1] < 97, "nothing is drawn where nothing was told: " + last[1]);
+  await giveStats(page, {});
+  await pass(page, 5000);
+  assert.equal((await spans(page, "Processor")).length, 3);
+  assert.equal((await spans(page, "Memory")).length, 2);
+});
+
+test("a reading of Stats that fails is said, and tried again", "index.html", {}, async (page) => {
+  await page.evaluate(() => { window.__mock.fail.pc_stats = "no"; });
+  await statsPage(page);
+  assert.equal(await page.textContent("#st-word"), "Could not read this PC.");
+  assert.ok(!(await visible(page, "#st-live")));
+  await page.evaluate(() => { window.__mock.fail = {}; });
+  await pass(page, 2500);
+  assert.ok(!(await visible(page, "#st-word")));
+  assert.equal(await page.textContent("#st-live"), "Live");
+  await page.evaluate(() => { window.__mock.look = { seen: true, stats: null }; });
+  await pass(page, 1500);
+  assert.equal(await page.textContent("#st-word"), "Could not read this PC.");
+  assert.match(await page.textContent("#st-live"), /^Old/);
+});
+
+test("Stats shows every part this PC has, and only those", "index.html", {}, async (page) => {
+  await statsPage(page);
+  assert.deepEqual(await cardTitles(page), ["Processor", "Graphics", "Memory", "Temperature", "Network", "Disks"]);
+  const text = async (title) => (await cardOf(page, title).innerText()).split("\n").filter(Boolean);
+  assert.deepEqual(await text("Processor"), ["12%", "Processor", "3.8 GHz \u00b7 46 \u00b0C"]);
+  assert.deepEqual(await text("Graphics"), ["41%", "Graphics", "58 \u00b0C \u00b7 3 of 12 GB"]);
+  assert.deepEqual(await text("Temperature"), ["Temperature", "CPU 46 \u00b0C", "Graphics 58 \u00b0C"]);
+  assert.deepEqual(await text("Network"), ["Network", "up to 5 MB/s", "\u2193 2.1 MB/s", "\u2191 0.3 MB/s"]);
+  assert.match(await page.textContent(".st-foot"), /Uptime 5 h 12 min\.$/);
+
+  const gpu = (name, percent, celsius) => ({ name, percent, celsius, memory: null });
+  await giveStats(page, { gpus: [gpu("Same <b>card</b>", 90, 60), gpu("Same <b>card</b>", 2, null)] });
+  await pass(page, 1500);
+  assert.deepEqual((await cardTitles(page)).slice(0, 4), ["Processor", "Graphics 1", "Graphics 2", "Memory"]);
+  assert.deepEqual(await text("Graphics 1"), ["90%", "Graphics 1", "Same <b>card</b>", "60 \u00b0C \u00b7 memory not available"]);
+  assert.deepEqual(await text("Graphics 2"),
+    ["2%", "Graphics 2", "Same <b>card</b>", "Temperature not available \u00b7 memory not available"]);
+
+  // No graphics card, no temperature, no network, one drive that does not tell its space.
+  await giveStats(page, { gpus: [], gpu_name: null, gpu_percent: null, gpu_celsius: null, cpu_celsius: null, net_down: null,
+    net_up: null, disks: [{ name: "C:", space: null }] });
+  await pass(page, 65000);
+  assert.deepEqual(await cardTitles(page), ["Processor", "Memory", "Disk"]);
+  assert.deepEqual(await text("Processor"), ["12%", "Processor", "3.8 GHz \u00b7 temperature not available"]);
+  assert.deepEqual(await text("Disk"), ["Disk", "C:", "Space not available"]);
+
+  const drive = (name) => ({ name, space: { used: 1, total: 2 } });
+  await giveStats(page, { disks: ["C:", "D:", "E:", "F:", "G:", "H:"].map(drive) });
+  await pass(page, 1500);
+  assert.equal(await cardOf(page, "Disks").locator(".disk").count(), 6);
+});
+
+test("Stats says hot after three readings in a row, and takes it back three degrees lower", "index.html", {}, async (page) => {
+  await statsPage(page);
+  const badge = async (title) => {
+    const node = cardOf(page, title).locator(".badge");
+    return (await node.isVisible()) ? node.textContent() : "";
+  };
+  // So many answers with that temperature, then none for a while.
+  const heat = async (celsius, times) => {
+    await page.evaluate(([c, n]) => {
+      const { calm } = window.__mock;
+      window.__left = n;
+      window.__mock.look = () => {
+        window.__left -= 1;
+        return { seen: true, stats: { ...calm, cpu_celsius: c, gpus: [{ ...calm.gpus[0], celsius: c && c - 2 }] } };
+      };
+    }, [celsius, times]);
+    while (await page.evaluate(() => window.__left) > 0) await page.clock.runFor(100);
+    await settle(page);
+  };
+  await heat(85, 2);
+  assert.equal(await badge("Processor"), "");
+  await heat(84, 1);
+  await heat(85, 2);
+  assert.equal(await badge("Processor"), "", "not three in a row");
+  await heat(85, 1);
+  assert.equal(await badge("Processor"), "Hot, 85 \u00b0C");
+  assert.equal(await badge("Graphics"), "Hot, 83 \u00b0C");
+  assert.equal(await cardOf(page, "Processor").locator(".detail").textContent(), "3.8 GHz", "said once");
+  await heat(83, 4);
+  assert.equal(await badge("Processor"), "Hot, 83 \u00b0C", "within the slack");
+  await heat(82, 1);
+  assert.equal(await badge("Processor"), "");
+  await heat(95, 3);
+  assert.equal(await badge("Processor"), "Very hot, 95 \u00b0C");
+  assert.equal(await badge("Graphics"), "Very hot, 93 \u00b0C");
+  await heat(92, 1);
+  assert.equal(await badge("Processor"), "Hot, 92 \u00b0C");
+  await heat(null, 2);
+  assert.equal(await badge("Processor"), "Hot");
+  await heat(null, 1);
+  assert.equal(await badge("Processor"), "");
+});
+
+test("the scale of the network in Stats grows with the most of the minute, and never goes below 1 MB/s", "index.html", {},
+  async (page) => {
+    await giveStats(page, { net_down: 3000, net_up: 0 });
+    await statsPage(page);
+    const scale = () => cardOf(page, "Network").locator(".ends span");
+    assert.ok(!(await scale().isVisible()));
+    const top = await cardOf(page, "Network").locator(".graph i").first().evaluate((dot) => parseFloat(dot.style.top));
+    assert.ok(top > 95, "a little noise stays at the bottom: " + top);
+    await giveStats(page, { net_down: 48 * 1024 * 1024, net_up: 0 });
+    await pass(page, 1500);
+    assert.equal(await scale().textContent(), "up to 50 MB/s");
+    await giveStats(page, { net_down: 0, net_up: 0 });
+    await pass(page, 30000);
+    assert.equal(await scale().textContent(), "up to 50 MB/s");
+    await pass(page, 35000);
+    assert.ok(!(await scale().isVisible()));
+  });
+
+test("a graph of Stats is drawn once for a reading, and nothing moves between", "index.html", {}, async (page) => {
+  await statsPage(page);
+  await page.evaluate(() => {
+    window.__drawn = 0;
+    new MutationObserver((all) => { window.__drawn += all.length; })
+      .observe(document.querySelector(".graph .line"), { attributes: true, attributeFilter: ["d"] });
+    window.__mock.calls.length = 0;
+  });
+  await pass(page, 10000);
+  assert.equal(await page.evaluate(() => window.__drawn), await count(page, "pc_stats"));
+  assert.equal(await page.evaluate(() => document.getAnimations().length), 0);
+});
+
+test("the page Stats has nothing wider than the window, and says its graphs in words", "index.html",
+  { viewport: { width: 680, height: 440 } }, async (page) => {
+    const gpus = [1, 2].map(() => ({ name: "A graphics card with a name that goes on and on and on", percent: 100, celsius: 99 }));
+    await giveStats(page, { cpu_percent: 100, cpu_celsius: 101, gpus, net_down: 1200 * 1024 * 1024 });
+    await statsPage(page);
+    await pass(page, 3000);
+    for (const width of [680, 780, 1200]) {
+      await page.setViewportSize({ width, height: 600 });
+      assert.ok(await page.$eval(".main", (m) => m.scrollWidth <= m.clientWidth), "at " + width);
+      const cut = await page.$$eval(".sc h2, .sc b, .sc .detail, .badge, .legend span", (all) =>
+        all.filter((x) => x.scrollWidth > x.clientWidth + 1 && getComputedStyle(x).display !== "inline").map((x) => x.textContent));
+      assert.deepEqual(cut, [], "at " + width);
+    }
+    assert.ok(await page.getByRole("img", { name: "Last minute, at most 100%", exact: true }).first().isVisible());
+    assert.ok(await page.getByRole("group", { name: "Processor", exact: true }).isVisible());
+  });
 
 /* ---------- phone sound ---------- */
 

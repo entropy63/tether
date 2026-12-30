@@ -4,6 +4,8 @@
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 
+use crate::song::{PicturePart, Song, SongNow};
+
 /// The fixed list of things the phone can make the PC do.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "do", rename_all = "snake_case")]
@@ -27,6 +29,8 @@ pub enum Command {
     },
     PlayPause,
     NextTrack,
+    /// Only to a PC whose [`State::song`] is true.
+    PreviousTrack,
     /// `id` must be one of the outputs the PC listed; anything else is refused.
     SetOutput {
         id: String,
@@ -404,6 +408,8 @@ pub enum MediaAction {
     SetMuted {
         muted: bool,
     },
+    /// The PC would like the picture of the song it was told last ([`Request::PhonePicture`]).
+    SongPicture,
     /// From a newer PC. The phone's [`Session`](crate::Session) leaves it out.
     #[serde(other)]
     Unknown,
@@ -789,6 +795,9 @@ pub struct State {
     /// home network.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub invite: Option<bool>,
+    /// The PC tells the song it plays ([`Request::SongWait`]) and knows
+    /// [`Command::PreviousTrack`]. `false` from an older PC.
+    pub song: bool,
 }
 
 /// How to wake the PC: read by the PC itself and stored on the phone.
@@ -1001,6 +1010,14 @@ pub enum Request {
         /// PC does not look at it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         battery: Option<Battery>,
+        /// What plays, if the person lets the phone tell: with every report too, also when
+        /// something else changed. An older PC does not look at it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        song: Option<Song>,
+    },
+    /// A piece of the picture of that song. Only after [`MediaAction::SongPicture`].
+    PhonePicture {
+        part: PicturePart,
     },
     /// Answered when the PC has something for the phone's media to do, or after
     /// `secs` seconds.
@@ -1011,6 +1028,18 @@ pub enum Request {
     MixerWait {
         secs: u32,
         seen: u64,
+    },
+    /// Answered when the PC plays something other than what `seen` stands for (0: now), or
+    /// after `secs`. Only to a PC whose [`State::song`] is true, and only while a person
+    /// looks at it. See `docs/song.md`.
+    SongWait {
+        secs: u32,
+        seen: u64,
+    },
+    /// The piece that begins at `from` of the picture `id` of that song.
+    SongPicture {
+        id: String,
+        from: u32,
     },
     /// The apps of the PC's Start menu. Answered at once. See `docs/phone-apps.md`.
     Apps {
@@ -1061,6 +1090,9 @@ impl std::fmt::Debug for Request {
             Request::MediaReport { .. } => f.write_str("MediaReport"),
             Request::MediaWait { .. } => f.write_str("MediaWait"),
             Request::MixerWait { .. } => f.write_str("MixerWait"),
+            Request::PhonePicture { .. } => f.write_str("PhonePicture"),
+            Request::SongWait { .. } => f.write_str("SongWait"),
+            Request::SongPicture { .. } => f.write_str("SongPicture"),
             Request::Apps { .. } => f.write_str("Apps"),
             Request::AppIcons { .. } => f.write_str("AppIcons"),
             Request::ScreenSizes { .. } => f.write_str("ScreenSizes"),
@@ -1117,6 +1149,14 @@ pub enum Response {
     Mixer {
         mixer: Option<Mixer>,
     },
+    Song {
+        /// `None`: still what the phone has.
+        now: Option<SongNow>,
+    },
+    SongPicture {
+        /// `None`: the PC has no such picture any more.
+        part: Option<PicturePart>,
+    },
     Apps {
         /// `None`: still the list the phone has.
         list: Option<AppList>,
@@ -1158,6 +1198,8 @@ impl std::fmt::Debug for Response {
             Response::Wait { ring, .. } => write!(f, "Wait {ring:?}"),
             Response::Media { actions } => write!(f, "Media {actions:?}"),
             Response::Mixer { .. } => f.write_str("Mixer"),
+            Response::Song { .. } => f.write_str("Song"),
+            Response::SongPicture { .. } => f.write_str("SongPicture"),
             Response::Apps { .. } => f.write_str("Apps"),
             Response::AppIcons { .. } => f.write_str("AppIcons"),
             Response::ScreenSizes { .. } => f.write_str("ScreenSizes"),

@@ -12,10 +12,11 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.view.KeyEvent
+import app.tether.phone.link.Song
 
 /**
  * What the PC is told: the media volume in percent, whether something plays, and the
- * battery, which travels with it. No names.
+ * battery, which travels with it. No names, unless the person lets the PC show the [song].
  */
 data class PhoneMedia(
     val volume: Int,
@@ -24,6 +25,8 @@ data class PhoneMedia(
     /** In percent; `null` if the phone does not say. */
     val battery: Int? = null,
     val charging: Boolean = false,
+    /** Only of a [SongDevice]. */
+    val song: Song? = null,
 )
 
 /** Everything the PC can ask of the phone's sound. The list is fixed. */
@@ -33,6 +36,8 @@ sealed interface MediaAction {
     data object Previous : MediaAction
     data class SetVolume(val percent: Int) : MediaAction
     data class SetMuted(val muted: Boolean) : MediaAction
+    /** The picture of the song, for the PC's small window. No key is pressed. */
+    data object SongPicture : MediaAction
 }
 
 /** The phone's media sound. */
@@ -80,6 +85,7 @@ class AndroidSoundDevice(private val context: Context) : SoundDevice {
                 MediaAction.PlayPause -> press(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
                 MediaAction.Next -> press(KeyEvent.KEYCODE_MEDIA_NEXT)
                 MediaAction.Previous -> press(KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+                MediaAction.SongPicture -> Unit
                 is MediaAction.SetVolume ->
                     audio.setStreamVolume(STREAM, lowest + (action.percent.coerceIn(0, 100) * range + 50) / 100, 0)
                 is MediaAction.SetMuted -> audio.adjustStreamVolume(

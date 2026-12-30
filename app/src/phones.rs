@@ -28,6 +28,7 @@ use tether_control::{
 };
 use tether_core::StatusKind;
 use tether_link::screen::{ScreenAsk, ScreenNo, ScreenSizes, ScreenSource};
+use tether_link::song::{Picture, Song};
 use tether_link::types::{MediaAction, PadNo, PhoneMedia, TvLights, TvNote, TvScreen, TvSound};
 use tether_link::{
     shown, CommandError, Fingerprint, Handler, Identity, NameNo, PairedPhone, PhoneStore, Server, ServerOptions,
@@ -544,6 +545,11 @@ impl Phones {
             devices: if several { phones.iter().map(device).collect() } else { Vec::new() },
             playing: plays.and_then(|s| phones.iter().find(|p| p.fingerprint == s.phone)).map(device),
         }
+    }
+
+    /// What this one plays, for the tray controls while they are open.
+    pub fn song_of(&self, phone: Fingerprint) -> Option<(Song, Option<Picture>)> {
+        self.controller.phone_song_of(phone)
     }
 
     /// `None` until a paired phone has said it can, so nothing is shown for one
@@ -1100,7 +1106,8 @@ pub fn phone_sound(phones: State<'_, Phones>) -> Option<SoundView> {
 /// A button or the slider of "Phone sound". `false`: the phone is not there.
 #[tauri::command(async)]
 pub fn phone_sound_do(phones: State<'_, Phones>, id: Option<String>, action: MediaAction) -> bool {
-    let fine = !matches!(action, MediaAction::Unknown | MediaAction::SetVolume { percent: 101.. });
+    let fine =
+        !matches!(action, MediaAction::Unknown | MediaAction::SongPicture | MediaAction::SetVolume { percent: 101.. });
     fine && match id {
         Some(id) => Fingerprint::from_hex(&id).is_some_and(|phone| phones.controller.phone_media_do_for(phone, action)),
         None => phones.controller.phone_media_do(action),

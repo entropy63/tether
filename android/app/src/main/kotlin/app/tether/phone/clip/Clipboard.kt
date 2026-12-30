@@ -54,6 +54,8 @@ interface Clipboard {
     fun setSync(on: Boolean)
     /** The switch that lets the PC control this phone's sound changed. */
     fun setPcSound(on: Boolean)
+    /** The person let the PC show this phone's song, or no longer. */
+    fun songChanged() {}
     /** The paired PC changed or was removed. */
     fun pairingChanged()
 

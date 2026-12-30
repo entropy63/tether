@@ -77,7 +77,22 @@ data class HomeUi(
     val appsShown: Boolean = false,
     /** The phone can be a controller for its games. */
     val gamepadShown: Boolean = false,
-)
+) {
+    /** The boxes there is something to show in. */
+    val boxes: Set<HomeBox>
+        get() = HomeBox.entries.filterTo(mutableSetOf()) {
+            when (it) {
+                HomeBox.Power, HomeBox.Sound, HomeBox.Timer -> true
+                HomeBox.Output -> outputs.isNotEmpty()
+                HomeBox.Projection -> projectionShown
+                HomeBox.Lights -> lights != null
+                HomeBox.TvMode -> tvMode != null
+                HomeBox.PhoneSound -> phoneSound != null
+                HomeBox.Apps -> appsShown
+                HomeBox.Gamepad -> gamepadShown
+            }
+        }
+}
 
 /** Shown before the PC has ever answered: assume it can do everything. */
 private val Everything = PcState(

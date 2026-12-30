@@ -12,6 +12,7 @@ use serde_json::Value;
 use tether_link::pad::{PadReply, PadSeat, PadState};
 use tether_link::screen::{ScreenAsk, ScreenNo, ScreenSizes, ScreenSource};
 use tether_link::server::Paired;
+use tether_link::song::{Picture, Song, SongNow};
 use tether_link::types::{
     AppIcon, AppList, Battery, Blocked, InputEvent, MediaAction, Mixer, PadAsk, PadNo, PhoneMedia, ScaleUndo,
     ScreenScale, Stats, TimerState, TvScreen,
@@ -25,8 +26,10 @@ use crate::mixer;
 use crate::net;
 use crate::pad::Seats;
 use crate::phone_media::{Media, PhoneSound};
+use crate::phone_song::PhoneSongs;
 use crate::ring::Calls;
 use crate::saved::{Saved, SavedFile};
+use crate::song::{Players, SongTimes, Songs};
 use crate::start_menu::{AppTimes, Shell, StartMenu};
 use crate::stats;
 use crate::timer::{Check, Timer};
@@ -155,6 +158,8 @@ pub struct Options {
     pub allow_after: Duration,
     /// Reading the Start menu and opening apps.
     pub apps: AppTimes,
+    /// Listening to the PC's players.
+    pub song: SongTimes,
     pub clock: Arc<dyn Fn() -> SystemTime + Send + Sync>,
 }
 
@@ -177,6 +182,7 @@ impl Default for Options {
             pad_grace: Duration::from_secs(10),
             allow_after: Duration::from_secs(30),
             apps: AppTimes::default(),
+            song: SongTimes::default(),
             clock: Arc::new(SystemTime::now),
         }
     }
@@ -224,14 +230,17 @@ struct Inner<M> {
     input: Input,
     calls: Calls,
     media: Media,
+    phone_songs: PhoneSongs,
     /// Each phone's battery as last reported, while Tether runs.
     batteries: Mutex<HashMap<Fingerprint, Battery>>,
     /// Phones whose media can be shown; a copy of the saved list, so that asking
     /// never waits for a reading of the PC.
     able: Mutex<Vec<Fingerprint>>,
-    /// Held while the PC is read, so there is one reading at a time.
-    reading: Mutex<()>,
+    /// Held while the PC is read, so there is one reading at a time. What it brought, and when it
+    /// was done.
+    reading: Mutex<Option<(Instant, Stats)>>,
     start_menu: StartMenu,
+    songs: Songs,
     pads: Seats,
 }
 
@@ -450,10 +459,12 @@ impl<M: Machine> Controller<M> {
             input: Input::default(),
             calls: Calls::default(),
             media: Media::default(),
+            phone_songs: PhoneSongs::default(),
             batteries: Mutex::default(),
             able,
             reading: Mutex::default(),
             start_menu: StartMenu::default(),
+            songs: Songs::default(),
             pads: Seats::default(),
         };
         Self { inner: Arc::new(inner) }
@@ -553,6 +564,20 @@ impl<M: Machine> Controller<M> {
         able.then(|| self.inner.media.choose(&[phone], self.inner.options.media_linger)).flatten()
     }
 
+    /// What this one plays, with its position as of now and its picture if that is here:
+    /// only while the phone is there, and only if the person lets it tell. Whoever asks is
+    /// about to show it, so a picture that is missing is asked for;
+    /// [`Hooks::phone_sound_changed`] says when it has come.
+    pub fn phone_song_of(&self, phone: Fingerprint) -> Option<(Song, Option<Picture>)> {
+        if !self.phone_sound_of(phone).is_some_and(|s| s.reachable) {
+            return None;
+        }
+        if self.inner.phone_songs.lacks(phone) {
+            self.phone_media_do_for(phone, MediaAction::SongPicture);
+        }
+        self.inner.phone_songs.of(phone)
+    }
+
     /// Have this one do something. `false` if it is not there to do it.
     pub fn phone_media_do_for(&self, phone: Fingerprint, action: MediaAction) -> bool {
         self.inner.media.push(phone, action, self.inner.options.media_linger)
@@ -584,6 +609,7 @@ impl<M: Machine> Controller<M> {
         self.inner.pads.forget(phone);
         self.inner.calls.forget(phone);
         self.inner.media.forget(phone);
+        self.inner.phone_songs.forget(phone);
         let mut saved = lock(&self.inner.saved);
         lock(&self.inner.able).retain(|p| *p != phone);
         if saved.phone_sound.contains(&phone) {
@@ -603,6 +629,8 @@ impl<M: Machine> Controller<M> {
         }
         self.inner.calls.close();
         self.inner.media.close();
+        self.inner.phone_songs.close();
+        self.inner.songs.close();
     }
 
     /// It changes what the person at the PC sees, so it goes with the mouse and keyboard.
@@ -689,6 +717,11 @@ impl<M: Machine> Controller<M> {
         Ok(())
     }
 
+    fn players(&self) -> Players {
+        let inner = Arc::downgrade(&self.inner);
+        Arc::new(move || inner.upgrade()?.machine.song_source())
+    }
+
     fn app_shell(&self) -> Shell {
         let inner = self.inner.clone();
         Arc::new(move || inner.machine.app_shell())
@@ -724,15 +757,18 @@ impl<M: Machine> Controller<M> {
         if !machine.has_stats() {
             return None;
         }
-        // One at a time, and none queued: a second request is refused.
-        let _one = match self.inner.reading.try_lock() {
-            Ok(guard) => guard,
-            Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
-            Err(std::sync::TryLockError::WouldBlock) => return None,
-        };
         // First: the reading below takes a while, and the next temperature is read meanwhile.
         let celsius = heat.then(|| machine.cpu_celsius()).flatten();
-        let stats = machine.stats();
+        // One at a time, and none queued: whoever asks during a reading gets what that one brings.
+        // So a phone and the page on this PC can look at the same time.
+        let asked = Instant::now();
+        let mut last = self.inner.reading.lock().unwrap_or_else(|p| p.into_inner());
+        if last.as_ref().is_none_or(|(done, _)| *done < asked) {
+            let stats = machine.stats();
+            *last = Some((Instant::now(), stats));
+        }
+        let stats = last.as_ref().map(|(_, stats)| stats.clone())?;
+        drop(last);
         Some(stats::tidy(Stats { cpu_celsius: celsius.or(stats.cpu_celsius), ..stats }))
     }
 
@@ -755,6 +791,13 @@ impl<M: Machine> Controller<M> {
     #[doc(hidden)]
     pub fn start_menu_holds(&self) -> (bool, usize) {
         self.inner.start_menu.holds()
+    }
+
+    /// Whether the PC's players are listened to, and whether anything is kept of them (for
+    /// tests).
+    #[doc(hidden)]
+    pub fn song_holds(&self) -> (bool, bool) {
+        self.inner.songs.holds()
     }
 
     /// Whether a controller is plugged in, and whether a thread waits for its phone (for
@@ -960,6 +1003,7 @@ impl<M: Machine> Handler for Controller<M> {
             admin_windows: input && machine.admin_windows(),
             // And this, by how that phone came here.
             invite: None,
+            song: machine.has_song(),
         }
     }
 
@@ -1105,6 +1149,7 @@ impl<M: Machine> Handler for Controller<M> {
             Command::SetMuted { muted } => has_sound().and_then(|()| machine.set_muted(*muted)),
             Command::PlayPause => machine.play_pause(),
             Command::NextTrack => machine.next_track(),
+            Command::PreviousTrack => machine.previous_track(),
             Command::SetOutput { id } => {
                 // By hand: TV mode no longer puts the sound back.
                 saved.tv_sound_set = None;
@@ -1221,6 +1266,18 @@ impl<M: Machine> Handler for Controller<M> {
         true
     }
 
+    fn phone_song(&self, phone: Fingerprint, song: Option<Song>) {
+        if self.inner.phone_songs.report(phone, song) {
+            self.inner.hooks.phone_sound_changed();
+        }
+    }
+
+    fn phone_picture(&self, phone: Fingerprint, picture: Picture) {
+        if self.inner.phone_songs.picture(phone, picture) {
+            self.inner.hooks.phone_sound_changed();
+        }
+    }
+
     fn media_wait(&self, phone: Fingerprint, timeout: Duration, gone: &dyn Fn() -> bool) -> Option<Vec<MediaAction>> {
         let options = &self.inner.options;
         let changed = || self.inner.hooks.phone_sound_changed();
@@ -1266,6 +1323,21 @@ impl<M: Machine> Handler for Controller<M> {
             }
             std::thread::sleep(left.min(self.inner.options.mixer_look));
         }
+    }
+
+    fn song_wait(
+        &self,
+        _phone: Fingerprint,
+        seen: u64,
+        timeout: Duration,
+        gone: &dyn Fn() -> bool,
+    ) -> Option<Option<SongNow>> {
+        let (players, times) = (self.players(), &self.inner.options.song);
+        self.inner.machine.has_song().then(|| self.inner.songs.wait(&players, times, seen, timeout, gone))
+    }
+
+    fn song_picture(&self, _phone: Fingerprint, id: &str) -> Option<Picture> {
+        self.inner.songs.picture(id)
     }
 }
 

@@ -13,6 +13,7 @@ use serde_json::Value;
 use crate::identity::{Fingerprint, Identity};
 use crate::pad::{PadFrame, PadReply, PadState, Parts, LEAVE, MOST_UNANSWERED, SILENCE};
 use crate::pairing::PairCode;
+use crate::song::{self, Picture, Pieces, Song, SongNow, PICTURE_PART};
 use crate::store::{clean_name, clean_text};
 use crate::timed::Timed;
 use crate::types::{
@@ -595,9 +596,61 @@ impl Session {
     /// As [`Self::media_report`], with the battery: also send this when only the
     /// battery changed.
     pub fn report(&mut self, media: PhoneMedia, battery: Option<Battery>) -> Result<(), LinkError> {
-        match self.request(Request::MediaReport { media, battery })? {
+        self.report_song(media, battery, None)
+    }
+
+    /// As [`Self::report`], with what plays: also send this when only the song changed.
+    pub fn report_song(
+        &mut self,
+        media: PhoneMedia,
+        battery: Option<Battery>,
+        song: Option<Song>,
+    ) -> Result<(), LinkError> {
+        match self.request(Request::MediaReport { media, battery, song: song.and_then(Song::clean) })? {
             Response::Media { .. } => Ok(()),
             _ => Err(LinkError::Protocol),
+        }
+    }
+
+    /// Give the PC the picture of the song it was told. Only when it has asked for it
+    /// ([`MediaAction::SongPicture`]).
+    pub fn phone_picture(&mut self, picture: &Picture) -> Result<(), LinkError> {
+        let mut from = 0;
+        while let Some(part) = picture.part(from) {
+            from += PICTURE_PART as u32;
+            match self.request(Request::PhonePicture { part })? {
+                Response::Media { .. } => {}
+                _ => return Err(LinkError::Protocol),
+            }
+        }
+        Ok(())
+    }
+
+    /// What the PC plays, once that is not what `seen` stands for (0: now). `None` after
+    /// `secs` seconds without a change. Only when its state says `song`. The text is made
+    /// fit to show.
+    pub fn song_wait(&mut self, secs: u32, seen: u64) -> Result<Option<SongNow>, LinkError> {
+        let limit = REPLY_TIMEOUT + Duration::from_secs(u64::from(secs));
+        match self.request_within(Request::SongWait { secs, seen }, limit)? {
+            Response::Song { now } => Ok(now.map(|now| SongNow { song: now.song.and_then(Song::clean), ..now })),
+            _ => Err(LinkError::Protocol),
+        }
+    }
+
+    /// The picture of that song; `None` when the PC has it no more.
+    pub fn song_picture(&mut self, id: &str) -> Result<Option<Picture>, LinkError> {
+        let (mut parts, mut from) = (song::Parts::default(), 0);
+        loop {
+            let part = match self.request(Request::SongPicture { id: id.into(), from })? {
+                Response::SongPicture { part } => part,
+                _ => return Err(LinkError::Protocol),
+            };
+            let Some(part) = part.filter(|p| p.id == id && p.from == from) else { return Ok(None) };
+            match parts.add(&part) {
+                Pieces::More(next) => from = next,
+                Pieces::Whole(picture) => return Ok(Some(picture)),
+                Pieces::Bad => return Ok(None),
+            }
         }
     }
 

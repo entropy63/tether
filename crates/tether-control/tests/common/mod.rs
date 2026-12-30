@@ -14,12 +14,14 @@ use tether_control::admin::{attend, Act, AdminInput, Around, Line, Link, Own, St
 use tether_control::heat::{CpuHeat, DriverIs, Place, READ};
 use tether_control::net::Adapter;
 use tether_control::{
-    AppShell, Contact, Controller, Hooks, Machine, Options, Pad, PadDriver, PadError, Scale, SoundSession, StartApp,
+    AppShell, Contact, Controller, Hooks, Machine, Options, Pad, PadDriver, PadError, Scale, SongSource, SoundSession,
+    StartApp,
 };
 use tether_link::client::{self, LinkError, PcRecord};
 use tether_link::pad::PadState;
 use tether_link::screen::{ListedSize, ScreenAsk, ScreenNo, ScreenSizes, ScreenSource};
 use tether_link::server::{Server, ServerOptions};
+use tether_link::song::{Picture, Song};
 use tether_link::types::{AudioOutput, Blocked, Key, Mic, Modifier, MouseButton, PadNo, Stats};
 use tether_link::{Command, CommandError, Fingerprint, Identity, PhoneStore, Projection, Session};
 
@@ -51,6 +53,8 @@ pub struct Pc {
     pub stats: Stats,
     /// Readings running now, and the most that ever ran together.
     pub reading: (u32, u32),
+    /// How often it was read.
+    pub reads: u32,
     /// While set, reading the volume does not return.
     pub volume_stuck: bool,
     pub volume: Option<(u8, bool)>,
@@ -65,6 +69,8 @@ pub struct Pc {
     /// The sound sessions of the mixer; `None`: this PC has no mixer.
     pub sessions: Option<Vec<SoundSession>>,
     pub sound_reads: u32,
+    /// The players; `None`: this PC cannot tell what it plays.
+    pub players: Option<Players>,
     pub scales: Vec<Scale>,
     /// The Start menu; `None`: this PC cannot list it.
     pub start_menu: Option<Vec<StartApp>>,
@@ -110,6 +116,7 @@ impl Default for Pc {
             looks: Vec::new(),
             stats: Stats { cpu_percent: Some(12), disk_name: Some("C:".into()), ..Stats::default() },
             reading: (0, 0),
+            reads: 0,
             volume_stuck: false,
             volume: Some((40, false)),
             mute_fails: false,
@@ -119,6 +126,7 @@ impl Default for Pc {
             tv: false,
             signalrgb: true,
             sessions: None,
+            players: None,
             sound_reads: 0,
             start_menu: None,
             hangs: Vec::new(),
@@ -138,6 +146,51 @@ impl Default for Pc {
     }
 }
 
+/// The pretend players of the PC.
+#[derive(Clone, Default)]
+pub struct Players {
+    pub plays: Option<(Song, Option<Picture>)>,
+    /// Goes up with every event.
+    pub events: u64,
+    /// How many listen now, how often one began, and how often it was read.
+    pub listeners: u32,
+    pub begun: u32,
+    pub reads: u32,
+}
+
+struct FakePlayers {
+    pc: FakeMachine,
+    seen: u64,
+}
+
+impl SongSource for FakePlayers {
+    fn read(&mut self) -> Option<(Song, Option<Picture>)> {
+        let mut pc = self.pc.pc();
+        let players = pc.players.as_mut()?;
+        players.reads += 1;
+        self.seen = players.events;
+        players.plays.clone()
+    }
+    fn wait(&mut self, most: Duration) -> bool {
+        let until = Instant::now() + most;
+        while Instant::now() < until {
+            if self.pc.pc().players.as_ref().is_some_and(|p| p.events != self.seen) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        false
+    }
+}
+
+impl Drop for FakePlayers {
+    fn drop(&mut self) {
+        if let Some(players) = &mut self.pc.pc().players {
+            players.listeners -= 1;
+        }
+    }
+}
+
 #[derive(Clone, Default)]
 pub struct FakeMachine(Arc<Mutex<Pc>>, pub AdminInput, pub CpuHeat);
 
@@ -148,6 +201,13 @@ impl FakeMachine {
     fn note(&self, what: impl Into<String>) -> Result<(), CommandError> {
         self.pc().done.push(what.into());
         Ok(())
+    }
+    /// The PC plays this from now on.
+    pub fn plays(&self, what: Option<(Song, Option<Picture>)>) {
+        let mut pc = self.pc();
+        let players = pc.players.get_or_insert_default();
+        players.plays = what;
+        players.events += 1;
     }
     /// Does not return while one of these hangs.
     fn hang(&self, names: &[&str]) {
@@ -402,6 +462,20 @@ impl Machine for FakeMachine {
         self.hang(&["shell"]);
         Some(Box::new(FakeShell(self.clone())))
     }
+    fn has_song(&self) -> bool {
+        self.pc().players.is_some()
+    }
+    fn song_source(&self) -> Option<Box<dyn SongSource>> {
+        let mut pc = self.pc();
+        let players = pc.players.as_mut()?;
+        players.listeners += 1;
+        players.begun += 1;
+        Some(Box::new(FakePlayers { pc: self.clone(), seen: 0 }))
+    }
+    fn previous_track(&self) -> Result<(), CommandError> {
+        self.has_song().then_some(()).ok_or(CommandError::Unavailable)?;
+        self.note("previous")
+    }
     fn has_mixer(&self) -> bool {
         self.pc().sessions.is_some()
     }
@@ -590,6 +664,7 @@ impl Machine for FakeMachine {
     fn stats(&self) -> Stats {
         {
             let mut pc = self.pc();
+            pc.reads += 1;
             pc.reading.0 += 1;
             pc.reading.1 = pc.reading.1.max(pc.reading.0);
         }

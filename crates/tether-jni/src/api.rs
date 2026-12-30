@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use serde::Serialize;
 use serde_json::json;
 use tether_link::client::{self, Closer, LinkError, PcRecord, Ways};
+use tether_link::song::{Picture, Song};
 use tether_link::types::{Battery, InputEvent, InviteNow, PhoneMedia};
 use tether_link::{wol, Command, Identity, Session};
 
@@ -152,17 +153,44 @@ pub fn wait_watching(handle: i64, secs: u32, seen: u64, paused: bool) -> String 
 
 /// Tell the PC what the phone's media is doing. `media` is
 /// `{"volume":40,"muted":false,"playing":true}`, with the battery in it if known:
-/// `"battery":{"percent":80,"charging":false}`. `ok` is `null`.
+/// `"battery":{"percent":80,"charging":false}`, and with what plays if the PC may know:
+/// `"song":{"title":…,"artist":…,…}` as in [`Song`]. `ok` is `null`.
 pub fn media_report(handle: i64, media: &str) -> String {
     #[derive(serde::Deserialize)]
     struct Report {
         battery: Option<Battery>,
+        song: Option<Song>,
     }
     let (Ok(sound), Ok(report)) = (serde_json::from_str::<PhoneMedia>(media), serde_json::from_str::<Report>(media))
     else {
         return error("invalid");
     };
-    with(handle, |s| s.report(sound, report.battery))
+    with(handle, |s| s.report_song(sound, report.battery, report.song))
+}
+
+/// Give the PC the picture of that song, a JPEG of at most 100,000 bytes. Only when it has
+/// asked for it with `song_picture`. `ok` is `null`.
+pub fn phone_picture(handle: i64, jpeg: &[u8]) -> String {
+    let Some(picture) = Picture::new(jpeg) else { return error("invalid") };
+    with(handle, |s| s.phone_picture(&picture))
+}
+
+/// Blocks up to `secs` seconds. `ok` is `{"rev":…,"song":{…}|null}` once the PC plays
+/// something other than what `seen` stands for, or `null` when nothing changed. Only for a PC
+/// whose state says `song`.
+pub fn song_wait(handle: i64, secs: u32, seen: u64) -> String {
+    with(handle, |s| s.song_wait(secs, seen))
+}
+
+/// The picture of that song as a JPEG. Empty: the PC has it no more, or cannot be reached,
+/// which the next call then says.
+pub fn song_picture(handle: i64, id: &str) -> Vec<u8> {
+    let mut jpeg = Vec::new();
+    with(handle, |s| {
+        jpeg = s.song_picture(id)?.map(|p| p.jpeg().to_vec()).unwrap_or_default();
+        Ok(())
+    });
+    jpeg
 }
 
 /// Blocks up to `secs` seconds. `ok` is a list such as `[{"do":"play_pause"}]`.

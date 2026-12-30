@@ -11,6 +11,7 @@ mod popup;
 mod reading;
 mod screen;
 mod shape;
+mod stats;
 mod sync;
 mod theme;
 mod tray;
@@ -249,6 +250,7 @@ fn main() {
         // A phone pairing code works only while the settings window can be seen.
         .on_window_event(phones::window_event)
         .on_window_event(theme::window_event)
+        .on_window_event(stats::window_event)
         .invoke_handler(tauri::generate_handler![
             commands::get_state,
             commands::window_ready,
@@ -290,7 +292,9 @@ fn main() {
             claude::set_claude,
             #[cfg(windows)]
             claude::cancel_claude_timer,
+            stats::pc_stats,
             tray_view::tray_state,
+            tray_view::tray_picture,
             tray_view::tray_fit,
             tray_view::tray_history,
             tray_view::tray_settings,

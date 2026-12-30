@@ -21,6 +21,7 @@ pub mod pad;
 pub mod pairing;
 pub mod screen;
 pub mod server;
+pub mod song;
 pub mod store;
 mod timed;
 mod tls;

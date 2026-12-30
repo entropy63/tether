@@ -8,6 +8,7 @@
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="black.css">
 <link rel="stylesheet" href="phones.css">
+<link rel="stylesheet" href="stats.css">
 </head>
 <body>
 <header class="tb" data-tauri-drag-region>
@@ -24,6 +25,9 @@
     </button>
     <button type="button" data-page="audio">
       <svg viewBox="0 0 24 24" width="19" height="19"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path d="M15.5 9a4 4 0 0 1 0 6"/><path d="M18 6.5a8 8 0 0 1 0 11"/></svg>Audio
+    </button>
+    <button type="button" data-page="stats">
+      <svg viewBox="0 0 24 24" width="19" height="19"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>Stats
     </button>
     <button type="button" data-page="phones" id="nav-phones">
       <svg viewBox="0 0 24 24" width="19" height="19"><rect x="7" y="3" width="10" height="18" rx="2.5"/><path d="M11 17.5h2"/></svg>Phones
@@ -143,6 +147,14 @@
         <button type="button" class="link" id="refresh">Look again</button>
       </p>
     </section>
+    <section id="page-stats" hidden>
+      <div class="st-live" id="st-live" hidden><span class="dot" id="st-dot"></span><span id="st-live-text"></span></div>
+      <h1>Stats</h1>
+      <p class="st-word" id="st-word">Reading…</p>
+      <div class="st-grid" id="st-grid"></div>
+      <p class="note st-foot">The last minute. Live only while this page is open.<span id="st-uptime"></span></p>
+    </section>
+
     <section id="page-phones" hidden>
       <h1 id="ph-title">Phones</h1>
       <p class="banner-note" id="ph-key" role="status" hidden>The pairing key cannot be opened on this PC, so phones paired before cannot connect. Show a new code and pair your phone again.</p>
@@ -421,5 +433,6 @@
 <script src="app.js"></script>
 <script src="phones.js"></script>
 <script src="claude.js"></script>
+<script src="stats.js"></script>
 </body>
 </html>

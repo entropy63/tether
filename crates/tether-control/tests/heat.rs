@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use common::*;
 use tether_control::heat::{DriverInstall, DriverIs, FetchNo, HeatSays, HeatSwitch, InstallSays, Setup, Shop};
 use tether_link::types::{InputEvent, Key, MouseButton};
-use tether_link::Command;
+use tether_link::{Command, Handler};
 
 const NOW: Duration = Duration::ZERO;
 
@@ -101,4 +101,28 @@ fn only_a_phone_that_asks_for_the_stats_has_the_reader_started() {
     rig.session.stats().unwrap();
     wait_until(|| reader.used() == (1, 1));
     assert_eq!(rig.controller.plain_stats().unwrap().cpu_celsius, None, "not for others either");
+}
+
+/// The page "Stats" on the PC asks the controller as a phone's session does.
+#[test]
+fn the_page_on_the_pc_looks_like_a_phone_and_whoever_shares_its_reading_gets_no_temperature() {
+    let rig = rig();
+    let (switch, reader) = with_switch(&rig);
+    for _ in 0..3 {
+        assert_eq!(rig.controller.stats().unwrap().cpu_celsius, None);
+    }
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!((reader.used(), switch.view().on), ((0, 0), false), "looking turns nothing on");
+    switch.at_start(true);
+    let looked = Instant::now();
+    while rig.controller.stats().unwrap().cpu_celsius != Some(71) {
+        assert!(looked.elapsed() < Duration::from_secs(5));
+    }
+    assert_eq!(reader.used(), (1, 1));
+    // Claude asks while the page's reading runs.
+    let controller = rig.controller.clone();
+    let page = std::thread::spawn(move || controller.stats());
+    wait_until(|| rig.pc.pc().reading.0 == 1);
+    assert_eq!(rig.controller.plain_stats().unwrap().cpu_celsius, None);
+    assert_eq!(page.join().unwrap().unwrap().cpu_celsius, Some(71));
 }

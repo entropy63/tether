@@ -3,6 +3,7 @@
 
 use std::path::Path;
 
+use base64::Engine;
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
 use tether_core::StatusKind;
@@ -43,6 +44,23 @@ pub struct TrayState {
     audio: Audio,
     sync: bool,
     send: Option<FileSend>,
+    song: Option<TraySong>,
+}
+
+/// What the phone shown plays. Of this page only: it is in no other answer, and Claude
+/// is told what [`TrayPhone`] holds.
+#[derive(Serialize)]
+pub struct TraySong {
+    title: String,
+    artist: String,
+    playing: bool,
+    /// As of now: the page counts on from it.
+    position_ms: Option<u64>,
+    length_ms: Option<u64>,
+    speed: u16,
+    picture: Option<String>,
+    /// That picture can be had with `tray_picture`.
+    here: bool,
 }
 
 #[tauri::command(async)]
@@ -65,6 +83,18 @@ pub fn tray_state(handle: AppHandle, app: State<'_, App>, id: Option<String>) ->
             there: to.map_or(phone.connected, |d| d.connected),
         }
     });
+    let song = Fingerprint::from_hex(&phone.id).and_then(|id| handle.try_state::<Phones>()?.song_of(id)).map(
+        |(song, picture)| TraySong {
+            title: song.title,
+            artist: song.artist,
+            playing: song.playing,
+            position_ms: song.position_ms,
+            length_ms: song.length_ms,
+            speed: song.speed,
+            picture: song.picture,
+            here: picture.is_some(),
+        },
+    );
     TrayState {
         phone,
         audio: Audio {
@@ -76,7 +106,16 @@ pub fn tray_state(handle: AppHandle, app: State<'_, App>, id: Option<String>) ->
         },
         sync: settings.clipboard.sync,
         send,
+        song,
     }
+}
+
+/// The picture of the song shown, for an `img`. `None`: it plays something else by now.
+#[tauri::command(async)]
+pub fn tray_picture(phones: State<'_, Phones>, id: String, picture: String) -> Option<String> {
+    let (_, now) = phones.song_of(Fingerprint::from_hex(&id)?)?;
+    let now = now.filter(|p| p.id() == picture)?;
+    Some(format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(now.jpeg())))
 }
 
 #[tauri::command]

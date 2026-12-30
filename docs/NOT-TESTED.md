@@ -590,3 +590,69 @@ real video surface. Only the real PC and tablet show:
 - Full screen on a tablet held upright: Android does not let an app turn a large screen, so the picture
   has black above and below it.
 - The bar on another virtual desktop of Windows: Tether counts it as visible there. Pictures go on.
+
+## The new Stats page (phone, tablet, and the page "Stats" on the PC)
+
+The history, the limits for hot, every layout and both pages ran against pretend PCs and a clock of the
+tests' own. The page on the PC ran in Chromium, not in Tether's own window. Only real devices show:
+
+- The settings window itself: open Stats, minimize it, wait, bring it back. The lines must have a gap for
+  that time, and "Live" must come back within about a second. The same after Win+D and after a lock.
+  Windows does not tell Tether when another window merely covers it: the readings go on then.
+- That the page and a phone watch at the same time, both "Live": they share one reading.
+- With the processor's temperature on: that the reader starts when the page is opened, and is gone from
+  Task Manager about half a minute after the page is left or the window is minimized. With it off:
+  "Temperature not available", and nothing starts.
+- What the page costs on the PC, with an old graphics card too, and what an hour of Stats costs the phone's
+  battery. Nothing moves between two readings.
+- Real pace: over Tailscale a reading can take longer than on the home network. Up to 5 seconds between
+  two are joined, more is a gap.
+- "Hot" (processor from 85, graphics from 83) and "Very hot" (95 and 92) with a real load: whether it
+  comes too often on this PC.
+- The tablet in split screen and while it is turned: the minute has to stay, the columns change.
+- TalkBack on the phone and Narrator on the PC reading a card: its name, the percentage, and for the graph
+  only the most of the last minute.
+
+## The song that plays, with its picture (after PC 0.16.0 and phone 0.12.0)
+
+Both ways ran on the real link with pretend players on the PC and on the phone. Windows' own picture
+decoder was tried with made pictures, the phone's row and its service only in Android's test copies.
+No real player was listened to, played or paused. To see what this PC would tell a phone, without
+touching anything: `cargo run -p tether-control --example song-probe -- 30`. It writes the names to
+that window only. Only a real PC and phone show:
+
+- Which players tell Windows what they play, whether their pictures come through, and how soon after a
+  change. Some send the title first and the picture a moment later.
+- Whether each player's place in the song is right: a few say where they are only now and then. A jump
+  of more than 1.5 seconds is told, a smaller one is not.
+- A browser with several tabs: Tether shows the one that Windows calls the current one, the same that
+  the media keys go to.
+- That Android lets Tether read the song after "Notification access" is given, on a phone where Tether
+  did not come from a store: Android 13 and later may first say "Restricted setting".
+- That it goes on after the service has let go of Android at once, after a restart of the phone and
+  after an update of Tether. By Android's source the permission is enough. If it is not, the song stays
+  away from the PC, and nothing else changes.
+- That Android calls Tether when the permission is taken away while a song plays. If it did not, the PC
+  would forget the song at the next change of the sound.
+- What Android's page says of Tether: every kind of notification should be off there and not to be
+  turned on.
+- Phone players that hand over only the address of a picture, not the picture: then the PC shows none.
+- How the small window looks and feels over a real picture, and TalkBack and Narrator reading the time.
+- How much battery it takes on the phone while the PC is on: per change of the song one small picture is
+  made (some 10 ms), and nothing in between.
+
+## Edit Home (phone, after 0.12.0)
+
+Moving, resizing, removing and putting back ran under a pretend finger, a pretend keyboard and the actions
+a screen reader calls, at the sizes of a phone and a tablet. Only a real device shows:
+
+- How dragging feels: holding a box, the short buzz when it is lifted and at every new place, the page moving
+  along at its upper and lower edge, and whether it stays smooth on the phone and on the tablet.
+- Holding a box's title or empty part on Home: that it is found, and that nobody opens Edit Home by accident
+  while scrolling or while resting a finger.
+- The red minus at the left edge of the screen, beside Android's own back gesture.
+- TalkBack: reading a box, its actions (move up, move down, make small or wide, remove), and where it goes on
+  after a box was removed.
+- A real keyboard: Tab from box to box, the arrows and Delete.
+- Turning the device, split screen and DeX while editing: below 640 dp Home is one column, from there two, each
+  with an arrangement of its own.

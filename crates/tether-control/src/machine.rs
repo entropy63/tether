@@ -3,6 +3,7 @@ use tether_link::{CommandError, Projection};
 
 use crate::net::Adapter;
 use crate::pad::{Pad, PadDriver};
+use crate::song::SongSource;
 
 /// The display scale of one screen, by its corner on the desktop.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -155,6 +156,18 @@ pub trait Machine: Send + Sync + 'static {
     /// PC. Never waits: see [`crate::heat`]. Asking is what has it read.
     fn cpu_celsius(&self) -> Option<i16> {
         None
+    }
+
+    /// Whether this PC can tell the song it plays, and go to the one before it.
+    fn has_song(&self) -> bool {
+        false
+    }
+    /// Its players, for the thread this is called on. Asked only while a phone wants to know.
+    fn song_source(&self) -> Option<Box<dyn SongSource>> {
+        None
+    }
+    fn previous_track(&self) -> Result<(), CommandError> {
+        Err(CommandError::Unavailable)
     }
 
     /// Whether this PC can list and change each app's volume.

@@ -4,6 +4,7 @@
 mod adapters;
 mod adlx;
 pub mod admin;
+mod art;
 mod audio;
 mod com;
 mod display;
@@ -21,6 +22,7 @@ pub mod setup;
 pub mod shape;
 mod shell;
 mod signal_window;
+mod song;
 mod start_menu;
 mod stats;
 
@@ -35,6 +37,7 @@ use crate::heat::CpuHeat;
 use crate::machine::{AppShell, Contact, Machine, Scale, SoundSession};
 use crate::net::Adapter;
 use crate::pad::{Pad, PadDriver};
+use crate::song::SongSource;
 
 pub use adapters::public_network;
 pub use input::run_as_administrator;
@@ -184,6 +187,15 @@ impl Machine for SystemMachine {
     }
     fn cpu_celsius(&self) -> Option<i16> {
         self.heat.look()
+    }
+    fn has_song(&self) -> bool {
+        true
+    }
+    fn song_source(&self) -> Option<Box<dyn SongSource>> {
+        Some(Box::new(song::Players::new()?))
+    }
+    fn previous_track(&self) -> Result<(), CommandError> {
+        audio::media_key(audio::MediaKey::Previous)
     }
     fn has_mixer(&self) -> bool {
         true

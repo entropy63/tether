@@ -39,6 +39,15 @@ object Native {
     /** Blocks. The PC's volume mixer once it differs from the list `seen`. */
     external fun mixerWait(handle: Long, secs: Int, seen: Long): String
 
+    /** Blocks. What the PC plays once it is not what `seen` stands for. See docs/song.md. */
+    external fun songWait(handle: Long, secs: Int, seen: Long): String
+
+    /** Its picture, a small JPEG; empty when the PC plays something else by now. */
+    external fun songPicture(handle: Long, id: String): ByteArray?
+
+    /** The picture of what the phone plays, once the PC has asked for it. */
+    external fun phonePicture(handle: Long, jpeg: ByteArray): String
+
     /** A code for another device: a secret, and over with this connection. */
     external fun invite(handle: Long): String
 

@@ -32,6 +32,8 @@ import app.tether.phone.link.InviteFeed
 import app.tether.phone.link.LinkInvitePort
 import app.tether.phone.link.LinkMixerPort
 import app.tether.phone.link.MixerFeed
+import app.tether.phone.link.LinkSongPort
+import app.tether.phone.link.SongFeed
 import app.tether.phone.link.AndroidNetwork
 import app.tether.phone.link.AndroidTailscale
 import app.tether.phone.link.Dialer
@@ -95,6 +97,12 @@ class TetherApp : Application() {
     /** For one opening of the PC's volume mixer. */
     fun mixerFeed() = MixerFeed(
         LinkMixerPort(link, store, AndroidNetwork(this)) { hasLocalNetwork(this) },
+    )
+
+    /** What the PC plays, for one visit to Home. */
+    fun songFeed() = SongFeed(
+        LinkSongPort(link, store, AndroidNetwork(this)) { hasLocalNetwork(this) },
+        SystemClock::elapsedRealtime,
     )
 
     /** For one code that another device scans. */

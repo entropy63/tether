@@ -84,6 +84,9 @@ data class SettingsUi(
     val widgetsPlaced: Int = 0,
     val smallWidgets: List<PlacedSmall> = emptyList(),
     val pcSound: Boolean = true,
+    /** The person wants the PC to show the song, and whether Android lets it. */
+    val pcSong: Boolean = false,
+    val songAllowed: Boolean = false,
     /** What Android answered to the last "Add". */
     val tileSaid: String? = null,
     /** Away addresses the PC has named, and one entered by hand. */
@@ -94,6 +97,8 @@ data class SettingsUi(
     val helperSaid: HelperSaid? = null,
     /** `null` hides the tile. */
     val addDevice: AddDevice? = null,
+    /** The box "Sound" on Home. */
+    val wideSound: Boolean = false,
 )
 
 class SettingsActions(
@@ -112,10 +117,13 @@ class SettingsActions(
     val addSmall: (SmallKind, List<WidgetButton>) -> Boolean = { _, _ -> false },
     val changeSmall: (Int, List<WidgetButton>) -> Unit = { _, _ -> },
     val pcSound: (Boolean) -> Unit = {},
+    val pcSong: (Boolean) -> Unit = {},
     val addTile: (QuickTile) -> Unit = {},
     val saveAway: (String) -> Unit = {},
     val saveHelper: (String) -> Unit = {},
     val addDevice: () -> Unit = {},
+    val editHome: () -> Unit = {},
+    val wideSound: (Boolean) -> Unit = {},
 )
 
 @Composable
@@ -140,6 +148,8 @@ fun SettingsScreen(ui: SettingsUi, actions: SettingsActions, modifier: Modifier 
                 }
             }
 
+            HomeTile(ui.wideSound, actions.editHome, actions.wideSound)
+
             Tile(Modifier.fillMaxWidth(), padding = PaddingValues(0.dp)) {
                 SwitchRow("Sync with PC", "Copies appear on both devices.", ui.sync, actions.sync)
                 Divider()
@@ -148,6 +158,8 @@ fun SettingsScreen(ui: SettingsUi, actions: SettingsActions, modifier: Modifier 
                     if (ui.sync) "Play, pause, skip and volume." else "Works only while Sync with PC is on.",
                     ui.pcSound, actions.pcSound,
                 )
+                Divider()
+                SongRow(ui, actions.pcSong)
                 Divider()
                 SwitchRow(
                     "Show passwords as dots",
@@ -264,8 +276,27 @@ internal fun ThemeTile(chosen: ThemeChoice, choose: (ThemeChoice) -> Unit) {
     }
 }
 
+/** On only once Android allows it too: that is given on a page of its own. */
 @Composable
-private fun SwitchRow(title: String, why: String, on: Boolean, change: (Boolean) -> Unit) {
+private fun SongRow(ui: SettingsUi, change: (Boolean) -> Unit) = SwitchRow(
+    "Show the song on your PC",
+    (if (ui.sync && ui.pcSound) "" else "Works only while the two switches above are on. ") +
+        "Android calls this notification access. Tether uses it only for the song's name and picture " +
+        "and reads no notifications.",
+    ui.pcSong && ui.songAllowed, change,
+    help = if (!ui.pcSong || ui.songAllowed) null else "Not allowed yet. If Android says “Restricted setting”: " +
+        "open App info, tap the three dots, then Allow restricted settings.",
+)
+
+@Composable
+private fun SwitchRow(
+    title: String,
+    why: String,
+    on: Boolean,
+    change: (Boolean) -> Unit,
+    /** What to do when it did not come on. */
+    help: String? = null,
+) {
     val colors = LocalColors.current
     Row(
         Modifier
@@ -278,12 +309,13 @@ private fun SwitchRow(title: String, why: String, on: Boolean, change: (Boolean)
         Column(Modifier.weight(1f)) {
             Label(title, inter(14f, 650))
             Label(why, inter(12f, 450), Modifier.padding(top = 2.dp), colors.muted)
+            if (help != null) Label(help, inter(12f, 550), Modifier.padding(top = 4.dp), colors.warn)
         }
         SwitchKnob(on)
     }
 }
 
 @Composable
-private fun Divider() {
+internal fun Divider() {
     Box(Modifier.padding(horizontal = 16.dp).fillMaxWidth().height(1.dp).background(LocalColors.current.line))
 }

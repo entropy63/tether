@@ -38,6 +38,7 @@ import app.tether.phone.link.Link
 import app.tether.phone.link.Network
 import app.tether.phone.ui.hasLocalNetwork
 import app.tether.phone.sound.AndroidSoundDevice
+import app.tether.phone.sound.AndroidSongDevice
 import app.tether.phone.sound.LinkSoundPort
 import app.tether.phone.sound.SoundDevice
 import app.tether.phone.sound.SoundLoop
@@ -151,6 +152,7 @@ class ClipboardEngine(
         target = ::ringTarget,
         stamp = ::ringStamp,
         allowed = { app.settings.prefs.value.let { it.sync && it.pcSound } },
+        songs = AndroidSongDevice(app) { app.settings.prefs.value.pcSong },
     )
 
     // The service's life and the log access, all on the main thread.
@@ -730,6 +732,8 @@ class ClipboardEngine(
     override fun setPcSound(on: Boolean) {
         if (!on) sounds.stop() else if (serving) sounds.start()
     }
+
+    override fun songChanged() = sounds.songChanged()
 
     override fun pairingChanged() {
         io.launch {

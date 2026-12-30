@@ -2,7 +2,6 @@ package app.tether.phone.ui.home
 
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -10,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -45,9 +45,11 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -57,6 +59,7 @@ import androidx.compose.ui.unit.em
 import app.tether.phone.R
 import app.tether.phone.link.Command
 import app.tether.phone.link.Projection
+import app.tether.phone.link.SongUi
 import app.tether.phone.link.TimerAction
 import app.tether.phone.link.TimerState
 import app.tether.phone.ui.Button
@@ -93,13 +96,47 @@ class HomeActions(
     /** The page with the PC's apps. */
     val apps: () -> Unit = {},
     val gamepad: () -> Unit = {},
+    /** "Edit Home". */
+    val edit: () -> Unit = {},
 )
+
+/** What opens over Home. */
+internal enum class HomeSheet { TvMode, Outputs, Projection, Timer }
+
+/** What the boxes do. On "Edit Home" they get an empty one of these: nothing there can reach the PC. */
+internal class BoxActions(
+    val run: (Command) -> Unit = {},
+    /** For the power buttons, some of which ask first. */
+    val ask: (Command) -> Unit = {},
+    val wake: () -> Unit = {},
+    val mixer: () -> Unit = {},
+    val apps: () -> Unit = {},
+    val gamepad: () -> Unit = {},
+    val open: (HomeSheet) -> Unit = {},
+)
+
+/** What the timer needs to say how it goes. */
+internal class HomeClock(val now: () -> Long, val wall: () -> Long)
+
+/** A page at least this wide has two columns of boxes. */
+private val TWO_COLUMNS = 640.dp
+
+/** By the window and not by the device: a phone on its side can be wide enough too. */
+@Composable
+internal fun homeColumns(): Int =
+    if (with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() } >= TWO_COLUMNS) 2 else 1
+
+@Composable
+internal fun homeSight(ui: HomeUi): Sight = Sight(ui.boxes, large = LocalDensity.current.fontScale > 1.3f)
 
 /** How far a title and the link beside it grow with the size of the text. */
 private const val BESIDE = 1.15f
 
+/** Between two boxes. */
+internal val GAP = 10.dp
+
 /** Opacity of anything that cannot be used now. */
-private const val FADED = 0.42f
+internal const val FADED = 0.42f
 
 @Composable
 fun HomeScreen(
@@ -113,12 +150,14 @@ fun HomeScreen(
     phoneName: String = "",
     notice: String? = null,
     scroll: ScrollState = rememberScrollState(),
+    layouts: HomeLayouts = HomeLayouts(),
+    /** What the PC plays, see [rememberPcSong]. */
+    song: SongUi? = null,
 ) {
     val colors = LocalColors.current
     // The command waiting for "are you sure".
     var asking by rememberSaveable { mutableStateOf<String?>(null) }
-    var tvOpen by rememberSaveable { mutableStateOf(false) }
-    var outputsOpen by rememberSaveable { mutableStateOf(false) }
+    var open by rememberSaveable { mutableStateOf<HomeSheet?>(null) }
     fun ask(command: Command) {
         if (confirmationFor(command, ui.pcName) == null) {
             actions.run(command)
@@ -148,45 +187,31 @@ fun HomeScreen(
                     Label("To reach your PC from here, add its Tailscale address in Settings, under Away from home.", inter(14f, 550))
                 }
             }
-            Power(ui, actions.wake, ::ask)
-            val dim = if (ui.enabled) 1f else FADED
-            Row(Modifier.height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Sound(ui, actions.run, actions.mixer, Modifier.weight(1f).fillMaxHeight().alpha(dim))
-                if (ui.outputs.isNotEmpty()) {
-                    Outputs(ui, actions.run, { outputsOpen = true }, Modifier.weight(1f).fillMaxHeight().alpha(dim))
-                }
+            val layout = layouts.of(homeColumns())
+            val sight = homeSight(ui)
+            val boxes = BoxActions(
+                actions.run, ::ask, actions.wake, actions.mixer, actions.apps, actions.gamepad, open = { open = it },
+            )
+            val times = HomeClock(clock, wallTime)
+            if (layout.columns.indices.all { layout.rows(it, sight).isEmpty() }) {
+                Notice("All boxes are removed.", "Edit Home", actions.edit)
             }
-            if (ui.projectionShown) Projections(ui, actions.run, Modifier.alpha(dim))
-            if (ui.lights != null || ui.tvMode != null) {
-                Row(Modifier.height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    ui.lights?.let { lights ->
-                        HalfSwitch(
-                            "Lights", R.drawable.ic_bulb, 22.dp, lights, ui.enabled, highlight = false,
-                            modifier = Modifier.weight(1f).fillMaxHeight().alpha(dim),
-                        ) { actions.run(Command.SetLights(it)) }
-                    }
-                    ui.tvMode?.let { tv ->
-                        HalfSwitch(
-                            "TV mode", R.drawable.ic_tv, 24.dp, tv, ui.enabled, highlight = tv.on == true,
-                            modifier = Modifier.weight(1f).fillMaxHeight().alpha(dim),
-                            options = ui.tvOptions?.let { { tvOpen = true } },
-                            warning = if (ui.tvOptions?.soundMissing == true) "Sound not found" else null,
-                        ) { actions.run(Command.SetTvMode(it)) }
+            Row(horizontalArrangement = Arrangement.spacedBy(GAP)) {
+                layout.columns.indices.forEach { column ->
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(GAP)) {
+                        layout.rows(column, sight).forEach { row ->
+                            key(row.boxes.first()) {
+                                BoxRow(row, layout) { box, wide, its ->
+                                    HomeBoxView(
+                                        box, wide, row.whole, ui, song, boxes, phoneName, times,
+                                        its.holding(actions.edit),
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
-            ui.phoneSound?.let { sound ->
-                PhoneSound(sound, ui.enabled, phoneName, Modifier.alpha(dim)) {
-                    actions.run(Command.SetPhoneAudioPaused(it))
-                }
-            }
-            val timer = ui.timer
-            if (timer != null) {
-                TimerWaiting(timer, ui.stateAt, clock, wallTime) { actions.run(Command.CancelTimer) }
-            } else {
-                TimerSetup(ui.enabled, Modifier.alpha(dim), actions.run)
-            }
-            Pages(ui, Modifier.alpha(dim), actions)
         }
 
         val headerGone = with(LocalDensity.current) { 50.dp.roundToPx() }
@@ -212,25 +237,59 @@ fun HomeScreen(
         }
     }
 
-    if (tvOpen) {
+    if (open == HomeSheet.TvMode) {
         val tv = ui.tvOptions
         // Gone when the PC is: nothing could be saved.
         if (tv == null) {
-            LaunchedEffect(Unit) { tvOpen = false }
+            LaunchedEffect(Unit) { open = null }
         } else {
-            Sheet(onDismiss = { tvOpen = false }) { TvContent(tv) { actions.run(Command.SetTvSettings(it)) } }
+            Sheet(onDismiss = { open = null }) { TvContent(tv) { actions.run(Command.SetTvSettings(it)) } }
         }
     }
 
-    if (outputsOpen) {
+    if (open == HomeSheet.Outputs) {
         // As above: nothing could be chosen.
         if (!ui.enabled || ui.outputs.isEmpty()) {
-            LaunchedEffect(Unit) { outputsOpen = false }
+            LaunchedEffect(Unit) { open = null }
         } else {
-            Sheet(onDismiss = { outputsOpen = false }) {
+            Sheet(onDismiss = { open = null }) {
                 OutputContent(ui.pcName, ui.outputs) {
-                    outputsOpen = false
+                    open = null
                     actions.run(Command.SetOutput(it.id))
+                }
+            }
+        }
+    }
+
+    if (open == HomeSheet.Projection) {
+        if (!ui.enabled || !ui.projectionShown) {
+            LaunchedEffect(Unit) { open = null }
+        } else {
+            Sheet(onDismiss = { open = null }) {
+                Label("Projection", inter(20f, 700), Modifier.padding(bottom = 16.dp))
+                ProjectionChoices(ui) {
+                    open = null
+                    actions.run(it)
+                }
+            }
+        }
+    }
+
+    if (open == HomeSheet.Timer) {
+        if (!ui.enabled) {
+            LaunchedEffect(Unit) { open = null }
+        } else {
+            Sheet(onDismiss = { open = null }) {
+                fun done(command: Command) {
+                    open = null
+                    actions.run(command)
+                }
+                val timer = ui.timer
+                if (timer == null) {
+                    Label("Timer", inter(20f, 700), Modifier.padding(bottom = 16.dp))
+                    TimerChoices(enabled = true, ::done)
+                } else {
+                    TimerGoes(timer, ui.stateAt, HomeClock(clock, wallTime)) { done(Command.CancelTimer) }
                 }
             }
         }
@@ -252,6 +311,82 @@ fun HomeScreen(
                 },
             )
         }
+    }
+}
+
+/** One or two boxes beside each other. */
+@Composable
+private fun BoxRow(row: HomeRow, layout: HomeLayout, box: @Composable (HomeBox, Boolean, Modifier) -> Unit) {
+    val one = row.boxes.first()
+    if (layout.isWide(one)) {
+        box(one, true, Modifier.fillMaxWidth())
+        return
+    }
+    Row(Modifier.height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(GAP)) {
+        row.boxes.forEach { key(it) { box(it, false, Modifier.weight(1f).fillMaxHeight()) } }
+        // Alone it keeps its half.
+        if (row.boxes.size == 1 && !row.whole) Spacer(Modifier.weight(1f))
+    }
+}
+
+/** A box as it is on Home, in the size it has there. */
+@Composable
+internal fun HomeBoxView(
+    box: HomeBox,
+    wide: Boolean,
+    /** It has the row to itself. */
+    whole: Boolean,
+    ui: HomeUi,
+    song: SongUi?,
+    actions: BoxActions,
+    phoneName: String,
+    clock: HomeClock,
+    modifier: Modifier,
+) {
+    val dim = modifier.alpha(if (ui.enabled) 1f else FADED)
+    when (box) {
+        // Its buttons fade one by one: Wake works without the PC.
+        HomeBox.Power -> Power(ui, wide, actions.wake, actions.ask, modifier)
+        HomeBox.Sound -> SoundBox(wide, ui, song, actions.run, actions.mixer, clock.now, dim)
+        HomeBox.Output -> Outputs(ui, wide, actions.run, { actions.open(HomeSheet.Outputs) }, dim)
+        HomeBox.Projection -> {
+            if (wide) Projections(ui, actions.run, dim) else SmallProjection(ui, dim) { actions.open(HomeSheet.Projection) }
+        }
+        HomeBox.Lights -> ui.lights?.let { lights ->
+            HalfSwitch("Lights", R.drawable.ic_bulb, 22.dp, lights, ui.enabled, highlight = false, dim) {
+                actions.run(Command.SetLights(it))
+            }
+        }
+        HomeBox.TvMode -> ui.tvMode?.let { tv ->
+            HalfSwitch(
+                "TV mode", R.drawable.ic_tv, 24.dp, tv, ui.enabled, highlight = tv.on == true, dim,
+                options = ui.tvOptions?.let { { actions.open(HomeSheet.TvMode) } },
+                warning = if (ui.tvOptions?.soundMissing == true) "Sound not found" else null,
+            ) { actions.run(Command.SetTvMode(it)) }
+        }
+        HomeBox.PhoneSound -> ui.phoneSound?.let { sound ->
+            fun pause(on: Boolean) = actions.run(Command.SetPhoneAudioPaused(on))
+            if (wide) {
+                PhoneSound(sound, ui.enabled, phoneName, dim, ::pause)
+            } else {
+                HalfSwitch(
+                    "Pause phone sound", R.drawable.ic_phone, 24.dp, sound, ui.enabled, highlight = false, dim,
+                    short = "Pause sound", onChange = ::pause,
+                )
+            }
+        }
+        HomeBox.Timer -> {
+            val timer = ui.timer
+            when {
+                !wide -> SmallTimer(ui, clock, modifier) { actions.open(HomeSheet.Timer) }
+                timer != null -> TimerWaiting(timer, ui.stateAt, clock, modifier) { actions.run(Command.CancelTimer) }
+                else -> TimerSetup(ui.enabled, dim, actions.run)
+            }
+        }
+        HomeBox.Apps ->
+            PageTile("Open an app", R.drawable.ic_apps, "open an app", ui.enabled, whole, dim, actions.apps)
+        HomeBox.Gamepad ->
+            PageTile("Gamepad", R.drawable.ic_gamepad, "gamepad tile", ui.enabled, whole, dim, actions.gamepad)
     }
 }
 
@@ -302,36 +437,51 @@ private fun Notice(text: String, action: String, onClick: () -> Unit) {
 }
 
 @Composable
-private fun Power(ui: HomeUi, wake: () -> Unit, run: (Command) -> Unit) {
+private fun Power(ui: HomeUi, wide: Boolean, wake: () -> Unit, run: (Command) -> Unit, modifier: Modifier) {
     val colors = LocalColors.current
-    Tile(Modifier.fillMaxWidth()) {
+    @Composable
+    fun RowScope.onPc(label: String, icon: Int, command: Command, ink: Color = colors.text) {
+        PowerButton(label, icon, colors.raise, ink, ui.enabled, Modifier.weight(1f)) { run(command) }
+    }
+    @Composable
+    fun RowScope.first() {
+        val style = ui.wake
+        // Two buttons and not one that changes: a finger that is down as the PC comes or
+        // goes presses neither.
+        if (style == null) {
+            onPc("Shut down", R.drawable.ic_power, Command.ShutDown, colors.danger)
+        } else {
+            val solid = style == WakeStyle.Solid
+            PowerButton(
+                "Wake", R.drawable.ic_bolt,
+                fill = if (solid) colors.accent else Color.Transparent,
+                ink = if (solid) colors.onAccent else colors.muted,
+                enabled = style != WakeStyle.Disabled,
+                Modifier
+                    .weight(1f)
+                    .then(if (solid) Modifier else Modifier.dashedBorder(colors.line, 12.dp)),
+                wake,
+            )
+        }
+        onPc("Sleep", R.drawable.ic_sleep, Command.Sleep)
+    }
+    @Composable
+    fun RowScope.rest() {
+        onPc("Restart", R.drawable.ic_restart, Command.Restart)
+        onPc("Lock", R.drawable.ic_lock, Command.Lock)
+    }
+    Tile(modifier) {
         TileTitle("Power")
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            @Composable
-            fun onPc(label: String, icon: Int, command: Command, ink: Color = colors.text) {
-                PowerButton(label, icon, colors.raise, ink, ui.enabled, Modifier.weight(1f)) { run(command) }
+        if (wide) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                first()
+                rest()
             }
-            val style = ui.wake
-            // Two buttons and not one that changes: a finger that is down as the PC comes or
-            // goes presses neither.
-            if (style == null) {
-                onPc("Shut down", R.drawable.ic_power, Command.ShutDown, colors.danger)
-            } else {
-                val solid = style == WakeStyle.Solid
-                PowerButton(
-                    "Wake", R.drawable.ic_bolt,
-                    fill = if (solid) colors.accent else Color.Transparent,
-                    ink = if (solid) colors.onAccent else colors.muted,
-                    enabled = style != WakeStyle.Disabled,
-                    Modifier
-                        .weight(1f)
-                        .then(if (solid) Modifier else Modifier.dashedBorder(colors.line, 12.dp)),
-                    wake,
-                )
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { first() }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { rest() }
             }
-            onPc("Sleep", R.drawable.ic_sleep, Command.Sleep)
-            onPc("Restart", R.drawable.ic_restart, Command.Restart)
-            onPc("Lock", R.drawable.ic_lock, Command.Lock)
         }
     }
 }
@@ -361,67 +511,9 @@ private fun PowerButton(
     }
 }
 
-@Composable
-private fun Sound(ui: HomeUi, run: (Command) -> Unit, mixer: () -> Unit, modifier: Modifier) {
-    val colors = LocalColors.current
-    Tile(modifier) {
-        LinkedTitle("Sound", "Apps ›", ui.mixerShown, "App volume", "mixer", ui.enabled, mixer)
-        if (ui.volumeShown) {
-            VolumeSlider(ui.volume, ui.enabled, heard = ui.stateAt) { run(Command.SetVolume(it)) }
-        } else {
-            Spacer(Modifier.height(10.dp))
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (ui.muteShown) {
-                MediaButton(
-                    R.drawable.ic_mute, if (ui.muted == true) "Unmute" else "Mute", ui.enabled,
-                    Modifier.weight(1f), selected = ui.muted == true,
-                ) { run(Command.SetMuted(ui.muted != true)) }
-            }
-            MediaButton(R.drawable.ic_pause, "Play or pause", ui.enabled, Modifier.weight(1f), primary = ui.enabled) {
-                run(Command.PlayPause)
-            }
-            MediaButton(R.drawable.ic_next, "Next track", ui.enabled, Modifier.weight(1f)) {
-                run(Command.NextTrack)
-            }
-        }
-        ui.mic?.let { MicButton(it, run) }
-    }
-}
-
-@Composable
-private fun MicButton(ui: MicUi, run: (Command) -> Unit) {
-    val colors = LocalColors.current
-    val shape = RoundedCornerShape(11.dp)
-    val muted = ui.live && ui.mic.muted
-    val ink = if (muted) colors.danger else colors.text
-    Row(
-        Modifier
-            .padding(top = 8.dp)
-            .fillMaxWidth()
-            .heightIn(min = 40.dp)
-            .clip(shape)
-            .background(if (muted) colors.dangerFill else colors.raise)
-            .then(if (muted) Modifier.border(1.5.dp, colors.danger, shape) else Modifier)
-            .clickable(
-                enabled = ui.live, role = Role.Button,
-                onClickLabel = if (muted) "Unmute the microphone" else "Mute the microphone",
-            ) { run(Command.SetMicMuted(!muted)) }
-            .testTag("mic")
-            .padding(horizontal = 8.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Glyph(if (muted) R.drawable.ic_mic_off else R.drawable.ic_mic, 20.dp, ink)
-        // Out of reach it does not say what may no longer be so.
-        val now = if (!ui.live) "Mic" else if (muted) "Mic muted" else "Mic on"
-        TextUpTo { Label(now, inter(13f, 650), color = ink) }
-    }
-}
-
 /** A tile's title, with a link to all the rest on its right while there is more. */
 @Composable
-private fun LinkedTitle(
+internal fun LinkedTitle(
     title: String,
     link: String,
     more: Boolean,
@@ -456,56 +548,27 @@ private fun LinkedTitle(
 }
 
 @Composable
-private fun MediaButton(
-    icon: Int,
-    description: String,
-    enabled: Boolean,
-    modifier: Modifier,
-    primary: Boolean = false,
-    selected: Boolean = false,
-    onClick: () -> Unit,
-) {
-    val colors = LocalColors.current
-    val shape = RoundedCornerShape(11.dp)
-    val fill = when {
-        primary -> colors.accent
-        selected -> colors.selected
-        else -> colors.raise
-    }
-    val ink = when {
-        primary -> colors.onAccent
-        selected -> colors.onSelected
-        else -> colors.text
-    }
-    Box(
-        modifier
-            .height(40.dp)
-            .clip(shape)
-            .background(fill)
-            .then(if (selected) Modifier.border(1.5.dp, colors.accent, shape) else Modifier)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) { Glyph(icon, 20.dp, ink, description) }
-}
-
-@Composable
-private fun Outputs(ui: HomeUi, run: (Command) -> Unit, all: () -> Unit, modifier: Modifier) {
+private fun Outputs(ui: HomeUi, wide: Boolean, run: (Command) -> Unit, all: () -> Unit, modifier: Modifier) {
     Tile(modifier.testTag("outputs")) {
         LinkedTitle(
             "Output", "All ›", ui.outputs.size > ui.outputRows.size, "All sound outputs", "all outputs", ui.enabled, all,
             Modifier.padding(bottom = 10.dp),
         )
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            ui.outputRows.forEach { output ->
-                key(output.id) {
-                    OutputChoice(output, ui.enabled, whole = false) { run(Command.SetOutput(output.id)) }
-                }
+        @Composable
+        fun each(its: Modifier) = ui.outputRows.forEach { output ->
+            key(output.id) {
+                Box(its) { OutputChoice(output, ui.enabled, whole = false) { run(Command.SetOutput(output.id)) } }
             }
+        }
+        if (wide) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { each(Modifier.weight(1f)) }
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { each(Modifier) }
         }
     }
 }
 
-private val projections = listOf(
+internal val projections = listOf(
     Triple(Projection.PcOnly, "PC screen only", R.drawable.ic_monitor),
     Triple(Projection.Duplicate, "Duplicate", R.drawable.ic_duplicate),
     Triple(Projection.Extend, "Extend", R.drawable.ic_extend),
@@ -514,26 +577,31 @@ private val projections = listOf(
 
 @Composable
 private fun Projections(ui: HomeUi, run: (Command) -> Unit, modifier: Modifier) {
-    Tile(modifier.fillMaxWidth()) {
+    Tile(modifier) {
         TileTitle("Projection")
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            projections.chunked(2).forEach { pair ->
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    pair.forEach { (mode, label, icon) ->
-                        Choice(
-                            selected = ui.projection == mode,
-                            onClick = { run(Command.SetProjection(mode)) },
-                            enabled = ui.enabled,
-                            modifier = Modifier.weight(1f),
-                            padding = PaddingValues(horizontal = 4.dp, vertical = 10.dp),
+        ProjectionChoices(ui, run)
+    }
+}
+
+@Composable
+private fun ProjectionChoices(ui: HomeUi, run: (Command) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        projections.chunked(2).forEach { pair ->
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                pair.forEach { (mode, label, icon) ->
+                    Choice(
+                        selected = ui.projection == mode,
+                        onClick = { run(Command.SetProjection(mode)) },
+                        enabled = ui.enabled,
+                        modifier = Modifier.weight(1f),
+                        padding = PaddingValues(horizontal = 4.dp, vertical = 10.dp),
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(5.dp),
                         ) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(5.dp),
-                            ) {
-                                Glyph(icon, 22.dp)
-                                Label(label, inter(11.5f, 600), align = TextAlign.Center)
-                            }
+                            Glyph(icon, 22.dp)
+                            Label(label, inter(11.5f, 600), align = TextAlign.Center)
                         }
                     }
                 }
@@ -542,6 +610,7 @@ private fun Projections(ui: HomeUi, run: (Command) -> Unit, modifier: Modifier) 
     }
 }
 
+/** A box that is one switch, on half a row. */
 @Composable
 private fun HalfSwitch(
     title: String,
@@ -554,6 +623,8 @@ private fun HalfSwitch(
     /** Opens what the switch can be set to do; `null` shows no link. */
     options: (() -> Unit)? = null,
     warning: String? = null,
+    /** What stands there where [title] is too long; a screen reader says all of it. */
+    short: String = title,
     onChange: (Boolean) -> Unit,
 ) {
     val colors = LocalColors.current
@@ -575,7 +646,8 @@ private fun HalfSwitch(
             Column(Modifier.weight(1f)) {
                 TextUpTo {
                     Label(
-                        title, inter(12.5f, 650),
+                        short, inter(12.5f, 650),
+                        if (short == title) Modifier else Modifier.semantics { contentDescription = title },
                         color = if (highlight) colors.onSelected else colors.muted, lines = 2,
                     )
                 }
@@ -613,7 +685,7 @@ private fun PhoneSound(
     onChange: (Boolean) -> Unit,
 ) {
     val colors = LocalColors.current
-    Tile(modifier.fillMaxWidth(), padding = PaddingValues(0.dp)) {
+    Tile(modifier, padding = PaddingValues(0.dp)) {
         Row(
             Modifier
                 .toggleable(
@@ -642,31 +714,7 @@ private fun PhoneSound(
     }
 }
 
-/** What opens a page of its own: as many of them as this PC knows, beside each other. */
-@Composable
-private fun Pages(ui: HomeUi, modifier: Modifier, actions: HomeActions) {
-    val apps: @Composable (Modifier, Boolean) -> Unit = { its, alone ->
-        PageTile("Open an app", R.drawable.ic_apps, "open an app", ui.enabled, alone, its, actions.apps)
-    }
-    val gamepad: @Composable (Modifier, Boolean) -> Unit = { its, alone ->
-        PageTile("Gamepad", R.drawable.ic_gamepad, "gamepad tile", ui.enabled, alone, its, actions.gamepad)
-    }
-    when {
-        !ui.gamepadShown -> if (ui.appsShown) apps(modifier.fillMaxWidth(), true)
-        !ui.appsShown -> gamepad(modifier.fillMaxWidth(), true)
-        // Half the width is too little for large words.
-        LocalDensity.current.fontScale > 1.3f -> {
-            apps(modifier.fillMaxWidth(), true)
-            gamepad(modifier.fillMaxWidth(), true)
-        }
-        else -> Row(modifier.fillMaxWidth().height(IntrinsicSize.Min), Arrangement.spacedBy(10.dp)) {
-            apps(Modifier.weight(1f).fillMaxHeight(), false)
-            gamepad(Modifier.weight(1f).fillMaxHeight(), false)
-        }
-    }
-}
-
-/** With the row to itself ([alone]) it says that it leads somewhere. */
+/** What opens a page of its own. With the row to itself ([alone]) it says that it leads somewhere. */
 @Composable
 private fun PageTile(
     name: String, icon: Int, tag: String, enabled: Boolean, alone: Boolean, modifier: Modifier, open: () -> Unit,
@@ -691,14 +739,21 @@ private fun PageTile(
 
 @Composable
 private fun TimerSetup(enabled: Boolean, modifier: Modifier, run: (Command) -> Unit) {
+    Tile(modifier) {
+        TileTitle("Timer")
+        TimerChoices(enabled, run)
+    }
+}
+
+@Composable
+private fun TimerChoices(enabled: Boolean, run: (Command) -> Unit) {
     val colors = LocalColors.current
     var minutes by rememberSaveable { mutableIntStateOf(60) }
     var custom by rememberSaveable { mutableStateOf(false) }
     var shutDown by rememberSaveable { mutableStateOf(false) }
     var choosing by rememberSaveable { mutableStateOf(false) }
 
-    Tile(modifier.fillMaxWidth()) {
-        TileTitle("Timer")
+    Column {
         Row(Modifier.padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf(30 to "30 min", 60 to "1 hour", 120 to "2 hours").forEach { (length, label) ->
                 Choice(
@@ -778,27 +833,32 @@ private fun TimerSetup(enabled: Boolean, modifier: Modifier, run: (Command) -> U
 }
 
 @Composable
-private fun TimerWaiting(
-    timer: TimerState,
-    readAt: Long,
-    clock: () -> Long,
-    wallTime: () -> Long,
-    cancel: () -> Unit,
-) {
-    val colors = LocalColors.current
-    var now by remember { mutableLongStateOf(clock()) }
+private fun TimerWaiting(timer: TimerState, readAt: Long, clock: HomeClock, modifier: Modifier, cancel: () -> Unit) {
+    Tile(modifier.testTag("timer"), selected = true) { TimerGoes(timer, readAt, clock, cancel) }
+}
+
+/** The seconds that are left, counted here between two reads. */
+@Composable
+internal fun secondsLeft(timer: TimerState, readAt: Long, clock: HomeClock): Long {
+    var now by remember { mutableLongStateOf(clock.now()) }
     LaunchedEffect(timer, readAt) {
         while (true) {
-            now = clock()
+            now = clock.now()
             delay(500)
         }
     }
-    val left = remainingSeconds(timer, readAt, now)
+    return remainingSeconds(timer, readAt, now)
+}
+
+@Composable
+private fun TimerGoes(timer: TimerState, readAt: Long, clock: HomeClock, cancel: () -> Unit) {
+    val colors = LocalColors.current
+    val left = secondsLeft(timer, readAt, clock)
     // Fixed when the timer is first seen, so it does not wobble from read to read.
     val startedAt = remember(timer.totalSecs, timer.then) {
-        wallTime() - (timer.totalSecs - timer.remainingSecs) * 1000
+        clock.wall() - (timer.totalSecs - timer.remainingSecs) * 1000
     }
-    Tile(Modifier.fillMaxWidth().testTag("timer"), selected = true) {
+    Column {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Glyph(R.drawable.ic_clock, 24.dp)
             Column(Modifier.weight(1f)) {

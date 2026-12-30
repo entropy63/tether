@@ -80,6 +80,7 @@ class CommandTest {
         Command.SetMuted(true) to """{"do":"set_muted","muted":true}""",
         Command.PlayPause to """{"do":"play_pause"}""",
         Command.NextTrack to """{"do":"next_track"}""",
+        Command.PreviousTrack to """{"do":"previous_track"}""",
         Command.SetOutput("""{0.0.0}."a\b""") to """{"do":"set_output","id":"{0.0.0}.\"a\\b"}""",
         Command.SetProjection(Projection.SecondOnly) to """{"do":"set_projection","mode":"second_only"}""",
         Command.SetLights(false) to """{"do":"set_lights","on":false}""",
