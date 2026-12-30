@@ -201,6 +201,43 @@ pub extern "system" fn Java_app_tether_phone_core_Native_mixerWait(
 }
 
 #[no_mangle]
+pub extern "system" fn Java_app_tether_phone_core_Native_songWait(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    secs: jint,
+    seen: jlong,
+) -> jstring {
+    // As in `mixerWait`: the number may be any 64 bits.
+    let result = api::song_wait(handle, secs.max(0) as u32, seen as u64);
+    out(&mut env, result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_app_tether_phone_core_Native_songPicture(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    id: JString,
+) -> jbyteArray {
+    let id = text(&mut env, &id);
+    let jpeg = api::song_picture(handle, &id);
+    env.byte_array_from_slice(&jpeg).map(|a| a.into_raw()).unwrap_or(std::ptr::null_mut())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_app_tether_phone_core_Native_phonePicture(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    jpeg: JByteArray,
+) -> jstring {
+    let jpeg = bytes(&mut env, &jpeg);
+    let result = api::phone_picture(handle, &jpeg);
+    out(&mut env, result)
+}
+
+#[no_mangle]
 pub extern "system" fn Java_app_tether_phone_core_Native_apps(
     mut env: JNIEnv,
     _class: JClass,

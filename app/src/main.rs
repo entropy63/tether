@@ -291,6 +291,7 @@ fn main() {
             #[cfg(windows)]
             claude::cancel_claude_timer,
             tray_view::tray_state,
+            tray_view::tray_picture,
             tray_view::tray_fit,
             tray_view::tray_history,
             tray_view::tray_settings,

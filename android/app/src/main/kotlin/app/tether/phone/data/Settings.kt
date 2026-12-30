@@ -24,6 +24,8 @@ data class Prefs(
     val lockHistory: Boolean = true,
     /** The paired PC may play, pause, skip and set the volume here, while sync is on. */
     val pcSound: Boolean = true,
+    /** The PC may show what this phone plays, if Android allows it too. */
+    val pcSong: Boolean = false,
 )
 
 class Settings(context: Context) {
@@ -44,6 +46,7 @@ class Settings(context: Context) {
         dots = store.getBoolean(DOTS, true),
         lockHistory = store.getBoolean(LOCK, true),
         pcSound = store.getBoolean(PC_SOUND, true),
+        pcSong = store.getBoolean(PC_SONG, false),
     )
 
     fun setTheme(theme: ThemeChoice) = save { putString(THEME, theme.name) }
@@ -66,6 +69,8 @@ class Settings(context: Context) {
 
     fun setPcSound(on: Boolean) = save { putBoolean(PC_SOUND, on) }
 
+    fun setPcSong(on: Boolean) = save { putBoolean(PC_SONG, on) }
+
     private fun save(edit: android.content.SharedPreferences.Editor.() -> Unit) {
         store.edit().apply(edit).apply()
         _prefs.value = load()
@@ -80,5 +85,6 @@ class Settings(context: Context) {
         const val DOTS = "clip_dots"
         const val LOCK = "clip_lock"
         const val PC_SOUND = "pc_sound"
+        const val PC_SONG = "pc_song"
     }
 }

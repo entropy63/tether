@@ -1,5 +1,6 @@
 // Phone controls in the popup window, opened from the icon near the clock. Rust says
-// when to show them and when something changed; nothing here runs on a timer.
+// when to show them and when something changed. The one clock here counts the time of a
+// song that plays, and only while the window is open.
 (() => {
   "use strict";
   const { invoke } = window.__TAURI__.core;
@@ -15,6 +16,10 @@
   let asks = 0; // numbers the questions: only the answer to the last one counts
   let drawn = ""; // what is in that list
   let list = ""; // the list that is open: "devices", "send" or none
+
+  let told = 0; // when that state came, on this page's clock
+  let art = { id: "", src: "" }; // the one picture that is kept, while the window is open
+  let tick = 0;
 
   const shown = () => !tray.hidden;
 
@@ -142,6 +147,65 @@
     if (note) await load();
   }
 
+  // 1:24, or 1:02:03 from an hour on.
+  function clock(ms) {
+    const s = Math.floor(ms / 1000);
+    const two = (n) => String(n).padStart(2, "0");
+    const hours = Math.floor(s / 3600);
+    return hours ? hours + ":" + two(Math.floor(s / 60) % 60) + ":" + two(s % 60) : Math.floor(s / 60) + ":" + two(s % 60);
+  }
+
+  // Where the song is by now. It calls itself again at the next second, while it is seen.
+  function time() {
+    clearTimeout(tick);
+    const song = state && state.song;
+    if (!shown() || document.hidden || !song || !song.length_ms || song.position_ms == null) return;
+    const runs = song.playing && song.speed > 0;
+    const gone = runs ? ((performance.now() - told) * song.speed) / 100 : 0;
+    const at = Math.min(song.length_ms, song.position_ms + gone);
+    $("t-bar").style.setProperty("--at", (100 * at) / song.length_ms + "%");
+    $("t-at").textContent = clock(at);
+    $("t-length").textContent = clock(song.length_ms);
+    $("t-time").setAttribute("aria-label", clock(at) + " of " + clock(song.length_ms));
+    if (runs && at < song.length_ms) tick = setTimeout(time, Math.max(50, ((1000 - (at % 1000)) * 100) / song.speed));
+  }
+
+  // What the phone plays, if it tells. Without a song the card is as it always was.
+  function showSong(song) {
+    $("t-song").hidden = !song;
+    if (song) {
+      $("t-title").textContent = song.title;
+      $("t-by").textContent = song.artist;
+      $("t-by").hidden = !song.artist;
+      $("t-time").hidden = !song.length_ms || song.position_ms == null;
+    }
+    const src = song && song.picture && song.picture === art.id ? art.src : "";
+    if (src && $("t-art").getAttribute("src") !== src) $("t-art").src = src;
+    if (!src) $("t-art").removeAttribute("src");
+    $("t-art").hidden = !src;
+    $("t-media").classList.toggle("on-art", !!src);
+    time();
+  }
+
+  // The PC has the picture and this page does not.
+  async function fetchArt() {
+    const song = state.song;
+    if (!song || !song.here || song.picture === art.id) return;
+    const { id } = state;
+    const src = await invoke("tray_picture", { id, picture: song.picture }).catch(() => null);
+    // Another song meanwhile, or closed: nothing of it stays.
+    if (!src || !shown() || !state || state.id !== id || !state.song || state.song.picture !== song.picture) return;
+    art = { id: song.picture, src };
+    showSong(state.song);
+    fit();
+  }
+
+  function forgetArt() {
+    clearTimeout(tick);
+    art = { id: "", src: "" };
+    $("t-art").removeAttribute("src");
+  }
+
   function render() {
     if (!state || !shown()) return;
     $("t-pick").hidden = !several();
@@ -171,6 +235,8 @@
     $("t-why").textContent = hint;
     $("t-why").hidden = !hint;
 
+    showSong(usable ? state.song : null);
+
     const audio = state.audio;
     $("t-audio").disabled = !audio.chosen;
     $("t-audio").setAttribute("aria-checked", String(audio.chosen && !audio.paused));
@@ -197,8 +263,10 @@
     const next = await invoke("tray_state", { id: shownId });
     if (mine !== asks) return;
     state = next;
+    told = performance.now();
     shownId = state.id || null;
     render();
+    if (shown()) fetchArt();
   }
 
   async function run(command, args) {
@@ -261,6 +329,7 @@
 
   function view(phone) {
     tray.hidden = !phone;
+    if (!phone) forgetArt();
     clip.hidden = phone;
     document.body.classList.toggle("tray-mode", phone);
   }

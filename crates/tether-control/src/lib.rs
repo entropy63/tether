@@ -23,6 +23,7 @@ mod mixer;
 pub mod net;
 mod pad;
 mod phone_media;
+mod phone_song;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod picture;
 mod ring;
@@ -30,6 +31,7 @@ mod ring;
 mod rules;
 mod saved;
 pub mod shape;
+mod song;
 mod start_menu;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod stats;
@@ -42,6 +44,7 @@ pub use lights::LightsSetting;
 pub use machine::{AppShell, Contact, Machine, Scale, SoundSession, StartApp};
 pub use pad::{Pad, PadDriver, PadError, PadSays};
 pub use phone_media::PhoneSound;
+pub use song::{SongSource, SongTimes};
 pub use start_menu::AppTimes;
 
 #[cfg(windows)]

@@ -49,8 +49,19 @@ fun VolumeSlider(
     /** Another value means: show [volume] again, even if it is the same as before. */
     heard: Any? = null,
     onSet: (Int) -> Unit,
+) = ColoredSlider(volume, enabled, description, heard, LocalColors.current.raise, LocalColors.current.accent, onSet)
+
+/** [VolumeSlider] in other colours, for one that lies on a picture. */
+@Composable
+fun ColoredSlider(
+    volume: Int?,
+    enabled: Boolean,
+    description: String,
+    heard: Any?,
+    track: Color,
+    fill: Color,
+    onSet: (Int) -> Unit,
 ) {
-    val colors = LocalColors.current
     val live = enabled && volume != null
     val send by rememberUpdatedState(onSet)
     var moved by remember { mutableStateOf(false) }
@@ -109,8 +120,8 @@ fun VolumeSlider(
         contentAlignment = Alignment.CenterStart,
     ) {
         width = constraints.maxWidth.toFloat().coerceAtLeast(1f)
-        Box(Modifier.fillMaxWidth().height(8.dp).clip(CircleShape).background(colors.raise)) {
-            if (live) Box(Modifier.fillMaxWidth(fraction).fillMaxHeight().background(colors.accent))
+        Box(Modifier.fillMaxWidth().height(8.dp).clip(CircleShape).background(track)) {
+            if (live) Box(Modifier.fillMaxWidth(fraction).fillMaxHeight().background(fill))
         }
         if (live) {
             Box(

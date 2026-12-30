@@ -16,6 +16,11 @@ png = "0.18"
 sha2 = "0.11"
 windows-registry = "0.6"
 windows = { version = "0.101", features = [
+  "Foundation",
+  "Foundation_Collections",
+  "Graphics_Imaging",
+  "Media_Control",
+  "Storage_Streams",
   "Wdk_Graphics_Direct3D",
   "Win32_Devices_DeviceAndDriverInstallation",
   "Win32_Devices_Display",
@@ -81,5 +86,6 @@ test = true
 tether-win = { path = "../tether-win" }
 windows = { version = "0.101", features = [
   "Win32_System_ProcessStatus",
+  "Win32_System_WinRT",
   "Win32_UI_Input_XboxController",
 ] }

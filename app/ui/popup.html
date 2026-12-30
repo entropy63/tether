@@ -103,7 +103,16 @@
     <button type="button" class="link" id="t-devices-cancel" hidden>Cancel</button>
   </div>
   <p class="why" id="t-playing" hidden><span id="t-playing-text" role="status"></span> <button type="button" class="link" id="t-playing-show">Show</button></p>
-  <div class="card media" role="group" aria-label="Phone media">
+  <div class="card media" id="t-media" role="group" aria-label="Phone media">
+    <img class="art" id="t-art" alt="" hidden>
+    <div class="song" id="t-song" hidden>
+      <p class="title" id="t-title" dir="auto"></p>
+      <p class="by" id="t-by" dir="auto"></p>
+      <div class="time" id="t-time" role="img">
+        <div class="bar"><i id="t-bar"></i></div>
+        <p><span id="t-at"></span><span id="t-length"></span></p>
+      </div>
+    </div>
     <div class="keys">
       <button type="button" class="round" id="t-prev" aria-label="Previous"><svg width="20" height="20"><use href="#i-prev"/></svg></button>
       <button type="button" class="round play" id="t-play" aria-label="Play"><svg width="22" height="22"><use id="t-play-icon" href="#i-play"/></svg></button>

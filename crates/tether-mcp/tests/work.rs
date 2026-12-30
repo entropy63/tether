@@ -154,6 +154,41 @@ fn no_tool_reaches_the_reader_for_the_temperature_or_turns_it_on() {
     }
 }
 
+/// What somebody listens to is for their own devices only.
+#[test]
+fn no_tool_tells_or_even_asks_what_plays() {
+    use tether_actions::ACTIONS;
+    use tether_link::song::Song;
+    let pc = FakeMachine::default();
+    let song = |title: &str| Song { title: title.into(), artist: "Paper Boats".into(), ..Song::default() };
+    pc.plays(Some((song("Evening Ferry"), None)));
+    let all = all_with(pc);
+    let private = |id: &str, said: &str| {
+        assert!(!said.contains("Ferry") && !said.contains("Boats"), "{id}: {said}");
+    };
+    all.every_tool(private);
+    // Not even the players were looked at.
+    assert_eq!(all.rig.pc.pc().players.as_ref().unwrap().begun, 0);
+    // Nor what a phone with Home open has just been told.
+    let now = all.rig.controller.song_wait(PHONE, 0, Duration::from_secs(5), &|| false).unwrap().unwrap();
+    assert_eq!(now.song.unwrap().title, "Evening Ferry");
+    all.every_tool(private);
+    // Nor what the phone plays itself, and it is never asked for the picture.
+    let controller = &all.rig.controller;
+    controller.media_report(PHONE, PhoneMedia { volume: 40, muted: false, playing: true });
+    controller.phone_song(PHONE, Some(Song { picture: Some("00112233445566aa".into()), ..song("Evening Ferry") }));
+    let asked = || controller.media_wait(PHONE, Duration::ZERO, &|| false).unwrap();
+    asked();
+    all.every_tool(private);
+    assert!(!asked().contains(&MediaAction::SongPicture));
+    assert_eq!(controller.phone_song_of(PHONE).unwrap().0.title, "Evening Ferry");
+    assert!(asked().contains(&MediaAction::SongPicture));
+    for action in ACTIONS {
+        let words = format!("{} {} {}", action.id, action.title, action.about).to_lowercase();
+        assert!(!words.contains("song title") && !words.contains("artist"), "{words}");
+    }
+}
+
 #[test]
 fn pc_status_tells_what_the_pc_can_tell() {
     let pc = FakeMachine::default();

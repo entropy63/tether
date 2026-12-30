@@ -101,6 +101,8 @@
     devices: config.devices || null, // the paired ones, as { id, name, connected }
     chosen: null, // the one picked in the phone controls
     playing: config.playing || null, // the id of the one that plays
+    song: config.song || null, // what the phone shown says it plays
+    pictures: config.pictures || {}, // the PC has these, by id
     emit(name, payload) {
       (listeners[name] || []).forEach((f) => f({ event: name, payload }));
     },
@@ -168,8 +170,9 @@
         can_reconnect: !!settings.audio.phone && !settings.audio.paused,
         text: settings.audio.paused ? "Paused" : "Connected",
         device: several ? settings.audio.phone.name : null },
-      sync: clipboard.sync, send: mock.sending });
+      sync: clipboard.sync, send: mock.sending, song: (d.connected && mock.song) || null });
     },
+    tray_picture: ({ picture }) => mock.pictures[picture] || null,
     tray_choose({ id }) {
       mock.chosen = id;
       return null;

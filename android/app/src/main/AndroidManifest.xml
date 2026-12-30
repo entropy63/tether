@@ -138,6 +138,26 @@
                 android:resource="@xml/copy_noticer" />
         </service>
 
+        <!-- "Show the song on your PC": Android tells what plays only to an app with this kind of
+             service, once the person has turned it on. Tether wants the song and no
+             notification, so every kind is left out, for good: the person cannot even switch
+             one on by mistake. Only Android may bind it, and it lets go at once. -->
+        <service
+            android:name=".sound.SongListener"
+            android:exported="false"
+            android:label="@string/song_listener_name"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.notification.default_filter_types"
+                android:value="" />
+            <meta-data
+                android:name="android.service.notification.disabled_filter_types"
+                android:value="conversations|alerting|ongoing|silent" />
+        </service>
+
         <service
             android:name=".clip.ClipService"
             android:exported="false"

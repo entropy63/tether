@@ -590,3 +590,31 @@ real video surface. Only the real PC and tablet show:
 - Full screen on a tablet held upright: Android does not let an app turn a large screen, so the picture
   has black above and below it.
 - The bar on another virtual desktop of Windows: Tether counts it as visible there. Pictures go on.
+
+## The song that plays, with its picture (after PC 0.16.0 and phone 0.12.0)
+
+Both ways ran on the real link with pretend players on the PC and on the phone. Windows' own picture
+decoder was tried with made pictures, the phone's row and its service only in Android's test copies.
+No real player was listened to, played or paused. To see what this PC would tell a phone, without
+touching anything: `cargo run -p tether-control --example song-probe -- 30`. It writes the names to
+that window only. Only a real PC and phone show:
+
+- Which players tell Windows what they play, whether their pictures come through, and how soon after a
+  change. Some send the title first and the picture a moment later.
+- Whether each player's place in the song is right: a few say where they are only now and then. A jump
+  of more than 1.5 seconds is told, a smaller one is not.
+- A browser with several tabs: Tether shows the one that Windows calls the current one, the same that
+  the media keys go to.
+- That Android lets Tether read the song after "Notification access" is given, on a phone where Tether
+  did not come from a store: Android 13 and later may first say "Restricted setting".
+- That it goes on after the service has let go of Android at once, after a restart of the phone and
+  after an update of Tether. By Android's source the permission is enough. If it is not, the song stays
+  away from the PC, and nothing else changes.
+- That Android calls Tether when the permission is taken away while a song plays. If it did not, the PC
+  would forget the song at the next change of the sound.
+- What Android's page says of Tether: every kind of notification should be off there and not to be
+  turned on.
+- Phone players that hand over only the address of a picture, not the picture: then the PC shows none.
+- How the small window looks and feels over a real picture, and TalkBack and Narrator reading the time.
+- How much battery it takes on the phone while the PC is on: per change of the song one small picture is
+  made (some 10 ms), and nothing in between.

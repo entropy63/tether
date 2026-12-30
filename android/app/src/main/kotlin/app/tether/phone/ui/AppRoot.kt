@@ -35,6 +35,7 @@ import app.tether.phone.link.LinkCode
 import app.tether.phone.link.awayAddresses
 import app.tether.phone.link.Phase
 import app.tether.phone.quick.addTile
+import app.tether.phone.sound.SongListener
 import app.tether.phone.ui.apps.AppsTab
 import app.tether.phone.ui.clip.CheckResult
 import app.tether.phone.ui.clip.ClipboardTab
@@ -97,8 +98,10 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
     }
     var screenLock by remember { mutableStateOf(check.available) }
     // It may have been set up or taken away in Android's settings.
+    var songAllowed by remember { mutableStateOf(SongListener.allowed(context)) }
     LifecycleResumeEffect(check) {
         screenLock = check.available
+        songAllowed = SongListener.allowed(context)
         onPauseOrDispose {}
     }
     var screen by rememberSaveable { mutableStateOf(Screen.Home) }
@@ -320,6 +323,8 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
                                 widgetsPlaced = widgets,
                                 smallWidgets = small,
                                 pcSound = prefs.pcSound,
+                                pcSong = prefs.pcSong,
+                                songAllowed = songAllowed,
                                 tileSaid = tileSaid,
                                 addDevice = addDevice(link, screenLock),
                             ),
@@ -346,6 +351,11 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
                                 pcSound = { on ->
                                     app.settings.setPcSound(on)
                                     clipboard.setPcSound(on)
+                                },
+                                pcSong = { on ->
+                                    app.settings.setPcSong(on)
+                                    clipboard.songChanged()
+                                    if (on && !songAllowed) SongListener.openSettings(context)
                                 },
                                 dots = { on -> unlessOff("Show passwords", on, app.settings::setDots) },
                                 lockHistory = { on -> unlessOff("Turn off the lock", on, app.settings::setLockHistory) },

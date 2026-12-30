@@ -6,11 +6,19 @@ use std::sync::{Arc, Mutex};
 use serde_json::Value;
 use tether_jni::api;
 use tether_link::server::{Handler, Server, ServerOptions};
+use tether_link::song::{Picture, Song, SongNow};
 use tether_link::types::{AppEntry, AppIcon, AppList};
 use tether_link::{Command, CommandError, Fingerprint, PhoneStore, Projection, State, TimerAction, WakeTarget};
 
 #[derive(Default)]
-struct Fake(Mutex<Vec<Command>>);
+struct Fake(Mutex<Vec<Command>>, Mutex<Vec<String>>);
+
+/// The picture of the PC's pretend song.
+fn cover() -> Picture {
+    let mut jpeg = vec![7; 70_000];
+    jpeg[..3].copy_from_slice(&[0xff, 0xd8, 0xff]);
+    Picture::new(&jpeg).unwrap()
+}
 
 impl Handler for Fake {
     fn state(&self) -> State {
@@ -26,6 +34,28 @@ impl Handler for Fake {
     }
     fn app_icons(&self, _phone: Fingerprint, ids: &[String]) -> Option<Vec<AppIcon>> {
         Some(ids.iter().map(|id| AppIcon { id: id.clone(), png: Some("AAAA".into()) }).collect())
+    }
+    fn song_wait(
+        &self,
+        _phone: Fingerprint,
+        seen: u64,
+        _: std::time::Duration,
+        _: &dyn Fn() -> bool,
+    ) -> Option<Option<SongNow>> {
+        let song = Song { title: "Evening Ferry".into(), picture: Some(cover().id().into()), ..Song::default() };
+        Some((seen != u64::MAX).then_some(SongNow { rev: u64::MAX, song: Some(song) }))
+    }
+    fn song_picture(&self, _phone: Fingerprint, id: &str) -> Option<Picture> {
+        Some(cover()).filter(|p| p.id() == id)
+    }
+    fn media_report(&self, _: Fingerprint, _: tether_link::types::PhoneMedia) -> bool {
+        true
+    }
+    fn phone_song(&self, _: Fingerprint, song: Option<Song>) {
+        self.1.lock().unwrap().push(song.map_or("none".into(), |s| s.title));
+    }
+    fn phone_picture(&self, _: Fingerprint, picture: Picture) {
+        self.1.lock().unwrap().push(picture.id().into());
     }
     fn approve_pairing(&self, _name: &str) -> bool {
         true
@@ -79,6 +109,7 @@ fn pair_open_run_close() {
         r#"{"do":"set_muted","muted":true}"#,
         r#"{"do":"play_pause"}"#,
         r#"{"do":"next_track"}"#,
+        r#"{"do":"previous_track"}"#,
         r#"{"do":"set_output","id":"x"}"#,
         r#"{"do":"set_projection","mode":"second_only"}"#,
         r#"{"do":"set_lights","on":false}"#,
@@ -110,8 +141,25 @@ fn pair_open_run_close() {
     assert_eq!(parse(api::app_icons(handle, "nonsense"))["error"], "invalid");
     assert_eq!(parse(api::app_icons(handle, r#"["calc.exe"]"#))["error"], "invalid");
 
+    let now = parse(api::song_wait(handle, 1, 0));
+    assert_eq!((&now["ok"]["rev"], &now["ok"]["song"]["title"]), (&u64::MAX.into(), &"Evening Ferry".into()));
+    // Java holds the number as -1.
+    assert_eq!(parse(api::song_wait(handle, 1, -1i64 as u64)), serde_json::json!({ "ok": null }));
+    assert_eq!(api::song_picture(handle, now["ok"]["song"]["picture"].as_str().unwrap()), cover().jpeg());
+    assert!(api::song_picture(handle, "0000000000000000").is_empty());
+    for media in [
+        r#"{"volume":40,"muted":false,"playing":true,"song":{"title":"Clay Hills","playing":true}}"#,
+        r#"{"volume":40,"muted":false,"playing":true}"#,
+    ] {
+        assert_eq!(parse(api::media_report(handle, media)), serde_json::json!({ "ok": null }));
+    }
+    assert_eq!(parse(api::phone_picture(handle, cover().jpeg())), serde_json::json!({ "ok": null }));
+    assert_eq!(parse(api::phone_picture(handle, b"no picture"))["error"], "invalid");
+    assert_eq!(*pc.1.lock().unwrap(), ["Clay Hills", "none", cover().id()]);
+
     api::close(handle);
     assert_eq!(parse(api::state(handle))["error"], "unreachable");
+    assert!(api::song_picture(handle, cover().id()).is_empty());
 }
 
 #[test]

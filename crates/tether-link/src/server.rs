@@ -17,6 +17,7 @@ use crate::invite::{By, Door, ANSWER_TIME};
 use crate::pad::{self, PadSeat};
 use crate::pairing::{self, Claim, PairCode, CODE_LIFETIME};
 use crate::screen::{self, ScreenAsk, ScreenNo, ScreenSizes, ScreenSource};
+use crate::song::{is_picture_id, Parts, Picture, Pieces, Song, SongNow, MAX_SONG_WAIT_SECS};
 use crate::store::{clean_name, PairedPhone, PhoneStore};
 use crate::timed::Timed;
 use crate::types::{
@@ -126,6 +127,11 @@ pub trait Handler: Send + Sync + 'static {
     }
     /// The battery as last reported; `None` from an older phone app.
     fn battery(&self, _phone: Fingerprint, _battery: Option<Battery>) {}
+    /// What the phone plays, made fit to show; `None` when that is nothing, when the person
+    /// does not let it tell, and from an older phone app. Comes with every report.
+    fn phone_song(&self, _phone: Fingerprint, _song: Option<Song>) {}
+    /// The picture that was asked for with [`MediaAction::SongPicture`].
+    fn phone_picture(&self, _phone: Fingerprint, _picture: Picture) {}
     /// Block until there is something for the phone's media to do, or `timeout`
     /// has passed (then the list is empty). `None`: this PC does not control it.
     /// `gone` says that the phone has closed the connection; ask it now and then.
@@ -147,6 +153,22 @@ pub trait Handler: Send + Sync + 'static {
         _timeout: Duration,
         _gone: &dyn Fn() -> bool,
     ) -> Option<Option<Mixer>> {
+        None
+    }
+    /// Block until the PC plays something other than what `seen` stands for, or `timeout`
+    /// has passed (then `Some(None)`). The outer `None`: this PC does not tell.
+    /// `gone` as for [`Handler::media_wait`].
+    fn song_wait(
+        &self,
+        _phone: Fingerprint,
+        _seen: u64,
+        _timeout: Duration,
+        _gone: &dyn Fn() -> bool,
+    ) -> Option<Option<SongNow>> {
+        None
+    }
+    /// The picture `id`, if the PC still has it.
+    fn song_picture(&self, _phone: Fingerprint, _id: &str) -> Option<Picture> {
         None
     }
     /// The PC's apps; `Some(None)` when that is still the list `seen`. Must answer
@@ -510,6 +532,7 @@ fn serve(stream: TcpStream, config: Arc<ServerConfig>, shared: &Shared, id: u64)
     let mut last_seq = 0u64;
     let mut admitted = false;
     let mut input = InputUse { handler: shared.handler.as_ref(), phone: None, connection: id };
+    let mut coming = Parts::default();
     let mut invited = Invited { door: &shared.door, connection: id, any: false };
     loop {
         let message: Envelope<Request> = frame::read(&mut tls)?;
@@ -622,11 +645,12 @@ fn serve(stream: TcpStream, config: Arc<ServerConfig>, shared: &Shared, id: u64)
                             None => Response::Refused { why: Refusal::Command(CommandError::Unavailable) },
                         }
                     }
-                    Request::MediaReport { media, battery } => {
+                    Request::MediaReport { media, battery, song } => {
                         shared.handler.battery(phone, battery.filter(|b| b.percent <= 100));
                         if media.volume > 100 {
                             Response::Refused { why: Refusal::Command(CommandError::Invalid) }
                         } else if shared.handler.media_report(phone, media) {
+                            shared.handler.phone_song(phone, song.and_then(Song::clean));
                             Response::Media { actions: Vec::new() }
                         } else {
                             Response::Refused { why: Refusal::Command(CommandError::Unavailable) }
@@ -645,6 +669,26 @@ fn serve(stream: TcpStream, config: Arc<ServerConfig>, shared: &Shared, id: u64)
                             Some(mixer) => Response::Mixer { mixer },
                             None => Response::Refused { why: Refusal::Command(CommandError::Unavailable) },
                         }
+                    }
+                    Request::PhonePicture { part } => match coming.add(&part) {
+                        Pieces::Bad => Response::Refused { why: Refusal::Command(CommandError::Invalid) },
+                        now => {
+                            if let Pieces::Whole(picture) = now {
+                                shared.handler.phone_picture(phone, picture);
+                            }
+                            Response::Media { actions: Vec::new() }
+                        }
+                    },
+                    Request::SongWait { secs, seen } => {
+                        let timeout = Duration::from_secs(u64::from(secs.min(MAX_SONG_WAIT_SECS)));
+                        match shared.handler.song_wait(phone, seen, timeout, &|| tls.sock.gone()) {
+                            Some(now) => Response::Song { now },
+                            None => Response::Refused { why: Refusal::Command(CommandError::Unavailable) },
+                        }
+                    }
+                    Request::SongPicture { id, from } => {
+                        let picture = is_picture_id(&id).then(|| shared.handler.song_picture(phone, &id)).flatten();
+                        Response::SongPicture { part: picture.and_then(|p| p.part(from)) }
                     }
                     Request::Apps { seen } => match shared.handler.apps(phone, seen) {
                         Some(mut list) => {
@@ -764,6 +808,7 @@ fn name_of(command: &Command) -> &'static str {
         Command::SetMuted { .. } => "mute",
         Command::PlayPause => "play/pause",
         Command::NextTrack => "next track",
+        Command::PreviousTrack => "previous track",
         Command::SetOutput { .. } => "sound output",
         Command::SetProjection { .. } => "projection",
         Command::SetLights { .. } => "lights",
