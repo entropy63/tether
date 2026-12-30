@@ -22,6 +22,7 @@ mod machine;
 mod mixer;
 pub mod net;
 mod pad;
+pub mod page;
 mod phone_media;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod picture;

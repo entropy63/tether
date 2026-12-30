@@ -121,6 +121,20 @@
   };
   window.__mock = mock;
 
+  // What the page "Stats" gets. A test changes `mock.look`, or gives a function for a new one each time.
+  const GB = 1024 ** 3;
+  const usage = (used, total) => ({ used: used * GB, total: total * GB });
+  const card = { name: "NVIDIA GeForce RTX 4070", percent: 41, celsius: 58, memory: usage(3, 12) };
+  mock.calm = {
+    cpu_percent: 12, cpu_mhz: 3800, cpu_celsius: 46, memory: usage(12, 32),
+    gpu_name: card.name, gpu_percent: card.percent, gpu_celsius: card.celsius,
+    disk: usage(305, 500), disk_name: "C:", net_down: 2202010, net_up: 314573, uptime_secs: 18720,
+    gpus: [card],
+    disks: [{ name: "C:", space: usage(305, 500), active_percent: 7, read: 1153434, write: 39936 },
+      { name: "D:", space: usage(1700, 1863), active_percent: 0, read: 0, write: 0 }],
+  };
+  mock.look = { seen: true, stats: { ...mock.calm, ...config.stats } };
+
   // What the page "Claude" shows below its switches.
   const EXE = "C:\\Users\\My Name\\AppData\\Local\\Tether\\tether.exe";
   const claude = {
@@ -256,6 +270,7 @@
       return state();
     },
     claude_state: () => copy(claude),
+    pc_stats: () => copy(typeof mock.look === "function" ? mock.look() : mock.look),
     cancel_claude_timer({ number }) {
       if (!claude.timer || claude.timer.number !== number) return;
       claude.timer = null;

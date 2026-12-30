@@ -140,7 +140,7 @@ class AppRootTest {
         back()
         compose.onNodeWithText("Power").assertExists()
         click("Stats")
-        compose.onNodeWithText("Live only while this screen is open.").assertExists()
+        compose.onNodeWithText("The last minute. Live only while this screen is open.").assertExists()
         back()
         compose.onNodeWithText("Power").assertExists()
     }

@@ -590,3 +590,25 @@ real video surface. Only the real PC and tablet show:
 - Full screen on a tablet held upright: Android does not let an app turn a large screen, so the picture
   has black above and below it.
 - The bar on another virtual desktop of Windows: Tether counts it as visible there. Pictures go on.
+
+## The new Stats page (phone, tablet, and the page "Stats" on the PC)
+
+The history, the limits for hot, every layout and both pages ran against pretend PCs and a clock of the
+tests' own. The page on the PC ran in Chromium, not in Tether's own window. Only real devices show:
+
+- The settings window itself: open Stats, minimize it, wait, bring it back. The lines must have a gap for
+  that time, and "Live" must come back within about a second. The same after Win+D and after a lock.
+  Windows does not tell Tether when another window merely covers it: the readings go on then.
+- That the page and a phone watch at the same time, both "Live": they share one reading.
+- With the processor's temperature on: that the reader starts when the page is opened, and is gone from
+  Task Manager about half a minute after the page is left or the window is minimized. With it off:
+  "Temperature not available", and nothing starts.
+- What the page costs on the PC, with an old graphics card too, and what an hour of Stats costs the phone's
+  battery. Nothing moves between two readings.
+- Real pace: over Tailscale a reading can take longer than on the home network. Up to 5 seconds between
+  two are joined, more is a gap.
+- "Hot" (processor from 85, graphics from 83) and "Very hot" (95 and 92) with a real load: whether it
+  comes too often on this PC.
+- The tablet in split screen and while it is turned: the minute has to stay, the columns change.
+- TalkBack on the phone and Narrator on the PC reading a card: its name, the percentage, and for the graph
+  only the most of the last minute.

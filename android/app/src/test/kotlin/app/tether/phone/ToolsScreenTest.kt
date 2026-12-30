@@ -33,6 +33,7 @@ import app.tether.phone.ui.keys.KeysScreen
 import app.tether.phone.ui.keys.KeysUi
 import app.tether.phone.ui.keys.TouchFeel
 import app.tether.phone.ui.stats.Gauge
+import app.tether.phone.ui.stats.Part
 import app.tether.phone.ui.stats.StatsTab
 import app.tether.phone.ui.stats.DiskRow
 import app.tether.phone.ui.stats.diskRows
@@ -356,9 +357,9 @@ class StatsScreenTest {
             assertEquals(drives, diskRows(read).size)
             val shown = gauges(read)
             assertEquals(cards, shown.count { it.title.startsWith("Graphics") })
-            assertTrue(shown.filter { it.title.startsWith("Graphics") }.all { it.percent == null && it.keeps })
+            assertTrue(shown.filter { it.title.startsWith("Graphics") }.all { it.percent == null })
             assertTrue(shown.none { it.title.startsWith("Disk") })
-            assertEquals("temperature not available", shown.first { it.title == "Processor" }.detail)
+            assertEquals("Temperature not available", shown.first { it.title == "Processor" }.detail)
             assertEquals(DiskRow("D1:", "1 of 2 GB used", 50, "Activity not available"), diskRows(read).first())
         }
     }
@@ -382,13 +383,13 @@ class StatsScreenTest {
         ) as Answer.Ok
         assertEquals(
             listOf(
-                Gauge("Processor", 12, "3.8 GHz · 54 °C"),
-                Gauge("Memory", 36, "11.4 of 32 GB used"),
-                Gauge("Graphics", 41, "RTX · 58 °C"),
-                Gauge("Disk C:", 61, "305 GB of 500 GB used"),
+                Gauge(Part.Processor, "Processor", 12, "3.8 GHz · 54 °C"),
+                Gauge(Part.Graphics, "Graphics", 41, "58 °C"),
+                Gauge(Part.Memory, "Memory", 36, "11.4 of 32 GB used"),
             ),
             gauges(full.value),
         )
+        assertEquals(listOf(DiskRow("C:", "305 of 500 GB used", 61, null)), diskRows(full.value))
         assertEquals("2.1 MB/s", speed(full.value.netDown!!))
         assertEquals("0.3 MB/s", speed(full.value.netUp!!))
         assertEquals("12 KB/s", speed(12_000))
@@ -400,10 +401,10 @@ class StatsScreenTest {
             "memory":{"used":1073741824,"total":8589934592},"gpu_name":null,"gpu_percent":null}}""",
         ) as Answer.Ok
         assertEquals(PcStats(memory = Usage(1_073_741_824, 8_589_934_592)), little.value)
-        assertEquals(listOf(Gauge("Memory", 13, "1 of 8 GB used")), gauges(little.value))
+        assertEquals(listOf(Gauge(Part.Memory, "Memory", 13, "1 of 8 GB used")), gauges(little.value))
         assertEquals(emptyList<Gauge>(), gauges(PcStats()))
         assertEquals(
-            listOf(Gauge("Processor", null, "54 °C")),
+            listOf(Gauge(Part.Processor, "Processor", null, "54 °C")),
             gauges(PcStats(cpuCelsius = 54)),
         )
     }

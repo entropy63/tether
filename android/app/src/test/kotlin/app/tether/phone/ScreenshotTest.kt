@@ -32,8 +32,6 @@ import app.tether.phone.ui.settings.QuickSettingsTile
 import app.tether.phone.link.ScreenScale
 import app.tether.phone.link.TvSound
 import app.tether.phone.link.TvSettings
-import app.tether.phone.link.GpuStats
-import app.tether.phone.link.DiskStats
 import app.tether.phone.link.AudioOutput
 import android.graphics.Canvas
 import android.graphics.ColorFilter
@@ -62,7 +60,6 @@ import androidx.compose.ui.test.performScrollTo
 import app.tether.phone.data.ThemeChoice
 import app.tether.phone.find.RingScreen
 import app.tether.phone.link.Blocked
-import app.tether.phone.link.PcStats
 import app.tether.phone.link.Usage
 import app.tether.phone.ui.WithBottomBar
 import app.tether.phone.ui.Tab
@@ -75,8 +72,6 @@ import app.tether.phone.ui.keys.KeysUi
 import app.tether.phone.ui.keys.PadLayout
 import app.tether.phone.ui.keys.PadRow
 import app.tether.phone.ui.keys.Strip
-import app.tether.phone.ui.stats.StatsScreen
-import app.tether.phone.ui.stats.StatsUi
 import app.tether.phone.link.LinkUi
 import app.tether.phone.link.Mic
 import app.tether.phone.link.MixerApp
@@ -455,48 +450,6 @@ class ScreenshotTest(private val theme: String) {
         show { Home(Phase.Online, tv) }
         compose.onNodeWithTag("TV mode options").performScrollTo().performClick()
         shot("tv-sheet")
-    }
-
-    private val rig = PcStats(
-        cpuPercent = 12, cpuMhz = 3800, memory = Usage(12L shl 30, 32L shl 30),
-        gpus = listOf(
-            GpuStats("NVIDIA GeForce RTX 4070", 41, 58, Usage(3L shl 30, 12L shl 30)),
-            GpuStats("Intel UHD Graphics 770", 2),
-        ),
-        disks = listOf(
-            DiskStats("C:", Usage(305L shl 30, 500L shl 30), 7, 1_200_000, 40_000),
-            DiskStats("D:", Usage(1700L shl 30, 1863L shl 30), 0, 0, 0),
-            DiskStats("E:"),
-        ),
-        netDown = 2_200_000, netUp = 300_000, uptimeSecs = 5 * 3600 + 12 * 60,
-    )
-
-    private fun stats(fresh: Boolean): @Composable () -> Unit = {
-        WithBar(Tab.Stats) {
-            StatsScreen(
-                StatsUi(stats = rig, readAt = 14 * 3_600_000L + 5 * 60_000L, fresh = fresh),
-                online = fresh, needsUpdate = false,
-            )
-        }
-    }
-
-    @Test
-    @Config(qualifiers = "w412dp-h1400dp-xhdpi")
-    fun stats_full() {
-        show(stats(fresh = true))
-        shot("stats-full")
-    }
-
-    @Test
-    fun stats_old() {
-        show(stats(fresh = false))
-        shot("stats-old")
-    }
-
-    @Test
-    fun stats_large() {
-        show(large(stats(fresh = true)))
-        shot("stats-large")
     }
 
     @Test
@@ -1363,20 +1316,6 @@ class ScreenshotTest(private val theme: String) {
 
     @Test
     fun arrange_dragging_the_area() = lifted("arrange-dragging-area", PadRow.Pad, 90)
-
-    @Test
-    fun stats() {
-        val gb = 1L shl 30
-        val stats = PcStats(
-            cpuPercent = 12, cpuMhz = 3800, cpuCelsius = 54, memory = Usage(114 * gb / 10, 32 * gb),
-            gpuName = "RTX", gpuPercent = 41, gpuCelsius = 58, disk = Usage(305 * gb, 500 * gb), diskName = "C:",
-            netDown = 2_200_000, netUp = 300_000, uptimeSecs = 5 * 3600 + 12 * 60,
-        )
-        // Read at 14:05 UTC.
-        val ui = StatsUi(stats = stats, readAt = 14 * 3_600_000L + 5 * 60_000L, fresh = true)
-        show { WithBar(Tab.Stats) { StatsScreen(ui, online = true, needsUpdate = false) } }
-        shots("stats")
-    }
 
     @Test
     fun find() {

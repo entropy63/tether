@@ -51,6 +51,8 @@ pub struct Pc {
     pub stats: Stats,
     /// Readings running now, and the most that ever ran together.
     pub reading: (u32, u32),
+    /// How often it was read.
+    pub reads: u32,
     /// While set, reading the volume does not return.
     pub volume_stuck: bool,
     pub volume: Option<(u8, bool)>,
@@ -110,6 +112,7 @@ impl Default for Pc {
             looks: Vec::new(),
             stats: Stats { cpu_percent: Some(12), disk_name: Some("C:".into()), ..Stats::default() },
             reading: (0, 0),
+            reads: 0,
             volume_stuck: false,
             volume: Some((40, false)),
             mute_fails: false,
@@ -590,6 +593,7 @@ impl Machine for FakeMachine {
     fn stats(&self) -> Stats {
         {
             let mut pc = self.pc();
+            pc.reads += 1;
             pc.reading.0 += 1;
             pc.reading.1 = pc.reading.1.max(pc.reading.0);
         }

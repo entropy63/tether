@@ -229,8 +229,9 @@ struct Inner<M> {
     /// Phones whose media can be shown; a copy of the saved list, so that asking
     /// never waits for a reading of the PC.
     able: Mutex<Vec<Fingerprint>>,
-    /// Held while the PC is read, so there is one reading at a time.
-    reading: Mutex<()>,
+    /// Held while the PC is read, so there is one reading at a time. What it brought, and when it
+    /// was done.
+    reading: Mutex<Option<(Instant, Stats)>>,
     start_menu: StartMenu,
     pads: Seats,
 }
@@ -724,15 +725,18 @@ impl<M: Machine> Controller<M> {
         if !machine.has_stats() {
             return None;
         }
-        // One at a time, and none queued: a second request is refused.
-        let _one = match self.inner.reading.try_lock() {
-            Ok(guard) => guard,
-            Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
-            Err(std::sync::TryLockError::WouldBlock) => return None,
-        };
         // First: the reading below takes a while, and the next temperature is read meanwhile.
         let celsius = heat.then(|| machine.cpu_celsius()).flatten();
-        let stats = machine.stats();
+        // One at a time, and none queued: whoever asks during a reading gets what that one brings.
+        // So a phone and the page on this PC can look at the same time.
+        let asked = Instant::now();
+        let mut last = self.inner.reading.lock().unwrap_or_else(|p| p.into_inner());
+        if last.as_ref().is_none_or(|(done, _)| *done < asked) {
+            let stats = machine.stats();
+            *last = Some((Instant::now(), stats));
+        }
+        let stats = last.as_ref().map(|(_, stats)| stats.clone())?;
+        drop(last);
         Some(stats::tidy(Stats { cpu_celsius: celsius.or(stats.cpu_celsius), ..stats }))
     }
 
