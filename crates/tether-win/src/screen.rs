@@ -181,7 +181,11 @@ fn ask_from(args: &[String]) -> Option<ScreenAsk> {
 pub fn corner(screen: Option<u32>) -> (i32, i32) {
     // The main one is always the first, and always there; no need to look.
     let id = screen.unwrap_or(0) as usize;
-    if id == 0 { (0, 0) } else { outputs::list().get(id).map_or((0, 0), |o| (o.left, o.top)) }
+    if id == 0 {
+        (0, 0)
+    } else {
+        outputs::list().get(id).map_or((0, 0), |o| (o.left, o.top))
+    }
 }
 
 /// The arguments for the process that shows what `ask` asks for.
@@ -345,8 +349,8 @@ fn run(
         // Nothing comes of this way of looking. An error from the duplication, or
         // from a way that has worked, is the lock screen: that one is waited out.
         let patience = if quick && from == Method::Duplication { SECOND_CHANCE } else { PATIENCE };
-        let blind = !seen
-            && (p.opened.elapsed() > patience || (lost && from != Method::Duplication && shown != Some(from)));
+        let blind =
+            !seen && (p.opened.elapsed() > patience || (lost && from != Method::Duplication && shown != Some(from)));
         if blind && shown.is_none() {
             // Gone before the next one starts.
             drop(pipeline.take());
@@ -452,7 +456,14 @@ fn try_encoder(
     let fps = u32::from(ask.fps);
     let mut refused = Vec::new();
     let made = Encoder::new(
-        which, &capture.device, &capture.context, capture.width, capture.height, fps, ask.bitrate(), &mut refused,
+        which,
+        &capture.device,
+        &capture.context,
+        capture.width,
+        capture.height,
+        fps,
+        ask.bitrate(),
+        &mut refused,
     );
     for line in refused {
         say(format!("  refused: {line}"));
@@ -479,12 +490,12 @@ fn try_encoder(
             say("  no picture to give it".into());
             break;
         };
-        let made = encoder
-            .encode(&picture, i64::from(i) * length, length, i == 0)
-            .and_then(|mut units| encoder.ready().map(|more| {
+        let made = encoder.encode(&picture, i64::from(i) * length, length, i == 0).and_then(|mut units| {
+            encoder.ready().map(|more| {
                 units.extend(more);
                 units
-            }));
+            })
+        });
         let Ok(units) = made else { break };
         for unit in units {
             if first.is_none() {
@@ -533,7 +544,11 @@ fn try_encoder(
 pub fn seen_size(at: (i32, i32)) -> std::result::Result<(u32, u32), String> {
     let screen = outputs::list().into_iter().find(|o| (o.left, o.top) == at).ok_or("no screen there")?;
     let capture = Capture::new(Method::Duplication, &screen, u16::MAX, 30).map_err(|e| e.message())?;
-    if capture.seen_anything() { Ok((capture.width, capture.height)) } else { Err("no picture came".into()) }
+    if capture.seen_anything() {
+        Ok((capture.width, capture.height))
+    } else {
+        Err("no picture came".into())
+    }
 }
 
 /// For trying it on a PC without Tether: each stage by itself, then the whole way

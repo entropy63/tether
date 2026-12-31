@@ -15,8 +15,8 @@ use serde::{Deserialize, Serialize};
 use tether_link::screen::{ListedSize, ScreenSizes, ShapeNow, MAX_SIZES};
 
 use super::hold::{
-    alike, as_they_stood, chosen_since, find, has_others, insist, is_ours, is_right, left_over, put_back, rest, standing,
-    take_away, Display, Held, Left, Look, Order, Outcome, Placed, Said, Size, Sizes, Spent, Word,
+    alike, as_they_stood, chosen_since, find, has_others, insist, is_ours, is_right, left_over, put_back, rest,
+    standing, take_away, Display, Held, Left, Look, Order, Outcome, Placed, Said, Size, Sizes, Spent, Word,
 };
 use super::place::{plan, with_size};
 use super::{Layout, Mode, Monitor, Wish};
@@ -183,7 +183,9 @@ fn read_note(path: &Path) -> Option<File> {
 /// Out of the note goes what is put back, unless it is about something else by now. For the
 /// second process, when Tether is gone.
 pub(super) fn strike(path: &Path, held: &Held, outcome: Outcome) {
-    if let Some(mut file) = read_note(path).filter(|f| outcome.is_over() && f.held.as_ref().is_some_and(|h| h.mark == held.mark)) {
+    if let Some(mut file) =
+        read_note(path).filter(|f| outcome.is_over() && f.held.as_ref().is_some_and(|h| h.mark == held.mark))
+    {
         file.held = None;
         if outcome == Outcome::Away {
             file.wait_for(held.clone());
@@ -202,7 +204,9 @@ struct Guard {
 impl Guard {
     fn tell(&mut self, order: &Order) -> bool {
         let Ok(line) = serde_json::to_string(order) else { return false };
-        self.orders.as_mut().is_some_and(|o| o.write_all(format!("{line}\n").as_bytes()).and_then(|()| o.flush()).is_ok())
+        self.orders
+            .as_mut()
+            .is_some_and(|o| o.write_all(format!("{line}\n").as_bytes()).and_then(|()| o.flush()).is_ok())
     }
 
     /// `kill`: it does not answer. Never waits long: a process can hang in the driver so
@@ -312,7 +316,11 @@ fn one_and_upright(all: &Layout, mine: &Monitor) -> Result<(), ShapeNow> {
     if all.iter().filter(|m| (m.x, m.y) == (mine.x, mine.y)).count() > 1 {
         return Err(ShapeNow::Duplicated);
     }
-    if mine.rotation > UPRIGHT { Err(ShapeNow::Turned) } else { Ok(()) }
+    if mine.rotation > UPRIGHT {
+        Err(ShapeNow::Turned)
+    } else {
+        Ok(())
+    }
 }
 
 /// Tells one viewing from another, and how long ago it began.
@@ -661,7 +669,11 @@ impl Hold {
     }
 
     fn shape(&self) -> ShapeNow {
-        if self.trial.is_some() { ShapeNow::Trial } else { ShapeNow::Matched }
+        if self.trial.is_some() {
+            ShapeNow::Trial
+        } else {
+            ShapeNow::Matched
+        }
     }
 }
 
@@ -670,7 +682,11 @@ impl Lease {
     pub fn shape(&self) -> Option<ShapeNow> {
         let state = self.inner.state();
         let hold = state.hold.as_ref().filter(|h| h.id == self.id)?;
-        if hold.leaving { hold.passing } else { Some(hold.shape()) }
+        if hold.leaving {
+            hold.passing
+        } else {
+            Some(hold.shape())
+        }
     }
 
     /// The whole seconds left to keep a shape that is on trial.
@@ -718,7 +734,9 @@ impl Inner {
             match self.state.try_lock() {
                 Ok(state) => return Some(state),
                 Err(TryLockError::Poisoned(state)) => return Some(state.into_inner()),
-                Err(TryLockError::WouldBlock) if Instant::now() < until => std::thread::sleep(Duration::from_millis(10)),
+                Err(TryLockError::WouldBlock) if Instant::now() < until => {
+                    std::thread::sleep(Duration::from_millis(10))
+                }
                 Err(TryLockError::WouldBlock) => return None,
             }
         }
@@ -756,7 +774,11 @@ impl Inner {
 
     /// Have the person at the PC see how it is.
     fn tell(&self, state: &State) {
-        let but = state.left.as_ref().or(state.but.as_ref().map(|(held, _)| held)).and_then(|held| left_over(&*self.display, held));
+        let but = state
+            .left
+            .as_ref()
+            .or(state.but.as_ref().map(|(held, _)| held))
+            .and_then(|held| left_over(&*self.display, held));
         let several = || self.display.now().is_some_and(|all| all.len() > 1);
         let name = |key: &str| self.display.name(key).filter(|name| !name.is_empty() && several());
         let but = but.map(|(what, key)| Leftover { what, monitor: name(&key) });
@@ -879,13 +901,15 @@ impl Inner {
             ShapeNow::Failed
         };
         let now = self.display.now().ok_or_else(|| failed("Windows does not tell the screens"))?;
-        let key = now.iter().find(|m| (m.x, m.y) == at).map(|m| m.key.clone()).ok_or_else(|| failed("no such monitor"))?;
+        let key =
+            now.iter().find(|m| (m.x, m.y) == at).map(|m| m.key.clone()).ok_or_else(|| failed("no such monitor"))?;
         if let Some(hold) = state.hold.as_mut().filter(|h| !h.leaving) {
             let held = &hold.held;
             let same = held.key == key
                 && match wish {
                     Wish::Phone(phone) => {
-                        !held.listed && plan(&held.before, &key, (phone.width, phone.height)).as_ref() == Some(&held.ours)
+                        !held.listed
+                            && plan(&held.before, &key, (phone.width, phone.height)).as_ref() == Some(&held.ours)
                     }
                     Wish::Size(size) => held.is_of(size),
                 };
@@ -927,7 +951,9 @@ impl Inner {
             return Err(ShapeNow::Borrowed);
         };
         let ours = match wish {
-            Wish::Phone(phone) => plan(&before, &key, (phone.width, phone.height)).ok_or_else(|| failed("it cannot"))?,
+            Wish::Phone(phone) => {
+                plan(&before, &key, (phone.width, phone.height)).ok_or_else(|| failed("it cannot"))?
+            }
             Wish::Size(size) => self
                 .sized(state, &before, &key, (size.width as i32, size.height as i32))
                 .inspect_err(|why| log::warn!("shape: the monitor keeps its own size: {why:?}"))?,
@@ -1007,7 +1033,8 @@ impl Inner {
         self.save(&state.file);
         let trial = (!kept).then(|| (self.options.clock)() + self.options.trial);
         let (leaving, passing, forget) = (false, None, false);
-        state.hold = Some(Hold { id, held, guard, settled, watching: 1, trial, back_at: None, leaving, passing, forget });
+        state.hold =
+            Some(Hold { id, held, guard, settled, watching: 1, trial, back_at: None, leaving, passing, forget });
         self.time(state);
         log::info!("shape: the monitor has what the phone asked for, {}x{}", size.width, size.height);
         self.tell(state);
@@ -1121,7 +1148,12 @@ impl Inner {
     /// The second process is `gone`, or does not answer. One that may still do something is
     /// ended first.
     fn without_guard(self: &Arc<Self>, state: &mut State, mut hold: Hold, gone: bool) {
-        let gone = if gone { Some(hold.guard) } else { hold.guard.end(true); None };
+        let gone = if gone {
+            Some(hold.guard)
+        } else {
+            hold.guard.end(true);
+            None
+        };
         (hold.held.settled, hold.held.settled_looks) = hold.settled.lock().unwrap_or_else(|p| p.into_inner()).clone();
         hold.held.borrowed |= hold.passing.is_some();
         let size = hold.held.size().filter(|_| hold.forget);
@@ -1149,7 +1181,8 @@ impl Inner {
         self.threads.fetch_add(1, Ordering::SeqCst);
         std::thread::spawn(move || {
             let wait = |wait: Duration| {
-                let nothing = |_: &mut State| ![&inner.asked, &inner.enough].iter().any(|said| said.load(Ordering::SeqCst));
+                let nothing =
+                    |_: &mut State| ![&inner.asked, &inner.enough].iter().any(|said| said.load(Ordering::SeqCst));
                 drop(inner.changed.wait_timeout_while(inner.state(), wait, nothing));
                 match (inner.enough.load(Ordering::SeqCst), inner.asked.swap(false, Ordering::SeqCst)) {
                     (true, _) => Said::Leave,
@@ -1286,13 +1319,7 @@ impl Inner {
 
     /// Nothing is held any more. `size`: one that was to go from the driver's list, and
     /// whether it is still there.
-    fn over(
-        self: &Arc<Self>,
-        state: &mut State,
-        outcome: Outcome,
-        size: Option<(Size, bool)>,
-        mut held: Held,
-    ) {
+    fn over(self: &Arc<Self>, state: &mut State, outcome: Outcome, size: Option<(Size, bool)>, mut held: Held) {
         log_put_back(outcome);
         // Whoever has asked for it meanwhile has not asked for the next one.
         self.asked.store(false, Ordering::SeqCst);

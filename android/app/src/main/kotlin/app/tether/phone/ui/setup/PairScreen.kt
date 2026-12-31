@@ -59,7 +59,8 @@ fun PairScreen(
         Steps(2)
         Label("Pair with your PC", inter(26f, 750), Modifier.padding(top = 18.dp, bottom = 8.dp))
         Label(
-            "On the PC, open Settings, then Phones, and show the code. Point the camera at it.",
+            "On the PC, open Settings, then Phones, and show the code. A phone that is already paired can show " +
+                "one too, in its Settings. Point the camera at it.",
             inter(15f, 450, 1.45f), color = colors.muted,
         )
         Box(
@@ -91,7 +92,7 @@ fun PairScreen(
         val waiting = state is PairState.Waiting
         val allowed = localNetwork == Permission.Allowed && camera == Permission.Allowed
         val note = when {
-            waiting -> "Now press Allow on the PC."
+            waiting -> "Now press Allow where the code is shown."
             localNetwork != Permission.Allowed -> "Tether needs local network access to reach your PC."
             camera != Permission.Allowed -> "Tether needs the camera to scan the code."
             state is PairState.Failed -> state.message

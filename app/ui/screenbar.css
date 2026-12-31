@@ -6,7 +6,7 @@ html,body{height:100%;overflow:hidden}
 body{display:flex;align-items:center;gap:10px;padding:0 8px 0 16px;background:var(--card);border:1px solid var(--line);
   color:var(--tx);font:600 13px/1.3 "Segoe UI",system-ui,sans-serif;user-select:none;cursor:default}
 .dot{width:9px;height:9px;border-radius:50%;background:var(--bad);flex:none}
-.words{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.words{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.4}
 button{flex:none;border:0;border-radius:99px;padding:6px 14px;background:var(--badbg);color:var(--bad);font:700 13px "Segoe UI",system-ui,sans-serif}
 button:focus-visible{outline:2px solid var(--bad);outline-offset:1px}
 /* What Windows did not put back takes two lines. */

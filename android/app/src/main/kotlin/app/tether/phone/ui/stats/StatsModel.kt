@@ -20,12 +20,20 @@ data class StatsUi(
     /** [stats] is from the last second or two. Otherwise the screen says it is old. */
     val fresh: Boolean = false,
     val failed: Boolean = false,
+    /** The minute that ends with [stats]. */
+    val history: StatsHistory = StatsHistory(),
 )
 
 /** One visit to the Stats tab. The PC is read about once a second while [live] runs. */
-class StatsModel(private val read: suspend () -> Answer<PcStats>, private val wallTime: () -> Long) {
+class StatsModel(
+    private val read: suspend () -> Answer<PcStats>,
+    private val wallTime: () -> Long,
+    /** Goes on while the phone sleeps, and never jumps. */
+    private val clock: () -> Long,
+) {
     var ui by mutableStateOf(StatsUi())
         private set
+    private val history = ui.history
 
     /** Until cancelled. One request at a time: the next waits for the answer. */
     suspend fun live(): Unit = coroutineScope {
@@ -40,17 +48,20 @@ class StatsModel(private val read: suspend () -> Answer<PcStats>, private val wa
                 ensureActive()
                 when (answer) {
                     is Answer.Ok -> {
-                        ui = StatsUi(stats = answer.value, readAt = wallTime(), fresh = true)
+                        history.add(clock(), answer.value)
+                        ui = StatsUi(stats = answer.value, readAt = wallTime(), fresh = true, history = history)
                         // An answer takes about half a second, so this is about one a second.
                         delay(AGAIN_MS)
                     }
                     is Answer.Error -> {
+                        history.pause()
                         ui = ui.copy(fresh = false, failed = true)
                         delay(RETRY_MS)
                     }
                 }
             }
         } finally {
+            history.pause()
             // Whatever stays on the screen from here on is old.
             ui = ui.copy(fresh = false)
         }
@@ -63,14 +74,26 @@ class StatsModel(private val read: suspend () -> Answer<PcStats>, private val wa
     }
 }
 
-/** One card with a bar: a part of the PC. */
+enum class Part { Processor, Graphics, Memory }
+
+/** One card with a ring: a part of the PC. */
 data class Gauge(
+    val part: Part,
     val title: String,
+    /** `null` keeps the place of the number while the PC cannot tell, so nothing jumps. */
     val percent: Int?,
     val detail: String?,
-    /** Keeps the place of the number and bar while the PC cannot tell, so nothing jumps. */
-    val keeps: Boolean = false,
+    /** The graphics card's own name, where several have to be told apart. */
+    val name: String? = null,
+    /** Shown beside the title in place of the temperature below: "Hot, 88 °C". */
+    val badge: String? = null,
+    val level: HeatLevel = HeatLevel.Normal,
 )
+
+/** How hot each part has been, as [StatsHistory] knows it. */
+data class Levels(val processor: HeatLevel = HeatLevel.Normal, val cards: List<HeatLevel> = emptyList())
+
+fun StatsHistory.levels() = Levels(processorWatch.level, cards.map { it.watch.level })
 
 private const val KB = 1024.0
 private const val MB = KB * 1024
@@ -106,40 +129,58 @@ private fun percentOf(usage: Usage) = (usage.used * 100.0 / usage.total).roundTo
 
 private fun memoryText(usage: Usage) = "${gigabytes(usage.used)} of ${gigabytes(usage.total)} GB"
 
+/** The parts below the title, the first with a capital letter. */
+private fun line(vararg parts: String?) = joined(*parts)?.replaceFirstChar(Char::uppercaseChar)
+
+/** The temperature as part of the line below, or as the badge once it is too high. */
+private fun heat(celsius: Int?, level: HeatLevel, missing: String?): Pair<String?, String?> = when {
+    level == HeatLevel.Normal -> (celsius?.let { "$it °C" } ?: missing) to null
+    // Left out once, it is still hot.
+    else -> null to (celsius?.let { "${level.word}, $it °C" } ?: level.word)
+}
+
 /** What the PC could not tell is left out or said to be unavailable, never shown as zero. */
-fun gauges(stats: PcStats): List<Gauge> = buildList {
-    // A PC that lists cards or drives: its parts keep their places from reading to reading.
+fun gauges(stats: PcStats, levels: Levels = Levels()): List<Gauge> = buildList {
+    // A PC that lists cards or drives also says what it cannot tell.
     val full = stats.gpus.isNotEmpty() || stats.disks.isNotEmpty()
+    val missing = "temperature not available".takeIf { full }
+
     val clock = stats.cpuMhz?.let { String.format(Locale.ROOT, "%.1f GHz", it / 1000.0) }
-    val heat = stats.cpuCelsius?.let { "$it °C" } ?: "temperature not available".takeIf { full }
-    val processor = joined(clock, heat)
-    if (stats.cpuPercent != null || processor != null) add(Gauge("Processor", stats.cpuPercent, processor, full))
+    val (warm, hot) = heat(stats.cpuCelsius, levels.processor, missing)
+    val processor = line(clock, warm)
+    if (stats.cpuPercent != null || processor != null || hot != null) {
+        add(
+            Gauge(
+                Part.Processor, "Processor", stats.cpuPercent, processor,
+                badge = hot, level = levels.processor,
+            ),
+        )
+    }
+
+    val cards = cardsOf(stats)
+    cards.forEachIndexed { index, card ->
+        val level = levels.cards.getOrElse(index) { HeatLevel.Normal }
+        val (cool, badge) = heat(card.celsius, level, missing)
+        val memory = card.memory?.takeIf { it.total > 0 }?.let { "memory ${memoryText(it)}" }
+            ?: "memory not available".takeIf { full }
+        add(
+            Gauge(
+                Part.Graphics, graphicsTitle(index, cards.size), card.percent, line(cool, memory),
+                name = card.name.takeIf { cards.size > 1 && it.isNotBlank() },
+                badge = badge, level = level,
+            ),
+        )
+    }
 
     stats.memory?.takeIf { it.total > 0 }?.let {
-        add(Gauge("Memory", percentOf(it), "${memoryText(it)} used", full))
-    }
-
-    if (stats.gpus.isEmpty()) {
-        val graphics = joined(stats.gpuName, stats.gpuCelsius?.let { "$it °C" })
-        if (stats.gpuPercent != null || graphics != null) add(Gauge("Graphics", stats.gpuPercent, graphics))
-    }
-    stats.gpus.forEachIndexed { index, gpu ->
-        val title = if (stats.gpus.size > 1) "Graphics ${index + 1}" else "Graphics"
-        val temperature = gpu.celsius?.let { "$it °C" } ?: "temperature not available"
-        val memory = gpu.memory?.takeIf { it.total > 0 }?.let { "memory ${memoryText(it)}" } ?: "memory not available"
-        add(Gauge(title, gpu.percent, listOfNotNull(gpu.name.ifBlank { null }, temperature, memory).joinToString(" · "), true))
-    }
-
-    if (stats.disks.isEmpty()) {
-        stats.disk?.takeIf { it.total > 0 }?.let { disk ->
-            val detail = "${gigabytes(disk.used)} GB of ${gigabytes(disk.total)} GB used"
-            add(Gauge(listOfNotNull("Disk", stats.diskName).joinToString(" "), percentOf(disk), detail))
-        }
+        add(Gauge(Part.Memory, "Memory", percentOf(it), "${memoryText(it)} used"))
     }
 }
 
-/** A drive's row: its name, how full, and how busy. */
-data class DiskRow(val name: String, val space: String, val full: Int?, val activity: String)
+fun graphicsTitle(index: Int, of: Int) = if (of > 1) "Graphics ${index + 1}" else "Graphics"
+
+/** A drive's row: its name, how full, and how busy. An older PC tells only of the drive Windows is on. */
+data class DiskRow(val name: String, val space: String, val full: Int?, val activity: String?)
 
 fun diskRows(stats: PcStats): List<DiskRow> = stats.disks.map { disk ->
     val space = disk.space?.takeIf { it.total > 0 }
@@ -152,4 +193,8 @@ fun diskRows(stats: PcStats): List<DiskRow> = stats.disks.map { disk ->
         space?.let(::percentOf),
         joined(busy, read, write) ?: "Activity not available",
     )
+}.ifEmpty {
+    stats.disk?.takeIf { it.total > 0 }?.let {
+        listOf(DiskRow(stats.diskName ?: "Windows", "${memoryText(it)} used", percentOf(it), null))
+    }.orEmpty()
 }

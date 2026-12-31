@@ -29,6 +29,8 @@ sealed class Command(private val name: String) {
     }
     data object PlayPause : Command("play_pause")
     data object NextTrack : Command("next_track")
+    /** Only for a PC that tells what it plays ([PcState.song]). */
+    data object PreviousTrack : Command("previous_track")
     data class SetOutput(val id: String) : Command("set_output") {
         override fun JsonObjectBuilder.arguments() {
             put("id", id)

@@ -205,9 +205,9 @@ impl Encoder {
         }
         // SAFETY: Windows' own H.264 encoder.
         let own = unsafe { CoCreateInstance::<_, IMFTransform>(&CMSH264EncoderMFT, None, CLSCTX_INPROC_SERVER) };
-        let set_up = own.map_err(|e| ("CoCreateInstance", e)).and_then(|t| {
-            Self::set_up(t, "Windows H.264".into(), false, device, context, width, height, fps, bitrate)
-        });
+        let set_up = own
+            .map_err(|e| ("CoCreateInstance", e))
+            .and_then(|t| Self::set_up(t, "Windows H.264".into(), false, device, context, width, height, fps, bitrate));
         match set_up {
             Ok(e) => Ok(e),
             Err((call, e)) => {
@@ -538,7 +538,11 @@ mod tests {
         let mut number = |bits: Option<u32>| {
             let zeros = bits.unwrap_or_else(|| (0..).take_while(|_| bit() == 0).count() as u32);
             let rest = (0..zeros).fold(0, |n, _| n << 1 | bit());
-            if bits.is_some() { rest } else { (1 << zeros) - 1 + rest }
+            if bits.is_some() {
+                rest
+            } else {
+                (1 << zeros) - 1 + rest
+            }
         };
         assert!([66, 77].contains(&profile), "profile {profile}: this reads only the plain ones");
         number(None);
@@ -580,7 +584,14 @@ mod tests {
                     [(D3D_DRIVER_TYPE_HARDWARE, video), (D3D_DRIVER_TYPE_WARP, D3D11_CREATE_DEVICE_BGRA_SUPPORT)]
                 {
                     let made = D3D11CreateDevice(
-                        None, driver, Default::default(), flags, None, D3D11_SDK_VERSION, Some(&mut device), None,
+                        None,
+                        driver,
+                        Default::default(),
+                        flags,
+                        None,
+                        D3D11_SDK_VERSION,
+                        Some(&mut device),
+                        None,
                         Some(&mut context),
                     );
                     if made.is_ok() {
@@ -609,7 +620,8 @@ mod tests {
                     ..Default::default()
                 };
                 let grey = vec![100u8; (SIZE.0 * SIZE.1 * 3 / 2) as usize];
-                let data = D3D11_SUBRESOURCE_DATA { pSysMem: grey.as_ptr().cast(), SysMemPitch: SIZE.0, SysMemSlicePitch: 0 };
+                let data =
+                    D3D11_SUBRESOURCE_DATA { pSysMem: grey.as_ptr().cast(), SysMemPitch: SIZE.0, SysMemSlicePitch: 0 };
                 let mut picture = None;
                 device.CreateTexture2D(&desc, Some(&data), Some(&mut picture)).unwrap();
                 let picture = picture.unwrap();

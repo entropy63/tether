@@ -25,6 +25,7 @@
 
   const phone = (o) => Object.assign({
     id: "ab".repeat(32), name: "Galaxy S23 Ultra", paired_at: Date.UTC(2026, 11, 24, 12) / 1000, connected: true,
+    battery: null, own: null, added_with: null, added: [],
   }, o);
 
   const state = {
@@ -39,6 +40,10 @@
       color: { effect: "Solid Color", color: "#F6000F" }, missing: false,
     }, config.tv),
     screen: !!config.screen,
+    // Phones may use administrator windows. `null`: there is no such switch here.
+    admin: config.admin === null ? null : Object.assign({ says: "off", wait: 0 }, config.admin),
+    // Phones may see the processor's temperature, and how its driver's button is.
+    heat: config.heat === null ? null : Object.assign({ says: "off", on: false, install: "idle", wait: 0 }, config.heat),
     // Undefined: no monitor here can take a phone's shape.
     shape: config.shape ?? null,
     shape_sizes: !!config.shapeSizes,
@@ -56,6 +61,9 @@
     refuse: !!config.refuse,
     // How the driver behind the gamepad is.
     driver: config.driver || "ready",
+    // The download manager. `null`: not on this PC.
+    down: config.down === null ? null
+      : Object.assign({ on: false, says: "running", path: "D:\\Tools\\Gopeed Custom\\gopeed.exe" }, config.down),
     // "Find my phone": whether a rung phone picks up, and what the tray left to say.
     picksUp: config.picksUp !== false,
     notice: config.notice || null,
@@ -63,10 +71,13 @@
 
   const view = (needRule = false) => copy({
     phones: state.phones,
+    full: state.phones.length >= 8,
     code: state.code,
     lights: state.lights,
     tv: state.tv,
     screen: state.screen,
+    admin: state.admin,
+    heat: state.heat,
     shape: state.shape,
     shape_sizes: state.shape_sizes,
     note: state.note,
@@ -110,9 +121,9 @@
     phones_leave: () => commands.phones_cancel(),
     phones_answer({ id, allow }) {
       const asked = state.question;
-      if (!asked || asked.id !== id) return view();
+      if (!asked || asked.id !== id || (allow && asked.wait)) return view();
       state.question = null;
-      if (allow) state.phones.push(phone({ name: asked.name }));
+      if (allow) state.phones.push(phone({ name: asked.becomes || asked.name }));
       return view();
     },
     phones_ring({ id }) {
@@ -125,8 +136,20 @@
       state.notice = null;
       return notice;
     },
-    phones_remove({ id }) {
-      state.phones = state.phones.filter((p) => p.id !== id);
+    phones_remove({ id, withAdded }) {
+      const gone = state.phones.find((p) => p.id === id);
+      const too = withAdded ? gone.added : [];
+      state.phones = state.phones.filter((p) => p !== gone && !too.includes(p.name));
+      return view();
+    },
+    phones_rename({ id, name }) {
+      const p = state.phones.find((o) => o.id === id);
+      const own = p.own || p.name;
+      const next = name.trim() || own;
+      if (state.phones.some((o) => o !== p && o.name.toLowerCase() === next.toLowerCase())) {
+        throw next + " is already used for another device.";
+      }
+      Object.assign(p, { name: next, own: next === own ? null : own });
       return view();
     },
     phones_remove_rule() {
@@ -149,6 +172,41 @@
       state.screen = on;
       return view();
     },
+    async phones_set_admin({ on }) {
+      if (!on) {
+        state.admin.says = "off";
+        return view();
+      }
+      // As in Rust: a phone has used this PC since the page was drawn.
+      if (state.admin.wait) return view();
+      state.admin.says = "starting";
+      if (config.asks) {
+        window.__mock.emit("phones", null);
+        await new Promise((r) => { window.__phones.windows = r; });
+        if (state.admin.says !== "starting") return view();
+      }
+      state.admin.says = config.answer || "on";
+      window.__mock.emit("phones", null);
+      return view();
+    },
+    phones_set_heat({ on }) {
+      if (on && state.heat.wait) return view();
+      Object.assign(state.heat, { on, says: on ? "on" : "off" });
+      window.__mock.emit("phones", null);
+      return view();
+    },
+    // Takes until the test lets each step go on.
+    async phones_install_driver() {
+      if (state.heat.wait) return view();
+      for (const step of ["downloading", "installing"]) {
+        window.__phones.heat({ install: step });
+        await new Promise((r) => { window.__phones.step = r; });
+      }
+      const install = (config.installs || ["done"]).shift();
+      window.__phones.heat(install === "done" ? { install, says: "off" } : { install });
+      return view();
+    },
+    phones_clean_driver: () => commands.phones_install_driver(),
     phones_set_shape({ on }) {
       state.shape = on;
       return view();
@@ -180,6 +238,15 @@
       return state.driver;
     },
     phones_gamepad_page: () => null,
+    phones_downloads: () => copy(state.down),
+    phones_set_downloads({ path }) {
+      const { down } = state;
+      if (path && path !== down.path) return copy(down);
+      down.on = !!path;
+      if (down.on && down.says === "another") down.says = "running";
+      if (config.notSaved) throw "This is on, but only until Tether ends: the choice could not be saved. Is the disk full?";
+      return copy(down);
+    },
     phones_set_lights({ effect, color }) {
       if (!effect.trim()) throw "Type the name of an effect.";
       state.lights = { effect: effect.trim(), color };
@@ -203,6 +270,24 @@
       state.shaped = on;
       state.watched = watched;
     },
+    // How the switch for administrator windows is now.
+    admin(is) {
+      Object.assign(state.admin, is);
+      window.__mock.emit("phones", null);
+    },
+    // How the switch for the temperature and its driver are now.
+    heat(is) {
+      Object.assign(state.heat, is);
+      window.__mock.emit("phones", null);
+    },
+    // The download manager is another way now, and the page does not know.
+    down(is) {
+      Object.assign(state.down, is);
+    },
+    // A phone uses this PC, and the page does not know.
+    uses(wait) {
+      for (const one of [state.admin, state.heat]) if (one) one.wait = wait;
+    },
     // The name of the screen that has the size.
     on(name) {
       state.on = name;
@@ -217,15 +302,38 @@
       for (const p of state.phones) p.connected = false;
       window.__mock.emit("phones", null);
     },
+    charge(n, battery) {
+      state.phones[n].battery = battery;
+      window.__mock.emit("phones", null);
+    },
+    // One of them was removed elsewhere.
+    leaves(n) {
+      state.phones.splice(n, 1);
+      window.__mock.emit("phones", null);
+    },
     // A phone has shown the right code and waits for the person.
-    ask(name) {
+    // `wait`: one that is paired already has just used the PC.
+    // `becomes`: the name it gets, where another device has this one.
+    ask(name, wait = false, becomes = null) {
       state.code = null;
-      state.question = { id: ++questions, name };
+      state.question = { id: ++questions, name, wait, becomes };
+      window.__mock.emit("phones", null);
+    },
+    // That was long enough ago.
+    waited() {
+      state.question.wait = false;
       window.__mock.emit("phones", null);
     },
     // Nobody answered in time.
     giveUp() {
       state.question = null;
+      window.__mock.emit("phones", null);
+    },
+    // A paired one let another one in: nothing on this page did it.
+    adds(n, o) {
+      const by = state.phones[n];
+      by.added = [...by.added, o.name];
+      state.phones.push(phone({ added_with: by.name, ...o }));
       window.__mock.emit("phones", null);
     },
     pair(o) {

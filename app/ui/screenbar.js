@@ -16,9 +16,9 @@ window.look = async () => {
   else if (bar.size) {
     // The bar is on the main screen, whichever was set.
     const which = bar.on ? `the screen \u201c${bar.on}\u201d` : "this screen";
-    words.textContent = `Your phone set ${which} to ${bar.size[0]} x ${bar.size[1]}`;
+    words.textContent = `Your phone or tablet set ${which} to ${bar.size[0]} x ${bar.size[1]}`;
   }
-  else words.textContent = "Your phone is viewing this screen";
+  else words.textContent = "Your phone or tablet is viewing this screen";
 };
 
 back.addEventListener("click", async () => {

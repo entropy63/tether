@@ -5,11 +5,12 @@
 //! phone is paired and the firewall rule is there (without the rule Windows would
 //! ask with its own pop-up and could make a wider one). A code works only while the
 //! Phones page is on screen, and a phone that shows it still needs the person's yes.
+//! A paired phone can show a code of its own (see `tether-link`): that one and its question
+//! are the phone's, and nothing here shows, answers or closes them.
 //! Nothing here logs a key, a secret or a code.
 
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -18,15 +19,21 @@ use serde::Serialize;
 use serde_json::Value;
 use tauri::{AppHandle, Emitter, Manager, State, Window, WindowEvent};
 use tether_clip::Protector;
+use tether_control::admin::{AdminSays, AdminSwitch, Around};
 use tether_control::approval::{Approval, ANSWER_TIME};
+use tether_control::heat::{DriverInstall, HeatSwitch, HeatView, InstallSays};
 use tether_control::{
-    firewall, net, public_network, run_as_administrator, Controller, Hooks, LightsSetting, Machine, PadSays,
-    SystemMachine,
+    admin_helper, driver_setup, firewall, heat_reader, net, public_network, run_as_administrator, Controller, Hooks,
+    LightsSetting, Machine, PadSays, SystemMachine,
 };
 use tether_core::StatusKind;
 use tether_link::screen::{ScreenAsk, ScreenNo, ScreenSizes, ScreenSource};
+use tether_link::song::{Picture, Song};
 use tether_link::types::{MediaAction, PadNo, PhoneMedia, TvLights, TvNote, TvScreen, TvSound};
-use tether_link::{CommandError, Fingerprint, Handler, Identity, PhoneStore, Server, ServerOptions};
+use tether_link::{
+    shown, CommandError, Fingerprint, Handler, Identity, NameNo, PairedPhone, PhoneStore, Server, ServerOptions,
+    MAX_PHONES,
+};
 use tether_win::Dpapi;
 
 use crate::{commands, popup, screen, shape, tray, window, App};
@@ -74,8 +81,8 @@ impl Hooks for AppHooks {
         cfg!(windows).then(screen::allowed)
     }
 
-    fn screen(&self, ask: &ScreenAsk) -> Result<Box<dyn ScreenSource>, ScreenNo> {
-        screen::open(&self.0, ask)
+    fn screen_for(&self, phone: Fingerprint, ask: &ScreenAsk) -> Result<Box<dyn ScreenSource>, ScreenNo> {
+        screen::open(&self.0, phone, ask)
     }
 
     fn match_shape(&self) -> Option<bool> {
@@ -114,8 +121,8 @@ impl Hooks for AppHooks {
         shape::keep(&self.0, keep)
     }
 
-    fn sync(&self, body: Value) -> Option<Value> {
-        crate::sync::handle(&self.0, body)
+    fn sync(&self, phone: Fingerprint, body: Value) -> Option<Value> {
+        crate::sync::handle(&self.0, phone, body)
     }
 
     fn pad_refused(&self, _why: PadNo) {
@@ -125,8 +132,17 @@ impl Hooks for AppHooks {
     }
 
     fn approve_pairing(&self, name: &str) -> bool {
+        self.approve_pairing_as(name, None)
+    }
+
+    fn approve_pairing_as(&self, name: &str, becomes: Option<&str>) -> bool {
         let Some(phones) = self.0.try_state::<Phones>() else { return false };
-        let allowed = phones.approval.ask(name, ANSWER_TIME, || changed(&self.0));
+        let allowed = phones.approval.ask(name, ANSWER_TIME, || {
+            // Only the question that is on the page comes here: a second device cannot change
+            // the words of the first.
+            *phones.becomes() = becomes.map(Into::into);
+            changed(&self.0);
+        });
         changed(&self.0);
         allowed
     }
@@ -161,6 +177,36 @@ impl Hooks for AppHooks {
     }
 }
 
+/// What the switch for administrator windows needs of the app.
+struct AdminAround {
+    app: AppHandle,
+    controller: Arc<Controller<SystemMachine>>,
+}
+
+impl Around for AdminAround {
+    fn swap(&self, change: &mut dyn FnMut()) {
+        self.controller.swap_input(change);
+    }
+    fn keep(&self, on: bool) -> bool {
+        self.app.try_state::<App>().is_some_and(|a| a.update(&self.app, |s| s.admin_windows = on).is_ok())
+    }
+    fn changed(&self) {
+        changed(&self.app);
+    }
+}
+
+/// What the switch for the processor's temperature needs of the app.
+struct HeatAround(AppHandle);
+
+impl Around for HeatAround {
+    fn keep(&self, on: bool) -> bool {
+        self.0.try_state::<App>().is_some_and(|a| a.update(&self.0, |s| s.cpu_temperature = on).is_ok())
+    }
+    fn changed(&self) {
+        changed(&self.0);
+    }
+}
+
 pub fn changed(app: &AppHandle) {
     if app.get_webview_window(window::LABEL).is_some() {
         // The window may be gone by the time this runs; that is fine.
@@ -185,10 +231,18 @@ struct Link {
 pub struct Phones {
     app: AppHandle,
     controller: Arc<Controller<SystemMachine>>,
+    /// Phones may use windows with administrator rights.
+    admin: AdminSwitch,
+    /// Phones may see the processor's temperature.
+    heat: HeatSwitch,
+    /// The button for the driver that this needs.
+    driver: DriverInstall,
     store: Arc<Mutex<PhoneStore>>,
     key_path: PathBuf,
     link: Mutex<Link>,
     approval: Approval,
+    /// The name that the device in the question gets, where another one has its name.
+    becomes: Mutex<Option<String>>,
     /// Why "Find my phone" in the tray rang nothing, until the window shows it.
     notice: Mutex<Option<String>>,
     /// Held while the tray item is set, so an older answer cannot come last.
@@ -196,9 +250,16 @@ pub struct Phones {
     /// Whether the phone last said it was playing, and when the sound was last
     /// checked for that.
     playing: Mutex<(bool, Option<Instant>)>,
-    /// What `links` last saw.
-    seen_paired: AtomicBool,
-    seen_connected: AtomicBool,
+    /// What `seen` last saw.
+    seen: Mutex<Vec<Seen>>,
+}
+
+/// A paired device as the popup shows it.
+#[derive(Clone)]
+pub struct Seen {
+    pub id: String,
+    pub name: String,
+    pub connected: bool,
 }
 
 #[derive(Serialize)]
@@ -208,17 +269,35 @@ pub struct PhoneRow {
     /// Seconds since 1970.
     paired_at: u64,
     connected: bool,
+    /// In percent, while it is connected and has said it.
+    battery: Option<u8>,
+    /// What it calls itself, where that is not `name`.
+    own: Option<String>,
+    /// The name of the device that let this one in; `None` for one allowed here.
+    added_with: Option<String>,
+    /// The names of all that it let in itself, or through one of those.
+    added: Vec<String>,
 }
 
 /// The phone whose media sound can be controlled from here.
 #[derive(Serialize)]
 pub struct SoundView {
+    /// Goes back with what is pressed, so that it reaches the one that is shown.
+    id: String,
     name: String,
     /// It is there to take what is pressed.
     connected: bool,
     volume: Option<u8>,
     muted: Option<bool>,
     playing: Option<bool>,
+}
+
+/// One of several devices, for the tray controls.
+#[derive(Serialize, Clone)]
+pub struct TrayDevice {
+    pub id: String,
+    pub name: String,
+    pub connected: bool,
 }
 
 /// The one phone the tray controls show.
@@ -232,6 +311,10 @@ pub struct TrayPhone {
     pub charging: bool,
     /// Only while the phone is there to take what is pressed.
     pub media: Option<PhoneMedia>,
+    /// All of them; empty with one.
+    pub devices: Vec<TrayDevice>,
+    /// Another one than this that plays now.
+    pub playing: Option<TrayDevice>,
 }
 
 #[derive(Serialize)]
@@ -244,11 +327,17 @@ pub struct CodeView {
 pub struct QuestionView {
     id: u64,
     name: String,
+    /// The name it gets here, where another device has `name`.
+    becomes: Option<String>,
+    /// "Allow" does not count yet: a phone has just used this PC.
+    wait: bool,
 }
 
 #[derive(Serialize)]
 pub struct PhonesView {
     phones: Vec<PhoneRow>,
+    /// There is no room for another one.
+    full: bool,
     code: Option<CodeView>,
     /// A phone showed the code and waits for the person.
     question: Option<QuestionView>,
@@ -260,6 +349,10 @@ pub struct PhonesView {
     screen: bool,
     /// Phones may change the screen's size; `None` where Tether cannot.
     shape: Option<bool>,
+    /// Phones may use windows with administrator rights; `None` where there is no such switch.
+    admin: Option<AdminView>,
+    /// The processor's temperature for phones; `None` where there is no such switch.
+    heat: Option<HeatRow>,
     /// The screens are not back as they were, and whether Tether can still try.
     note: Option<String>,
     note_back: bool,
@@ -274,6 +367,22 @@ pub struct PhonesView {
     public_network: bool,
     /// This PC is on Tailscale, but its firewall rules are from before 0.10.0.
     away_missing: bool,
+}
+
+#[derive(Serialize)]
+pub struct AdminView {
+    says: AdminSays,
+    /// Turning it on does not count for so many seconds: a phone has just used this PC.
+    wait: u64,
+}
+
+#[derive(Serialize)]
+pub struct HeatRow {
+    #[serde(flatten)]
+    is: HeatView,
+    install: InstallSays,
+    /// As in [`AdminView`], also for the driver's button.
+    wait: u64,
 }
 
 /// What TV mode does, and what it can be told to do.
@@ -348,20 +457,20 @@ impl Phones {
         self.link.lock().unwrap_or_else(|p| p.into_inner())
     }
 
-    /// Whether a phone is paired, and whether one is connected now. The popup asks
+    /// The paired devices, and which of them are connected now. The popup asks
     /// while opening, so it never waits: while the link is being changed (the
     /// firewall is slow to answer), the last answer stands.
-    pub fn links(&self) -> (bool, bool) {
-        let Ok(link) = self.link.try_lock() else {
-            return (self.seen_paired.load(Ordering::SeqCst), self.seen_connected.load(Ordering::SeqCst));
-        };
-        let store = self.store();
-        let paired = !store.phones().is_empty();
-        let server = link.server.as_ref();
-        let connected = store.phones().iter().any(|p| server.is_some_and(|s| s.is_connected(p.fingerprint)));
-        self.seen_paired.store(paired, Ordering::SeqCst);
-        self.seen_connected.store(connected, Ordering::SeqCst);
-        (paired, connected)
+    pub fn seen(&self) -> Vec<Seen> {
+        let mut seen = self.seen.lock().unwrap_or_else(|p| p.into_inner());
+        if let Ok(link) = self.link.try_lock() {
+            let device = |p: &PairedPhone| Seen {
+                id: p.fingerprint.to_hex(),
+                name: p.name.clone(),
+                connected: link.server.as_ref().is_some_and(|s| s.is_connected(p.fingerprint)),
+            };
+            *seen = self.store().phones().iter().map(device).collect();
+        }
+        seen.clone()
     }
 
     fn store(&self) -> MutexGuard<'_, PhoneStore> {
@@ -371,6 +480,10 @@ impl Phones {
     /// The same controller that answers the phones, for Claude.
     pub fn controller(&self) -> Arc<Controller<SystemMachine>> {
         self.controller.clone()
+    }
+
+    pub fn paired(&self) -> Vec<Fingerprint> {
+        self.store().phones().iter().map(|p| p.fingerprint).collect()
     }
 
     /// The paired phones that are connected now: only these can be rung.
@@ -387,36 +500,60 @@ impl Phones {
 
     fn update_tray(&self) {
         let _one = self.tray.lock().unwrap_or_else(|p| p.into_inner());
-        let connected = !self.connected().is_empty();
-        tray::set_find(&self.app, connected);
-        let sound = self.sound();
-        tray::set_sound(&self.app, sound.as_ref().map(|s| (s.connected, s.muted == Some(true))));
+        let connected: Vec<_> = self.connected().into_iter().map(|(id, name)| (id.to_hex(), name)).collect();
+        let phone = self.tray_phone(None);
+        tray::set_find(&self.app, &connected, !phone.devices.is_empty());
+        let sound = Fingerprint::from_hex(&phone.id).and_then(|id| self.controller.phone_sound_of(id));
+        let name = (!phone.devices.is_empty()).then_some(phone.name.as_str());
+        tray::set_sound(&self.app, name, sound.map(|s| (s.reachable, s.media.is_some_and(|m| m.muted))));
     }
 
-    /// The phone whose sound is controlled; else one that is connected, else the
-    /// first that is paired.
-    pub fn tray_phone(&self) -> TrayPhone {
+    pub fn downloads(&self) -> Option<&tether_control::downloads::Downloads> {
+        self.controller.downloads()
+    }
+
+    /// The device that the tray controls are for: the one `asked` for, which is the one they show
+    /// already; else the one the person chose; else the first that is connected or paired. Never
+    /// by who plays: nothing changes under the finger.
+    pub fn tray_phone(&self, asked: Option<&str>) -> TrayPhone {
         let connected = self.connected();
-        let sound = self.controller.phone_sound();
-        let phones: Vec<(Fingerprint, String)> =
-            self.store().phones().iter().map(|p| (p.fingerprint, p.name.clone())).collect();
         let is_connected = |id: Fingerprint| connected.iter().any(|c| c.0 == id);
-        let chosen = sound
-            .and_then(|s| phones.iter().find(|p| p.0 == s.phone))
-            .filter(|p| is_connected(p.0))
-            .or_else(|| phones.iter().find(|p| is_connected(p.0)))
-            .or_else(|| phones.first());
-        let Some((phone, name)) = chosen else { return TrayPhone::default() };
-        let battery = self.controller.phone_battery(*phone).filter(|_| is_connected(*phone));
+        let phones: Vec<PairedPhone> = self.store().phones().to_vec();
+        let paired = |id: &str| Fingerprint::from_hex(id).filter(|id| phones.iter().any(|p| p.fingerprint == *id));
+        let chosen = asked.and_then(paired).or_else(|| {
+            let settings = self.app.try_state::<App>()?.settings();
+            paired(settings.tray_phone.as_deref()?)
+        });
+        let shown = shown(&phones, chosen, is_connected);
+        let Some(phone) = phones.iter().find(|p| Some(p.fingerprint) == shown) else { return TrayPhone::default() };
+        let id = phone.fingerprint;
+        let several = phones.len() > 1;
+        let device = |p: &PairedPhone| TrayDevice {
+            id: p.fingerprint.to_hex(),
+            name: p.name.clone(),
+            connected: is_connected(p.fingerprint),
+        };
+        let battery = self.controller.phone_battery(id).filter(|_| is_connected(id));
+        let plays = self
+            .controller
+            .phone_sound()
+            .filter(|s| several && s.phone != id && s.reachable && s.media.is_some_and(|m| m.playing));
         TrayPhone {
             paired: true,
-            connected: is_connected(*phone),
-            id: phone.to_hex(),
-            name: name.clone(),
+            connected: is_connected(id),
+            id: id.to_hex(),
+            name: phone.name.clone(),
             battery: battery.map(|b| b.percent),
             charging: battery.is_some_and(|b| b.charging),
-            media: sound.filter(|s| s.phone == *phone && s.reachable).and_then(|s| s.media),
+            media: self.controller.phone_sound_of(id).filter(|s| s.reachable).and_then(|s| s.media),
+            devices: if several { phones.iter().map(device).collect() } else { Vec::new() },
+            playing: plays.and_then(|s| phones.iter().find(|p| p.fingerprint == s.phone)).map(device),
         }
+    }
+
+    /// What this one plays, for the tray controls while they are open.
+    pub fn song_of(&self, phone: Fingerprint) -> Option<(Song, Option<Picture>)> {
+        self.controller.phone_song_of(phone)
     }
 
     /// `None` until a paired phone has said it can, so nothing is shown for one
@@ -425,6 +562,7 @@ impl Phones {
         let sound = self.controller.phone_sound()?;
         let name = self.store().phones().iter().find(|p| p.fingerprint == sound.phone)?.name.clone();
         Some(SoundView {
+            id: sound.phone.to_hex(),
             name,
             connected: sound.reachable,
             volume: sound.media.map(|m| m.volume),
@@ -471,6 +609,8 @@ impl Phones {
     /// written gets to the disk.
     pub fn stop(&self) {
         self.controller.stop();
+        self.admin.stop();
+        self.heat.stop();
         if let Err(e) = PhoneStore::save(&self.store) {
             log::error!("phones: the list is not saved: {}", e.kind());
         }
@@ -522,10 +662,10 @@ impl Phones {
                     std::fs::rename(&self.key_path, self.key_path.with_extension("bad"))
                         .map_err(|_| "The old pairing key could not be moved aside.".to_string())?;
                 }
-                let old: Vec<Fingerprint> = self.store().phones().iter().map(|p| p.fingerprint).collect();
-                for phone in old {
-                    PhoneStore::remove(&self.store, phone)
-                        .map_err(|_| "Could not save. Is the disk full?".to_string())?;
+                for phone in self.paired() {
+                    let removed = PhoneStore::remove(&self.store, phone);
+                    crate::sync::forget(&self.app, phone);
+                    removed.map_err(|_| "Could not save. Is the disk full?".to_string())?;
                 }
                 new_key(&self.key_path)?
             }
@@ -551,6 +691,10 @@ impl Phones {
             return Err("This PC is not on a home network.".into());
         }
         self.ready_key(&mut link)?;
+        // Only now: a lost key has just emptied the list.
+        if self.store().is_full() {
+            return Err("This PC can keep 8 devices. Remove one first.".into());
+        }
         self.listen(&mut link)?;
         self.approval.open();
         let shown = link.server.as_ref().ok_or("Not listening".to_string()).and_then(|s| {
@@ -582,17 +726,26 @@ impl Phones {
         let (phones, code, key_lost) = {
             let link = self.link();
             let server = link.server.as_ref();
-            let phones: Vec<PhoneRow> = self
-                .store()
+            let store = self.store();
+            let phones: Vec<PhoneRow> = store
                 .phones()
                 .iter()
-                .map(|p| PhoneRow {
-                    id: p.fingerprint.to_hex(),
-                    name: p.name.clone(),
-                    paired_at: p.paired_at,
-                    connected: server.is_some_and(|s| s.is_connected(p.fingerprint)),
+                .map(|p| {
+                    let connected = server.is_some_and(|s| s.is_connected(p.fingerprint));
+                    let battery = self.controller.phone_battery(p.fingerprint).filter(|_| connected);
+                    PhoneRow {
+                        id: p.fingerprint.to_hex(),
+                        name: p.name.clone(),
+                        paired_at: p.paired_at,
+                        connected,
+                        battery: battery.map(|b| b.percent),
+                        own: p.own.clone(),
+                        added_with: store.added_with(p),
+                        added: store.added_through(p.fingerprint).iter().map(|a| a.name.clone()).collect(),
+                    }
                 })
                 .collect();
+            drop(store);
             let seconds = server.and_then(Server::pairing_remaining);
             let code = seconds.zip(link.qr.clone()).map(|(seconds, picture)| CodeView { picture, seconds });
             (phones, code, link.key_lost)
@@ -611,14 +764,54 @@ impl Phones {
             tv: self.tv_view(),
             screen: screen::allowed(),
             shape: shape::size_option(&self.app),
+            admin: self.admin.says().map(|says| AdminView { says, wait: self.wait_secs() }),
+            heat: cfg!(windows).then(|| HeatRow {
+                is: self.heat.view(),
+                install: self.driver.says(),
+                wait: self.wait_secs(),
+            }),
             note: screen::note(),
             note_back: screen::stuck(),
             shape_sizes: shape::has_sizes(&self.app),
-            question: self.approval.question().map(|q| QuestionView { id: q.id, name: q.name }),
+            question: self.approval.question().map(|q| QuestionView {
+                id: q.id,
+                name: q.name,
+                becomes: self.becomes().clone(),
+                wait: self.waits(),
+            }),
+            full: phones.len() >= MAX_PHONES && !key_lost,
             phones,
             code,
             key_lost,
         }
+    }
+
+    /// Take one device off the list. It is out also if that could not be saved.
+    fn remove(&self, phone: Fingerprint) -> std::io::Result<bool> {
+        let removed = match &self.link().server {
+            // Tells the controller as well.
+            Some(server) => server.remove_phone(phone),
+            None => {
+                self.controller.forget_phone(phone);
+                PhoneStore::remove(&self.store, phone)
+            }
+        };
+        crate::sync::forget(&self.app, phone);
+        removed
+    }
+
+    fn becomes(&self) -> MutexGuard<'_, Option<String>> {
+        self.becomes.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// For so many seconds nothing counts that a phone could have pressed.
+    fn wait_secs(&self) -> u64 {
+        self.controller.allow_in().as_millis().div_ceil(1000) as u64
+    }
+
+    /// Whether "Allow" does not count yet.
+    fn waits(&self) -> bool {
+        !self.controller.allow_in().is_zero()
     }
 
     fn tv_view(&self) -> TvView {
@@ -648,7 +841,7 @@ fn watch(app: AppHandle, shown: u64) {
     std::thread::spawn(move || {
         let phones = app.state::<Phones>();
         let mut quiet_since = None;
-        let mut was = (true, false);
+        let mut was = (true, false, false);
         loop {
             std::thread::sleep(Duration::from_millis(500));
             let visible = on_screen(&app);
@@ -660,10 +853,11 @@ fn watch(app: AppHandle, shown: u64) {
             if !visible && (showing(&link) || phones.approval.question().is_some()) {
                 phones.close(&mut link);
             }
-            let now = (showing(&link), phones.approval.question().is_some());
+            let asking = phones.approval.question().is_some();
+            let now = (showing(&link), asking, asking && phones.waits());
             let busy = now.0 || phones.approval.holding(LINGER);
             drop(link);
-            // The code went, or a question came or went.
+            // The code went, a question came or went, or "Allow" works from now on.
             if now != was {
                 was = now;
                 changed(&app);
@@ -691,7 +885,21 @@ pub fn start(app: &AppHandle, data: &Path, local: &Path) {
     if run_as_administrator() {
         log::warn!("phones: run as administrator, so the phone's mouse and keyboard are off");
     }
-    let controller = Arc::new(Controller::new(SystemMachine, AppHooks(app.clone()), local.join("phone-control.json")));
+    let machine = SystemMachine::default();
+    let (input, seen) = (machine.admin.clone(), machine.heat.clone());
+    let controller = Arc::new(Controller::new(machine, AppHooks(app.clone()), local.join("phone-control.json")));
+    let around = AdminAround { app: app.clone(), controller: controller.clone() };
+    let admin = AdminSwitch::new(input, admin_helper::helper(), around);
+    if app.try_state::<App>().is_some_and(|a| a.settings().admin_windows) {
+        let admin = admin.clone();
+        std::thread::spawn(move || admin.at_start(true));
+    }
+    let place = Arc::new(heat_reader::ThisPc);
+    let heat = HeatSwitch::new(seen, heat_reader::helper(), place.clone(), HeatAround(app.clone()));
+    // Starts no reader: that waits until a phone looks.
+    heat.at_start(app.try_state::<App>().is_some_and(|a| a.settings().cpu_temperature));
+    let told = app.clone();
+    let driver = DriverInstall::new(place, driver_setup::Maker::new(local), move || changed(&told));
     let store = PhoneStore::load(data.join("phones.json"));
     let paired = !store.phones().is_empty();
     let key_path = local.join("phone-key.bin");
@@ -704,18 +912,23 @@ pub fn start(app: &AppHandle, data: &Path, local: &Path) {
     if link.key_lost {
         log::error!("phones: the pairing key cannot be opened");
     }
+    let confirmed = app.try_state::<App>().and_then(|a| a.settings().downloads_from);
+    crate::downloads::at_start(controller.downloads(), confirmed);
     app.manage(Phones {
         app: app.clone(),
         controller,
+        admin,
+        heat,
+        driver,
         store: Arc::new(Mutex::new(store)),
         key_path,
         link: Mutex::new(link),
         approval: Approval::default(),
+        becomes: Mutex::default(),
         notice: Mutex::default(),
         tray: Mutex::default(),
         playing: Mutex::default(),
-        seen_paired: AtomicBool::new(false),
-        seen_connected: AtomicBool::new(false),
+        seen: Mutex::default(),
     });
     // Reading the firewall can take a moment and must not hold up the start.
     settle_aside(app);
@@ -734,13 +947,18 @@ fn no_answer(name: &str) -> String {
     format!("{name} did not answer. {UNREACHABLE}")
 }
 
-/// "Find my phone" in the tray menu: ring every connected phone. If none picks up,
-/// the settings window opens and says so.
-pub fn find(app: &AppHandle) {
+/// "Find my phone" in the tray menu: ring every connected phone, or `only` this one. If
+/// none picks up, the settings window opens and says so.
+pub fn find(app: &AppHandle, only: Option<Fingerprint>) {
     let app = app.clone();
     std::thread::spawn(move || {
         let Some(phones) = app.try_state::<Phones>() else { return };
-        let targets = phones.connected();
+        let mut targets = phones.connected();
+        if let Some(only) = only {
+            // Also when it has just gone away: it then does not answer.
+            let name = phones.store().phones().iter().find(|p| p.fingerprint == only).map(|p| p.name.clone());
+            targets = name.map(|name| (only, name)).into_iter().collect();
+        }
         let ids: Vec<Fingerprint> = targets.iter().map(|(id, _)| *id).collect();
         if phones.controller.ring_all(&ids).contains(&true) {
             return;
@@ -802,7 +1020,7 @@ pub fn phones_gamepad() -> PadSays {
     if run_as_administrator() {
         PadSays::Admin
     } else {
-        PadSays::Driver(SystemMachine.pad_driver())
+        PadSays::Driver(SystemMachine::default().pad_driver())
     }
 }
 
@@ -824,7 +1042,7 @@ pub fn phones_leave(phones: State<'_, Phones>) -> PhonesView {
 
 #[tauri::command(async)]
 pub fn phones_answer(phones: State<'_, Phones>, id: u64, allow: bool) -> PhonesView {
-    phones.approval.answer(id, allow);
+    phones.approval.answer(id, allow, phones.controller.allow_in());
     phones.view(false)
 }
 
@@ -847,6 +1065,10 @@ pub fn phones_allow(phones: State<'_, Phones>) -> Result<PhonesView, String> {
             .map_err(|e| firewall_message(e, "Windows did not get permission to add the rule, so no code is shown."))?;
         // Paired phones are heard again even if no code can be shown now.
         phones.settle(&mut phones.link());
+    }
+    // The page says so itself. With a lost key none of them counts.
+    if !phones.link().key_lost && phones.store().is_full() {
+        return Ok(phones.view(false));
     }
     // With phones already paired this restores the rule, and they are heard again.
     phones.show_code()?;
@@ -889,9 +1111,24 @@ pub fn phone_sound(phones: State<'_, Phones>) -> Option<SoundView> {
 
 /// A button or the slider of "Phone sound". `false`: the phone is not there.
 #[tauri::command(async)]
-pub fn phone_sound_do(phones: State<'_, Phones>, action: MediaAction) -> bool {
-    let fine = !matches!(action, MediaAction::Unknown | MediaAction::SetVolume { percent: 101.. });
-    fine && phones.controller.phone_media_do(action)
+pub fn phone_sound_do(phones: State<'_, Phones>, id: Option<String>, action: MediaAction) -> bool {
+    let fine =
+        !matches!(action, MediaAction::Unknown | MediaAction::SongPicture | MediaAction::SetVolume { percent: 101.. });
+    fine && match id {
+        Some(id) => Fingerprint::from_hex(&id).is_some_and(|phone| phones.controller.phone_media_do_for(phone, action)),
+        None => phones.controller.phone_media_do(action),
+    }
+}
+
+/// The person picked the device that the phone controls beside the clock are for.
+#[tauri::command(async)]
+pub fn tray_choose(app: AppHandle, phones: State<'_, Phones>, id: String) -> Result<(), String> {
+    let phone = Fingerprint::from_hex(&id).filter(|phone| phones.paired().contains(phone));
+    let phone = phone.ok_or("This device is not paired any more.")?;
+    app.state::<App>().update(&app, |s| s.tray_phone = Some(phone.to_hex()))?;
+    phones.update_tray();
+    popup::phone_changed(&app);
+    Ok(())
 }
 
 /// The same from the tray menu. `None` is "mute or unmute".
@@ -899,8 +1136,10 @@ pub fn sound_from_tray(app: &AppHandle, action: Option<MediaAction>) {
     let app = app.clone();
     std::thread::spawn(move || {
         let Some(phones) = app.try_state::<Phones>() else { return };
-        let muted = phones.sound().is_some_and(|s| s.muted == Some(true));
-        phones.controller.phone_media_do(action.unwrap_or(MediaAction::SetMuted { muted: !muted }));
+        let Some(phone) = Fingerprint::from_hex(&phones.tray_phone(None).id) else { return };
+        let sound = phones.controller.phone_sound_of(phone).and_then(|s| s.media);
+        let muted = sound.is_some_and(|m| m.muted);
+        phones.controller.phone_media_do_for(phone, action.unwrap_or(MediaAction::SetMuted { muted: !muted }));
     });
 }
 
@@ -910,24 +1149,37 @@ pub fn ring_notice(phones: State<'_, Phones>) -> Option<String> {
     phones.notice().take()
 }
 
+/// Give a device another name on this PC; an empty one gives it its own back.
 #[tauri::command(async)]
-pub fn phones_remove(phones: State<'_, Phones>, id: String) -> Result<PhonesView, String> {
+pub fn phones_rename(phones: State<'_, Phones>, id: String, name: String) -> Result<PhonesView, String> {
     let phone = Fingerprint::from_hex(&id).ok_or("Unknown phone")?;
-    let removed = {
-        let mut link = phones.link();
-        let removed = match &link.server {
-            // Tells the controller as well.
-            Some(server) => server.remove_phone(phone),
-            None => {
-                phones.controller.forget_phone(phone);
-                PhoneStore::remove(&phones.store, phone)
-            }
-        };
-        // A timer may be that phone's doing.
-        phones.controller.cancel_timer();
-        phones.settle(&mut link);
-        removed
-    };
+    let renamed = PhoneStore::rename(&phones.store, phone, &name);
+    if !matches!(renamed, Err(NameNo::Unknown | NameNo::Taken(_))) {
+        // The new name is everywhere at once.
+        changed(&phones.app);
+        popup::phone_changed(&phones.app);
+        phones.update_tray();
+    }
+    renamed.map_err(|no| match no {
+        NameNo::Unknown => "This device is not paired any more.".to_string(),
+        NameNo::Taken(name) => format!("{name} is already used for another device."),
+        NameNo::Disk => "The name is changed for now, but that could not be saved. Is the disk full?".to_string(),
+    })?;
+    Ok(phones.view(false))
+}
+
+/// `with_added`: and every device that this one let in.
+#[tauri::command(async)]
+pub fn phones_remove(phones: State<'_, Phones>, id: String, with_added: bool) -> Result<PhonesView, String> {
+    let phone = Fingerprint::from_hex(&id).ok_or("Unknown phone")?;
+    // First, so that it lets in no more. Then looked at again each time: one of the others may
+    // just be letting another one in.
+    let mut removed = phones.remove(phone);
+    let next = || phones.store().added_through(phone).first().map(|p| p.fingerprint);
+    while let Some(next) = with_added.then(next).flatten() {
+        removed = removed.and(phones.remove(next));
+    }
+    phones.settle(&mut phones.link());
     removed.map_err(|_| "The phone is removed for now, but that could not be saved. Is the disk full?".to_string())?;
     log::info!("phones: a phone was removed");
     phones.sound_changed();
@@ -944,7 +1196,9 @@ pub fn phones_remove_rule(phones: State<'_, Phones>) -> Result<PhonesView, Strin
 /// The switch "Let the phone see this screen". Turning it off ends any viewing.
 #[tauri::command(async)]
 pub fn phones_set_screen(app: AppHandle, on: bool) -> Result<PhonesView, String> {
-    app.state::<App>().update(&app, |s| s.screen_share = on).map_err(|_| "Could not save the setting. Is the disk full?")?;
+    app.state::<App>()
+        .update(&app, |s| s.screen_share = on)
+        .map_err(|_| "Could not save the setting. Is the disk full?")?;
     screen::set_allowed(on);
     Ok(app.state::<Phones>().view(false))
 }
@@ -952,7 +1206,9 @@ pub fn phones_set_screen(app: AppHandle, on: bool) -> Result<PhonesView, String>
 /// The switch "Let phones change the screen's size while they watch".
 #[tauri::command(async)]
 pub fn phones_set_shape(app: AppHandle, on: bool) -> Result<PhonesView, String> {
-    app.state::<App>().update(&app, |s| s.match_shape = on).map_err(|_| "Could not save the setting. Is the disk full?")?;
+    app.state::<App>()
+        .update(&app, |s| s.match_shape = on)
+        .map_err(|_| "Could not save the setting. Is the disk full?")?;
     shape::set_allowed(&app, on);
     Ok(app.state::<Phones>().view(false))
 }
@@ -960,7 +1216,10 @@ pub fn phones_set_shape(app: AppHandle, on: bool) -> Result<PhonesView, String> 
 #[tauri::command(async)]
 pub fn phones_forget_shapes(app: AppHandle) -> Result<PhonesView, String> {
     if !shape::forget(&app) {
-        return Err("Not all of them could be removed. Turn on every monitor, close what fills the screen, and try again.".into());
+        return Err(
+            "Not all of them could be removed. Turn on every monitor, close what fills the screen, and try again."
+                .into(),
+        );
     }
     Ok(app.state::<Phones>().view(false))
 }
@@ -977,6 +1236,13 @@ pub struct Bar {
     on: Option<String>,
     /// What is not as it was before.
     note: Option<String>,
+}
+
+/// A device in words for the log: its place in the list, and never its name.
+pub fn device(app: &AppHandle, phone: Fingerprint) -> String {
+    let paired = app.try_state::<Phones>().map(|p| p.paired()).unwrap_or_default();
+    let place = paired.iter().position(|p| *p == phone).map_or("not in the list".into(), |i| (i + 1).to_string());
+    format!("device {place} of {}", paired.len())
 }
 
 /// What the bar is to show.
@@ -1012,11 +1278,58 @@ pub fn screen_shape_back(app: AppHandle) {
 /// "Stop" on the bar: the viewing ends and the switch goes off.
 #[tauri::command(async)]
 pub fn screen_stop(app: AppHandle) {
-    screen::set_allowed(false);
+    screen::stop();
     if app.state::<App>().update(&app, |s| s.screen_share = false).is_err() {
         log::warn!("screen: stopped, but the switch could not be saved");
     }
     changed(&app);
+}
+
+/// The person pressed the switch at the PC. Turning it on waits for Windows' question; while a
+/// phone has just used this PC it does nothing, and the page says why.
+#[tauri::command(async)]
+pub fn phones_set_admin(phones: State<'_, Phones>, on: bool) -> Result<PhonesView, String> {
+    let saved = if on { phones.admin.turn_on(phones.controller.allow_in()) } else { phones.admin.turn_off() };
+    switched(&phones, on, saved)
+}
+
+/// The same for the processor's temperature.
+#[tauri::command(async)]
+pub fn phones_set_heat(phones: State<'_, Phones>, on: bool) -> Result<PhonesView, String> {
+    let saved = if on { phones.heat.turn_on(phones.controller.allow_in()) } else { phones.heat.turn_off() };
+    switched(&phones, on, saved)
+}
+
+fn switched(phones: &Phones, on: bool, saved: bool) -> Result<PhonesView, String> {
+    kept(on, saved).map(|()| phones.view(false))
+}
+
+/// What to say when a switch was used but the choice could not be saved.
+pub fn kept(on: bool, saved: bool) -> Result<(), String> {
+    match (saved, on) {
+        (true, _) => Ok(()),
+        (false, true) => {
+            Err("This is on, but only until Tether ends: the choice could not be saved. Is the disk full?".into())
+        }
+        (false, false) => Err("This is off now, but may be on again after a restart: the choice could not be saved. \
+                               Is the disk full?"
+            .into()),
+    }
+}
+
+/// The person pressed "Install the driver" at the PC. Takes as long as that takes; the page is
+/// told of each step. While a phone has just used this PC it does nothing.
+#[tauri::command(async)]
+pub fn phones_install_driver(phones: State<'_, Phones>) -> PhonesView {
+    phones.driver.install(phones.controller.allow_in());
+    phones.view(false)
+}
+
+/// "Clean up and install", after a half-removed copy was in the way.
+#[tauri::command(async)]
+pub fn phones_clean_driver(phones: State<'_, Phones>) -> PhonesView {
+    phones.driver.clean_up(phones.controller.allow_in());
+    phones.view(false)
 }
 
 #[tauri::command(async)]

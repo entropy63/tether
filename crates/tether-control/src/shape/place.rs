@@ -232,7 +232,16 @@ mod tests {
 
     #[test]
     fn every_size_is_even_no_larger_than_the_monitor_and_of_the_phones_shape() {
-        for monitor in [(1280, 800), (1366, 768), (1920, 1080), (2560, 1440), (2560, 1600), (3440, 1440), (3840, 2160), (5120, 1440)] {
+        for monitor in [
+            (1280, 800),
+            (1366, 768),
+            (1920, 1080),
+            (2560, 1440),
+            (2560, 1600),
+            (3440, 1440),
+            (3840, 2160),
+            (5120, 1440),
+        ] {
             for long in 1200..=3000u32 {
                 let (w, h) = size((long, 1000), monitor).unwrap();
                 assert!(w % 2 == 0 && h % 2 == 0 && w <= monitor.0 && h <= monitor.1, "{long} on {monitor:?}: {w}x{h}");

@@ -114,7 +114,12 @@ data class KeysUi(
     val screen: Boolean? = null,
     /** The PC is there and too old to smooth the pointer. */
     val oldForSmooth: Boolean = false,
+    /** What this phone does reaches administrator windows too. */
+    val adminWindows: Boolean = false,
 )
+
+/** What the shield says to those who cannot see it. */
+internal const val ADMIN_WINDOWS = "Administrator windows can be controlled"
 
 /** What the toggles and the Start key ask for, and when a finger left the pad. */
 class KeysActions(
@@ -222,15 +227,20 @@ fun KeysScreen(
         } else {
             val message = (ui.blocked?.let(::blockedMessage) ?: ui.notice)?.let { it to (ui.blocked != null) }
             val layout = settings.layout
-            // Upright only: lying down, the pad would be left no room.
-            val upright = LocalConfiguration.current.orientation != Configuration.ORIENTATION_LANDSCAPE
+            val window = LocalConfiguration.current
+            val upright = window.orientation != Configuration.ORIENTATION_LANDSCAPE
+            // Beside a picture the pad of a phone lying down would be left no room. A tablet has it.
+            val high = upright || window.screenHeightDp >= HIGH
             // While tuning, the picture is off, but not forgotten: its choices are there when it comes back.
-            val inline = upright && !tuning
+            val inline = high && !tuning
             val picture = preview.takeIf { ui.screen == true }
             val shared = picture != null && inline
+            val rowsHigh = layout.under(if (shared) layout.first(typing) else layout.shown(typing), typing)
+            // On a tablet lying down the rows are beside the area, and it is as high as they are.
+            val lying = shared && !upright
             // For a picture as wide as the phone the area gives way further than for a row.
-            val least = if (shared) PadLayout.SMALLEST else PadLayout.ROOMY
-            val under = layout.under(if (shared) layout.first(typing) else layout.shown(typing), typing)
+            val least = if (lying) maxOf(rowsHigh, LYING_AREA) else if (shared) PadLayout.SMALLEST else PadLayout.ROOMY
+            val under = if (lying) 0f else rowsHigh
             val soft = Modifier.offset { IntOffset(0, ((bar.value - if (typing) 0f else 1f) * barHigh[0]).roundToInt()) }
             WithPreview(picture, under.dp, least.dp, inline, Modifier.weight(1f).then(soft)) { inner ->
                 BoxWithConstraints(inner.then(sides).alpha(if (ui.enabled || tuning) 1f else FADED)) {
@@ -238,7 +248,7 @@ fun KeysScreen(
                     val rows = if (upright) under else layout.under(PadRow.entries)
                     val short = maxHeight.value - rows < least
                     // Then the touch area is beside the rows; beside the settings whenever the phone lies down.
-                    val beside = maxWidth >= 480.dp && (short || tuning && !upright)
+                    val beside = maxWidth >= 480.dp && (lying || short || tuning && !upright)
                     val fitted = if (beside || tuning) Fitted(listOf(PadRow.Pad), maxHeight.value)
                     else layout.fit(
                         maxHeight.value, if (typing && shared) PadLayout.LEAST_HEIGHT.toFloat() else least, typing,
@@ -316,6 +326,12 @@ fun KeysScreen(
 
 /** Touchpad settings gets no less than this: its title and some of what scrolls under it. */
 private val LEAST_PANEL = 120.dp
+
+/** So high, in dp, is a window with room for the picture above the rows also when it is wider than high. */
+private const val HIGH = 600
+
+/** What the touch area keeps there, if its rows do not need more. */
+private const val LYING_AREA = 200f
 
 /** How wide the rows are when they stand beside the touch area. */
 private val SIDE = 280.dp
@@ -419,7 +435,8 @@ private fun Header(
         val shown = if (ui.screen == null) others else others + 1
         val most = (room(if (preview) others + 1 else shown) / (title + SHORT_NAME)).coerceIn(0.8f, 1.3f)
         TextUpTo(most) {
-            val named = room(shown) - title * minOf(LocalDensity.current.fontScale, most) >= 24.dp
+            val shield = if (ui.adminWindows) SHIELD + CHIP_GAP else 0.dp
+            val named = room(shown) - shield - title * minOf(LocalDensity.current.fontScale, most) >= 24.dp
             HeaderRow(ui, named, toggleScreen, tuning, toggleTuning, air)
         }
     }
@@ -427,6 +444,9 @@ private fun Header(
 
 private const val TITLE = "Keys"
 private val HEADER_GAP = 8.dp
+/** Between the dot, the PC's name and the shield. */
+private val CHIP_GAP = 7.dp
+private val SHIELD = 15.dp
 private val LOW_WINDOW = 320.dp
 
 private val HEADER_SHAPE = RoundedCornerShape(12.dp)
@@ -454,10 +474,12 @@ private fun HeaderRow(
                     .headerChip(colors.card)
                     .then(if (named) Modifier else Modifier.semantics { contentDescription = ui.pcName }),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                horizontalArrangement = Arrangement.spacedBy(CHIP_GAP),
             ) {
                 Dot(if (ui.enabled || ui.needsUpdate) colors.ok else colors.muted)
-                if (named) Label(ui.pcName, inter(12.5f, 650), color = colors.muted, lines = 1)
+                // The name gives way, the shield never does.
+                if (named) Label(ui.pcName, inter(12.5f, 650), Modifier.weight(1f, fill = false), colors.muted, lines = 1)
+                if (ui.adminWindows) Glyph(R.drawable.ic_shield, SHIELD, colors.accent, ADMIN_WINDOWS)
             }
         }
         if (air != null) {

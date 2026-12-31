@@ -9,7 +9,7 @@ use std::time::Duration;
 use serde_json::{json, Value};
 use tether_link::client::{self, is_away_address, LinkError, Ways};
 use tether_link::screen::{
-    self, End, ListedSize, Packet, Screen, ScreenAsk, ScreenInfo, ScreenNo, ScreenSizes, ScreenSource, ShapeNow,
+    self, End, ListedSize, Over, Packet, Screen, ScreenAsk, ScreenInfo, ScreenNo, ScreenSizes, ScreenSource, ShapeNow,
 };
 use tether_link::server::{Handler, Server, ServerOptions};
 use tether_link::types::{
@@ -21,6 +21,8 @@ use tether_link::{Command, CommandError, Fingerprint, Identity, PairCode, PhoneS
 #[derive(Default)]
 struct FakePc {
     ran: Mutex<Vec<Command>>,
+    /// The names the person at the PC was asked about.
+    asked: Mutex<Vec<String>>,
     synced: Mutex<Vec<Fingerprint>>,
     inputs: Mutex<Vec<InputEvent>>,
     input_ended: Mutex<Vec<Fingerprint>>,
@@ -35,6 +37,8 @@ struct FakePc {
     stop_screen: Arc<std::sync::atomic::AtomicBool>,
     /// Set when the capture was dropped.
     screen_closed: Arc<std::sync::atomic::AtomicBool>,
+    /// Why it was, when it was not the PC that ended it.
+    screen_over: Arc<Mutex<Vec<Over>>>,
     /// The Start menu; `None`: this phone may not open apps.
     apps: Mutex<Option<AppList>>,
     /// How large each app's picture is, in base64 characters.
@@ -48,6 +52,7 @@ struct FakeScreen {
     told: Arc<Mutex<Vec<u8>>>,
     stop: Arc<std::sync::atomic::AtomicBool>,
     closed: Arc<std::sync::atomic::AtomicBool>,
+    over: Arc<Mutex<Vec<Over>>>,
 }
 
 impl ScreenSource for FakeScreen {
@@ -73,6 +78,9 @@ impl ScreenSource for FakeScreen {
             self.credit += 1;
         }
     }
+    fn over(&mut self, how: Over) {
+        self.over.lock().unwrap().push(how);
+    }
 }
 
 impl Drop for FakeScreen {
@@ -91,6 +99,7 @@ impl Handler for FakePc {
             n: 0,
             told: self.told.clone(),
             stop: self.stop_screen.clone(),
+            over: self.screen_over.clone(),
             closed: self.screen_closed.clone(),
         }))
     }
@@ -109,6 +118,7 @@ impl Handler for FakePc {
         Ok(())
     }
     fn approve_pairing(&self, name: &str) -> bool {
+        self.asked.lock().unwrap().push(name.into());
         name != "not this one"
     }
     fn sync(&self, phone: Fingerprint, body: Value) -> Option<Value> {
@@ -254,6 +264,21 @@ fn an_unpaired_phone_can_do_nothing() {
         assert_eq!(session.state().unwrap_err(), LinkError::Unreachable);
     }
     assert!(rig.pc.ran.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_ninth_device_is_refused_without_a_question() {
+    let rig = rig();
+    let devices: Vec<Identity> = (0..9).map(|_| Identity::generate().unwrap()).collect();
+    for (n, device) in devices[..8].iter().enumerate() {
+        client::pair(device, &rig.code().to_text(), &format!("Device {n}")).unwrap();
+    }
+    let refused = client::pair(&devices[8], &rig.code().to_text(), "Ninth").unwrap_err();
+    assert!(matches!(refused, LinkError::Declined), "{refused:?}");
+    assert_eq!(rig.pc.asked.lock().unwrap().len(), 8);
+    assert!(rig.store.lock().unwrap().is_paired(devices[0].fingerprint()));
+    // One of the eight that lost its record of this PC can pair again.
+    client::pair(&devices[3], &rig.code().to_text(), "Device 3").unwrap();
 }
 
 #[test]
@@ -865,6 +890,8 @@ fn the_screen_is_sent_as_fast_as_the_phone_shows_it() {
     }
     for _ in 0..100 {
         if rig.pc.screen_closed.load(Ordering::SeqCst) {
+            // Only what the source does not know of itself is said to it.
+            assert_eq!(*rig.pc.screen_over.lock().unwrap(), vec![]);
             return;
         }
         std::thread::sleep(Duration::from_millis(20));
@@ -883,6 +910,7 @@ fn a_phone_that_leaves_ends_the_capture() {
     drop(video);
     for _ in 0..200 {
         if rig.pc.screen_closed.load(Ordering::SeqCst) {
+            assert_eq!(*rig.pc.screen_over.lock().unwrap(), vec![Over::Closed]);
             return;
         }
         std::thread::sleep(Duration::from_millis(50));

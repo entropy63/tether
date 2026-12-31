@@ -19,6 +19,8 @@ use crate::{files, texts};
 /// The paired phone as the PC sees it now.
 #[derive(Clone, Debug, Default)]
 pub struct PhoneNow {
+    /// `None`: the one that plays, or was heard last.
+    pub id: Option<Fingerprint>,
     pub name: String,
     pub connected: bool,
     pub battery: Option<u8>,
@@ -156,7 +158,14 @@ impl<M: Machine, A: Around> Works for Work<M, A> {
             Call::OpenApp { id } => {
                 const NONE: &str = "There is no such app. list_apps lists the apps and their ids.";
                 let name = self.apps()?.into_iter().find(|a| a.id == id).ok_or(NONE)?.name;
-                self.run(Command::OpenApp { id }, NONE)?;
+                let open = Command::OpenApp { id };
+                self.controller.run(&open).map_err(|e| match e {
+                    CommandError::Invalid => NONE,
+                    CommandError::Unavailable => {
+                        "Not now: this PC is locked, or it asks the person whether a new phone may pair."
+                    }
+                    CommandError::Failed => "Windows did not do that.",
+                })?;
                 done(format!("opened {}", short(&name)))
             }
             Call::SetDisplayScale { percent, screen, keep } => self.scale(percent, screen, keep),
@@ -349,7 +358,7 @@ impl<M: Machine, A: Around> Work<M, A> {
             .into_iter()
             .map(|a| json!({ "id": a.id, "name": a.name, "volume": a.volume, "muted": a.muted, "playing": a.playing }))
             .collect();
-        let mut load = serde_json::to_value(self.controller.stats()).unwrap_or_default();
+        let mut load = serde_json::to_value(self.controller.plain_stats()).unwrap_or_default();
         if let Some(load) = load.as_object_mut() {
             // Only for older phones: the same is in `gpus` and `disks`.
             for old in ["gpu_name", "gpu_percent", "gpu_celsius", "disk", "disk_name"] {
@@ -477,9 +486,11 @@ impl<M: Machine, A: Around> Work<M, A> {
     }
 
     fn phone_media(&self, key: Option<PhoneKey>, percent: Option<u8>, muted: Option<bool>) -> Result<Done, No> {
-        if self.around.phone().is_none() {
-            return Err(NO_PHONE.into());
-        }
+        let Some(phone) = self.around.phone() else { return Err(NO_PHONE.into()) };
+        let press = |action| match phone.id {
+            Some(id) => self.controller.phone_media_do_for(id, action),
+            None => self.controller.phone_media_do(action),
+        };
         let sound = percent.map(|percent| MediaAction::SetVolume { percent });
         let mute = muted.map(|muted| MediaAction::SetMuted { muted });
         let pressed = key.map(|key| match key {
@@ -489,9 +500,11 @@ impl<M: Machine, A: Around> Work<M, A> {
         });
         let [loud, quiet] = loudness("the phone's volume", "the phone's media", percent, muted);
         let all = [sound.zip(loud), mute.zip(quiet), pressed.map(|(action, words)| (action, words.to_owned()))];
-        in_turn(all.into_iter().flatten().map(|(action, words)| {
-            (move || self.controller.phone_media_do(action).then_some(()).ok_or_else(|| AWAY.into()), words)
-        }))
+        in_turn(
+            all.into_iter()
+                .flatten()
+                .map(|(action, words)| (move || press(action).then_some(()).ok_or_else(|| AWAY.into()), words)),
+        )
     }
 
     fn send(&self, path: &str) -> Result<Done, No> {
@@ -514,7 +527,11 @@ impl<M: Machine, A: Around> Work<M, A> {
         let file = files::may_send(path, &self.around.own_folders()).map_err(refused)?;
         let true_name = short(&file.file_name().unwrap_or_default().to_string_lossy());
         let now = self.around.send_file(&file).map_err(|words| refused(&words))?;
-        let how = if now { "The phone is fetching it." } else { "It is in the phone's clipboard list, to be fetched." };
+        let how = if now {
+            "The phone fetches it now, or when it is back."
+        } else {
+            "It is in the phone's clipboard list, to be fetched."
+        };
         done_with(format!("sent {true_name} to the phone"), json!({ "done": true, "how": how }))
     }
 

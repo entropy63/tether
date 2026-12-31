@@ -24,6 +24,8 @@ struct State {
     removed: HashMap<Fingerprint, u64>,
     /// Counts each phone's blocking waits: only its newest one stays.
     waits: HashMap<Fingerprint, u64>,
+    /// How often [`Calls::nudge`] was called.
+    nudges: u64,
     closed: bool,
 }
 
@@ -94,8 +96,14 @@ impl Calls {
         self.wait_or(phone, seen, timeout, clock, valid, None)
     }
 
-    /// As [`Calls::wait`], also returning once `also` says so. It is looked at twice
-    /// a second, without the lock held.
+    /// Something that a wait may also return for has changed: look now.
+    pub fn nudge(&self) {
+        self.state().nudges += 1;
+        self.changed.notify_all();
+    }
+
+    /// As [`Calls::wait`], also returning once `also` says so. It is looked at after every
+    /// [`Calls::nudge`] and each time `every` has passed, without the lock held.
     pub fn wait_or(
         &self,
         phone: Fingerprint,
@@ -103,7 +111,7 @@ impl Calls {
         timeout: Duration,
         clock: &dyn Fn() -> SystemTime,
         valid: Duration,
-        also: Option<&dyn Fn() -> bool>,
+        also: Option<(&dyn Fn() -> bool, Duration)>,
     ) -> Option<u64> {
         let until = Instant::now() + timeout;
         let mut state = self.state();
@@ -135,15 +143,16 @@ impl Calls {
             }
             match also {
                 None => state = self.changed.wait_timeout(state, left).unwrap_or_else(|p| p.into_inner()).0,
-                Some(also) => {
+                Some((also, every)) => {
+                    let nudges = state.nudges;
                     drop(state);
                     if also() {
                         return None;
                     }
                     state = self.state();
                     // A call may have come while the lock was away.
-                    if state.current(phone, clock(), valid).is_none_or(|id| id == seen) {
-                        let step = left.min(Duration::from_millis(500));
+                    if state.nudges == nudges && state.current(phone, clock(), valid).is_none_or(|id| id == seen) {
+                        let step = left.min(every);
                         state = self.changed.wait_timeout(state, step).unwrap_or_else(|p| p.into_inner()).0;
                     }
                 }

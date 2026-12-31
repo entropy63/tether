@@ -132,6 +132,72 @@ pub extern "system" fn Java_app_tether_phone_core_Native_waitWatching(
 }
 
 #[no_mangle]
+pub extern "system" fn Java_app_tether_phone_core_Native_waitNews(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    secs: jint,
+    seen: jlong,
+    // Below 0: the PC need not watch it.
+    paused: jint,
+    downloads: jlong,
+) -> jstring {
+    let paused = (paused >= 0).then_some(paused != 0);
+    let result = api::wait_news(handle, secs.max(0) as u32, seen.max(0) as u64, paused, downloads.max(0) as u64);
+    out(&mut env, result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_app_tether_phone_core_Native_downloadsWait(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    secs: jint,
+    seen: jlong,
+) -> jstring {
+    // As in `mixerWait`: the number may be any 64 bits.
+    let result = api::downloads_wait(handle, secs.max(0) as u32, seen as u64);
+    out(&mut env, result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_app_tether_phone_core_Native_downloadsCard(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    secs: jint,
+    seen: jlong,
+) -> jstring {
+    let result = api::downloads_card(handle, secs.max(0) as u32, seen as u64);
+    out(&mut env, result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_app_tether_phone_core_Native_downloads(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    ask: JString,
+) -> jstring {
+    // There may be a password in it.
+    let ask = zeroize::Zeroizing::new(text(&mut env, &ask));
+    let result = api::downloads(handle, &ask);
+    out(&mut env, result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_app_tether_phone_core_Native_downloadsTorrent(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    torrent: JByteArray,
+) -> jstring {
+    let torrent = bytes(&mut env, &torrent);
+    let result = api::downloads_torrent(handle, &torrent);
+    out(&mut env, result)
+}
+
+#[no_mangle]
 pub extern "system" fn Java_app_tether_phone_core_Native_mediaReport(
     mut env: JNIEnv,
     _class: JClass,
@@ -155,6 +221,39 @@ pub extern "system" fn Java_app_tether_phone_core_Native_mediaWait(
 }
 
 #[no_mangle]
+pub extern "system" fn Java_app_tether_phone_core_Native_invite(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) -> jstring {
+    let result = api::invite(handle);
+    out(&mut env, result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_app_tether_phone_core_Native_inviteWait(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    secs: jint,
+) -> jstring {
+    let result = api::invite_wait(handle, secs.max(0) as u32);
+    out(&mut env, result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_app_tether_phone_core_Native_inviteAnswer(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    id: jlong,
+    allow: jboolean,
+) -> jstring {
+    let result = api::invite_answer(handle, id, allow != 0);
+    out(&mut env, result)
+}
+
+#[no_mangle]
 pub extern "system" fn Java_app_tether_phone_core_Native_mixerWait(
     mut env: JNIEnv,
     _class: JClass,
@@ -164,6 +263,43 @@ pub extern "system" fn Java_app_tether_phone_core_Native_mixerWait(
 ) -> jstring {
     // The PC's number for a list is any 64 bits; Java only holds them.
     let result = api::mixer_wait(handle, secs.max(0) as u32, seen as u64);
+    out(&mut env, result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_app_tether_phone_core_Native_songWait(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    secs: jint,
+    seen: jlong,
+) -> jstring {
+    // As in `mixerWait`: the number may be any 64 bits.
+    let result = api::song_wait(handle, secs.max(0) as u32, seen as u64);
+    out(&mut env, result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_app_tether_phone_core_Native_songPicture(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    id: JString,
+) -> jbyteArray {
+    let id = text(&mut env, &id);
+    let jpeg = api::song_picture(handle, &id);
+    env.byte_array_from_slice(&jpeg).map(|a| a.into_raw()).unwrap_or(std::ptr::null_mut())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_app_tether_phone_core_Native_phonePicture(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    jpeg: JByteArray,
+) -> jstring {
+    let jpeg = bytes(&mut env, &jpeg);
+    let result = api::phone_picture(handle, &jpeg);
     out(&mut env, result)
 }
 

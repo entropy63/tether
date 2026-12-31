@@ -43,6 +43,8 @@ enum class LinkCode(val wire: String) {
     NoAway("no_away"),
     /** Only the home network will do. */
     NotHome("not_home"),
+    /** Only this app says it: the other computer that is to wake the PC did not answer. */
+    NoHelper("no_helper"),
     ;
 
     companion object {
@@ -174,6 +176,12 @@ data class PcState(
     val apps: Boolean = false,
     /** The PC knows the gamepad, and phones may use its mouse and keyboard. It says nothing of the driver. */
     val gamepad: Boolean = false,
+    /** This phone's mouse, keyboard and touches reach the PC's administrator windows too: a switch on the PC. */
+    val adminWindows: Boolean = false,
+    /** This phone may add another device; `false` while it is away from home, `null` from a PC that cannot. */
+    val invite: Boolean? = null,
+    /** The PC tells what it plays, and knows the track before. */
+    val song: Boolean = false,
 ) {
     /** The same JSON the core sends, for remembering the last state. */
     fun toJson(): String = buildJsonObject {
@@ -234,6 +242,9 @@ data class PcState(
         put("mic", mic?.let { buildJsonObject { put("volume", it.volume); put("muted", it.muted) } } ?: JsonNull)
         put("apps", apps)
         put("gamepad", gamepad)
+        put("admin_windows", adminWindows)
+        put("invite", invite)
+        put("song", song)
     }.toString()
 }
 
@@ -360,6 +371,7 @@ object Answers {
         "play_pause" -> MediaAction.PlayPause
         "next" -> MediaAction.Next
         "previous" -> MediaAction.Previous
+        "song_picture" -> MediaAction.SongPicture
         "set_volume" -> o.number("percent")?.takeIf { it in 0..100 }?.let { MediaAction.SetVolume(it.toInt()) }
         "set_muted" -> o.flag("muted")?.let { MediaAction.SetMuted(it) }
         else -> null
@@ -383,6 +395,42 @@ object Answers {
                 )
             }.distinctBy { it.id },
         )
+    }
+
+    /** What the PC plays, or `null` when that has not changed. */
+    fun song(text: String): Answer<SongNow?> = read(text) { ok ->
+        if (ok is JsonNull) return@read null
+        val o = ok as JsonObject
+        SongNow(
+            // All 64 bits of it, as with the mixer.
+            rev = o.primitive("rev")!!.content.toULong().toLong(),
+            song = (o["song"] as? JsonObject)?.let {
+                Song(
+                    title = it.text("title")!!,
+                    artist = it.text("artist").orEmpty(),
+                    app = it.text("app").orEmpty(),
+                    playing = it.flag("playing") == true,
+                    positionMs = it.number("position_ms")?.coerceAtLeast(0),
+                    lengthMs = it.number("length_ms")?.takeIf { ms -> ms > 0 },
+                    speed = it.number("speed")?.toInt()?.coerceIn(0, 1000) ?: 100,
+                    next = it.flag("next") == true,
+                    previous = it.flag("previous") == true,
+                    picture = it.text("picture"),
+                )
+            },
+        )
+    }
+
+    /** A code for another device, and how it stands. */
+    fun invite(text: String): Answer<Invite> = read(text) {
+        val o = it as JsonObject
+        when (o.text("is")) {
+            "shown" -> Invite.Shown(o.text("code")!!, o.number("secs")!!)
+            "open" -> Invite.Open(o.number("secs")!!)
+            "asks" -> Invite.Asks(o.number("id")!!, o.text("name")!!, o.text("becomes"), o.number("secs")!!)
+            "added" -> Invite.Added(o.text("name")!!)
+            else -> Invite.Over(InviteStop.of(o.text("why")))
+        }
     }
 
     /** The PC's Start menu, or `null` when it is still the list named. */
@@ -537,6 +585,9 @@ object Answers {
         },
         apps = o.flag("apps") == true,
         gamepad = o.flag("gamepad") == true,
+        adminWindows = o.flag("admin_windows") == true,
+        invite = o.flag("invite"),
+        song = o.flag("song") == true,
     )
 
     private fun JsonObject.percent(key: String) = number(key)?.coerceIn(0, 100)?.toInt()

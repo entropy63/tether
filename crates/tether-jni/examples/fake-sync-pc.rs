@@ -112,10 +112,10 @@ impl Handler for Pc {
     fn approve_pairing(&self, _name: &str) -> bool {
         true
     }
-    fn sync(&self, _phone: Fingerprint, body: Value) -> Option<Value> {
+    fn sync(&self, phone: Fingerprint, body: Value) -> Option<Value> {
         let asked = self.requests.fetch_add(1, Ordering::Relaxed) + 1;
         put(&self.folder, "requests.txt", &asked.to_string());
-        Some(self.hub.handle(body, now).0)
+        Some(self.hub.handle(phone, body, now).0)
     }
 }
 
@@ -157,7 +157,7 @@ fn main() {
     let server = Server::start(
         options,
         &identity,
-        phones,
+        phones.clone(),
         Arc::new(Pc { hub: hub.clone(), folder: folder.clone(), requests: AtomicU64::new(0) }),
     )
     .expect("server");
@@ -178,7 +178,8 @@ fn main() {
             add(Content::Files { paths: vec![path], bytes });
         }
         if let Some(id) = take(&folder.join("want.txt")) {
-            hub.want(&id);
+            let paired: Vec<_> = phones.lock().unwrap().phones().iter().map(|p| p.fingerprint).collect();
+            hub.want(&id, &paired);
         }
         if on == folder.join("off").exists() {
             on = !on;

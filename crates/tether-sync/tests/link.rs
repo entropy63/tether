@@ -36,9 +36,9 @@ impl Handler for Pc {
     fn approve_pairing(&self, _: &str) -> bool {
         true
     }
-    fn sync(&self, _phone: Fingerprint, body: Value) -> Option<Value> {
+    fn sync(&self, phone: Fingerprint, body: Value) -> Option<Value> {
         let time = self.time.clone();
-        let reply = self.hub.handle(body, move || time.now()).0;
+        let reply = self.hub.handle(phone, body, move || time.now()).0;
         (!self.drop_replies.load(Ordering::SeqCst)).then_some(reply)
     }
 }

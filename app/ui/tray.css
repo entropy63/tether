@@ -3,7 +3,22 @@
 .tray header{display:flex;gap:12px;align-items:center}
 .tray:focus{outline:none}
 .tray .badge{width:40px;height:40px;border-radius:12px;display:grid;place-items:center;background:var(--sel);color:var(--seltx);flex:none}
-.tray .who{min-width:0;flex:1}
+.tray .who{position:relative;min-width:0;flex:1}
+.tray .nm{display:flex;gap:4px;align-items:center}
+.tray .pick{flex:none;display:grid;place-items:center;width:22px;height:20px;border-radius:7px;color:var(--mu)}
+/* The whole name is the target. */
+.tray .pick::after{content:"";position:absolute;inset:-4px}
+.tray .pick:hover,.tray .pick[aria-expanded="true"]{background:var(--sel);color:var(--seltx)}
+.tray .pick[aria-expanded="true"] svg{transform:rotate(180deg)}
+.tray .devs{padding:6px}
+.tray .devs p{margin:0;padding:6px 10px 4px;font-size:12px;font-weight:700;color:var(--mu)}
+.tray .devs .link{margin:4px 0;padding:4px 10px}
+#t-devices-rows{max-height:236px;overflow-y:auto}
+#t-devices-rows button{display:block;width:100%;padding:7px 10px;border-radius:9px;text-align:left;font-size:13.5px;font-weight:600;overflow-wrap:anywhere}
+#t-devices-rows button:hover{background:var(--raise)}
+#t-devices-rows button[aria-pressed="true"]{background:var(--sel);color:var(--seltx)}
+#t-devices-rows small{display:block;margin-top:1px;font-size:12px;font-weight:450;color:var(--mu)}
+#t-devices-rows button[aria-pressed="true"] small{color:inherit}
 .tray h1{margin:0;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tray .st{font-size:12px;color:var(--mu);margin-top:2px}
 .tray .card{background:var(--card);border-radius:14px;flex:none}
@@ -29,6 +44,28 @@
 .tray .vol::-webkit-slider-thumb{appearance:none;width:16px;height:16px;margin-top:-5px;border-radius:50%;background:var(--acc)}
 .tray .vol:disabled{cursor:default}
 .tray .vol:disabled::-webkit-slider-thumb{visibility:hidden}
+/* What the phone plays. On its picture everything is white on the dark window's colour, in
+   every theme: read at 4.9 to 1 where an all white picture is at its lightest. */
+.tray .song{margin-bottom:12px}
+.tray .song p{margin:0}
+.tray .song .title{font-size:17px;font-weight:750;line-height:1.25;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.tray .song .by{margin-top:2px;font-size:13px;font-weight:550;color:var(--mu);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tray .time{direction:ltr;margin-top:12px}
+.tray .bar{height:4px;border-radius:4px;background:var(--line);overflow:hidden}
+.tray .bar i{display:block;width:var(--at,0%);height:100%;border-radius:4px;background:var(--acc)}
+.tray .time p{display:flex;justify-content:space-between;margin-top:4px;font-size:11px;font-weight:600;font-variant-numeric:tabular-nums;color:var(--mu)}
+.tray .art{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none}
+.tray .on-art{position:relative;overflow:hidden;color:#fff;background:#0e1428;--mu:#fff;--tx:#fff;--line:rgba(255,255,255,.3)}
+.tray .on-art::before{content:"";position:absolute;inset:0;z-index:1;background:linear-gradient(rgba(14,20,40,.6),rgba(14,20,40,.84))}
+.tray .on-art>:not(.art){position:relative;z-index:2}
+.tray .on-art .song{padding-top:16px}
+.tray .on-art .bar i{background:#fff}
+.tray .on-art .keys .round,.tray .on-art .round:hover:not(:disabled){background:rgba(14,20,40,.62)}
+.tray .on-art .round[aria-pressed="true"],.tray .on-art .round[aria-pressed="true"]:hover:not(:disabled){background:#fff;color:#0e1428}
+.tray .on-art .keys .play,.tray .on-art .keys .play:hover:not(:disabled){background:#fff;color:#0e1428}
+.tray .on-art .vol::-webkit-slider-runnable-track{background:linear-gradient(#fff,#fff) 0/var(--fill) 100% no-repeat rgba(255,255,255,.3)}
+.tray .on-art .vol::-webkit-slider-thumb{background:#fff}
+.tray .on-art :focus-visible{outline-color:#fff}
 .tray .pair{display:flex;gap:10px;flex:none}
 .tray .tile{flex:1;display:flex;flex-direction:column;align-items:center;gap:6px;padding:11px 8px;border-radius:14px;background:var(--card);font-size:12.5px;font-weight:700}
 .tray .tile:hover:not(:disabled){background:var(--sel)}

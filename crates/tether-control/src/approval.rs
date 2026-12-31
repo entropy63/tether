@@ -96,11 +96,13 @@ impl Approval {
         (!left.is_zero()).then(|| Asked { id: q.id, name: q.name.clone(), seconds: left.as_secs().max(1) })
     }
 
-    /// The person's answer to question `id`. A late or stale one counts for nothing.
-    pub fn answer(&self, id: u64, yes: bool) -> bool {
+    /// The person's answer to question `id`. A late or stale one counts for nothing, and
+    /// neither does a yes while `wait` is not over: the question stays open then.
+    pub fn answer(&self, id: u64, yes: bool, wait: Duration) -> bool {
         let mut state = self.state();
         let Some(q) = state.question.as_mut() else { return false };
-        if q.id != id || q.answer.is_some() || Instant::now() >= q.until {
+        let soon = yes && !wait.is_zero();
+        if q.id != id || q.answer.is_some() || soon || Instant::now() >= q.until {
             return false;
         }
         q.answer = Some(yes);
@@ -123,6 +125,7 @@ mod tests {
     use std::sync::Arc;
 
     const LONG: Duration = Duration::from_secs(5);
+    const NOW: Duration = Duration::ZERO;
 
     /// Ask on another thread and wait until the question is visible.
     fn asking(approval: &Arc<Approval>) -> std::thread::JoinHandle<bool> {
@@ -141,15 +144,28 @@ mod tests {
         let q = approval.question().unwrap();
         assert_eq!(q.name, "Phone");
         assert!(q.seconds <= 5);
-        assert!(!approval.answer(q.id + 1, true));
+        assert!(!approval.answer(q.id + 1, true, NOW));
         assert!(approval.question().is_some());
         assert!(approval.holding(Duration::ZERO));
-        assert!(approval.answer(q.id, true));
-        assert!(!approval.answer(q.id, false), "answered once");
+        assert!(approval.answer(q.id, true, NOW));
+        assert!(!approval.answer(q.id, false, NOW), "answered once");
         assert!(thread.join().unwrap());
         assert!(approval.question().is_none());
         assert!(!approval.holding(Duration::ZERO));
         assert!(approval.holding(LONG), "the reply still has to go out");
+    }
+
+    #[test]
+    fn a_yes_that_comes_too_soon_counts_for_nothing_and_a_no_always_counts() {
+        let approval = Arc::new(Approval::default());
+        approval.open();
+        let thread = asking(&approval);
+        let id = approval.question().unwrap().id;
+        let soon = Duration::from_millis(1);
+        assert!(!approval.answer(id, true, soon));
+        assert!(approval.question().is_some(), "it can be pressed again");
+        assert!(approval.answer(id, false, soon));
+        assert!(!thread.join().unwrap());
     }
 
     #[test]
@@ -163,7 +179,7 @@ mod tests {
         assert!(!approval.ask("second", LONG, || panic!("one at a time")));
         approval.close();
         assert!(approval.question().is_none());
-        assert!(!approval.answer(id, true), "too late");
+        assert!(!approval.answer(id, true, NOW), "too late");
         assert!(!thread.join().unwrap());
         assert!(!approval.ask("x", LONG, || panic!("closed")));
     }

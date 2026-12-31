@@ -220,7 +220,10 @@ pub enum End {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Packet {
     /// One H.264 picture (Annex B). A `key` one carries what a decoder needs to start.
-    Video { key: bool, data: Vec<u8> },
+    Video {
+        key: bool,
+        data: Vec<u8>,
+    },
     Notice(Notice),
     /// Where the mouse pointer is, in 65535ths of the screen; `None` when it is not
     /// on this screen. Apart from the video, so that moving it costs next to nothing.
@@ -322,6 +325,19 @@ pub trait ScreenSource: Send {
     fn next(&mut self, wait: Duration) -> Option<Packet>;
     /// [`SHOWN`] or [`WANT_KEY`] from the phone.
     fn told(&mut self, byte: u8);
+    /// The connection is over, and not by an [`End`] of this source. Nothing is asked of it after that.
+    fn over(&mut self, _how: Over) {}
+}
+
+/// How a viewing ended that the source did not end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Over {
+    /// The device closed it.
+    Closed,
+    /// Nothing came from the device any more, or nothing got there.
+    Lost,
+    /// The link is closing.
+    Quit,
 }
 
 /// The screen as a second process sends it: packets on its output, the phone's
@@ -358,7 +374,15 @@ impl ChildSource {
             child,
             told,
             packets,
-            info: ScreenInfo { screens: Vec::new(), screen: 0, width: 0, height: 0, fps: 0, shape: None, trial_left: None },
+            info: ScreenInfo {
+                screens: Vec::new(),
+                screen: 0,
+                width: 0,
+                height: 0,
+                fps: 0,
+                shape: None,
+                trial_left: None,
+            },
         };
         match source.packets.recv_timeout(START) {
             Ok(Packet::Info(info)) => source.info = info,
@@ -429,6 +453,30 @@ pub(crate) fn serve(
     source: &mut dyn ScreenSource,
     stop: &dyn Fn() -> bool,
 ) -> io::Result<()> {
+    let ended = send(tls, source, stop);
+    match &ended {
+        Ok(true) => {}
+        Ok(false) => source.over(Over::Quit),
+        Err(e) => source.over(over(e.kind())),
+    }
+    ended.map(|_| ())
+}
+
+fn over(error: io::ErrorKind) -> Over {
+    use io::ErrorKind::{BrokenPipe, ConnectionAborted, ConnectionReset, UnexpectedEof};
+    match error {
+        // The device has answered that nobody is there: a picture was on its way when it closed.
+        UnexpectedEof | ConnectionReset | ConnectionAborted | BrokenPipe => Over::Closed,
+        _ => Over::Lost,
+    }
+}
+
+/// True: the source ended it.
+fn send(
+    tls: &mut StreamOwned<ServerConnection, Timed>,
+    source: &mut dyn ScreenSource,
+    stop: &dyn Fn() -> bool,
+) -> io::Result<bool> {
     tls.sock.relax(SILENCE)?;
     let socket: TcpStream = tls.sock.sock.try_clone()?;
     socket.set_write_timeout(Some(SILENCE))?;
@@ -447,7 +495,7 @@ pub(crate) fn serve(
             if matches!(packet, Packet::End(_)) {
                 tls.conn.send_close_notify();
                 let _ = tls.conn.complete_io(&mut tls.sock);
-                return Ok(());
+                return Ok(true);
             }
         }
         bytes.clear();
@@ -463,7 +511,7 @@ pub(crate) fn serve(
             }
         }
     }
-    Ok(())
+    Ok(false)
 }
 
 #[cfg(test)]
@@ -527,7 +575,15 @@ mod tests {
         let old: OldAsk = serde_json::from_str(&json).unwrap();
         assert_eq!(old, OldAsk { screen: Some(1), height: 720, fps: 30 });
 
-        let info = ScreenInfo { screens: vec![], screen: 0, width: 1544, height: 720, fps: 30, shape: Some(ShapeNow::Trial), trial_left: Some(14) };
+        let info = ScreenInfo {
+            screens: vec![],
+            screen: 0,
+            width: 1544,
+            height: 720,
+            fps: 30,
+            shape: Some(ShapeNow::Trial),
+            trial_left: Some(14),
+        };
         let json = serde_json::to_string(&info).unwrap();
         assert!(json.ends_with(r#""shape":"trial","trial_left":14}"#), "{json}");
         let old: OldInfo = serde_json::from_str(&json).unwrap();
@@ -544,7 +600,9 @@ mod tests {
 
     #[test]
     fn data_per_hour_stays_within_the_plan() {
-        let gb = |height, fps| f64::from(ScreenAsk { screen: None, height, fps, shape: None, size: None }.bitrate()) * 3600.0 / 8e9;
+        let gb = |height, fps| {
+            f64::from(ScreenAsk { screen: None, height, fps, shape: None, size: None }.bitrate()) * 3600.0 / 8e9
+        };
         assert!(gb(540, 10) < 0.25);
         assert!(gb(720, 15) < 0.7);
         assert!(gb(720, 30) < 1.2);

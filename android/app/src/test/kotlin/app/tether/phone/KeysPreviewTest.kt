@@ -190,6 +190,18 @@ class KeysPreviewTest {
     }
 
     @Test
+    @Config(qualifiers = "w1400dp-h876dp-land-xhdpi")
+    fun on_a_tablet_lying_down_both_stay_with_the_keyboard_up() {
+        show()
+        compose.insets(compose.activity, navigation = 0, keyboard = 380, status = 28)
+        assertTrue(tag("preview").toString(), tag("preview").high >= 180)
+        assertTrue(tag("touchpad").toString(), tag("touchpad").high >= 190)
+        assertTrue(tag("touchpad").bottom.value <= 876 - 380)
+        assertTrue(text("Ctrl").left >= tag("touchpad").right)
+        assertTrue(text("Esc").bottom.value <= 876 - 380)
+    }
+
+    @Test
     fun an_upright_screen_is_as_high_as_a_wide_one_would_be() {
         show()
         val wide = tag("preview band")

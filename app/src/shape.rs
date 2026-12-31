@@ -152,7 +152,11 @@ pub fn beside(app: &AppHandle, at: (i32, i32), percent: u16, set: &dyn Fn() -> b
 /// The phone's answer to the trial.
 pub fn keep(app: &AppHandle, keep: bool) -> Result<(), CommandError> {
     let shaper = app.try_state::<Shaper>().ok_or(CommandError::Unavailable)?;
-    if shaper.keep(keep) { Ok(()) } else { Err(CommandError::Invalid) }
+    if shaper.keep(keep) {
+        Ok(())
+    } else {
+        Err(CommandError::Invalid)
+    }
 }
 
 pub fn back(app: &AppHandle) {

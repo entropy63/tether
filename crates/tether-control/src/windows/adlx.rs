@@ -133,7 +133,11 @@ impl Object {
 }
 
 fn own(raw: Raw, what: &str) -> Answer<Object> {
-    if raw.is_null() { no(format!("ADLX: no {what}"), false) } else { Ok(Object(raw)) }
+    if raw.is_null() {
+        no(format!("ADLX: no {what}"), false)
+    } else {
+        Ok(Object(raw))
+    }
 }
 
 /// The library while it is loaded.
@@ -158,10 +162,7 @@ fn with_sizes<T>(name: &str, use_it: impl FnOnce(&Object) -> Answer<T>) -> Answe
     unsafe {
         let dll = LoadLibraryExW(w!("amdadlx64.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32)
             .or_else(|_| no("no AMD library", true))?;
-        let found = (
-            GetProcAddress(dll, s!("ADLXInitialize")),
-            GetProcAddress(dll, s!("ADLXTerminate")),
-        );
+        let found = (GetProcAddress(dll, s!("ADLXInitialize")), GetProcAddress(dll, s!("ADLXTerminate")));
         let (Some(begin), Some(end)) = found else {
             let _ = FreeLibrary(dll);
             return no("another AMD library than expected", true);
@@ -177,8 +178,12 @@ fn with_sizes<T>(name: &str, use_it: impl FnOnce(&Object) -> Answer<T>) -> Answe
         // Not counted: it goes with ADLXTerminate.
         let system = std::mem::ManuallyDrop::new(Object(system));
         let displays = system.object(3, "display services")?;
-        let same: Vec<Object> =
-            displays.object(4, "the displays")?.all().into_iter().filter(|d| named(d).as_deref() == Some(name)).collect();
+        let same: Vec<Object> = displays
+            .object(4, "the displays")?
+            .all()
+            .into_iter()
+            .filter(|d| named(d).as_deref() == Some(name))
+            .collect();
         // Two of the same make cannot be told apart by their names.
         let [display] = same.as_slice() else { return no(format!("{} monitors of that name", same.len()), false) };
         let sizes_of: extern "system" fn(Raw, Raw, *mut Raw) -> i32 = std::mem::transmute(displays.slot(18));
@@ -276,8 +281,14 @@ mod tests {
         // Monitors of 2560x1440 at 170 Hz and at 240 Hz: both are over the limits themselves.
         let slow = Timing([2560, 1440, 170, 0, 4, 683670, 0, 2720, 1480, 2560, 1440, 48, 26, 32, 8, 0, 1]);
         let fast = Timing([2560, 1440, 240, 0, 4, 1056750, 0, 2720, 1619, 2560, 1440, 48, 3, 32, 5, 0, 1]);
-        assert_eq!(slow.showing(2560, 1194).0, [2560, 1194, 60, 0, 4, 201389, 0, 2720, 1234, 2560, 1194, 48, 26, 32, 8, 0, 1]);
-        assert_eq!(fast.showing(2560, 1194).0, [2560, 1194, 60, 0, 4, 224074, 0, 2720, 1373, 2560, 1194, 48, 3, 32, 5, 0, 1]);
+        assert_eq!(
+            slow.showing(2560, 1194).0,
+            [2560, 1194, 60, 0, 4, 201389, 0, 2720, 1234, 2560, 1194, 48, 26, 32, 8, 0, 1]
+        );
+        assert_eq!(
+            fast.showing(2560, 1194).0,
+            [2560, 1194, 60, 0, 4, 224074, 0, 2720, 1373, 2560, 1194, 48, 3, 32, 5, 0, 1]
+        );
         for new in [slow.showing(2560, 1194), fast.showing(2560, 1194), fast.showing(1200, 1440)] {
             assert!(new.0[CLOCK] <= MOST_CLOCK && new.0[RATE] <= MOST_RATE, "{new:?}");
         }

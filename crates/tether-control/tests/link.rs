@@ -78,7 +78,8 @@ fn the_screens_go_back_before_the_pc_sleeps_or_is_turned_off() {
     let mut rig = rig();
     let pc = rig.pc.clone();
     *rig.app.before_power.lock().unwrap() = Some(Box::new(move || pc.pc().done.push("screens back".into())));
-    for (command, does) in [(Command::Sleep, "sleep"), (Command::Restart, "restart"), (Command::ShutDown, "shut down")] {
+    for (command, does) in [(Command::Sleep, "sleep"), (Command::Restart, "restart"), (Command::ShutDown, "shut down")]
+    {
         rig.session.run(command).unwrap();
         wait_until(|| rig.pc.done().len() == 2);
         assert_eq!(std::mem::take(&mut rig.pc.pc().done), ["screens back", does]);
@@ -321,4 +322,43 @@ fn a_timer_is_told_by_its_number_and_every_change_of_it_is_told() {
         wait_until(|| told() == before + 2);
         assert_eq!(rig.controller.timer_of(mine), None, "it ran, or was slept through");
     }
+}
+
+#[test]
+fn removing_a_device_stops_only_the_timer_it_set() {
+    let mut rig = rig();
+    let phone = rig.phone.fingerprint();
+    let tablet = Identity::generate().unwrap().fingerprint();
+    let controller = rig.controller.clone();
+    let handler: &dyn tether_link::Handler = controller.as_ref();
+    rig.session.run(Command::StartTimer { minutes: 30, then: TimerAction::Sleep }).unwrap();
+    handler.phone_removed(tablet);
+    assert!(handler.state().timer.is_some(), "the phone set it, the tablet went");
+    rig.server.remove_phone(phone).unwrap();
+    assert_eq!(handler.state().timer, None);
+
+    // One that Claude set stays whoever goes.
+    let claudes = rig.controller.start_timer(30, TimerAction::Sleep).unwrap();
+    handler.phone_removed(phone);
+    assert!(rig.controller.cancel_timer_of(claudes));
+
+    // The phone's was replaced by the tablet's: it is the tablet's now.
+    let start = Command::StartTimer { minutes: 5, then: TimerAction::ShutDown };
+    handler.run_for(phone, &start).unwrap();
+    handler.run_for(tablet, &start).unwrap();
+    handler.phone_removed(phone);
+    assert!(handler.state().timer.is_some());
+}
+
+#[test]
+fn the_app_is_told_when_a_removed_device_takes_its_timer_along() {
+    let mut rig = rig();
+    let phone = rig.phone.fingerprint();
+    rig.session.run(Command::StartTimer { minutes: 30, then: TimerAction::Sleep }).unwrap();
+    let told = || rig.app.timers.load(Ordering::SeqCst);
+    let before = told();
+    rig.controller.forget_phone(phone);
+    assert_eq!(told(), before + 1);
+    rig.controller.forget_phone(phone);
+    assert_eq!(told(), before + 1, "nothing changed this time");
 }

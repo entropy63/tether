@@ -5,12 +5,14 @@
 mod claude;
 mod clip_commands;
 mod commands;
+mod downloads;
 mod history;
 mod phones;
 mod popup;
 mod reading;
 mod screen;
 mod shape;
+mod stats;
 mod sync;
 mod theme;
 mod tray;
@@ -204,6 +206,15 @@ const UNDO_WINV_FLAG: &str = "--undo-winv";
 const APP_ID: &str = "app.tether.pc";
 
 fn main() {
+    // The helper with administrator rights is this and nothing else: no log, no settings, no
+    // window, nothing of the app.
+    if std::env::args().nth(1).as_deref() == Some(tether_control::admin::FLAG) {
+        std::process::exit(tether_control::admin_helper::serve(std::env::args().nth(2).as_deref()));
+    }
+    // The same goes for the reader of the processor's temperature.
+    if std::env::args().nth(1).as_deref() == Some(tether_control::heat::FLAG) {
+        std::process::exit(tether_control::heat_reader::serve(std::env::args().nth(2).as_deref()));
+    }
     // The go-between for Claude: nothing of the app may start, or touch the running one.
     #[cfg(windows)]
     if std::env::args().nth(1).as_deref() == Some(tether_mcp::FLAG) {
@@ -240,6 +251,7 @@ fn main() {
         // A phone pairing code works only while the settings window can be seen.
         .on_window_event(phones::window_event)
         .on_window_event(theme::window_event)
+        .on_window_event(stats::window_event)
         .invoke_handler(tauri::generate_handler![
             commands::get_state,
             commands::window_ready,
@@ -281,23 +293,34 @@ fn main() {
             claude::set_claude,
             #[cfg(windows)]
             claude::cancel_claude_timer,
+            stats::pc_stats,
             tray_view::tray_state,
+            tray_view::tray_picture,
             tray_view::tray_fit,
             tray_view::tray_history,
             tray_view::tray_settings,
             tray_view::tray_send_file,
+            tray_view::tray_send_to,
             tray_view::tray_stop_send,
             phones::phones_cancel,
             phones::phones_ring,
             phones::ring_notice,
             phones::phone_sound,
             phones::phone_sound_do,
+            phones::tray_choose,
+            phones::phones_rename,
             phones::phones_remove,
             phones::phones_remove_rule,
             phones::phones_set_lights,
             phones::phones_set_tv,
             phones::phones_set_tv_color,
             phones::phones_set_screen,
+            phones::phones_set_admin,
+            phones::phones_set_heat,
+            downloads::phones_downloads,
+            downloads::phones_set_downloads,
+            phones::phones_install_driver,
+            phones::phones_clean_driver,
             phones::phones_gamepad,
             phones::phones_gamepad_page,
             phones::screen_stop,

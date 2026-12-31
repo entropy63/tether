@@ -66,26 +66,27 @@ private class ShapePort(@Volatile var says: String?, private val left: Int? = nu
 
     /** The viewings that the PC was told are over, counted from one. */
     val ended = CopyOnWriteArrayList<Long>()
-    private val packets = LinkedBlockingQueue<ByteArray>()
+    /** Of each viewing its own: one may end after the next has begun. */
+    private val packets = CopyOnWriteArrayList<LinkedBlockingQueue<ByteArray>>()
 
+    @Synchronized
     override fun open(ask: String): ScreenOpened {
+        packets += LinkedBlockingQueue(listOf(byteArrayOf(3, 0)))
         asked += ask
-        packets.clear()
-        packets += byteArrayOf(3, 0)
         val shape = "shape" in ask
         return ScreenOpened.Ok(asked.size.toLong(), ScreenInfo.parse(info(says.takeIf { shape }, left = left.takeIf { shape }))!!)
     }
-    override fun next(handle: Long): ByteArray = packets.take()
+    override fun next(handle: Long): ByteArray = packets[handle.toInt() - 1].take()
     override fun wantKey(handle: Long) = Unit
     override fun cut(handle: Long) {
         ended += handle
-        packets += ByteArray(0)
+        packets[handle.toInt() - 1] += ByteArray(0)
     }
 
-    fun ends() { packets += ByteArray(0) }
+    fun ends() { packets.last() += ByteArray(0) }
 
     /** The screen changed, and this is what is so now. */
-    fun tells(shape: String?) { packets += byteArrayOf(6) + info(shape).encodeToByteArray() }
+    fun tells(shape: String?) { packets.last() += byteArrayOf(6) + info(shape).encodeToByteArray() }
 }
 
 private const val SHAPE = """"shape":{"width":1830,"height":824}"""

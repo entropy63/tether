@@ -6,6 +6,7 @@
 pub mod audio;
 pub mod files;
 pub mod logfile;
+pub mod menu;
 pub mod repair;
 pub mod runner;
 pub mod settings;

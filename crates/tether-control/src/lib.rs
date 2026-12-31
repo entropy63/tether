@@ -9,17 +9,24 @@
 //! phone is ever run, opened or put into a link. What it types with its keyboard is
 //! handed to Windows as characters, as a keyboard would, and is never logged.
 
+pub mod admin;
 pub mod approval;
 mod apps;
+pub mod bar;
 mod controller;
+pub mod downloads;
 mod glide;
+pub mod gopeed;
+pub mod heat;
 mod input;
 pub mod lights;
 mod machine;
 mod mixer;
 pub mod net;
 mod pad;
+pub mod page;
 mod phone_media;
+mod phone_song;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod picture;
 mod ring;
@@ -27,6 +34,7 @@ mod ring;
 mod rules;
 mod saved;
 pub mod shape;
+mod song;
 mod start_menu;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod stats;
@@ -39,16 +47,22 @@ pub use lights::LightsSetting;
 pub use machine::{AppShell, Contact, Machine, Scale, SoundSession, StartApp};
 pub use pad::{Pad, PadDriver, PadError, PadSays};
 pub use phone_media::PhoneSound;
+pub use song::{SongSource, SongTimes};
 pub use start_menu::AppTimes;
 
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
-pub use windows::{firewall, public_network, run_as_administrator, shape as screens, stats_report, SystemMachine};
+pub use windows::{
+    admin as admin_helper, firewall, heat as heat_reader, own_window, public_network, run_as_administrator,
+    setup as driver_setup, shape as screens, stats_report, SystemMachine,
+};
 #[cfg(windows)]
 pub use windows::{sizes_report, Driver};
 
 #[cfg(not(windows))]
 mod other;
 #[cfg(not(windows))]
-pub use other::{firewall, public_network, run_as_administrator, SystemMachine};
+pub use other::{
+    admin_helper, driver_setup, firewall, heat_reader, public_network, run_as_administrator, SystemMachine,
+};

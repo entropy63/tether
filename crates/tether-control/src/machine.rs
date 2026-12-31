@@ -1,8 +1,12 @@
+use std::sync::Arc;
+
 use tether_link::types::{AudioOutput, Blocked, Key, Mic, Modifier, MouseButton, PadNo, Stats, TouchPhase};
 use tether_link::{CommandError, Projection};
 
+use crate::gopeed::Gopeed;
 use crate::net::Adapter;
 use crate::pad::{Pad, PadDriver};
+use crate::song::SongSource;
 
 /// The display scale of one screen, by its corner on the desktop.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -110,6 +114,11 @@ pub trait Machine: Send + Sync + 'static {
     /// Why Windows will not take input now. `at_pointer` also looks at the window
     /// under the pointer, which is where a click or the wheel goes.
     fn input_blocked(&self, at_pointer: bool) -> Option<Blocked>;
+    /// Whether the phones' input reaches windows with administrator rights: the person has
+    /// turned that on at the PC, and the helper for it is there.
+    fn admin_windows(&self) -> bool {
+        false
+    }
     /// Whether the person has swapped the mouse buttons.
     fn buttons_swapped(&self) -> bool;
     /// Press or let go of one of the keys that are held.
@@ -145,6 +154,30 @@ pub trait Machine: Send + Sync + 'static {
     fn has_stats(&self) -> bool;
     /// Read the PC once; what cannot be read is `None`. May take about a second.
     fn stats(&self) -> Stats;
+
+    /// The processor's temperature in whole degrees, where the person has turned that on at the
+    /// PC. Never waits: see [`crate::heat`]. Asking is what has it read.
+    fn cpu_celsius(&self) -> Option<i16> {
+        None
+    }
+
+    /// Whether this PC can tell the song it plays, and go to the one before it.
+    fn has_song(&self) -> bool {
+        false
+    }
+    /// Its players, for the thread this is called on. Asked only while a phone wants to know.
+    fn song_source(&self) -> Option<Box<dyn SongSource>> {
+        None
+    }
+    fn previous_track(&self) -> Result<(), CommandError> {
+        Err(CommandError::Unavailable)
+    }
+
+    /// The download manager that phones may see and steer; `None` where there is no such thing.
+    /// Asked once, when Tether starts.
+    fn gopeed(&self) -> Option<Arc<dyn Gopeed>> {
+        None
+    }
 
     /// Whether this PC can list and change each app's volume.
     fn has_mixer(&self) -> bool {

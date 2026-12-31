@@ -150,7 +150,19 @@ pub struct Settings {
     /// The monitor may take the phone's shape while the phone shows it in full. Off until
     /// turned on here.
     pub match_shape: bool,
+    /// Phones may use windows with administrator rights. Read only when Tether starts, and
+    /// then nobody is asked: see `tether_control::admin`.
+    pub admin_windows: bool,
+    /// Phones may see the processor's temperature, which a part of Tether with administrator
+    /// rights reads. As with the one above: see `tether_control::heat`.
+    pub cpu_temperature: bool,
+    /// Phones may see and steer the downloads of this program on the PC: its full path, as the
+    /// person saw it when turning that on. `None`: off.
+    pub downloads_from: Option<String>,
     pub claude: ClaudeSettings,
+    /// The paired device that the phone controls beside the clock are for: its key in hex.
+    /// `None` until the person chooses.
+    pub tray_phone: Option<String>,
 }
 
 impl Default for Settings {
@@ -163,7 +175,11 @@ impl Default for Settings {
             clipboard: ClipboardSettings::default(),
             screen_share: false,
             match_shape: false,
+            admin_windows: false,
+            cpu_temperature: false,
+            downloads_from: None,
             claude: ClaudeSettings::default(),
+            tray_phone: None,
         }
     }
 }
@@ -345,6 +361,13 @@ mod tests {
         assert!(!s.start_with_windows && s.screen_share && s.match_shape);
         // Not from before there was such a thing.
         assert!(!read(r#"{"version":1,"screen_share":true}"#).0.match_shape);
+        assert!(!read(r#"{"version":1,"screen_share":true}"#).0.admin_windows);
+        assert!(read(r#"{"version":1,"admin_windows":true}"#).0.admin_windows);
+        assert!(!read(r#"{"version":1,"admin_windows":true}"#).0.cpu_temperature);
+        assert!(read(r#"{"version":1,"cpu_temperature":true}"#).0.cpu_temperature);
+        assert_eq!(read(r#"{"version":1,"cpu_temperature":true}"#).0.downloads_from, None);
+        let from = read(r#"{"version":1,"downloads_from":"D:\\Tools\\gopeed.exe"}"#).0.downloads_from;
+        assert_eq!(from.as_deref(), Some(r"D:\Tools\gopeed.exe"));
         // Claude may do nothing until somebody says so, and then only that.
         assert_eq!(Settings::default().claude, ClaudeSettings { on: false, power: false, clipboard: false });
         assert_eq!(read(r#"{"version":1,"screen_share":true}"#).0.claude, ClaudeSettings::default());

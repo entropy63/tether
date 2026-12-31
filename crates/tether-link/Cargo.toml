@@ -12,6 +12,7 @@ log = "0.4"
 base64 = "0.22"
 ring = "0.17"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "logging"] }
+zeroize = "1"
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring"] }
 
 # png: the pretend icons of examples/fake-pc.rs.

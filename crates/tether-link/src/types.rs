@@ -4,6 +4,9 @@
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 
+use crate::downloads::{DownloadsAnswer, DownloadsAsk, DownloadsCard, DownloadsDone, DownloadsNow};
+use crate::song::{PicturePart, Song, SongNow};
+
 /// The fixed list of things the phone can make the PC do.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "do", rename_all = "snake_case")]
@@ -27,6 +30,8 @@ pub enum Command {
     },
     PlayPause,
     NextTrack,
+    /// Only to a PC whose [`State::song`] is true.
+    PreviousTrack,
     /// `id` must be one of the outputs the PC listed; anything else is refused.
     SetOutput {
         id: String,
@@ -404,6 +409,8 @@ pub enum MediaAction {
     SetMuted {
         muted: bool,
     },
+    /// The PC would like the picture of the song it was told last ([`Request::PhonePicture`]).
+    SongPicture,
     /// From a newer PC. The phone's [`Session`](crate::Session) leaves it out.
     #[serde(other)]
     Unknown,
@@ -781,6 +788,22 @@ pub struct State {
     /// The phone may be a controller for the PC's games ([`Request::Pad`]): the PC knows
     /// how, and phones may use its mouse and keyboard. Says nothing about the driver.
     pub gamepad: bool,
+    /// The phone's mouse, keyboard and touches reach windows with administrator rights too:
+    /// a switch on the PC. `false` from an older PC.
+    pub admin_windows: bool,
+    /// Whether this phone may ask for a code to add another device ([`Request::Invite`]):
+    /// `None` when the PC cannot, as an older one, `Some(false)` while the phone is not on the
+    /// home network.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub invite: Option<bool>,
+    /// The PC tells the song it plays ([`Request::SongWait`]) and knows
+    /// [`Command::PreviousTrack`]. `false` from an older PC.
+    pub song: bool,
+    /// Whether the phone may see and steer the PC's downloads ([`Request::Downloads`]):
+    /// `None` when the PC cannot, as an older one, `Some(false)` while the switch on the PC is
+    /// off. It does not say whether the download manager runs.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub downloads: Option<bool>,
 }
 
 /// How to wake the PC: read by the PC itself and stored on the phone.
@@ -840,6 +863,87 @@ pub enum PadNo {
     #[serde(other)]
     Unknown,
 }
+
+/// Why a phone gets no code to add another device with.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum InviteNo {
+    /// The PC shows a code or a question itself, or another phone has one.
+    Busy,
+    /// The PC has as many devices as it can keep.
+    Full,
+    /// The phone is not on the home network.
+    Away,
+    /// This phone has had many codes lately.
+    TooOften,
+    /// The PC cannot do it, or is on no home network.
+    Unavailable,
+    /// From a newer PC.
+    #[serde(other)]
+    Unknown,
+}
+
+/// Why nothing came of a code that a phone was given.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum InviteEnd {
+    Expired,
+    /// The person said no.
+    Declined,
+    /// Nobody answered in time.
+    NoAnswer,
+    /// The new device went away before the answer.
+    Left,
+    /// The PC shows a code of its own now, or this phone asked for another one.
+    Replaced,
+    Full,
+    Failed,
+    /// From a newer PC.
+    #[serde(other)]
+    Unknown,
+}
+
+/// How the code of a phone stands.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
+#[serde(tag = "is", rename_all = "snake_case")]
+pub enum InviteNow {
+    /// No device has shown it yet.
+    Open {
+        secs: u64,
+    },
+    /// A device has shown it, and waits for [`Request::InviteAnswer`].
+    Asks {
+        id: u64,
+        name: String,
+        /// The name it gets on the PC, where another device has `name`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        becomes: Option<String>,
+        secs: u64,
+    },
+    /// The new device is paired, under this name.
+    Added {
+        name: String,
+    },
+    Over {
+        why: InviteEnd,
+    },
+}
+
+/// Never print what a device is called.
+impl std::fmt::Debug for InviteNow {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            InviteNow::Open { .. } => f.write_str("Open"),
+            InviteNow::Asks { id, .. } => write!(f, "Asks {id}"),
+            InviteNow::Added { .. } => f.write_str("Added"),
+            InviteNow::Over { why } => write!(f, "Over {why:?}"),
+        }
+    }
+}
+
+/// Longest a phone may ask the PC to hold a [`Request::InviteWait`], in seconds: short, so
+/// that a phone that lost its network soon loses its code as well.
+pub const MAX_INVITE_WAIT_SECS: u32 = 10;
 
 /// Why the PC refused a request.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -904,6 +1008,10 @@ pub enum Request {
         /// is true.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         paused: Option<bool>,
+        /// The last [`DownloadsDone::mark`], 0 for none: the PC also answers when a
+        /// download has finished since. Only to a PC whose [`State::downloads`] is there.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        downloads: Option<u64>,
     },
     /// The phone's media sound changed. See `docs/phone-sound.md`.
     MediaReport {
@@ -912,6 +1020,14 @@ pub enum Request {
         /// PC does not look at it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         battery: Option<Battery>,
+        /// What plays, if the person lets the phone tell: with every report too, also when
+        /// something else changed. An older PC does not look at it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        song: Option<Song>,
+    },
+    /// A piece of the picture of that song. Only after [`MediaAction::SongPicture`].
+    PhonePicture {
+        part: PicturePart,
     },
     /// Answered when the PC has something for the phone's media to do, or after
     /// `secs` seconds.
@@ -922,6 +1038,34 @@ pub enum Request {
     MixerWait {
         secs: u32,
         seen: u64,
+    },
+    /// Answered when the PC plays something other than what `seen` stands for (0: now), or
+    /// after `secs`. Only to a PC whose [`State::song`] is true, and only while a person
+    /// looks at it. See `docs/song.md`.
+    SongWait {
+        secs: u32,
+        seen: u64,
+    },
+    /// The piece that begins at `from` of the picture `id` of that song.
+    SongPicture {
+        id: String,
+        from: u32,
+    },
+    /// Answered when the downloads are not what `seen` stands for (0: now), or after `secs`.
+    /// Only to a PC whose [`State::downloads`] is there, and only while a person looks at
+    /// them. See `docs/downloads.md`.
+    DownloadsWait {
+        secs: u32,
+        seen: u64,
+    },
+    /// The same in short, for Home.
+    DownloadsCard {
+        secs: u32,
+        seen: u64,
+    },
+    /// Have something done with them.
+    Downloads {
+        ask: DownloadsAsk,
     },
     /// The apps of the PC's Start menu. Answered at once. See `docs/phone-apps.md`.
     Apps {
@@ -938,6 +1082,20 @@ pub enum Request {
         /// As in [`crate::screen::ScreenAsk::screen`].
         #[serde(default)]
         screen: Option<u32>,
+    },
+    /// A pairing code for another device, to be shown on this phone. It lasts as long as this
+    /// connection and no longer than any other code. Only to a PC whose [`State::invite`] is
+    /// `Some(true)`.
+    Invite,
+    /// Answered when a device has shown the code or it is over, or after `secs` seconds.
+    InviteWait {
+        secs: u32,
+    },
+    /// The answer to the question `id` of [`InviteNow::Asks`], over the connection that asked
+    /// for the code. Answered when the device is paired, or is not.
+    InviteAnswer {
+        id: u64,
+        allow: bool,
     },
 }
 
@@ -958,9 +1116,18 @@ impl std::fmt::Debug for Request {
             Request::MediaReport { .. } => f.write_str("MediaReport"),
             Request::MediaWait { .. } => f.write_str("MediaWait"),
             Request::MixerWait { .. } => f.write_str("MixerWait"),
+            Request::PhonePicture { .. } => f.write_str("PhonePicture"),
+            Request::SongWait { .. } => f.write_str("SongWait"),
+            Request::SongPicture { .. } => f.write_str("SongPicture"),
+            Request::DownloadsWait { .. } => f.write_str("DownloadsWait"),
+            Request::DownloadsCard { .. } => f.write_str("DownloadsCard"),
+            Request::Downloads { ask } => write!(f, "Downloads {ask:?}"),
             Request::Apps { .. } => f.write_str("Apps"),
             Request::AppIcons { .. } => f.write_str("AppIcons"),
             Request::ScreenSizes { .. } => f.write_str("ScreenSizes"),
+            Request::Invite => f.write_str("Invite"),
+            Request::InviteWait { .. } => f.write_str("InviteWait"),
+            Request::InviteAnswer { .. } => f.write_str("InviteAnswer"),
         }
     }
 }
@@ -1004,12 +1171,33 @@ pub enum Response {
         /// audio is set up).
         #[serde(default)]
         paused: Option<bool>,
+        /// In answer to a `Wait` with `downloads`; `None` while they are switched off.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        downloads: Option<DownloadsDone>,
     },
     Media {
         actions: Vec<MediaAction>,
     },
     Mixer {
         mixer: Option<Mixer>,
+    },
+    Song {
+        /// `None`: still what the phone has.
+        now: Option<SongNow>,
+    },
+    SongPicture {
+        /// `None`: the PC has no such picture any more.
+        part: Option<PicturePart>,
+    },
+    DownloadsNow {
+        /// `None`: nothing has changed.
+        now: Option<DownloadsNow>,
+    },
+    DownloadsCard {
+        now: Option<DownloadsCard>,
+    },
+    Downloads {
+        answer: DownloadsAnswer,
     },
     Apps {
         /// `None`: still the list the phone has.
@@ -1021,6 +1209,17 @@ pub enum Response {
     },
     ScreenSizes {
         list: crate::screen::ScreenSizes,
+    },
+    /// The text of the QR code, which holds a secret, and how long it works.
+    Invite {
+        code: String,
+        secs: u64,
+    },
+    NoInvite {
+        why: InviteNo,
+    },
+    InviteNow {
+        now: InviteNow,
     },
 }
 
@@ -1041,9 +1240,17 @@ impl std::fmt::Debug for Response {
             Response::Wait { ring, .. } => write!(f, "Wait {ring:?}"),
             Response::Media { actions } => write!(f, "Media {actions:?}"),
             Response::Mixer { .. } => f.write_str("Mixer"),
+            Response::Song { .. } => f.write_str("Song"),
+            Response::SongPicture { .. } => f.write_str("SongPicture"),
+            Response::DownloadsNow { now } => write!(f, "DownloadsNow {now:?}"),
+            Response::DownloadsCard { .. } => f.write_str("DownloadsCard"),
+            Response::Downloads { answer } => write!(f, "Downloads {answer:?}"),
             Response::Apps { .. } => f.write_str("Apps"),
             Response::AppIcons { .. } => f.write_str("AppIcons"),
             Response::ScreenSizes { .. } => f.write_str("ScreenSizes"),
+            Response::Invite { .. } => f.write_str("Invite"),
+            Response::NoInvite { why } => write!(f, "NoInvite {why:?}"),
+            Response::InviteNow { now } => write!(f, "InviteNow {now:?}"),
         }
     }
 }

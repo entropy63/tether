@@ -6,17 +6,19 @@
 use windows::core::{w, BOOL, PCWSTR};
 use windows::Win32::Devices::Display::*;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINTL, RECT, RECTL, WPARAM};
-use windows::Win32::Graphics::Gdi::{EnumDisplaySettingsExW, DEVMODEW, ENUM_DISPLAY_SETTINGS_FLAGS, ENUM_DISPLAY_SETTINGS_MODE};
+use windows::Win32::Graphics::Gdi::{
+    EnumDisplaySettingsExW, DEVMODEW, ENUM_DISPLAY_SETTINGS_FLAGS, ENUM_DISPLAY_SETTINGS_MODE,
+};
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
 use windows::Win32::UI::Shell::{
     DefSubclassProc, SHQueryUserNotificationState, SetWindowSubclass, QUNS_BUSY, QUNS_RUNNING_D3D_FULL_SCREEN,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DispatchMessageW, EnumWindows, GetMessageW, GetWindowLongW, GetWindowRect, GetWindowThreadProcessId,
-    IsIconic, IsWindowVisible, IsZoomed, PostThreadMessageW, SetWindowPos, GWL_STYLE, MSG, SWP_ASYNCWINDOWPOS,
-    SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOZORDER, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_QUIT, WS_CAPTION,
-    WS_EX_TOOLWINDOW, WS_POPUP,
+    CreateWindowExW, DispatchMessageW, EnumWindows, GetMessageW, GetWindowLongW, GetWindowRect,
+    GetWindowThreadProcessId, IsIconic, IsWindowVisible, IsZoomed, PostThreadMessageW, SetWindowPos, GWL_STYLE, MSG,
+    SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOZORDER, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_QUIT,
+    WS_CAPTION, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 
 use super::display::{query, Query};
@@ -448,7 +450,8 @@ pub fn listen(tell: fn()) -> Option<Listener> {
         // SAFETY: a plain window of a class that is always there. This thread owns it, and
         // Windows takes it away with the thread.
         unsafe {
-            let made = CreateWindowExW(WS_EX_TOOLWINDOW, w!("STATIC"), None, WS_POPUP, 0, 0, 0, 0, None, None, None, None);
+            let made =
+                CreateWindowExW(WS_EX_TOOLWINDOW, w!("STATIC"), None, WS_POPUP, 0, 0, 0, 0, None, None, None, None);
             let Ok(window) = made else { return };
             when_changed(window.0 as isize, tell);
             let _ = sender.send(GetCurrentThreadId());
@@ -517,7 +520,8 @@ mod tests {
         for m in &now {
             let modes = Screens.modes(&m.key);
             assert!(modes.iter().all(|s| s.width > 0 && s.height > 0 && s.rate > 1));
-            let mut sizes: Vec<_> = modes.iter().map(|s| (s.width, s.height)).filter(|s| s.0 >= 1024 && s.1 >= 720).collect();
+            let mut sizes: Vec<_> =
+                modes.iter().map(|s| (s.width, s.height)).filter(|s| s.0 >= 1024 && s.1 >= 720).collect();
             sizes.sort_unstable();
             sizes.dedup();
             for size in sizes.iter().filter(|s| **s != (m.width, m.height)) {
@@ -526,7 +530,13 @@ mod tests {
                 assert!(Screens.takes(&to), "{size:?}");
             }
             // What is on now is drawn where Tether would have it drawn.
-            println!("own {:?}, now {:?} on {:?} at {:?}", Screens.own_size(&m.key), (m.width, m.height), m.signal, m.region);
+            println!(
+                "own {:?}, now {:?} on {:?} at {:?}",
+                Screens.own_size(&m.key),
+                (m.width, m.height),
+                m.signal,
+                m.region
+            );
             // Where the proportions differ, a person may have it stretched.
             if m.rotation == DISPLAYCONFIG_ROTATION_IDENTITY.0 && m.width * m.signal.1 == m.height * m.signal.0 {
                 assert_eq!(with_size(&now, &m.key, (m.width, m.height)).as_ref(), Some(&now));

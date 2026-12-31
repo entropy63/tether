@@ -32,6 +32,19 @@ sealed interface ScreenOpened {
 
 /** Where the pictures go. [key]: it stands on its own. */
 interface PictureSink {
+    /** Whom the pictures are for. Called from any thread. */
+    interface Viewer {
+        /** Someone still waits for them. */
+        val watching: Boolean
+        /** It starts over, from a picture that stands on its own. */
+        fun needsKey()
+        /** Pictures come, and it cannot show them. */
+        fun cannotShow()
+    }
+
+    /** What comes next is for [viewer]. */
+    fun begin(viewer: Viewer) = Unit
+
     /** False: it cannot start from this picture and needs a key one. */
     fun picture(data: ByteArray, offset: Int, key: Boolean): Boolean
     fun sizes(width: Int, height: Int)
@@ -58,6 +71,9 @@ enum class ScreenPhase {
     NoPicture,
     /** The PC's screen is off or covered by its own lid: nothing to show. */
     NothingToSee,
+
+    /** Pictures came, but Android could not decode or draw them. */
+    NotDrawn,
 }
 
 data class ScreenUi(
@@ -80,6 +96,8 @@ class ScreenSession(
     private val lock = Any()
     private var handle: Long? = null
     private var closed = false
+    /** A key picture is on its way. */
+    @Volatile private var asked = false
     private val state = MutableStateFlow(ScreenUi())
     val ui: StateFlow<ScreenUi> = state.asStateFlow()
 
@@ -95,9 +113,9 @@ class ScreenSession(
             if (closed) return port.cut(opened.handle)
             handle = opened.handle
         }
+        sink.begin(viewer(opened.handle))
         sink.sizes(opened.info.width, opened.info.height)
         state.update { it.copy(info = opened.info) }
-        var asked = false
         var shown = false
         while (true) {
             val packet = ScreenPacket.parse(port.next(opened.handle))
@@ -116,7 +134,7 @@ class ScreenSession(
                     shown = true
                     if (sink.picture(packet.data, 1, packet.key)) {
                         asked = false
-                        state.update { it.copy(phase = ScreenPhase.Showing) }
+                        showing()
                     } else if (!asked) {
                         asked = true
                         port.wantKey(opened.handle)
@@ -134,7 +152,26 @@ class ScreenSession(
         }
     }
 
-    private fun ended(why: ScreenPhase) {
+    // Unless the sink has said meanwhile that it cannot.
+    private fun showing() = synchronized(lock) {
+        if (!closed) state.update { it.copy(phase = ScreenPhase.Showing) }
+    }
+
+    private fun viewer(handle: Long) = object : PictureSink.Viewer {
+        override val watching get() = synchronized(lock) { !closed }
+
+        override fun needsKey(): Unit = synchronized(lock) {
+            if (closed) return
+            asked = true
+            state.update { if (it.phase == ScreenPhase.Showing) it.copy(phase = ScreenPhase.Connecting) else it }
+            port.wantKey(handle)
+        }
+
+        override fun cannotShow() = ended(ScreenPhase.NotDrawn)
+    }
+
+    private fun ended(why: ScreenPhase): Unit = synchronized(lock) {
+        if (closed) return
         state.update { it.copy(phase = why, pointer = null) }
         close()
     }

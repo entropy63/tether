@@ -41,9 +41,9 @@ impl Handler for Pc {
     fn approve_pairing(&self, _name: &str) -> bool {
         true
     }
-    fn sync(&self, _phone: Fingerprint, body: Value) -> Option<Value> {
+    fn sync(&self, phone: Fingerprint, body: Value) -> Option<Value> {
         let now = || std::time::UNIX_EPOCH.elapsed().unwrap().as_millis() as u64;
-        Some(self.0.handle(body, now).0)
+        Some(self.0.handle(phone, body, now).0)
     }
 }
 

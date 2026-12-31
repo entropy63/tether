@@ -29,8 +29,8 @@ use std::io::Write;
 use std::time::Duration;
 
 use tether_control::shape::{
-    alike, changed, exactly, is_kept, plan, put_back, size, standing, with_size, Display, Held, Layout, Monitor, Outcome, Size,
-    Sizes, Spent,
+    alike, changed, exactly, is_kept, plan, put_back, size, standing, with_size, Display, Held, Layout, Monitor,
+    Outcome, Size, Sizes, Spent,
 };
 
 /// The phone the design was made for, lying down.
@@ -73,7 +73,10 @@ fn asked(args: &[String]) -> Result<Asked, String> {
             let sides = listed.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)));
             sides.map(|sides| Asked::Size(sides, name.to_string())).ok_or("Say the size as 1920x1080.".into())
         }
-        _ => Err("Say `shape-trial`, or `shape-trial <monitor>` with --part1, --size 1920x1080, --part2 or --remove.".into()),
+        _ => {
+            Err("Say `shape-trial`, or `shape-trial <monitor>` with --part1, --size 1920x1080, --part2 or --remove."
+                .into())
+        }
     }
 }
 
@@ -342,7 +345,11 @@ fn outcome(set: Result<(), i32>) -> String {
 }
 
 fn yes(is_so: bool) -> &'static str {
-    if is_so { "yes" } else { "NO" }
+    if is_so {
+        "yes"
+    } else {
+        "NO"
+    }
 }
 
 /// What the second process does when the test has ended, or has not.
@@ -518,7 +525,11 @@ mod real {
         if let Some(out) = child.stdout.as_mut() {
             out.read_exact(&mut ready)?;
         }
-        if &ready == b"ready\n" { Ok(child) } else { Err(std::io::Error::other("it did not begin")) }
+        if &ready == b"ready\n" {
+            Ok(child)
+        } else {
+            Err(std::io::Error::other("it did not begin"))
+        }
     }
 
     fn guard() -> i32 {
@@ -552,7 +563,18 @@ mod tests {
 
     fn monitor(key: &str, x: i32) -> Monitor {
         let region = [0, 0, 2560, 1440];
-        Monitor { key: key.into(), x, y: 0, width: 2560, height: 1440, signal: (2560, 1440), rate: 170_000, region, able: true, ..Monitor::default() }
+        Monitor {
+            key: key.into(),
+            x,
+            y: 0,
+            width: 2560,
+            height: 1440,
+            signal: (2560, 1440),
+            rate: 170_000,
+            region,
+            able: true,
+            ..Monitor::default()
+        }
     }
 
     /// Two pretend monitors and a pretend driver.
@@ -712,7 +734,19 @@ mod tests {
         assert_eq!(ask("--part2 Two"), Ok(Asked::Part(2, "Two".into())));
         assert_eq!(ask("Two --remove"), Ok(Asked::Part(REMOVE, "Two".into())));
         assert_eq!(ask("Two --size 1920x1080"), Ok(Asked::Size((1920, 1080), "Two".into())));
-        for no in ["Two --size", "Two --size 1920", "Two --size big", "--size 1920x1080", "Two", "--part1", "--remove", "--remove --part1", "--part1 --part2", "Two --part1 --part2", "Two --part3"] {
+        for no in [
+            "Two --size",
+            "Two --size 1920",
+            "Two --size big",
+            "--size 1920x1080",
+            "Two",
+            "--part1",
+            "--remove",
+            "--remove --part1",
+            "--part1 --part2",
+            "Two --part1 --part2",
+            "Two --part3",
+        ] {
             assert!(ask(no).is_err(), "{no}");
         }
         let all = vec![

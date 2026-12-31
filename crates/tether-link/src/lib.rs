@@ -14,12 +14,15 @@
 
 pub mod client;
 pub mod discovery;
+pub mod downloads;
 pub mod frame;
 pub mod identity;
+mod invite;
 pub mod pad;
 pub mod pairing;
 pub mod screen;
 pub mod server;
+pub mod song;
 pub mod store;
 mod timed;
 mod tls;
@@ -30,7 +33,7 @@ pub use client::{LinkError, PcRecord, Session};
 pub use identity::{Fingerprint, Identity};
 pub use pairing::PairCode;
 pub use server::{Handler, Server, ServerOptions};
-pub use store::{PairedPhone, PhoneStore};
+pub use store::{shown, AddedBy, NameNo, PairedPhone, PhoneStore, MAX_PHONES};
 pub use types::{Command, CommandError, Projection, State, TimerAction, WakeTarget};
 
 /// Version of the messages. A PC and phone with different major versions say so.

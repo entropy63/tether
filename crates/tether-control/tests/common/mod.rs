@@ -6,17 +6,22 @@
 use std::net::Ipv4Addr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
+use tether_control::admin::{attend, Act, AdminInput, Around, Line, Link, Own, StartNo, Started, Starter};
+use tether_control::heat::{CpuHeat, DriverIs, Place, READ};
 use tether_control::net::Adapter;
 use tether_control::{
-    AppShell, Contact, Controller, Hooks, Machine, Options, Pad, PadDriver, PadError, Scale, SoundSession, StartApp,
+    AppShell, Contact, Controller, Hooks, Machine, Options, Pad, PadDriver, PadError, Scale, SongSource, SoundSession,
+    StartApp,
 };
 use tether_link::client::{self, LinkError, PcRecord};
-use tether_link::screen::{ListedSize, ScreenAsk, ScreenNo, ScreenSizes, ScreenSource};
 use tether_link::pad::PadState;
+use tether_link::screen::{ListedSize, ScreenAsk, ScreenNo, ScreenSizes, ScreenSource};
 use tether_link::server::{Server, ServerOptions};
+use tether_link::song::{Picture, Song};
 use tether_link::types::{AudioOutput, Blocked, Key, Mic, Modifier, MouseButton, PadNo, Stats};
 use tether_link::{Command, CommandError, Fingerprint, Identity, PhoneStore, Projection, Session};
 
@@ -48,6 +53,8 @@ pub struct Pc {
     pub stats: Stats,
     /// Readings running now, and the most that ever ran together.
     pub reading: (u32, u32),
+    /// How often it was read.
+    pub reads: u32,
     /// While set, reading the volume does not return.
     pub volume_stuck: bool,
     pub volume: Option<(u8, bool)>,
@@ -62,6 +69,10 @@ pub struct Pc {
     /// The sound sessions of the mixer; `None`: this PC has no mixer.
     pub sessions: Option<Vec<SoundSession>>,
     pub sound_reads: u32,
+    /// The download manager; `None`: this PC cannot have one.
+    pub gopeed: Option<Arc<dyn tether_control::gopeed::Gopeed>>,
+    /// The players; `None`: this PC cannot tell what it plays.
+    pub players: Option<Players>,
     pub scales: Vec<Scale>,
     /// The Start menu; `None`: this PC cannot list it.
     pub start_menu: Option<Vec<StartApp>>,
@@ -107,6 +118,7 @@ impl Default for Pc {
             looks: Vec::new(),
             stats: Stats { cpu_percent: Some(12), disk_name: Some("C:".into()), ..Stats::default() },
             reading: (0, 0),
+            reads: 0,
             volume_stuck: false,
             volume: Some((40, false)),
             mute_fails: false,
@@ -116,6 +128,8 @@ impl Default for Pc {
             tv: false,
             signalrgb: true,
             sessions: None,
+            gopeed: None,
+            players: None,
             sound_reads: 0,
             start_menu: None,
             hangs: Vec::new(),
@@ -135,8 +149,53 @@ impl Default for Pc {
     }
 }
 
+/// The pretend players of the PC.
 #[derive(Clone, Default)]
-pub struct FakeMachine(Arc<Mutex<Pc>>);
+pub struct Players {
+    pub plays: Option<(Song, Option<Picture>)>,
+    /// Goes up with every event.
+    pub events: u64,
+    /// How many listen now, how often one began, and how often it was read.
+    pub listeners: u32,
+    pub begun: u32,
+    pub reads: u32,
+}
+
+struct FakePlayers {
+    pc: FakeMachine,
+    seen: u64,
+}
+
+impl SongSource for FakePlayers {
+    fn read(&mut self) -> Option<(Song, Option<Picture>)> {
+        let mut pc = self.pc.pc();
+        let players = pc.players.as_mut()?;
+        players.reads += 1;
+        self.seen = players.events;
+        players.plays.clone()
+    }
+    fn wait(&mut self, most: Duration) -> bool {
+        let until = Instant::now() + most;
+        while Instant::now() < until {
+            if self.pc.pc().players.as_ref().is_some_and(|p| p.events != self.seen) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        false
+    }
+}
+
+impl Drop for FakePlayers {
+    fn drop(&mut self) {
+        if let Some(players) = &mut self.pc.pc().players {
+            players.listeners -= 1;
+        }
+    }
+}
+
+#[derive(Clone, Default)]
+pub struct FakeMachine(Arc<Mutex<Pc>>, pub AdminInput, pub CpuHeat);
 
 impl FakeMachine {
     pub fn pc(&self) -> std::sync::MutexGuard<'_, Pc> {
@@ -145,6 +204,13 @@ impl FakeMachine {
     fn note(&self, what: impl Into<String>) -> Result<(), CommandError> {
         self.pc().done.push(what.into());
         Ok(())
+    }
+    /// The PC plays this from now on.
+    pub fn plays(&self, what: Option<(Song, Option<Picture>)>) {
+        let mut pc = self.pc();
+        let players = pc.players.get_or_insert_default();
+        players.plays = what;
+        players.events += 1;
     }
     /// Does not return while one of these hangs.
     fn hang(&self, names: &[&str]) {
@@ -171,6 +237,129 @@ impl FakeMachine {
         pc.input.push(what.into());
         Ok(())
     }
+    /// What Windows would do with the rights of the one that asks.
+    fn does(&self, act: &Act) -> Result<(), CommandError> {
+        let way = |down: &bool| if *down { "down" } else { "up" };
+        let finger = |c: &Contact| format!("{} {:?} {} {}", c.slot, c.phase, c.x, c.y);
+        self.press(match act {
+            Act::Button { button, down } => format!("{button:?} {}", way(down)),
+            Act::Click(button) => format!("{button:?} click"),
+            Act::Move { dx, dy } => format!("move {dx} {dy}"),
+            Act::Wheel(dy) => format!("wheel {dy}"),
+            Act::Key(key) => format!("key {key:?}"),
+            Act::Modifier { modifier, down } => format!("{modifier:?} {}", way(down)),
+            Act::MaskTap => "mask".into(),
+            Act::Text(text) => format!("text {text}"),
+            Act::Touch(contacts) => format!("touch {}", contacts.iter().map(finger).collect::<Vec<_>>().join(", ")),
+        })
+    }
+    /// As the real machine does it.
+    fn act(&self, act: Act) -> Result<(), CommandError> {
+        self.1.act(act, |act| self.does(act))
+    }
+}
+
+/// A helper with administrator rights as a thread, with a pretend Windows of its own: what it
+/// presses is in `0`.
+#[derive(Clone, Default)]
+pub struct FakeHelper(pub FakeMachine);
+
+struct Ask(Sender<Vec<u8>>, Receiver<u8>);
+
+impl Link for Ask {
+    fn ask(&mut self, message: &[u8]) -> Option<u8> {
+        self.0.send(message.to_vec()).ok()?;
+        self.1.recv().ok()
+    }
+}
+
+struct Heard(Receiver<Vec<u8>>, Sender<u8>);
+
+impl Line for Heard {
+    fn next(&mut self, room: &mut [u8]) -> Option<usize> {
+        let message = self.0.recv().ok()?;
+        room.get_mut(..message.len())?.copy_from_slice(&message);
+        Some(message.len())
+    }
+    fn answer(&mut self, byte: u8) -> bool {
+        self.1.send(byte).is_ok()
+    }
+}
+
+impl Starter for FakeHelper {
+    fn own(&self) -> Own {
+        Own::Normal
+    }
+    fn silent(&self) -> bool {
+        true
+    }
+    fn start(&self) -> Result<Started, StartNo> {
+        let ((asks, heard), (says, told)) = (channel(), channel());
+        let windows = self.0.clone();
+        let thread = std::thread::spawn(move || attend(&mut Heard(heard, says), |act| windows.does(act)));
+        let ended = Box::new(move || {
+            let _ = thread.join();
+        });
+        Ok(Started { link: Box::new(Ask(asks, told)), ended })
+    }
+}
+
+/// A reader with administrator rights as a thread: the processor always has 71 degrees. It
+/// counts how often it was started and read. Windows starts it without a question.
+#[derive(Clone, Default)]
+pub struct FakeReader(pub Arc<(AtomicUsize, AtomicUsize)>);
+
+impl FakeReader {
+    /// How often it was started, and how often it was read.
+    pub fn used(&self) -> (usize, usize) {
+        (self.0 .0.load(Ordering::SeqCst), self.0 .1.load(Ordering::SeqCst))
+    }
+}
+
+impl Link for FakeReader {
+    fn ask(&mut self, message: &[u8]) -> Option<u8> {
+        assert_eq!(message, READ);
+        self.0 .1.fetch_add(1, Ordering::SeqCst);
+        Some(71)
+    }
+}
+
+impl Starter for FakeReader {
+    fn own(&self) -> Own {
+        Own::Normal
+    }
+    fn silent(&self) -> bool {
+        true
+    }
+    fn start(&self) -> Result<Started, StartNo> {
+        self.0 .0.fetch_add(1, Ordering::SeqCst);
+        Ok(Started { link: Box::new(self.clone()), ended: Box::new(|| {}) })
+    }
+}
+
+/// A PC with the right processor, and with the driver or without it.
+pub struct FakePlace(pub DriverIs);
+
+impl Place for FakePlace {
+    fn processor(&self) -> bool {
+        true
+    }
+    fn driver(&self) -> DriverIs {
+        self.0
+    }
+}
+
+/// What the app does around the switch.
+pub struct FakeAround(pub Arc<Controller<FakeMachine>>);
+
+impl Around for FakeAround {
+    fn swap(&self, change: &mut dyn FnMut()) {
+        self.0.swap_input(change);
+    }
+    fn keep(&self, _: bool) -> bool {
+        true
+    }
+    fn changed(&self) {}
 }
 
 /// The pretend Start menu, on the thread that asks it.
@@ -275,6 +464,23 @@ impl Machine for FakeMachine {
     fn app_shell(&self) -> Option<Box<dyn AppShell>> {
         self.hang(&["shell"]);
         Some(Box::new(FakeShell(self.clone())))
+    }
+    fn gopeed(&self) -> Option<Arc<dyn tether_control::gopeed::Gopeed>> {
+        self.pc().gopeed.clone()
+    }
+    fn has_song(&self) -> bool {
+        self.pc().players.is_some()
+    }
+    fn song_source(&self) -> Option<Box<dyn SongSource>> {
+        let mut pc = self.pc();
+        let players = pc.players.as_mut()?;
+        players.listeners += 1;
+        players.begun += 1;
+        Some(Box::new(FakePlayers { pc: self.clone(), seen: 0 }))
+    }
+    fn previous_track(&self) -> Result<(), CommandError> {
+        self.has_song().then_some(()).ok_or(CommandError::Unavailable)?;
+        self.note("previous")
     }
     fn has_mixer(&self) -> bool {
         self.pc().sessions.is_some()
@@ -401,26 +607,29 @@ impl Machine for FakeMachine {
         }
         pc.front.or(pc.under_pointer.filter(|_| at_pointer))
     }
+    fn admin_windows(&self) -> bool {
+        self.1.on()
+    }
     fn buttons_swapped(&self) -> bool {
         self.pc().swapped
     }
     fn mouse_button(&self, button: MouseButton, down: bool) -> Result<(), CommandError> {
-        self.press(format!("{button:?} {}", if down { "down" } else { "up" }))
+        self.act(Act::Button { button, down })
     }
     fn mouse_click(&self, button: MouseButton) -> Result<(), CommandError> {
-        self.press(format!("{button:?} click"))
+        self.act(Act::Click(button))
     }
     fn mouse_move(&self, dx: i32, dy: i32) -> Result<(), CommandError> {
-        self.press(format!("move {dx} {dy}"))
+        self.act(Act::Move { dx, dy })
     }
     fn mouse_wheel(&self, dy: i32) -> Result<(), CommandError> {
-        self.press(format!("wheel {dy}"))
+        self.act(Act::Wheel(dy))
     }
     fn key(&self, key: Key) -> Result<(), CommandError> {
-        self.press(format!("key {key:?}"))
+        self.act(Act::Key(key))
     }
     fn modifier(&self, modifier: Modifier, down: bool) -> Result<(), CommandError> {
-        self.press(format!("{modifier:?} {}", if down { "down" } else { "up" }))
+        self.act(Act::Modifier { modifier, down })
     }
     fn scales(&self) -> Vec<Scale> {
         let pc = self.pc();
@@ -444,21 +653,24 @@ impl Machine for FakeMachine {
         Ok(())
     }
     fn touch(&self, contacts: &[Contact]) -> Result<(), CommandError> {
-        let each = |c: &Contact| format!("{} {:?} {} {}", c.slot, c.phase, c.x, c.y);
-        self.press(format!("touch {}", contacts.iter().map(each).collect::<Vec<_>>().join(", ")))
+        self.act(Act::Touch(contacts.to_vec()))
     }
     fn mask_tap(&self) -> Result<(), CommandError> {
-        self.press("mask")
+        self.act(Act::MaskTap)
     }
     fn type_text(&self, text: &str) -> Result<(), CommandError> {
-        self.press(format!("text {text}"))
+        self.act(Act::Text(text.into()))
     }
     fn has_stats(&self) -> bool {
         self.pc().can_stats
     }
+    fn cpu_celsius(&self) -> Option<i16> {
+        self.2.look()
+    }
     fn stats(&self) -> Stats {
         {
             let mut pc = self.pc();
+            pc.reads += 1;
             pc.reading.0 += 1;
             pc.reading.1 = pc.reading.1.max(pc.reading.0);
         }
@@ -478,6 +690,10 @@ pub struct FakeApp {
     /// Names asked about; `decline` turns the answer to no.
     pub asked: Arc<Mutex<Vec<String>>>,
     pub decline: Arc<AtomicBool>,
+    /// The names a device was to get instead of its own, one for each question.
+    pub becomes: Arc<Mutex<Vec<Option<String>>>>,
+    /// Asks in the place of the two above, and blocks like the real one.
+    pub question: Arc<Mutex<Option<Asks>>>,
     /// Tether was run as administrator.
     pub admin: Arc<AtomicBool>,
     /// Whether the screen may be watched; `None`: this PC cannot show it.
@@ -507,6 +723,7 @@ pub struct FakeApp {
 }
 
 type Does = Box<dyn Fn() + Send>;
+type Asks = Arc<dyn Fn(&str) -> bool + Send + Sync>;
 
 impl Hooks for FakeApp {
     fn timer_changed(&self) {
@@ -573,7 +790,15 @@ impl Hooks for FakeApp {
         *self.paused.lock().unwrap() = Some(paused);
         Ok(())
     }
+    fn approve_pairing_as(&self, name: &str, becomes: Option<&str>) -> bool {
+        self.becomes.lock().unwrap().push(becomes.map(Into::into));
+        self.approve_pairing(name)
+    }
     fn approve_pairing(&self, name: &str) -> bool {
+        let question = self.question.lock().unwrap().clone();
+        if let Some(asks) = question {
+            return asks(name);
+        }
         self.asked.lock().unwrap().push(name.to_string());
         !self.decline.load(Ordering::SeqCst)
     }

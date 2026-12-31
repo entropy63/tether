@@ -180,6 +180,7 @@ fun KeysTab(
             mods = input.mods,
             screen = showScreen.takeIf { screen != null && canShow },
             oldForSmooth = state != null && !canSmooth,
+            adminWindows = online && state?.adminWindows == true,
         ),
         send = { session?.send(it) },
         actions = KeysActions(
@@ -209,6 +210,7 @@ fun KeysTab(
                     p1440 = state?.p1440 == true,
                     matchShape = state?.matchShape,
                     canSize = state?.pcSize,
+                    adminWindows = online && state?.adminWindows == true,
                     onFull = { fullScreen = it },
                 )
             }

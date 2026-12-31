@@ -8,6 +8,7 @@
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="black.css">
 <link rel="stylesheet" href="phones.css">
+<link rel="stylesheet" href="stats.css">
 </head>
 <body>
 <header class="tb" data-tauri-drag-region>
@@ -24,6 +25,9 @@
     </button>
     <button type="button" data-page="audio">
       <svg viewBox="0 0 24 24" width="19" height="19"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path d="M15.5 9a4 4 0 0 1 0 6"/><path d="M18 6.5a8 8 0 0 1 0 11"/></svg>Audio
+    </button>
+    <button type="button" data-page="stats">
+      <svg viewBox="0 0 24 24" width="19" height="19"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>Stats
     </button>
     <button type="button" data-page="phones" id="nav-phones">
       <svg viewBox="0 0 24 24" width="19" height="19"><rect x="7" y="3" width="10" height="18" rx="2.5"/><path d="M11 17.5h2"/></svg>Phones
@@ -143,8 +147,16 @@
         <button type="button" class="link" id="refresh">Look again</button>
       </p>
     </section>
+    <section id="page-stats" hidden>
+      <div class="st-live" id="st-live" hidden><span class="dot" id="st-dot"></span><span id="st-live-text"></span></div>
+      <h1>Stats</h1>
+      <p class="st-word" id="st-word">Reading…</p>
+      <div class="st-grid" id="st-grid"></div>
+      <p class="note st-foot">The last minute. Live only while this page is open.<span id="st-uptime"></span></p>
+    </section>
+
     <section id="page-phones" hidden>
-      <h1>Phones</h1>
+      <h1 id="ph-title">Phones</h1>
       <p class="banner-note" id="ph-key" role="status" hidden>The pairing key cannot be opened on this PC, so phones paired before cannot connect. Show a new code and pair your phone again.</p>
       <p class="banner-note" id="ph-public" role="status" hidden>Windows treats this network as Public, so the phone cannot connect. Set the network to Private in Windows network settings.</p>
       <p class="banner-note" id="ph-norule" hidden>Windows Firewall has no rule for Tether, so paired phones cannot reach this PC and Tether is not listening for them.</p>
@@ -169,6 +181,7 @@
             <button type="button" class="bt" id="ph-new" hidden>New code</button>
             <button type="button" class="bt" id="ph-cancel" hidden>Cancel</button>
           </div>
+          <p class="note" id="ph-full" hidden>This PC can keep 8 devices. Remove one first.</p>
         </div>
       </div>
       <p class="links" id="ph-rule" hidden>The firewall rule for the phone is still there.
@@ -179,6 +192,10 @@
         <div class="fr">
           <span id="l-screen">Let the phone see this screen<small>Only the paired phone, and only while you watch on it. A bar with Stop shows here meanwhile.</small></span>
           <div class="r"><button type="button" class="sw" role="switch" id="ph-screen" aria-labelledby="l-screen"></button></div>
+        </div>
+        <div class="fr" id="ph-admin-row" hidden>
+          <span><span id="l-admin">Let the phone control administrator windows</span><small id="ph-admin-about">For programs that run as administrator. While this is on, whoever uses a paired phone can change anything on this PC.</small><small id="ph-admin-note" role="status"></small></span>
+          <div class="r"><button type="button" class="sw" role="switch" id="ph-admin" aria-labelledby="l-admin" aria-describedby="ph-admin-about ph-admin-note"></button></div>
         </div>
         <div class="fr" id="ph-shape-row" hidden>
           <span id="l-shape">Let phones change the screen&#8217;s size while they watch<small>For &#8220;PC resolution&#8221; and &#8220;Match phone&#8221; on the phone. The screen goes back to its own size when you stop watching.</small></span>
@@ -197,12 +214,38 @@
           <div class="r"><button type="button" class="bt" id="ph-forget-shapes">Forget phone shapes</button></div>
         </div>
       </div>
+      <div id="ph-down" hidden>
+        <h2>Downloads</h2>
+        <div class="set">
+          <div class="fr">
+            <span><span id="l-down">Downloads on your phones</span><small id="ph-down-about">See, add, pause and delete the downloads of Gopeed Custom from a paired phone.</small></span>
+            <div class="r"><button type="button" class="sw" role="switch" id="ph-down-on" aria-labelledby="l-down" aria-describedby="ph-down-about ph-down-state"></button></div>
+          </div>
+          <div class="fr folds">
+            <span id="ph-down-state" class="grow" role="status"><span class="st"><i class="dot" id="ph-down-dot"></i><span id="ph-down-title"></span></span><small id="ph-down-text"></small><small id="ph-down-path" class="path" hidden></small></span>
+            <div class="r"><button type="button" class="bt" id="ph-down-do" hidden></button></div>
+          </div>
+        </div>
+      </div>
       <div id="ph-pad" hidden>
         <h2>Gamepad</h2>
         <div class="set">
           <div class="fr">
             <span><span id="ph-pad-title"></span><small id="ph-pad-about"></small></span>
             <div class="r"><button type="button" class="bt pri" id="ph-pad-get" hidden>Open download page</button></div>
+          </div>
+        </div>
+      </div>
+      <div id="ph-heat-part" hidden>
+        <h2>Stats</h2>
+        <div class="set">
+          <div class="fr">
+            <span><span id="l-heat">Show the processor&#8217;s temperature on the phone</span><small id="ph-heat-about">Windows gives it only to administrators. While a phone shows Stats, a small part of Tether with these rights reads it, and nothing else.</small><small id="ph-heat-note" class="say" role="status"></small></span>
+            <div class="r"><button type="button" class="sw" role="switch" id="ph-heat" aria-labelledby="l-heat" aria-describedby="ph-heat-about ph-heat-note"></button></div>
+          </div>
+          <div class="fr" id="ph-driver-row" hidden>
+            <span><span id="ph-driver-title">A driver is missing</span><small id="ph-driver-about">PawnIO, made by namazso, is a driver that lets programs read a PC&#8217;s hardware. It can reach deep into this PC, and the anti-cheat of some games may object to it.</small><small id="ph-driver-note" class="say" role="status"></small></span>
+            <div class="r"><button type="button" class="bt pri" id="ph-driver-get" aria-describedby="ph-driver-about ph-driver-note">Install the driver</button></div>
           </div>
         </div>
       </div>
@@ -257,15 +300,41 @@
       </div>
       <p class="note err" id="ph-error" role="alert" hidden></p>
       <div class="scrim ph-ask" id="ph-ask" hidden>
-        <div class="dialog" role="alertdialog" aria-modal="true" aria-labelledby="ph-ask-title" aria-describedby="ph-ask-text">
+        <div class="dialog" role="alertdialog" aria-modal="true" aria-labelledby="ph-ask-title" aria-describedby="ph-ask-text ph-ask-same ph-ask-wait">
           <h2 id="ph-ask-title"></h2>
           <p id="ph-ask-text">A phone showed the code. Allow it only if it is yours.</p>
+          <p id="ph-ask-same" hidden></p>
+          <p id="ph-ask-wait" aria-live="polite" hidden></p>
           <div class="btns">
             <button type="button" class="bt" id="ph-deny">Don&#8217;t allow</button>
             <button type="button" class="bt pri" id="ph-yes">Allow</button>
           </div>
         </div>
       </div>
+      <dialog class="dialog" id="ph-gone" aria-labelledby="ph-gone-title" aria-describedby="ph-gone-text">
+        <h2 id="ph-gone-title"></h2>
+        <p id="ph-gone-text">It can no longer reach this PC, from now on.</p>
+        <label class="ph-too" id="ph-gone-added" hidden>
+          <input type="checkbox" id="ph-gone-too" aria-describedby="ph-gone-why">
+          <span><span id="ph-gone-names"></span><small id="ph-gone-why"></small></span>
+        </label>
+        <div class="btns">
+          <button type="button" class="bt" id="ph-gone-no" autofocus>Cancel</button>
+          <button type="button" class="bt pri" id="ph-gone-yes">Remove</button>
+        </div>
+      </dialog>
+      <dialog class="dialog" id="ph-naming" aria-labelledby="ph-naming-title">
+        <form id="ph-naming-form">
+          <h2 id="ph-naming-title">Name on this PC</h2>
+          <input class="ph-text" type="text" id="ph-name" maxlength="40" aria-labelledby="ph-naming-title" aria-describedby="ph-name-own ph-name-no" autocomplete="off" spellcheck="false">
+          <p id="ph-name-own"></p>
+          <p class="ph-no" id="ph-name-no" role="alert" hidden></p>
+          <div class="btns">
+            <button type="button" class="bt" id="ph-name-cancel">Cancel</button>
+            <button type="submit" class="bt pri" id="ph-name-save">Save</button>
+          </div>
+        </form>
+      </dialog>
     </section>
     <section id="page-shortcuts" hidden>
       <h1>Shortcuts</h1>
@@ -377,5 +446,6 @@
 <script src="app.js"></script>
 <script src="phones.js"></script>
 <script src="claude.js"></script>
+<script src="stats.js"></script>
 </body>
 </html>

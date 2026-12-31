@@ -46,7 +46,7 @@ fn main() {
     }
     std::thread::sleep(Duration::from_millis(700));
 
-    let pc = SystemMachine;
+    let pc = SystemMachine::default();
     let me = std::env::current_exe().expect("own path").to_string_lossy().to_lowercase();
     let mine = |all: &[SoundSession]| all.iter().find(|s| s.app == me).cloned();
     let before = pc.sound_sessions();

@@ -12,7 +12,9 @@ use std::sync::{Arc, Mutex, OnceLock};
 use serde::Serialize;
 use serde_json::json;
 use tether_link::client::{self, Closer, LinkError, PcRecord, Ways};
-use tether_link::types::{Battery, InputEvent, PhoneMedia};
+use tether_link::downloads::DownloadsAsk;
+use tether_link::song::{Picture, Song};
+use tether_link::types::{Battery, InputEvent, InviteNow, PhoneMedia};
 use tether_link::{wol, Command, Identity, Session};
 
 type Sessions = Mutex<HashMap<i64, Arc<Mutex<Session>>>>;
@@ -150,24 +152,110 @@ pub fn wait_watching(handle: i64, secs: u32, seen: u64, paused: bool) -> String 
     })
 }
 
+/// As [`wait`] and, with `paused`, [`wait_watching`], answered also when a download has finished
+/// since `downloads`, the last `mark` (0: none). `ok` is
+/// `{"ring":…,"paused":…,"downloads":{"mark":…,"count":1}}`; `downloads` is null while they are
+/// switched off on the PC. Only for a PC whose state has `downloads`.
+pub fn wait_news(handle: i64, secs: u32, seen: u64, paused: Option<bool>, downloads: u64) -> String {
+    with(handle, |s| {
+        s.wait_news(secs, seen, paused, downloads)
+            .map(|n| json!({ "ring": n.ring, "paused": n.paused, "downloads": n.downloads }))
+    })
+}
+
+/// Blocks up to `secs` seconds. `ok` is the PC's downloads once they are not what `seen` stands
+/// for, or `null` when nothing changed. See `docs/downloads.md` for this and the next three.
+/// Only for a PC whose state has `downloads`.
+pub fn downloads_wait(handle: i64, secs: u32, seen: u64) -> String {
+    with(handle, |s| s.downloads_wait(secs, seen))
+}
+
+/// The same in short, for Home.
+pub fn downloads_card(handle: i64, secs: u32, seen: u64) -> String {
+    with(handle, |s| s.downloads_card(secs, seen))
+}
+
+/// `ask` is such as `{"do":"pause","id":"V1StGXR8_Z5jdHi6B-myT"}`. `ok` is such as
+/// `{"is":"row","row":{…}}` or `{"is":"no","why":"wrong_state"}`.
+pub fn downloads(handle: i64, ask: &str) -> String {
+    // The parse error could quote the link or the password, so it is dropped.
+    let Ok(ask) = serde_json::from_str::<DownloadsAsk>(ask) else { return error("invalid") };
+    with(handle, |s| s.downloads(ask))
+}
+
+/// Have the PC look at this torrent file, of at most 4 MB. `ok` is `{"is":"look","look":…}` or
+/// as above.
+pub fn downloads_torrent(handle: i64, torrent: &[u8]) -> String {
+    with(handle, |s| s.downloads_torrent(torrent))
+}
+
 /// Tell the PC what the phone's media is doing. `media` is
 /// `{"volume":40,"muted":false,"playing":true}`, with the battery in it if known:
-/// `"battery":{"percent":80,"charging":false}`. `ok` is `null`.
+/// `"battery":{"percent":80,"charging":false}`, and with what plays if the PC may know:
+/// `"song":{"title":…,"artist":…,…}` as in [`Song`]. `ok` is `null`.
 pub fn media_report(handle: i64, media: &str) -> String {
     #[derive(serde::Deserialize)]
     struct Report {
         battery: Option<Battery>,
+        song: Option<Song>,
     }
     let (Ok(sound), Ok(report)) = (serde_json::from_str::<PhoneMedia>(media), serde_json::from_str::<Report>(media))
     else {
         return error("invalid");
     };
-    with(handle, |s| s.report(sound, report.battery))
+    with(handle, |s| s.report_song(sound, report.battery, report.song))
+}
+
+/// Give the PC the picture of that song, a JPEG of at most 100,000 bytes. Only when it has
+/// asked for it with `song_picture`. `ok` is `null`.
+pub fn phone_picture(handle: i64, jpeg: &[u8]) -> String {
+    let Some(picture) = Picture::new(jpeg) else { return error("invalid") };
+    with(handle, |s| s.phone_picture(&picture))
+}
+
+/// Blocks up to `secs` seconds. `ok` is `{"rev":…,"song":{…}|null}` once the PC plays
+/// something other than what `seen` stands for, or `null` when nothing changed. Only for a PC
+/// whose state says `song`.
+pub fn song_wait(handle: i64, secs: u32, seen: u64) -> String {
+    with(handle, |s| s.song_wait(secs, seen))
+}
+
+/// The picture of that song as a JPEG. Empty: the PC has it no more, or cannot be reached,
+/// which the next call then says.
+pub fn song_picture(handle: i64, id: &str) -> Vec<u8> {
+    let mut jpeg = Vec::new();
+    with(handle, |s| {
+        jpeg = s.song_picture(id)?.map(|p| p.jpeg().to_vec()).unwrap_or_default();
+        Ok(())
+    });
+    jpeg
 }
 
 /// Blocks up to `secs` seconds. `ok` is a list such as `[{"do":"play_pause"}]`.
 pub fn media_wait(handle: i64, secs: u32) -> String {
     with(handle, |s| s.media_wait(secs))
+}
+
+/// `ok` is a code to add another device with, `{is: "shown", code, secs}`, or why there is
+/// none, `{is: "no", why}`. The code is a secret, and ends with this session.
+pub fn invite(handle: i64) -> String {
+    with(handle, |s| {
+        Ok(match s.invite()? {
+            Ok((code, secs)) => json!({ "is": "shown", "code": code.to_text(), "secs": secs }),
+            Err(why) => json!({ "is": "no", "why": why }),
+        })
+    })
+}
+
+/// Blocks up to `secs` seconds. `ok` is how that code stands: see [`InviteNow`].
+pub fn invite_wait(handle: i64, secs: u32) -> String {
+    with(handle, |s| s.invite_wait(secs))
+}
+
+/// Let the device of question `id` in, or not. `ok` is as for [`invite_wait`].
+pub fn invite_answer(handle: i64, id: i64, allow: bool) -> String {
+    let id = u64::try_from(id).unwrap_or(0);
+    with(handle, |s| -> Result<InviteNow, LinkError> { s.invite_answer(id, allow) })
 }
 
 /// Blocks up to `secs` seconds. `ok` is the PC's volume mixer once it differs from

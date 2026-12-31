@@ -345,8 +345,15 @@ fn the_pc_is_read_once_per_request_and_one_at_a_time() {
         })
         .collect();
     let answered = readers.into_iter().filter_map(|r| r.join().unwrap()).count();
-    assert!(answered >= 1, "a reading asked during another is refused, not queued");
+    assert_eq!(answered, 4, "nobody is turned away");
     assert_eq!(rig.pc.pc().reading, (0, 1), "never two together");
+    // Those who asked during one share it: at most the first one's and one more.
+    assert!((2..=3).contains(&rig.pc.pc().reads), "{} readings", rig.pc.pc().reads);
+    // Asked after it, it is a new one.
+    let before = rig.pc.pc().reads;
+    rig.session.stats().unwrap();
+    rig.session.stats().unwrap();
+    assert_eq!(rig.pc.pc().reads, before + 2);
 
     // What cannot be right is left out.
     rig.pc.pc().stats = Stats {
