@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import app.tether.phone.R
 import app.tether.phone.link.Command
+import app.tether.phone.link.DownloadsCard
 import app.tether.phone.link.Projection
 import app.tether.phone.link.SongUi
 import app.tether.phone.link.TimerAction
@@ -96,6 +97,8 @@ class HomeActions(
     /** The page with the PC's apps. */
     val apps: () -> Unit = {},
     val gamepad: () -> Unit = {},
+    /** The page with the PC's downloads. */
+    val downloads: () -> Unit = {},
     /** "Edit Home". */
     val edit: () -> Unit = {},
 )
@@ -113,6 +116,7 @@ internal class BoxActions(
     val apps: () -> Unit = {},
     val gamepad: () -> Unit = {},
     val open: (HomeSheet) -> Unit = {},
+    val downloads: () -> Unit = {},
 )
 
 /** What the timer needs to say how it goes. */
@@ -153,6 +157,8 @@ fun HomeScreen(
     layouts: HomeLayouts = HomeLayouts(),
     /** What the PC plays, see [rememberPcSong]. */
     song: SongUi? = null,
+    /** The PC's downloads in short, see [rememberDownloadsCard]. */
+    downloads: DownloadsCard? = null,
 ) {
     val colors = LocalColors.current
     // The command waiting for "are you sure".
@@ -191,6 +197,7 @@ fun HomeScreen(
             val sight = homeSight(ui)
             val boxes = BoxActions(
                 actions.run, ::ask, actions.wake, actions.mixer, actions.apps, actions.gamepad, open = { open = it },
+                downloads = actions.downloads,
             )
             val times = HomeClock(clock, wallTime)
             if (layout.columns.indices.all { layout.rows(it, sight).isEmpty() }) {
@@ -204,7 +211,7 @@ fun HomeScreen(
                                 BoxRow(row, layout) { box, wide, its ->
                                     HomeBoxView(
                                         box, wide, row.whole, ui, song, boxes, phoneName, times,
-                                        its.holding(actions.edit),
+                                        its.holding(actions.edit), downloads,
                                     )
                                 }
                             }
@@ -342,6 +349,7 @@ internal fun HomeBoxView(
     phoneName: String,
     clock: HomeClock,
     modifier: Modifier,
+    downloads: DownloadsCard? = null,
 ) {
     val dim = modifier.alpha(if (ui.enabled) 1f else FADED)
     when (box) {
@@ -383,6 +391,7 @@ internal fun HomeBoxView(
                 else -> TimerSetup(ui.enabled, dim, actions.run)
             }
         }
+        HomeBox.Downloads -> DownloadsBox(downloads, wide, ui.enabled, dim, actions.downloads)
         HomeBox.Apps ->
             PageTile("Open an app", R.drawable.ic_apps, "open an app", ui.enabled, whole, dim, actions.apps)
         HomeBox.Gamepad ->

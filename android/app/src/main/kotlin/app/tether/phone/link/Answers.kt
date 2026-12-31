@@ -182,6 +182,11 @@ data class PcState(
     val invite: Boolean? = null,
     /** The PC tells what it plays, and knows the track before. */
     val song: Boolean = false,
+    /**
+     * Whether the PC's downloads may be seen and steered: a switch there. `null` from a PC that has none to
+     * show: it drops the link on every request about them. See docs/downloads.md.
+     */
+    val downloads: Boolean? = null,
 ) {
     /** The same JSON the core sends, for remembering the last state. */
     fun toJson(): String = buildJsonObject {
@@ -245,6 +250,7 @@ data class PcState(
         put("admin_windows", adminWindows)
         put("invite", invite)
         put("song", song)
+        downloads?.let { put("downloads", it) }
     }.toString()
 }
 
@@ -510,7 +516,7 @@ object Answers {
         stateOf(Json.parseToJsonElement(json) as JsonObject)
     }.getOrNull()
 
-    private fun <T> read(text: String, ok: (JsonElement) -> T): Answer<T> = try {
+    internal fun <T> read(text: String, ok: (JsonElement) -> T): Answer<T> = try {
         val answer = Json.parseToJsonElement(text) as JsonObject
         val error = answer["error"]
         if (error != null) {
@@ -522,12 +528,12 @@ object Answers {
         Answer.Error(LinkCode.Protocol)
     }
 
-    private fun JsonObject.primitive(key: String): JsonPrimitive? =
+    internal fun JsonObject.primitive(key: String): JsonPrimitive? =
         this[key]?.takeUnless { it is JsonNull } as? JsonPrimitive
 
-    private fun JsonObject.text(key: String) = primitive(key)?.contentOrNull
-    private fun JsonObject.flag(key: String) = primitive(key)?.booleanOrNull
-    private fun JsonObject.number(key: String) = primitive(key)?.longOrNull
+    internal fun JsonObject.text(key: String) = primitive(key)?.contentOrNull
+    internal fun JsonObject.flag(key: String) = primitive(key)?.booleanOrNull
+    internal fun JsonObject.number(key: String) = primitive(key)?.longOrNull
 
     private fun stateOf(o: JsonObject): PcState = PcState(
         volume = o.primitive("volume")?.intOrNull?.coerceIn(0, 100),
@@ -588,6 +594,7 @@ object Answers {
         adminWindows = o.flag("admin_windows") == true,
         invite = o.flag("invite"),
         song = o.flag("song") == true,
+        downloads = o.flag("downloads"),
     )
 
     private fun JsonObject.percent(key: String) = number(key)?.coerceIn(0, 100)?.toInt()

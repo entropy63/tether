@@ -77,6 +77,8 @@ data class HomeUi(
     val appsShown: Boolean = false,
     /** The phone can be a controller for its games. */
     val gamepadShown: Boolean = false,
+    /** The PC shows its downloads: a switch there. */
+    val downloadsShown: Boolean = false,
 ) {
     /** The boxes there is something to show in. */
     val boxes: Set<HomeBox>
@@ -90,6 +92,7 @@ data class HomeUi(
                 HomeBox.PhoneSound -> phoneSound != null
                 HomeBox.Apps -> appsShown
                 HomeBox.Gamepad -> gamepadShown
+                HomeBox.Downloads -> downloadsShown
             }
         }
 }
@@ -180,6 +183,7 @@ fun homeUi(link: LinkUi): HomeUi {
         mic = micUi(link),
         appsShown = shape.apps,
         gamepadShown = shape.gamepad,
+        downloadsShown = shape.downloads == true,
     )
 }
 

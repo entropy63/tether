@@ -28,6 +28,8 @@ data class Prefs(
     val pcSound: Boolean = true,
     /** The PC may show what this phone plays, if Android allows it too. */
     val pcSong: Boolean = false,
+    /** One notice when a download on the PC has finished. */
+    val tellDownloads: Boolean = true,
     /** The boxes of Home, for a narrow page and for a wide one. */
     val home: HomeLayouts = HomeLayouts(),
 )
@@ -51,6 +53,7 @@ class Settings(context: Context) {
         lockHistory = store.getBoolean(LOCK, true),
         pcSound = store.getBoolean(PC_SOUND, true),
         pcSong = store.getBoolean(PC_SONG, false),
+        tellDownloads = store.getBoolean(TELL_DOWNLOADS, true),
         home = HomeLayouts(
             HomeLayout.decode(store.getString(HOME_ONE, null), HomeLayout.ONE),
             HomeLayout.decode(store.getString(HOME_TWO, null), HomeLayout.TWO),
@@ -78,6 +81,9 @@ class Settings(context: Context) {
     fun setPcSound(on: Boolean) = save { putBoolean(PC_SOUND, on) }
 
     fun setPcSong(on: Boolean) = save { putBoolean(PC_SONG, on) }
+
+    fun setTellDownloads(on: Boolean) = save { putBoolean(TELL_DOWNLOADS, on) }
+
     fun setHome(layout: HomeLayout) =
         save { putString(if (layout.columns.size == 2) HOME_TWO else HOME_ONE, layout.encode()) }
 
@@ -96,6 +102,7 @@ class Settings(context: Context) {
         const val LOCK = "clip_lock"
         const val PC_SOUND = "pc_sound"
         const val PC_SONG = "pc_song"
+        const val TELL_DOWNLOADS = "tell_downloads"
         const val HOME_ONE = "home_one"
         const val HOME_TWO = "home_two"
     }

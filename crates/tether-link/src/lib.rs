@@ -14,6 +14,7 @@
 
 pub mod client;
 pub mod discovery;
+pub mod downloads;
 pub mod frame;
 pub mod identity;
 mod invite;

@@ -144,6 +144,13 @@ class ClipboardEngine(
         // So that the notification's button follows a pause made on the PC.
         pause = { app.repository.ui.value.let { it.state ?: it.lastState }?.takeIf { it.audioWatch }?.phoneAudioPaused },
         pauseChanged = ::lookAtAudio,
+        news = {
+            app.settings.prefs.value.tellDownloads &&
+                app.repository.ui.value.let { it.state ?: it.lastState }?.downloads != null
+        },
+        finished = { count ->
+            if (!app.downloadsSeen) notices.downloads(count, app.repository.ui.value.pcName)
+        },
     )
     /** Lets the PC control this phone's sound, for as long as the service runs. */
     private val sounds = SoundLoop(
@@ -448,6 +455,9 @@ class ClipboardEngine(
     }
 
     /** What another app shared to Tether; `false` if there is nothing in it to keep. */
+    /** The guard for whatever another app hands over. */
+    fun mayRead(uri: Uri): Boolean = intake.mayRead(uri)
+
     fun share(intent: Intent, release: () -> Unit): Boolean {
         // Another app's intent may hold anything.
         val parts = runCatching { Reading.parts(intent, intake::mayRead) }.getOrNull() ?: return false
@@ -734,6 +744,9 @@ class ClipboardEngine(
     }
 
     override fun songChanged() = sounds.songChanged()
+
+    // A wait that is out already asks for the old thing.
+    override fun tellDownloadsChanged() = rings.restart()
 
     override fun pairingChanged() {
         io.launch {

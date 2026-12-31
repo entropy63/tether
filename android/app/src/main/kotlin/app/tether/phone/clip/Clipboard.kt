@@ -56,6 +56,8 @@ interface Clipboard {
     fun setPcSound(on: Boolean)
     /** The person let the PC show this phone's song, or no longer. */
     fun songChanged() {}
+    /** The switch for the notice about finished downloads changed. */
+    fun tellDownloadsChanged() {}
     /** The paired PC changed or was removed. */
     fun pairingChanged()
 

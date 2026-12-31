@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use serde::Serialize;
 use serde_json::json;
 use tether_link::client::{self, Closer, LinkError, PcRecord, Ways};
+use tether_link::downloads::DownloadsAsk;
 use tether_link::song::{Picture, Song};
 use tether_link::types::{Battery, InputEvent, InviteNow, PhoneMedia};
 use tether_link::{wol, Command, Identity, Session};
@@ -149,6 +150,43 @@ pub fn wait_watching(handle: i64, secs: u32, seen: u64, paused: bool) -> String 
     with(handle, |s| {
         s.wait_watching(secs, seen, paused).map(|(ring, paused)| json!({ "ring": ring, "paused": paused }))
     })
+}
+
+/// As [`wait`] and, with `paused`, [`wait_watching`], answered also when a download has finished
+/// since `downloads`, the last `mark` (0: none). `ok` is
+/// `{"ring":…,"paused":…,"downloads":{"mark":…,"count":1}}`; `downloads` is null while they are
+/// switched off on the PC. Only for a PC whose state has `downloads`.
+pub fn wait_news(handle: i64, secs: u32, seen: u64, paused: Option<bool>, downloads: u64) -> String {
+    with(handle, |s| {
+        s.wait_news(secs, seen, paused, downloads)
+            .map(|n| json!({ "ring": n.ring, "paused": n.paused, "downloads": n.downloads }))
+    })
+}
+
+/// Blocks up to `secs` seconds. `ok` is the PC's downloads once they are not what `seen` stands
+/// for, or `null` when nothing changed. See `docs/downloads.md` for this and the next three.
+/// Only for a PC whose state has `downloads`.
+pub fn downloads_wait(handle: i64, secs: u32, seen: u64) -> String {
+    with(handle, |s| s.downloads_wait(secs, seen))
+}
+
+/// The same in short, for Home.
+pub fn downloads_card(handle: i64, secs: u32, seen: u64) -> String {
+    with(handle, |s| s.downloads_card(secs, seen))
+}
+
+/// `ask` is such as `{"do":"pause","id":"V1StGXR8_Z5jdHi6B-myT"}`. `ok` is such as
+/// `{"is":"row","row":{…}}` or `{"is":"no","why":"wrong_state"}`.
+pub fn downloads(handle: i64, ask: &str) -> String {
+    // The parse error could quote the link or the password, so it is dropped.
+    let Ok(ask) = serde_json::from_str::<DownloadsAsk>(ask) else { return error("invalid") };
+    with(handle, |s| s.downloads(ask))
+}
+
+/// Have the PC look at this torrent file, of at most 4 MB. `ok` is `{"is":"look","look":…}` or
+/// as above.
+pub fn downloads_torrent(handle: i64, torrent: &[u8]) -> String {
+    with(handle, |s| s.downloads_torrent(torrent))
 }
 
 /// Tell the PC what the phone's media is doing. `media` is

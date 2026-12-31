@@ -99,6 +99,8 @@ fun ConfirmContent(
     onCancel: () -> Unit,
     onConfirm: () -> Unit,
     danger: Boolean = true,
+    /** Where [action] is itself a "Cancel", something else. */
+    cancel: String = "Cancel",
 ) {
     val colors = LocalColors.current
     Box(
@@ -109,7 +111,7 @@ fun ConfirmContent(
     Label(loss, inter(14f, 450, 1.4f), Modifier.padding(top = 6.dp, bottom = 20.dp), colors.muted)
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Button(onCancel, Modifier.weight(1f).heightIn(min = 48.dp), radius = 14.dp) {
-            Label("Cancel", inter(15f, 700), align = TextAlign.Center)
+            Label(cancel, inter(15f, 700), align = TextAlign.Center)
         }
         Button(
             onConfirm,

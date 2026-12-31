@@ -656,3 +656,21 @@ a screen reader calls, at the sizes of a phone and a tablet. Only a real device 
 - A real keyboard: Tab from box to box, the arrows and Delete.
 - Turning the device, split screen and DeX while editing: below 640 dp Home is one column, from there two, each
   with an arrangement of its own.
+
+## Downloads of the PC (phone)
+
+The box on Home, the page, its sheets, Add download, sharing and the notice ran in tests against made-up
+answers, and the calls themselves once against the pretend PC. Only real devices show:
+
+- The whole of it with Gopeed Custom on the PC: that a link, a magnet and a `.torrent` really arrive, and how
+  long a magnet takes.
+- Sharing from a real browser and from a file manager: which kind of file they say a `.torrent` is, and that
+  Tether is offered. One that is opened (not shared) under another type than `application/x-bittorrent` is
+  not offered to Tether.
+- That Tether appears among the apps for `magnet:` links, beside a torrent app on the phone.
+- The windows over another app: how the question looks over the browser, and the keyboard over the field.
+- The notice "A download has finished": with the screen off, on Wi-Fi and away from home, and that a tap opens
+  the page. On mobile data it waits until the screen is on, as "Find my phone" does.
+- After Android ended Tether, what finished meanwhile is not told: the phone starts counting anew.
+- TalkBack on the page and its sheets, and a torrent of very many files.
+- How much battery the page and the box take while something downloads.

@@ -1004,6 +1004,7 @@ impl<M: Machine> Handler for Controller<M> {
             // And this, by how that phone came here.
             invite: None,
             song: machine.has_song(),
+            downloads: None,
         }
     }
 

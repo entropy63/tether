@@ -31,6 +31,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import app.tether.phone.R
 import app.tether.phone.clip.ClipAccess
@@ -87,6 +89,8 @@ data class SettingsUi(
     /** The person wants the PC to show the song, and whether Android lets it. */
     val pcSong: Boolean = false,
     val songAllowed: Boolean = false,
+    /** `null` hides it: the PC knows of no downloads. */
+    val tellDownloads: Boolean? = null,
     /** What Android answered to the last "Add". */
     val tileSaid: String? = null,
     /** Away addresses the PC has named, and one entered by hand. */
@@ -118,6 +122,7 @@ class SettingsActions(
     val changeSmall: (Int, List<WidgetButton>) -> Unit = { _, _ -> },
     val pcSound: (Boolean) -> Unit = {},
     val pcSong: (Boolean) -> Unit = {},
+    val tellDownloads: (Boolean) -> Unit = {},
     val addTile: (QuickTile) -> Unit = {},
     val saveAway: (String) -> Unit = {},
     val saveHelper: (String) -> Unit = {},
@@ -172,6 +177,20 @@ fun SettingsScreen(ui: SettingsUi, actions: SettingsActions, modifier: Modifier 
                     if (ui.screenLock) "Asked when you open the clipboard." else "Set a screen lock on this phone first.",
                     ui.lockHistory, actions.lockHistory,
                 )
+            }
+
+            ui.tellDownloads?.let { on ->
+                Tile(Modifier.fillMaxWidth(), padding = PaddingValues(0.dp)) {
+                    Label(
+                        "Downloads", inter(15f, 700),
+                        Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp).semantics { heading() },
+                    )
+                    SwitchRow(
+                        "Tell me when a download finishes",
+                        if (ui.sync) "A notice on this phone. It names no file." else "Works only while Sync with PC is on.",
+                        on, actions.tellDownloads,
+                    )
+                }
             }
 
             AwayTile(ui.awayFromPc, ui.awayByHand, actions.saveAway)

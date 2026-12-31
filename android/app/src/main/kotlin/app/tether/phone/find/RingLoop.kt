@@ -3,8 +3,10 @@ package app.tether.phone.find
 import app.tether.phone.clip.Backoff
 import app.tether.phone.link.Answer
 import app.tether.phone.link.Answers
+import app.tether.phone.link.DownloadAnswers
 import app.tether.phone.link.Link
 import app.tether.phone.link.LinkCode
+import app.tether.phone.link.News
 import app.tether.phone.link.Opened
 import app.tether.phone.link.Woken
 import java.util.concurrent.Semaphore
@@ -23,6 +25,13 @@ interface RingPort {
             is Answer.Error -> answer
         }
 
+    /** The PC of this connection knows about downloads: only then [waitNews] is asked. */
+    fun hasDownloads(handle: Long): Answer<Boolean> = Answer.Ok(false)
+
+    /** As [waitWatching], answered also when a download has finished. [paused] `null`: the PC need not watch it. */
+    fun waitNews(handle: Long, secs: Int, seen: Long, paused: Boolean?, mark: Long): Answer<News> =
+        Answer.Error(LinkCode.Unavailable)
+
     fun close(handle: Long)
 }
 
@@ -31,6 +40,12 @@ class LinkRingPort(private val link: Link) : RingPort {
     override fun wait(handle: Long, secs: Int, seen: Long) = Answers.ring(link.waitRing(handle, secs, seen))
     override fun waitWatching(handle: Long, secs: Int, seen: Long, paused: Boolean) =
         Answers.woken(link.waitWatching(handle, secs, seen, paused))
+    override fun hasDownloads(handle: Long) = when (val state = Answers.state(link.state(handle))) {
+        is Answer.Ok -> Answer.Ok(state.value.downloads != null)
+        is Answer.Error -> state
+    }
+    override fun waitNews(handle: Long, secs: Int, seen: Long, paused: Boolean?, mark: Long) =
+        DownloadAnswers.news(link.waitNews(handle, secs, seen, paused?.let { if (it) 1 else 0 } ?: -1, mark))
     override fun close(handle: Long) = link.close(handle)
 }
 
@@ -58,6 +73,10 @@ class RingLoop(
     private val pause: () -> Boolean? = { null },
     /** The PC says the pause has changed. */
     private val pauseChanged: () -> Unit = {},
+    /** The person wants to hear of finished downloads, and the PC was last known to have some. */
+    private val news: () -> Boolean = { false },
+    /** So many downloads have finished. */
+    private val finished: (Int) -> Unit = {},
 ) {
     private class Run {
         @Volatile var stopped = false
@@ -66,6 +85,10 @@ class RingLoop(
     }
 
     private var run: Run? = null
+
+    /** The last mark of finished downloads, and the pairing it is of: a new connection goes on from there. */
+    private class Mark(val stamp: String?, val mark: Long)
+    @Volatile private var mark: Mark? = null
 
     @Synchronized
     fun start() {
@@ -113,10 +136,15 @@ class RingLoop(
         // The pause as this phone knows it, and the last the PC said of it over this wait.
         var known: Boolean? = null
         var told: Boolean? = null
+        // Whether the PC of this connection has downloads; `null`: not asked.
+        var downloads: Boolean? = null
+        // The last wait for news brought nothing, and at once: the next one is a plain wait.
+        var plain = false
 
         fun close() {
             handle?.let { runCatching { port.close(it) } }
             handle = null
+            downloads = null
         }
 
         fun pause(code: LinkCode?) {
@@ -161,7 +189,35 @@ class RingLoop(
                     told = now
                 }
                 val watched = told
-                val answer = if (watched == null) {
+                val wanted = news()
+                // What finishes while nobody wants to hear of it is not told later.
+                if (!wanted) mark = null
+                if (wanted && downloads == null) {
+                    when (val has = port.hasDownloads(open)) {
+                        is Answer.Ok -> downloads = has.value
+                        is Answer.Error -> {
+                            close()
+                            pause(has.code)
+                            continue
+                        }
+                    }
+                }
+                var idle = false
+                val answer = if (wanted && downloads == true && !plain) {
+                    val last = mark?.takeIf { it.stamp == pairing }?.mark ?: 0
+                    when (val said = port.waitNews(open, WAIT_SECONDS, seen(), watched, last)) {
+                        is Answer.Ok -> {
+                            if (mine.stopped) break
+                            said.value.downloads?.let {
+                                mark = Mark(pairing, it.mark)
+                                if (it.count > 0) finished(it.count)
+                            }
+                            idle = said.value.downloads == null && said.value.woken.ring == null
+                            Answer.Ok(said.value.woken)
+                        }
+                        is Answer.Error -> said
+                    }
+                } else if (watched == null) {
                     when (val plain = port.wait(open, WAIT_SECONDS, seen())) {
                         is Answer.Ok -> Answer.Ok(Woken(plain.value, null))
                         is Answer.Error -> plain
@@ -181,7 +237,9 @@ class RingLoop(
                             pauseChanged()
                         }
                         // A PC that answers at once, whatever it says, is not asked in a loop.
-                        if (System.nanoTime() - asked < soonMs * 1_000_000) {
+                        val soon = System.nanoTime() - asked < soonMs * 1_000_000
+                        plain = idle && soon
+                        if (soon) {
                             mine.poked.tryAcquire(soonMs, TimeUnit.MILLISECONDS)
                         }
                     }

@@ -2,16 +2,18 @@
 
 use serde::{de::DeserializeOwned, Serialize};
 use std::io::{self, Read, Write};
+use zeroize::Zeroizing;
 
 /// No message is anywhere near this; a bigger one is refused before reading it.
 pub const MAX_FRAME: usize = 64 * 1024;
 
 pub fn write<T: Serialize>(w: &mut impl Write, value: &T) -> io::Result<()> {
-    let body = serde_json::to_vec(value).map_err(io::Error::other)?;
+    // Wiped after use, as below: it may hold a password or what was typed.
+    let body = Zeroizing::new(serde_json::to_vec(value).map_err(io::Error::other)?);
     if body.len() > MAX_FRAME {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "message too big"));
     }
-    let mut out = Vec::with_capacity(body.len() + 4);
+    let mut out = Zeroizing::new(Vec::with_capacity(body.len() + 4));
     out.extend_from_slice(&(body.len() as u32).to_be_bytes());
     out.extend_from_slice(&body);
     w.write_all(&out)?;
@@ -25,7 +27,7 @@ pub fn read<T: DeserializeOwned>(r: &mut impl Read) -> io::Result<T> {
     if len > MAX_FRAME {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "message too big"));
     }
-    let mut body = vec![0; len];
+    let mut body = Zeroizing::new(vec![0; len]);
     r.read_exact(&mut body)?;
     // The error text could quote the message, so it is dropped.
     serde_json::from_slice(&body).map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "unreadable message"))

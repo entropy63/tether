@@ -12,6 +12,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use rustls::{ServerConfig, ServerConnection, StreamOwned};
 use serde_json::Value;
 
+use crate::downloads::{
+    DownloadsAnswer, DownloadsAsk, DownloadsCard, DownloadsDone, DownloadsNow, MAX_DOWNLOADS_WAIT_SECS,
+};
 use crate::identity::{Fingerprint, Identity};
 use crate::invite::{By, Door, ANSWER_TIME};
 use crate::pad::{self, PadSeat};
@@ -44,6 +47,16 @@ const MAX_PER_PHONE: usize = 14;
 /// Runs a step while the phone cannot be removed. `false`: it is not paired any more, and the
 /// step did not run.
 pub type Paired<'a> = &'a dyn Fn(&mut dyn FnMut()) -> bool;
+
+/// What a phone hears that waits to be called.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct News {
+    pub ring: Option<u64>,
+    /// As in [`Handler::wait_ring_or_audio`].
+    pub paused: Option<bool>,
+    /// Only for one that asked, and only while downloads are switched on.
+    pub downloads: Option<DownloadsDone>,
+}
 
 /// What the PC part of the app provides.
 pub trait Handler: Send + Sync + 'static {
@@ -121,6 +134,23 @@ pub trait Handler: Send + Sync + 'static {
     ) -> Option<(Option<u64>, Option<bool>)> {
         self.wait_ring(phone, seen, timeout).map(|ring| (ring, None))
     }
+    /// As [`Handler::wait_ring`] and, with `paused`, [`Handler::wait_ring_or_audio`], but
+    /// also return as soon as a download has finished since `downloads`, the last
+    /// [`DownloadsDone::mark`].
+    fn wait_news(
+        &self,
+        phone: Fingerprint,
+        seen: u64,
+        paused: Option<bool>,
+        _downloads: u64,
+        timeout: Duration,
+    ) -> Option<News> {
+        let heard = match paused {
+            Some(paused) => self.wait_ring_or_audio(phone, seen, paused, timeout),
+            None => self.wait_ring(phone, seen, timeout).map(|ring| (ring, None)),
+        };
+        heard.map(|(ring, paused)| News { ring, paused, downloads: None })
+    }
     /// The phone's media sound changed. `false`: this PC does not show it.
     fn media_report(&self, _phone: Fingerprint, _media: PhoneMedia) -> bool {
         false
@@ -171,6 +201,41 @@ pub trait Handler: Send + Sync + 'static {
     fn song_picture(&self, _phone: Fingerprint, _id: &str) -> Option<Picture> {
         None
     }
+    /// Block until the downloads are not what `seen` stands for, or `timeout` has passed
+    /// (then `Some(None)`). What it gives must fit into a message. The outer `None`: this PC
+    /// has none to show. `gone` as for [`Handler::media_wait`].
+    fn downloads_wait(
+        &self,
+        _phone: Fingerprint,
+        _seen: u64,
+        _timeout: Duration,
+        _gone: &dyn Fn() -> bool,
+    ) -> Option<Option<DownloadsNow>> {
+        None
+    }
+    /// The same in short.
+    fn downloads_card(
+        &self,
+        _phone: Fingerprint,
+        _seen: u64,
+        _timeout: Duration,
+        _gone: &dyn Fn() -> bool,
+    ) -> Option<Option<DownloadsCard>> {
+        None
+    }
+    /// Have something done with the downloads. `ask` has passed [`DownloadsAsk::check`]. It may
+    /// take a minute. What is looked at belongs to this connection. `None` as above.
+    fn downloads(
+        &self,
+        _phone: Fingerprint,
+        _connection: u64,
+        _ask: DownloadsAsk,
+        _gone: &dyn Fn() -> bool,
+    ) -> Option<DownloadsAnswer> {
+        None
+    }
+    /// A connection that looked at something has ended: nobody wants to know any more.
+    fn downloads_ended(&self, _phone: Fingerprint, _connection: u64) {}
     /// The PC's apps; `Some(None)` when that is still the list `seen`. Must answer
     /// within a few seconds. The outer `None`: this phone may not open apps. The link
     /// makes the list fit.
@@ -234,6 +299,21 @@ impl Drop for InputUse<'_> {
     fn drop(&mut self) {
         if let Some(phone) = self.phone {
             self.handler.input_ended(phone, self.connection);
+        }
+    }
+}
+
+/// Tells the handler when a connection that looked at something to download is over.
+struct Looked<'a> {
+    handler: &'a dyn Handler,
+    phone: Option<Fingerprint>,
+    connection: u64,
+}
+
+impl Drop for Looked<'_> {
+    fn drop(&mut self) {
+        if let Some(phone) = self.phone {
+            self.handler.downloads_ended(phone, self.connection);
         }
     }
 }
@@ -533,6 +613,7 @@ fn serve(stream: TcpStream, config: Arc<ServerConfig>, shared: &Shared, id: u64)
     let mut admitted = false;
     let mut input = InputUse { handler: shared.handler.as_ref(), phone: None, connection: id };
     let mut coming = Parts::default();
+    let mut looked = Looked { handler: shared.handler.as_ref(), phone: None, connection: id };
     let mut invited = Invited { door: &shared.door, connection: id, any: false };
     loop {
         let message: Envelope<Request> = frame::read(&mut tls)?;
@@ -634,14 +715,18 @@ fn serve(stream: TcpStream, config: Arc<ServerConfig>, shared: &Shared, id: u64)
                         Some(stats) => Response::Stats { stats },
                         None => Response::Refused { why: Refusal::Command(CommandError::Unavailable) },
                     },
-                    Request::Wait { secs, seen, paused } => {
+                    Request::Wait { secs, seen, paused, downloads } => {
                         let timeout = Duration::from_secs(u64::from(secs.min(MAX_WAIT_SECS)));
-                        let answer = match paused {
-                            Some(paused) => shared.handler.wait_ring_or_audio(phone, seen, paused, timeout),
-                            None => shared.handler.wait_ring(phone, seen, timeout).map(|ring| (ring, None)),
+                        let heard = |(ring, paused)| News { ring, paused, downloads: None };
+                        let answer = match (downloads, paused) {
+                            (Some(mark), paused) => shared.handler.wait_news(phone, seen, paused, mark, timeout),
+                            (None, Some(paused)) => {
+                                shared.handler.wait_ring_or_audio(phone, seen, paused, timeout).map(heard)
+                            }
+                            (None, None) => shared.handler.wait_ring(phone, seen, timeout).map(|r| heard((r, None))),
                         };
                         match answer {
-                            Some((ring, paused)) => Response::Wait { ring, paused },
+                            Some(News { ring, paused, downloads }) => Response::Wait { ring, paused, downloads },
                             None => Response::Refused { why: Refusal::Command(CommandError::Unavailable) },
                         }
                     }
@@ -689,6 +774,35 @@ fn serve(stream: TcpStream, config: Arc<ServerConfig>, shared: &Shared, id: u64)
                     Request::SongPicture { id, from } => {
                         let picture = is_picture_id(&id).then(|| shared.handler.song_picture(phone, &id)).flatten();
                         Response::SongPicture { part: picture.and_then(|p| p.part(from)) }
+                    }
+                    Request::DownloadsWait { secs, seen } => {
+                        let timeout = Duration::from_secs(u64::from(secs.min(MAX_DOWNLOADS_WAIT_SECS)));
+                        match shared.handler.downloads_wait(phone, seen, timeout, &|| tls.sock.gone()) {
+                            Some(now) => Response::DownloadsNow { now },
+                            None => Response::Refused { why: Refusal::Command(CommandError::Unavailable) },
+                        }
+                    }
+                    Request::DownloadsCard { secs, seen } => {
+                        let timeout = Duration::from_secs(u64::from(secs.min(MAX_DOWNLOADS_WAIT_SECS)));
+                        match shared.handler.downloads_card(phone, seen, timeout, &|| tls.sock.gone()) {
+                            Some(now) => Response::DownloadsCard { now },
+                            None => Response::Refused { why: Refusal::Command(CommandError::Unavailable) },
+                        }
+                    }
+                    Request::Downloads { ask } => {
+                        let answer = match ask.check() {
+                            Ok(()) => {
+                                if matches!(ask, DownloadsAsk::Look { .. } | DownloadsAsk::LookTorrent { .. }) {
+                                    looked.phone = Some(phone);
+                                }
+                                shared.handler.downloads(phone, id, ask, &|| tls.sock.gone())
+                            }
+                            Err(why) => Some(DownloadsAnswer::No { why }),
+                        };
+                        match answer {
+                            Some(answer) => Response::Downloads { answer: answer.fit() },
+                            None => Response::Refused { why: Refusal::Command(CommandError::Unavailable) },
+                        }
                     }
                     Request::Apps { seen } => match shared.handler.apps(phone, seen) {
                         Some(mut list) => {

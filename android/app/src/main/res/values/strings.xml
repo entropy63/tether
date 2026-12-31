@@ -59,4 +59,9 @@
     <string name="find_title">Your PC is looking for this phone</string>
     <string name="find_text">Ringing at full volume</string>
     <string name="find_stop">Stop ringing</string>
+    <string name="download_added">Added to the downloads on %1$s</string>
+    <string name="downloads_channel">Downloads</string>
+    <string name="downloads_pc">your PC</string>
+    <string name="downloads_one">A download has finished on %1$s</string>
+    <string name="downloads_many">%1$d downloads have finished on %2$s</string>
 </resources>

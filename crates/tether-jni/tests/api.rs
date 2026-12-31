@@ -5,7 +5,10 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
 use tether_jni::api;
-use tether_link::server::{Handler, Server, ServerOptions};
+use tether_link::downloads::{
+    Download, DownloadsAnswer, DownloadsAre, DownloadsAsk, DownloadsCard, DownloadsDone, DownloadsNow,
+};
+use tether_link::server::{Handler, News, Server, ServerOptions};
 use tether_link::song::{Picture, Song, SongNow};
 use tether_link::types::{AppEntry, AppIcon, AppList};
 use tether_link::{Command, CommandError, Fingerprint, PhoneStore, Projection, State, TimerAction, WakeTarget};
@@ -56,6 +59,44 @@ impl Handler for Fake {
     }
     fn phone_picture(&self, _: Fingerprint, picture: Picture) {
         self.1.lock().unwrap().push(picture.id().into());
+    }
+    fn wait_news(
+        &self,
+        _: Fingerprint,
+        _: u64,
+        paused: Option<bool>,
+        mark: u64,
+        _: std::time::Duration,
+    ) -> Option<News> {
+        Some(News { ring: None, paused, downloads: Some(DownloadsDone { mark: mark + 2, count: 2 }) })
+    }
+    fn downloads_wait(
+        &self,
+        _: Fingerprint,
+        seen: u64,
+        _: std::time::Duration,
+        _: &dyn Fn() -> bool,
+    ) -> Option<Option<DownloadsNow>> {
+        let row = Download { id: "id-1".into(), name: "رحلة.mp4".into(), ..Download::default() };
+        let now =
+            DownloadsNow { rev: 7, is: DownloadsAre::List, full: true, rows: vec![row], ..DownloadsNow::default() };
+        Some((seen != 7).then_some(now))
+    }
+    fn downloads_card(
+        &self,
+        _: Fingerprint,
+        seen: u64,
+        _: std::time::Duration,
+        _: &dyn Fn() -> bool,
+    ) -> Option<Option<DownloadsCard>> {
+        Some((seen != 7).then_some(DownloadsCard { rev: 7, downloading: 2, ..DownloadsCard::default() }))
+    }
+    fn downloads(&self, _: Fingerprint, _: u64, ask: DownloadsAsk, _: &dyn Fn() -> bool) -> Option<DownloadsAnswer> {
+        self.1.lock().unwrap().push(format!("{ask:?}"));
+        Some(match ask {
+            DownloadsAsk::LookTorrent { .. } => DownloadsAnswer::Look { look: "a3f5".into() },
+            _ => DownloadsAnswer::Ok,
+        })
     }
     fn approve_pairing(&self, _name: &str) -> bool {
         true
@@ -201,4 +242,44 @@ fn bad_input_is_an_error_not_a_crash() {
     assert_eq!(parse(api::pair(&api::new_identity(), "junk", "x"))["error"], "bad_code");
     assert_eq!(parse(api::open(&api::new_identity(), "{}"))["error"], "protocol");
     assert_eq!(parse(api::wake("nope"))["error"], "protocol");
+}
+
+#[test]
+fn the_downloads_as_the_phone_reads_them() {
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let pc = Arc::new(Fake::default());
+    let store = Arc::new(Mutex::new(PhoneStore::load(dir.path().join("p.json"))));
+    let options = ServerOptions { port: 0, discovery_port: 0, loopback_only: true };
+    let server = Server::start(options, &tether_link::Identity::generate().unwrap(), store, pc.clone()).unwrap();
+    let qr = server.open_pairing(vec![Ipv4Addr::LOCALHOST]).unwrap().to_text();
+    let phone = api::new_identity();
+    let record = parse(api::pair(&phone, &qr, "S23"))["ok"].to_string();
+    let handle = parse(api::open(&phone, &record))["ok"]["handle"].as_i64().unwrap();
+
+    assert_eq!(
+        parse(api::downloads_wait(handle, 5, 0)),
+        json!({"ok": {"rev": 7, "is": "list", "full": true, "finished": 0, "rows": [
+            {"id": "id-1", "name": "رحلة.mp4", "state": "unknown", "done": 0, "added": 0}]}})
+    );
+    assert_eq!(parse(api::downloads_wait(handle, 5, 7)), json!({ "ok": null }));
+    assert_eq!(parse(api::downloads_card(handle, 5, 0))["ok"]["downloading"], 2);
+    assert_eq!(parse(api::downloads_card(handle, 5, 7)), json!({ "ok": null }));
+    let news = json!({"ok": {"ring": null, "paused": true, "downloads": {"mark": 7, "count": 2}}});
+    assert_eq!(parse(api::wait_news(handle, 5, 0, Some(true), 5)), news);
+    assert_eq!(parse(api::wait_news(handle, 5, 0, None, 5))["ok"]["paused"], Value::Null);
+
+    let done = json!({ "ok": { "is": "ok" } });
+    assert_eq!(parse(api::downloads(handle, r#"{"do":"pause","id":"id-1"}"#)), done);
+    assert_eq!(parse(api::downloads(handle, r#"{"do":"download","look":"a3f5","folder":0,"files":[0,2]}"#)), done);
+    let no = |why: &str| json!({ "ok": { "is": "no", "why": why } });
+    assert_eq!(parse(api::downloads(handle, r#"{"do":"look","link":"file:///C:/x"}"#)), no("bad_link"));
+    assert_eq!(parse(api::downloads(handle, r#"{"do":"run","path":"C:/x"}"#)), no("unknown_action"));
+    // What cannot be read is not quoted.
+    assert_eq!(api::downloads(handle, r#"{"do":"look","link":"https://secret.example"#), r#"{"error":"invalid"}"#);
+    let look = json!({ "ok": { "is": "look", "look": "a3f5" } });
+    assert_eq!(parse(api::downloads_torrent(handle, b"d8:announce0:e")), look);
+    assert_eq!(parse(api::downloads_torrent(handle, b"<html>")), no("bad_torrent"));
+    assert!(pc.1.lock().unwrap().iter().all(|said| !said.contains("id-1") && !said.contains("example")));
+    api::close(handle);
 }

@@ -230,6 +230,30 @@ class Notices(private val context: Context) {
             .build(),
     )
 
+    /** Downloads on the PC have finished. None is named; a later notice takes the place of this one. */
+    fun downloads(count: Int, pcName: String) {
+        manager.createNotificationChannel(
+            NotificationChannel(
+                DOWNLOADS_CHANNEL, context.getString(R.string.downloads_channel), NotificationManager.IMPORTANCE_DEFAULT,
+            ).apply { setShowBadge(false) },
+        )
+        val pc = pcName.ifBlank { context.getString(R.string.downloads_pc) }
+        post(
+            DOWNLOADS_ID,
+            builder(DOWNLOADS_CHANNEL)
+                .setSmallIcon(R.drawable.ic_download)
+                .setContentTitle(
+                    if (count == 1) context.getString(R.string.downloads_one, pc)
+                    else context.getString(R.string.downloads_many, count, pc),
+                )
+                .setContentIntent(open(ACTION_DOWNLOADS))
+                .setAutoCancel(true)
+                .build(),
+        )
+    }
+
+    fun cancelDownloads() = manager.cancel(DOWNLOADS_ID)
+
     fun cancelIncoming(id: String) = manager.cancel(id, FILE_ID)
 
     private fun fileChannel(): String {
@@ -277,7 +301,15 @@ class Notices(private val context: Context) {
         fun asksToResume(intent: Intent) =
             intent.action == ACTION_RESUME && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0
 
+        /** The notice about finished downloads was tapped. */
+        const val ACTION_DOWNLOADS = "app.tether.phone.DOWNLOADS"
+
+        fun asksForDownloads(intent: Intent) =
+            intent.action == ACTION_DOWNLOADS && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0
+
         private const val CHANNEL = "clipboard"
+        private const val DOWNLOADS_CHANNEL = "downloads"
+        const val DOWNLOADS_ID = 46
         private const val RESUME_CHANNEL = "resume"
         const val SERVICE_ID = 41
         private const val RESUME_ID = 42

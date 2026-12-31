@@ -81,6 +81,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import app.tether.phone.R
+import app.tether.phone.link.DownloadsCard
 import app.tether.phone.link.SongUi
 import app.tether.phone.ui.Glyph
 import app.tether.phone.ui.LocalBottomCover
@@ -115,6 +116,7 @@ fun EditHomeScreen(
     clock: () -> Long = { 0 },
     wallTime: () -> Long = System::currentTimeMillis,
     song: SongUi? = null,
+    downloads: DownloadsCard? = null,
 ) {
     val columns = homeColumns()
     val usual = HomeLayouts().of(columns)
@@ -164,7 +166,7 @@ fun EditHomeScreen(
                 HomeBoxView(
                     box, home.draft.isWide(box),
                     whole = home.layout.isAlone(box, sight),
-                    ui, song, Dead, phoneName, HomeClock(clock, wallTime), Modifier.fillMaxSize(),
+                    ui, song, Dead, phoneName, HomeClock(clock, wallTime), Modifier.fillMaxSize(), downloads,
                 )
             }
         }

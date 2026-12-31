@@ -26,10 +26,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.tether.phone.BuildConfig
 import app.tether.phone.TetherApp
 import app.tether.phone.clip.Clipboard
+import app.tether.phone.clip.Notices
 import app.tether.phone.link.InviteFeed
 import app.tether.phone.link.LinkCode
 import app.tether.phone.link.awayAddresses
@@ -50,6 +52,8 @@ import app.tether.phone.ui.home.HomeScreen
 import app.tether.phone.ui.home.homeColumns
 import app.tether.phone.ui.home.homeUi
 import app.tether.phone.ui.home.micUi
+import app.tether.phone.ui.downloads.DownloadsTab
+import app.tether.phone.ui.home.rememberDownloadsCard
 import app.tether.phone.ui.home.rememberPcSong
 import app.tether.phone.ui.keys.KeysTab
 import app.tether.phone.ui.pad.GamepadPage
@@ -81,7 +85,7 @@ fun phoneName(context: Context): String =
     Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME)
         ?.takeIf { it.isNotBlank() } ?: Build.MODEL
 
-private enum class Screen { Home, Apps, Pad, Clipboard, Keys, Stats, Settings, PairAgain, AddDevice }
+private enum class Screen { Home, Apps, Pad, Downloads, Clipboard, Keys, Stats, Settings, PairAgain, AddDevice }
 
 @Composable
 fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCheck = rememberPhoneCheck()) {
@@ -177,10 +181,21 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
     LaunchedEffect(onHome) { if (!onHome) editing = false }
     // Back from the apps or the gamepad, Home is where their row is; from anywhere else it begins at its top.
     LaunchedEffect(screen) {
-        if (screen != Screen.Home && screen != Screen.Apps && screen != Screen.Pad) homeScroll.scrollTo(0)
+        if (screen != Screen.Home && screen != Screen.Apps && screen != Screen.Pad && screen != Screen.Downloads) homeScroll.scrollTo(0)
     }
     // Not for this phone, or not any more: another PC, or its right was taken away.
     if (screen == Screen.Apps && (unpaired || link.state?.apps == false)) {
+        LaunchedEffect(Unit) { screen = Screen.Home }
+    }
+    val downloadsAsked by app.downloadsAsked.collectAsStateWithLifecycle()
+    if (downloadsAsked) {
+        LaunchedEffect(Unit) {
+            app.downloadsAsked.value = false
+            if (!unpaired) screen = Screen.Downloads
+        }
+    }
+    // Switched off on the PC, the page itself says so.
+    if (screen == Screen.Downloads && unpaired) {
         LaunchedEffect(Unit) { screen = Screen.Home }
     }
     // The gamepad stays without that right: it says itself how to get it back. Removed on the PC, Home does.
@@ -289,7 +304,7 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
 
                 WithBottomBar(
                     selected = when (screen) {
-                        Screen.Home, Screen.Apps, Screen.Pad -> Tab.Home
+                        Screen.Home, Screen.Apps, Screen.Pad, Screen.Downloads -> Tab.Home
                         Screen.Clipboard -> Tab.Clipboard
                         Screen.Keys -> Tab.Keys
                         Screen.Stats -> Tab.Stats
@@ -335,6 +350,7 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
                                 pcSound = prefs.pcSound,
                                 pcSong = prefs.pcSong,
                                 songAllowed = songAllowed,
+                                tellDownloads = prefs.tellDownloads.takeIf { (link.state ?: link.lastState)?.downloads != null },
                                 tileSaid = tileSaid,
                                 addDevice = addDevice(link, screenLock),
                                 wideSound = home.isWide(HomeBox.Sound),
@@ -367,6 +383,10 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
                                     app.settings.setPcSong(on)
                                     clipboard.songChanged()
                                     if (on && !songAllowed) SongListener.openSettings(context)
+                                },
+                                tellDownloads = { on ->
+                                    app.settings.setTellDownloads(on)
+                                    clipboard.tellDownloadsChanged()
                                 },
                                 dots = { on -> unlessOff("Show passwords", on, app.settings::setDots) },
                                 lockHistory = { on -> unlessOff("Turn off the lock", on, app.settings::setLockHistory) },
@@ -422,11 +442,24 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
 
                         Screen.Apps -> AppsTab(link, app::appsFeed) { screen = Screen.Home }
 
+                        Screen.Downloads -> {
+                            LifecycleStartEffect(app) {
+                                app.downloadsSeen = true
+                                Notices(app).cancelDownloads()
+                                onStopOrDispose { app.downloadsSeen = false }
+                            }
+                            DownloadsTab(link, app::downloadsDesk, app::downloadLook) { screen = Screen.Home }
+                        }
+
                         else -> {
                             // Not asked for while its box is taken off Home.
                             val song = rememberPcSong(
                                 link.phase == Phase.Online && link.state?.song == true && home.shows(HomeBox.Sound),
                                 app::songFeed,
+                            )
+                            val downloads = rememberDownloadsCard(
+                                link.phase == Phase.Online && link.state?.downloads == true && home.shows(HomeBox.Downloads),
+                                app::downloadsCardFeed,
                             )
                             if (editing) EditHomeScreen(
                                 homeUi(link), prefs.home, app.settings::setHome,
@@ -434,6 +467,7 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
                                 phoneName = remember { phoneName(context) },
                                 clock = SystemClock::elapsedRealtime,
                                 song = song,
+                                downloads = downloads,
                             ) else HomeScreen(
                                 ui = homeUi(link),
                                 actions = HomeActions(
@@ -444,6 +478,7 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
                                     mixer = { mixerOpen = true },
                                     apps = { screen = Screen.Apps },
                                     gamepad = { screen = Screen.Pad },
+                                    downloads = { screen = Screen.Downloads },
                                     edit = { editing = true },
                                 ),
                                 clock = SystemClock::elapsedRealtime,
@@ -452,6 +487,7 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
                                 scroll = homeScroll,
                                 layouts = prefs.home,
                                 song = song,
+                                downloads = downloads,
                             )
                         }
                     }
