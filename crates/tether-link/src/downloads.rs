@@ -243,6 +243,8 @@ pub enum DownloadsAre {
     NoGopeed,
     /// It runs and does not answer.
     NoAnswer,
+    /// It runs, but its own switch for Tether is off, or it is a build without one.
+    DoorClosed,
     #[default]
     #[serde(other)]
     Unknown,
@@ -484,6 +486,14 @@ fn is_link(link: &str) -> bool {
 }
 
 impl DownloadsAsk {
+    /// No longer wait than both sides hold one.
+    pub fn limited(mut self) -> Self {
+        if let Self::LookResult { secs, .. } = &mut self {
+            *secs = (*secs).min(MAX_DOWNLOADS_WAIT_SECS);
+        }
+        self
+    }
+
     /// Bounds that hold for every PC. The PC checks more, such as the state of the download.
     pub fn check(&self) -> Result<(), Why> {
         use DownloadsAsk::*;
@@ -682,11 +692,15 @@ fn size_of(value: &impl Serialize) -> usize {
 impl Download {
     /// Make what the other side says fit to show. `None`: it has no proper id.
     pub fn clean(mut self) -> Option<Self> {
-        self.name = shown_name(&self.name, MAX_NAME);
+        self.fit(MAX_NAME);
+        is_download_id(&self.id).then_some(self)
+    }
+
+    fn fit(&mut self, most: usize) {
+        self.name = shown_name(&self.name, most);
         if let Some(unpack) = &mut self.unpack {
             unpack.percent = unpack.percent.min(100);
         }
-        is_download_id(&self.id).then_some(self)
     }
 
     /// Bytes it takes in a message, with a comma.
@@ -711,11 +725,11 @@ impl DownloadsAnswer {
         for most in [MAX_NAME, 320, 200, 100, 40] {
             let name = |text: &mut String| *text = shown_name(text, most);
             match &mut self {
-                Self::Row { row } => name(&mut row.name),
+                Self::Row { row } => row.fit(most),
                 Self::Finished(page) => {
                     page.rows.truncate(FINISHED_PAGE);
                     page.rows.retain(|r| is_download_id(&r.id));
-                    page.rows.iter_mut().for_each(|r| name(&mut r.name));
+                    page.rows.iter_mut().for_each(|r| r.fit(most));
                 }
                 Self::Ready(found) => {
                     name(&mut found.name);
@@ -952,6 +966,30 @@ mod tests {
         assert!(value.get("finished").is_none(), "{value}");
         value["finished"] = json!(0);
         assert_eq!(serde_json::from_value::<DownloadsCard>(value).unwrap().finished, Some(0));
+    }
+
+    #[test]
+    fn what_a_row_says_is_bounded_in_every_answer() {
+        let unpack = Some(Unpacking { state: UnpackState::Running, percent: 255, why: None });
+        let wrong = Download { unpack, ..row("film\u{202e}4pm.exe") };
+        let right = |r: &Download| (r.name.as_str(), r.unpack.unwrap().percent) == ("film4pm.exe", 100);
+        assert!(right(&wrong.clone().clean().unwrap()));
+        let DownloadsAnswer::Row { row } = (DownloadsAnswer::Row { row: wrong.clone() }).fit() else { panic!() };
+        assert!(right(&row));
+        let mut board = board::Board::default();
+        board.change(true, vec![wrong, Download::default()], &[], 0);
+        let now = board.now(0).unwrap();
+        assert!(now.rows.len() == 1 && right(&now.rows[0]), "{:?}", now.rows);
+    }
+
+    #[test]
+    fn nobody_waits_longer_for_a_look_than_the_link_does() {
+        let ask = |secs: u32| {
+            let ask = json!({ "do": "look_result", "look": "a3f5", "secs": secs });
+            serde_json::to_value(serde_json::from_value::<DownloadsAsk>(ask).unwrap().limited()).unwrap()["secs"]
+                .clone()
+        };
+        assert_eq!((ask(20), ask(120)), (json!(20), json!(30)));
     }
 
     #[test]

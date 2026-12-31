@@ -151,6 +151,10 @@ impl Now {
             self.board.set(DownloadsAre::NoGopeed, false);
             return;
         }
+        if there("downloads-closed") {
+            self.board.set(DownloadsAre::DoorClosed, false);
+            return;
+        }
         if there("downloads-stopped") {
             if self.board.is() != DownloadsAre::NotRunning {
                 self.until = None;
@@ -282,6 +286,7 @@ impl Now {
             DownloadsAre::NotRunning => return Err(Why::NotRunning),
             DownloadsAre::Off => return Err(Why::Off),
             DownloadsAre::NoGopeed => return Err(Why::NoGopeed),
+            DownloadsAre::DoorClosed => return Err(Why::DoorClosed),
             _ => {}
         }
         match ask {
@@ -303,12 +308,18 @@ impl Now {
                 row(r)
             }
             DownloadsAsk::Remove { id } => {
-                self.row(&id, |r| r.state == Finished)?;
+                let r = self.row(&id, |r| r.state == Finished)?;
+                if r.unpack.is_some_and(|u| u.state == UnpackState::Running) {
+                    return Err(Why::Busy);
+                }
                 self.off_the_list(&id);
                 removed(0)
             }
             DownloadsAsk::RemoveFile { id } => {
-                self.row(&id, |r| r.state == Finished)?;
+                let r = self.row(&id, |r| r.state == Finished)?;
+                if r.unpack.is_some_and(|u| u.state == UnpackState::Running) {
+                    return Err(Why::Busy);
+                }
                 self.off_the_list(&id);
                 // One of them is in use, so that this can be seen too.
                 if id == "pretend-9" {
@@ -436,9 +447,10 @@ impl Downloads {
 
     /// As long as nobody calls the phone, which this PC never does.
     pub fn done(&self, mark: u64, timeout: Duration) -> Option<DownloadsDone> {
-        self.on().filter(|on| *on)?;
-        self.wait(timeout, &|| false, |now| Some(now.board.done(mark)).filter(|d| d.mark != mark));
-        Some(self.now.lock().unwrap().board.done(mark))
+        // Held also while it is switched off, or the phone would ask again without end.
+        let on = || self.on() == Some(true);
+        self.wait(timeout, &|| false, |now| Some(now.board.done(mark)).filter(|d| on() && d.mark != mark));
+        on().then(|| self.now.lock().unwrap().board.done(mark))
     }
 
     pub fn ask(

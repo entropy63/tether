@@ -632,11 +632,10 @@ impl Session {
         if let Err(why) = ask.check() {
             return Ok(DownloadsAnswer::No { why });
         }
+        let ask = ask.limited();
         let limit = match &ask {
             DownloadsAsk::RemoveFile { .. } | DownloadsAsk::Cancel { .. } => DOWNLOADS_SLOW,
-            DownloadsAsk::LookResult { secs, .. } => {
-                DOWNLOADS_TIMEOUT + Duration::from_secs(u64::from((*secs).min(MAX_DOWNLOADS_WAIT_SECS)))
-            }
+            DownloadsAsk::LookResult { secs, .. } => DOWNLOADS_TIMEOUT + Duration::from_secs(u64::from(*secs)),
             _ => DOWNLOADS_TIMEOUT,
         };
         match self.request_within(Request::Downloads { ask }, limit)? {

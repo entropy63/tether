@@ -795,7 +795,7 @@ fn serve(stream: TcpStream, config: Arc<ServerConfig>, shared: &Shared, id: u64)
                                 if matches!(ask, DownloadsAsk::Look { .. } | DownloadsAsk::LookTorrent { .. }) {
                                     looked.phone = Some(phone);
                                 }
-                                shared.handler.downloads(phone, id, ask, &|| tls.sock.gone())
+                                shared.handler.downloads(phone, id, ask.limited(), &|| tls.sock.gone())
                             }
                             Err(why) => Some(DownloadsAnswer::No { why }),
                         };

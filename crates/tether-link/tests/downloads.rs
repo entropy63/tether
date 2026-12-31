@@ -273,7 +273,10 @@ fn the_pretend_downloads_can_be_seen_and_steered() {
     assert_eq!(ask(json!({ "do": "look_result", "look": look })), no(Why::NoSuchLook));
 
     std::fs::write(dir.path().join("downloads-off"), "").unwrap();
-    assert_eq!((pc.on(), pc.done(mark.mark, long)), (Some(false), None));
+    // The wait is held all the same: a phone asks again as soon as it ends.
+    let start = std::time::Instant::now();
+    assert_eq!((pc.on(), pc.done(mark.mark, Duration::from_millis(400))), (Some(false), None));
+    assert!(start.elapsed() >= Duration::from_millis(400));
     let mut seen = now.rev;
     loop {
         let now = pc.list(seen, long, &|| false).unwrap();

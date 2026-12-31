@@ -93,6 +93,8 @@ impl Board {
     /// now if that was after `since`, in milliseconds since 1970. Whether anything is news.
     pub fn change(&mut self, full: bool, rows: Vec<Download>, gone: &[String], since: u64) -> bool {
         let before = self.last;
+        // Names come from strangers, and one that is too large would never fit in a message.
+        let rows: Vec<Download> = rows.into_iter().filter_map(Download::clean).collect();
         if self.is != DownloadsAre::List {
             (self.is, self.starting) = (DownloadsAre::List, false);
             self.floor = self.next();

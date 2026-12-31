@@ -56,23 +56,24 @@ there is something the phone does not have, at most about once a second, or `{"o
           "done":104857600,"speed":5242880,"files":12,"torrent":true,"added":1798362000000}],
  "after":{"can":true,"action":"nothing","phase":"off","seconds":0,"paused":0,"failed":false}}}
 
-{"ok":{"rev":1798672000000321,"is":"list","gone":["4f90d13a42bKwQ2mXn7Lp"],"finished":249,"after":{}}}
-{"ok":{"rev":1798672000000322,"is":"not_running"}}
-{"ok":{"rev":1798672000000323,"is":"not_running","starting":true}}
+{"ok":{"rev":1798672000000321,"is":"list","gone":["4f90d13a42bKwQ2mXn7Lp"],"finished":249,
+ "after":{"can":true,"action":"nothing","phase":"off","seconds":0,"paused":0,"failed":false}}}
+{"ok":{"rev":1798672000000322,"is":"not_running","finished":0}}
+{"ok":{"rev":1798672000000323,"is":"not_running","starting":true,"finished":0}}
 {"ok":null}
 ```
 
 | Field | |
 | --- | --- |
 | `rev` | for the next question. A `Long`; do not compare sizes |
-| `is` | `list`: here they are. `off`: switched off on the PC, also in the middle of a wait. `not_running`: Gopeed Custom does not run; offer "Start it". `no_gopeed`: it is not on this PC, or another program is in its place; the PC's window says more. `no_answer`: it runs and does not answer. Anything else: `unknown` |
+| `is` | `list`: here they are. `off`: switched off on the PC, also in the middle of a wait. `not_running`: Gopeed Custom does not run; offer "Start it". `no_gopeed`: it is not on this PC, or another program is in its place; the PC's window says more. `no_answer`: it runs and does not answer. `door_closed`: it runs, but its own switch for Tether is off, or it is a build without one; "Start it" does not help. Anything else: `unknown` |
 | `starting` | with `not_running`: it was started just now. Missing means `false` |
 | `full` | `true`: forget all rows known so far. Missing means `false` |
 | `more` | `true`: ask again at once with the new `rev`, there is more of the same |
 | `rows` | new or changed downloads. Each replaces the one with the same `id`. Missing when there are none |
-| `gone` | ids that are not in the list any more. One the phone never knew may be among them |
-| `finished` | how many finished ones there are in all |
-| `after` | what happens when all finish |
+| `gone` | ids that are not in the list any more. One the phone never knew may be among them. Missing when there are none |
+| `finished` | how many finished ones there are in all. Without a list it is 0 and means nothing |
+| `after` | what happens when all finish. Always all of it, and missing without a list |
 
 - With `full`, `rows` has all that are not finished, and the finished ones that still upload or
   unpack. The other finished ones are on the pages of `finished`. Later, a download that has just
@@ -175,7 +176,7 @@ something finishes or is removed: drop doubles by `id`.
 
 1. `look`, or `downloadsTorrent(handle, bytes)` with the content of a `.torrent` file (4 MB at most,
    it goes in pieces by itself). Nothing is downloaded yet.
-2. `look_result` with `secs` 20, again and again while the answer is `{"is":"looking"}`. It comes
+2. `look_result` with `secs` 20 (left out: 0, an answer at once; `page` left out: the first), again and again while the answer is `{"is":"looking"}`. It comes
    back as soon as something is known. A magnet can take 10 minutes, then it is `nobody_found`.
 3. `{"is":"look_failed","why":"not_found"}`, or
 
@@ -188,7 +189,7 @@ something finishes or is removed: drop doubles by `id`.
 
    100 files on a page; ask for the others with `page`. `web_page` `true`: the server sent a web page,
    often to sign in at, and not the file. `folders`: six at most; none: a folder has to be set in
-   Gopeed Custom first. `size` can be missing, `name` and `folder` empty.
+   Gopeed Custom first. `size` is missing when not known, `folder` when there is none; `name` can be empty.
 4. `download` with the `n` of a folder and the `n` of the files; without `files`: all. After that the
    look is used up. When it is refused, the look stays.
 
@@ -234,7 +235,8 @@ none.
   `mark`, with `count` 0. Keep the `mark` and ask again.
 - `count` is how many have finished since: above 0, show one notification. There is no name in it,
   and none is ever sent this way.
-- `downloads` is `null` while the switch on the PC is off.
+- `downloads` is `null` while the switch on the PC is off. The wait is held all the same, for `secs`
+  or until the phone rings or the pause changes, and it ends when the switch goes on.
 - After a restart of Tether on the PC the old `mark` means nothing: `count` is 0 and a new one comes.
 
 ## The pretend PC
@@ -258,6 +260,7 @@ stop it, is written at its top.
   like a torrent: refused, and nothing is left of it. After a minute of silence it is dropped.
 - `files` of `download` travels as one bit for each file in base64, the lowest first, so that also a
   very long choice is one message (200,000 files at most). A list of numbers is understood too.
+  A number of 200,000 or more is not `bad_files`: it gives `{"error":"invalid"}`.
 - An action that a newer phone knows and this PC does not is `unknown_action`, and the connection
   goes on.
 - The frame that held a password is wiped after use, on both sides.
