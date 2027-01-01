@@ -28,6 +28,7 @@ object DownloadAnswers {
             gone = o.words("gone"),
             finished = o.count("finished"),
             after = (o["after"] as? JsonObject)?.let(::after),
+            canKeep = o.flag("can_keep") == true,
         )
     }
 

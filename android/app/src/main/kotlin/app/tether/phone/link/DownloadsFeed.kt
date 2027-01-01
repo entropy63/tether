@@ -15,6 +15,8 @@ abstract class DownloadsWatch<T : Any>(
     private val port: DownloadsPort,
     private val pauses: LongArray,
     private val gapMs: Long,
+    /** An answer that comes at once and brings nothing is not asked for again before this is over. */
+    private val soonMs: Long,
 ) {
     private val _ui = MutableStateFlow<T?>(null)
 
@@ -29,7 +31,14 @@ abstract class DownloadsWatch<T : Any>(
     /** One question. [seen] is 0 on a new connection. `null`: nothing new. */
     protected abstract fun ask(line: DownloadsLine, seen: Long): Answer<Heard<T>?>
 
-    protected class Heard<T>(val rev: Long, val more: Boolean, val with: (T?) -> T)
+    protected class Heard<T>(
+        val rev: Long,
+        /** The rest is waiting: asked for at once. */
+        val more: Boolean,
+        /** There was something in it, and not only that the PC has no list. */
+        val news: Boolean,
+        val with: (T?) -> T,
+    )
 
     @Synchronized
     fun start() {
@@ -89,15 +98,22 @@ abstract class DownloadsWatch<T : Any>(
                     }
                 }
                 if (stopped) break
+                val asked = System.nanoTime()
                 when (val answer = ask(on, seen)) {
                     is Answer.Ok -> {
                         failures = 0
                         val heard = answer.value
+                        val news = heard != null && heard.news && heard.rev != seen
                         if (heard != null) {
                             seen = heard.rev
                             hear(heard)
                         }
-                        if (heard?.more != true) wake.tryAcquire(gapMs, TimeUnit.MILLISECONDS)
+                        val gap = when {
+                            !news -> (soonMs - (System.nanoTime() - asked) / 1_000_000).coerceAtLeast(gapMs)
+                            heard.more -> 0
+                            else -> gapMs
+                        }
+                        if (gap > 0) wake.tryAcquire(gap, TimeUnit.MILLISECONDS)
                     }
                     is Answer.Error -> if (!stopped) failed()
                 }
@@ -116,33 +132,38 @@ abstract class DownloadsWatch<T : Any>(
         const val WAIT_SECONDS = 30
         val PAUSES get() = longArrayOf(1_000, 2_000, 5_000)
         const val GAP_MS = 100L
+        const val SOON_MS = 1_000L
     }
 }
 
 /** The whole list, while the page Downloads is on the screen. */
-class DownloadsFeed(port: DownloadsPort, pauses: LongArray = PAUSES, gapMs: Long = GAP_MS) :
-    DownloadsWatch<DownloadsList>(port, pauses, gapMs) {
+class DownloadsFeed(port: DownloadsPort, pauses: LongArray = PAUSES, gapMs: Long = GAP_MS, soonMs: Long = SOON_MS) :
+    DownloadsWatch<DownloadsList>(port, pauses, gapMs, soonMs) {
 
     override fun ask(line: DownloadsLine, seen: Long): Answer<Heard<DownloadsList>?> =
         when (val answer = line.wait(WAIT_SECONDS, seen)) {
             is Answer.Ok -> Answer.Ok(
-                answer.value?.let { now -> Heard(now.rev, now.more) { (it ?: DownloadsList.NOTHING).with(now) } },
+                answer.value?.let { now ->
+                    Heard(now.rev, now.more, now.are == DownloadsAre.Listed) { (it ?: DownloadsList.NOTHING).with(now) }
+                },
             )
             is Answer.Error -> answer
         }
 
     fun show(row: Download) = change { it.with(row) }
-    fun drop(id: String) = change { it.copy(rows = it.rows - id) }
+    fun drop(id: String) = change { it.without(id) }
     fun after(after: After) = change { it.copy(after = after) }
 }
 
 /** The downloads in short, while Home is on the screen. */
-class DownloadsCardFeed(port: DownloadsPort, pauses: LongArray = PAUSES, gapMs: Long = GAP_MS) :
-    DownloadsWatch<DownloadsCard>(port, pauses, gapMs) {
+class DownloadsCardFeed(port: DownloadsPort, pauses: LongArray = PAUSES, gapMs: Long = GAP_MS, soonMs: Long = SOON_MS) :
+    DownloadsWatch<DownloadsCard>(port, pauses, gapMs, soonMs) {
 
     override fun ask(line: DownloadsLine, seen: Long): Answer<Heard<DownloadsCard>?> =
         when (val answer = line.card(WAIT_SECONDS, seen)) {
-            is Answer.Ok -> Answer.Ok(answer.value?.let { card -> Heard(card.rev, more = false) { card } })
+            is Answer.Ok -> Answer.Ok(
+                answer.value?.let { card -> Heard(card.rev, more = false, news = card.are == DownloadsAre.Listed) { card } },
+            )
             is Answer.Error -> answer
         }
 }

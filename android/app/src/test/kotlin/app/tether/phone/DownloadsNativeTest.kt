@@ -9,10 +9,12 @@ import app.tether.phone.link.DownloadAsk
 import app.tether.phone.link.DownloadState
 import app.tether.phone.link.DownloadsAre
 import app.tether.phone.link.DownloadsCardFeed
+import app.tether.phone.link.DownloadsDesk
 import app.tether.phone.link.DownloadsFeed
 import app.tether.phone.link.DownloadsLine
 import app.tether.phone.link.LinkDownloadsPort
 import app.tether.phone.link.NativeLink
+import app.tether.phone.link.Refused
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -40,8 +42,8 @@ class DownloadsNativeTest {
         }
     }
 
-    @Test
-    fun the_five_calls_reach_the_pretend_pc() {
+    /** Gives the folder of the pretend PC, a way to it, and what to put aside for the end. */
+    private fun pretend(test: (File, NativeLink, () -> Answer<Long>, MutableList<() -> Unit>) -> Unit) {
         val program = System.getProperty("tether.fakePc")
         assumeNotNull(program)
         val pcFolder = folder.newFolder("pc")
@@ -54,7 +56,17 @@ class DownloadsNativeTest {
             val identity = link.newIdentity()
             val record = (Answers.record(link.pair(identity, qr.readText().trim(), "Test phone")) as Answer.Ok).value
             fun dial(): Answer<Long> = Answer.Ok((Answers.open(link.open(identity, record)) as Answer.Ok).value.handle)
-            val port = LinkDownloadsPort(link, ::dial)
+            test(pcFolder, link, ::dial, open)
+        } finally {
+            open.forEach { runCatching { it() } }
+            fake.destroy()
+        }
+    }
+
+    @Test
+    fun the_five_calls_reach_the_pretend_pc() {
+        pretend { _, link, dial, open ->
+            val port = LinkDownloadsPort(link, dial)
             fun line(): DownloadsLine = (port.open() as Answer.Ok).value.also { open += it::cut }
 
             val page = DownloadsFeed(port).also { open += it::stop }
@@ -88,9 +100,35 @@ class DownloadsNativeTest {
             val news = (DownloadAnswers.news(link.waitNews(waits, 5, 0, -1, 0)) as Answer.Ok).value
             assertNotNull(news.downloads)
             assertEquals(0, news.downloads!!.count)
-        } finally {
-            open.forEach { runCatching { it() } }
-            fake.destroy()
+        }
+    }
+
+    @Test
+    fun an_unfinished_one_keeps_its_file_only_on_a_pc_that_can() {
+        pretend { folder, link, dial, open ->
+            val port = LinkDownloadsPort(link, dial)
+            val desk = DownloadsDesk(port).also { open += it::stop }
+            desk.start()
+            until("the list") { desk.list.value?.let { it.are == DownloadsAre.Listed && it.active.size > 1 && !it.more } == true }
+            val hands = (port.open() as Answer.Ok).value.also { open += it::cut }
+            fun ask(ask: DownloadAsk) = (hands.ask(ask) as Answer.Ok).value
+            fun unfinished() = desk.list.value!!.active.filter { it.state != DownloadState.Finished }.map { it.id }
+
+            assertTrue(desk.list.value!!.canKeep)
+            val (first, second, third) = unfinished()
+            desk.act(first, DownloadAsk.cancelAndKeep(first))
+            until("off the list") { first !in desk.list.value!!.rows && first !in desk.ui.value.busy }
+            assertEquals(null, desk.ui.value.refused)
+            assertEquals(0, (ask(DownloadAsk.cancelAndKeep(second)) as DownloadAnswer.Removed).moved)
+
+            // An older download manager takes its place while the page is open.
+            File(folder, "downloads-no-keep").createNewFile()
+            until("the list tells of it") { !desk.list.value!!.canKeep }
+            desk.act(third, DownloadAsk.cancelAndKeep(third))
+            until("refused") { desk.ui.value.refused == Refused(DownloadsDesk.CANNOT_KEEP, third) }
+            assertEquals(DownloadAnswer.No("unsupported"), ask(DownloadAsk.cancelAndKeep(third)))
+            assertTrue(third in desk.list.value!!.rows)
+            assertEquals(1, (ask(DownloadAsk.cancel(third)) as DownloadAnswer.Removed).moved)
         }
     }
 }

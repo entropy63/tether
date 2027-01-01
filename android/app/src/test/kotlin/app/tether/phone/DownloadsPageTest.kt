@@ -11,14 +11,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -42,8 +46,10 @@ import app.tether.phone.link.DownloadsDesk
 import app.tether.phone.link.DownloadsFeed
 import app.tether.phone.link.DownloadsList
 import app.tether.phone.link.DownloadsNow
+import app.tether.phone.link.LinkCode
 import app.tether.phone.link.LinkUi
 import app.tether.phone.link.PcState
+import app.tether.phone.link.Refused
 import app.tether.phone.link.Phase
 import app.tether.phone.link.Unpack
 import app.tether.phone.link.UnpackState
@@ -59,6 +65,7 @@ import app.tether.phone.ui.downloads.ofText
 import app.tether.phone.ui.downloads.quiet
 import app.tether.phone.ui.downloads.rowText
 import app.tether.phone.ui.downloads.speedText
+import app.tether.phone.ui.downloads.unbroken
 import app.tether.phone.ui.downloads.whyText
 import app.tether.phone.ui.home.EditHomeScreen
 import app.tether.phone.ui.home.HomeActions
@@ -152,6 +159,13 @@ class DownloadsPageTest {
         )
     }
 
+    @Test
+    fun in_very_large_text_a_number_keeps_its_unit() {
+        assertEquals("922\u00A0MB of 2.4\u00A0GB", unbroken("922 MB of 2.4 GB"))
+        assertEquals("18.4\u00A0MB/\u2060s · 3\u00A0h 10\u00A0min left", unbroken("18.4 MB/s · 3 h 10 min left"))
+        assertEquals("40\u00A0s left", unbroken("40 s left"))
+    }
+
     /** Every code in the contract's own list has words of its own. */
     @Test
     fun every_code_has_its_words() {
@@ -186,6 +200,12 @@ class DownloadsPageTest {
         val all = list.with(new).with(done[0].copy(uploading = true))
         assertEquals(listOf("n", "a", "b", "c"), finishedOf(all, done).map { it.id })
         assertTrue(finishedOf(all, done)[1].uploading)
+        // One of long ago can be told of at any time: it does not stand where the new ones do.
+        fun old(id: String, at: Long) = Download(id, id, DownloadState.Finished, finished = at)
+        val pages = listOf(old("x", 30), old("y", 20))
+        val told = list.with(DownloadsNow(2, DownloadsAre.Listed, rows = listOf(old("late", 5), old("new", 40), old("between", 25))))
+        assertEquals(listOf("new", "x", "between", "y", "late"), finishedOf(told, pages).map { it.id })
+        assertEquals(listOf("new", "between", "late"), finishedOf(told, emptyList()).map { it.id })
         // It is being unpacked: it stands with the others now.
         assertEquals(listOf("b", "c"), finishedOf(list.with(done[0].copy(unpack = Unpack(UnpackState.Waiting))), done).map { it.id })
     }
@@ -282,15 +302,19 @@ class DownloadsPageTest {
         shown = only
         compose.setContent {
             TetherTheme(colors) {
-                Box(Modifier.fillMaxSize().background(LocalColors.current.window)) {
+                CompositionLocalProvider(LocalLayoutDirection provides direction) { Box(Modifier.fillMaxSize().background(LocalColors.current.window)) {
                     DownloadsScreen(
                         shown, ui, "My-PC", true,
-                        DownloadsActions(act = { _, ask -> did += ask.json() }, after = { did += it.wire }),
+                        DownloadsActions(
+                            act = { _, ask -> did += ask.json() }, after = { did += it.wire },
+                            said = { ui = ui.copy(refused = null) },
+                        ),
                     )
-                }
+                } }
             }
         }
     }
+    private var direction = LayoutDirection.Ltr
     private fun tap(text: String) {
         compose.onNodeWithText(text).performClick()
         compose.waitForIdle()
@@ -353,6 +377,92 @@ class DownloadsPageTest {
         assertEquals("""{"do":"try_again","id":"6"}""", did.last())
     }
 
+    private val keeps = list.copy(canKeep = true)
+
+    /** The wrong word deletes a file. */
+    @Test
+    fun an_unfinished_one_can_leave_the_list_with_or_without_its_file() {
+        sheets(keeps)
+        val names = mapOf("1" to "ubuntu-26.04-desktop-amd64.iso", "4" to rows[3].name, "5" to rows[4].name, "6" to "city-sounds-recording.flac")
+        for ((id, name) in names) {
+            did.clear()
+            compose.onNodeWithTag("finished").performScrollToNode(hasText(name))
+            tap(name)
+            compose.onNodeWithText("Cancel download").assertDoesNotExist()
+            compose.onNodeWithText("What is already downloaded stays on My-PC.").assertExists()
+            tap("Remove from the list")
+            assertEquals(listOf("""{"do":"cancel","id":"$id","keep":true}"""), did)
+            compose.onNodeWithText("Delete the file too").assertDoesNotExist()
+            did.clear()
+            tap(name)
+            tap("Delete the file too")
+            assertEquals("only after a question", emptyList<String>(), did)
+            compose.onNodeWithTag("confirm").performClick()
+            assertEquals(listOf("""{"do":"cancel","id":"$id"}"""), did)
+            compose.waitForIdle()
+        }
+        // A finished one has words of its own.
+        did.clear()
+        compose.onNodeWithTag("finished").performScrollToNode(hasText("walking-guide.pdf"))
+        tap("walking-guide.pdf")
+        tap("Remove from the list")
+        assertEquals(listOf("""{"do":"remove","id":"b"}"""), did)
+    }
+
+    @Test
+    fun the_choice_to_keep_the_file_goes_when_the_pc_no_longer_has_it() {
+        sheets(keeps)
+        tap("ubuntu-26.04-desktop-amd64.iso")
+        compose.onNodeWithText("Remove from the list").assertExists()
+        shown = list
+        compose.waitForIdle()
+        compose.onNodeWithText("Remove from the list").assertDoesNotExist()
+        compose.onNodeWithText("Cancel download").assertExists()
+        shown = keeps
+        compose.waitForIdle()
+        // It finishes while the question stands there: then it is a whole file that goes.
+        tap("Delete the file too")
+        compose.onNodeWithText("What has arrived of ubuntu-26.04-desktop-amd64.iso (3.3 GB) goes to the Recycle Bin on My-PC, and it leaves the list.").assertExists()
+        shown = keeps.with(rows[0].copy(state = DownloadState.Finished, done = gb(6.0)))
+        compose.waitForIdle()
+        compose.onNodeWithText("ubuntu-26.04-desktop-amd64.iso (6.0 GB) goes to the Recycle Bin on My-PC and leaves the list.").assertExists()
+        compose.onNodeWithTag("confirm").performClick()
+        assertEquals(listOf("""{"do":"remove_file","id":"1"}"""), did)
+    }
+
+    @Test
+    fun a_file_that_could_not_be_kept_is_not_deleted_instead() {
+        val desk = DownloadsDesk(pc, DownloadsFeed(pc, longArrayOf(20), 1))
+        try {
+            val can = Answer.Ok(DownloadsNow(1, DownloadsAre.Listed, full = true, canKeep = true))
+            // The list on the screen was of a PC that can. The one that is there now would delete the file.
+            for (older in listOf(DownloadsNow(1, DownloadsAre.Listed, full = true), DownloadsNow(1, DownloadsAre.NotRunning))) {
+                pc.lists += Answer.Ok(older)
+                desk.act("1", DownloadAsk.cancelAndKeep("1"))
+                until("not even asked") { desk.ui.value.refused == Refused("cannot_keep", "1") }
+                desk.forget()
+            }
+            pc.lists += Answer.Error(LinkCode.Unreachable)
+            desk.act("1", DownloadAsk.cancelAndKeep("1"))
+            until("nobody there") { desk.ui.value.refused == Refused("no_answer", "1") }
+            assertEquals(emptyList<String>(), pc.asks.toList())
+            pc.lists += can
+            desk.act("1", DownloadAsk.cancelAndKeep("1"))
+            pc.answers += Answer.Ok(DownloadAnswer.No("unsupported"))
+            until("refused") { desk.ui.value.refused == Refused("cannot_keep", "1") }
+            assertEquals("Gopeed Custom cannot leave the file on My-PC now, so nothing was removed.", whyText("cannot_keep", "My-PC"))
+            pc.lists += can
+            desk.act("1", DownloadAsk.cancelAndKeep("1"))
+            pc.answers += Answer.Error(LinkCode.Unreachable)
+            until("not answered") { desk.ui.value.refused == Refused("no_answer", "1") }
+            Thread.sleep(50)
+            assertEquals(List(2) { """{"do":"cancel","id":"1","keep":true}""" }, pc.asks.toList())
+            assertTrue("each time anew", pc.waits.all { it.second == 0L })
+        } finally {
+            desk.stop()
+        }
+    }
+
     @Test
     fun what_happens_when_all_finish_is_chosen_and_cancelled() {
         sheets()
@@ -381,7 +491,7 @@ class DownloadsPageTest {
         pc.answers += Answer.Ok(DownloadAnswer.No("needs_password"))
         desk.act("a", DownloadAsk.unpack("a", true))
         until("asked") { desk.ui.value.asked == AskedPassword("a", delete = true, wrong = false) }
-        assertNull(desk.ui.value.why)
+        assertNull(desk.ui.value.refused)
         pc.answers += Answer.Ok(DownloadAnswer.No("wrong_password"))
         desk.act("a", DownloadAsk.unpack("a", true, "x"))
         until("asked again") { desk.ui.value.asked?.wrong == true }
@@ -394,7 +504,10 @@ class DownloadsPageTest {
         pc.answers += Answer.Ok(DownloadAnswer.No("still_working"))
         desk.act("1", DownloadAsk.cancel("1"))
         until("answered") { desk.ui.value.busy.isEmpty() }
-        assertNull("no error", desk.ui.value.why)
+        assertNull("no error", desk.ui.value.refused)
+        pc.answers += Answer.Ok(DownloadAnswer.No("busy"))
+        desk.act("2", DownloadAsk.pause("2"))
+        until("refused, and it is known for which one") { desk.ui.value.refused == Refused("busy", "2") }
         desk.stop()
         until("cut") { pc.cut.toSet() == pc.opened.toSet() }
     }
@@ -420,10 +533,105 @@ class DownloadsPageTest {
         val desk = DownloadsDesk(pc, retryMs = 20)
         pc.answers += Answer.Ok(DownloadAnswer.No("busy"))
         pc.answers += Answer.Ok(DownloadAnswer.FinishedPage(1, 1, 1, listOf(Download("f", "f", DownloadState.Finished))))
-        desk.reload()
+        desk.heard(DownloadsList(DownloadsAre.Listed, finished = 1))
         until("it is there") { desk.ui.value.finished.map { it.id } == listOf("f") }
         assertEquals(2, pc.asks.size)
         desk.stop()
+    }
+
+    /** One left and another finished in the same moment: their number says nothing. */
+    @Test
+    fun the_pages_are_loaded_again_only_when_they_can_be_other_ones() {
+        val pc = FakeDownloads()
+        val desk = DownloadsDesk(pc)
+        fun page(vararg ids: String) = Answer.Ok(DownloadAnswer.FinishedPage(1, 1, 2, ids.map { Download(it, it, DownloadState.Finished) }))
+        val first = list.copy(finished = 2, whole = 1)
+        pc.answers += page("a", "b")
+        desk.heard(first)
+        until("loaded") { desk.ui.value.finished.size == 2 }
+        desk.heard(first)
+        // One that downloaded was cancelled: no page has it.
+        val without = first.with(DownloadsNow(2, DownloadsAre.Listed, gone = listOf("1"), finished = 2))
+        desk.heard(without)
+        val swapped = without.with(DownloadsNow(3, DownloadsAre.Listed, rows = listOf(Download("n", "n", DownloadState.Finished, added = 99)), gone = listOf("a"), finished = 2))
+        assertEquals("gone from the page at once", listOf("n", "b"), finishedOf(swapped, desk.ui.value.finished).map { it.id })
+        pc.answers += page("n", "b")
+        desk.heard(swapped)
+        until("loaded again") { desk.ui.value.finished.map { it.id } == listOf("n", "b") }
+        assertEquals(2, pc.asks.size)
+        // Told whole again, as after a lost connection: anything may have happened meanwhile.
+        pc.answers += page("n", "c")
+        desk.heard(swapped.with(DownloadsNow(1, DownloadsAre.Listed, full = true, finished = 2)))
+        until("and again") { desk.ui.value.finished.map { it.id } == listOf("n", "c") }
+        assertEquals(3, pc.asks.size)
+        desk.stop()
+    }
+
+    @Test
+    fun a_countdown_can_be_stopped_over_an_empty_list_too() {
+        ui = DeskUi()
+        sheets(DownloadsList(DownloadsAre.Listed, after = After(true, AfterAction.ShutDown, AfterPhase.Counting, seconds = 42)))
+        compose.onNodeWithText("Nothing downloaded yet").assertExists()
+        compose.onNodeWithText("My-PC shuts down in 42 s").assertExists()
+        tap("Cancel")
+        assertEquals(listOf("nothing"), did)
+        save("counting-empty")
+        // The program has ended meanwhile: nothing counts.
+        shown = shown!!.copy(are = DownloadsAre.NotRunning)
+        compose.onNodeWithText("Cancel").assertDoesNotExist()
+    }
+
+    @Test
+    fun what_was_refused_is_told_where_it_belongs_and_not_for_ever() {
+        sheets()
+        tap("ubuntu-26.04-desktop-amd64.iso")
+        ui = ui.copy(refused = Refused("busy", "2"))
+        compose.waitForIdle()
+        fun told() = compose.onAllNodesWithText(whyText("busy", "My-PC")).fetchSemanticsNodes().size
+        assertEquals("on the page, not in the sheet of another one", 1, told())
+        compose.onNodeWithTag("sheet said").assertDoesNotExist()
+        ui = ui.copy(refused = Refused("busy", "1"))
+        compose.onNodeWithTag("sheet said").assertExists()
+        assertEquals(1, told())
+        ui = ui.copy(refused = Refused("busy", "2"))
+        compose.waitForIdle()
+        assertEquals(1, told())
+        compose.mainClock.advanceTimeBy(13_000)
+        compose.waitForIdle()
+        assertEquals(0, told())
+    }
+
+    /** To copy the password of an archive, the app is left for a moment. */
+    @Test
+    fun a_sheet_is_still_open_after_a_look_at_another_app() {
+        var link by mutableStateOf(link(true))
+        compose.setContent {
+            TetherTheme(DarkColors) { DownloadsTab(link, { DownloadsDesk(pc, DownloadsFeed(pc, longArrayOf(20), 1)) }, { DownloadLook(pc) }) {} }
+        }
+        pc.lists += Answer.Ok(DownloadsNow(1, DownloadsAre.Listed, full = true, rows = rows, finished = 3))
+        pc.answers += Answer.Ok(DownloadAnswer.FinishedPage(1, 1, 3, done))
+        fun there(text: String) = runCatching { compose.onNodeWithText(text).assertExists() }.isSuccess
+        until("the finished ones") { there("holiday-photos.zip") }
+        tap("holiday-photos.zip")
+        tap("Unpack")
+        pc.answers += Answer.Ok(DownloadAnswer.No("needs_password"))
+        until("asked") { there("The archive needs a password.") }
+
+        compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+        until("both cut") { pc.cut.toSet() == pc.opened.toSet() }
+        link = link.copy(phase = Phase.Connecting)
+        compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        compose.waitForIdle()
+        // It waits for the PC, and nothing can be pressed meanwhile.
+        compose.onNodeWithText("Remove from the list").assertIsNotEnabled()
+        link = link(true)
+        pc.lists += Answer.Ok(DownloadsNow(1, DownloadsAre.Listed, full = true, rows = rows, finished = 3))
+        pc.answers += Answer.Ok(DownloadAnswer.FinishedPage(1, 1, 3, done))
+        until("it can go on") { runCatching { compose.onNodeWithText("Remove from the list").assertIsEnabled() }.isSuccess }
+        compose.onNodeWithText("The archive needs a password.").assertExists()
+        // Another program has removed it: there is nothing to do with it any more.
+        pc.lists += Answer.Ok(DownloadsNow(2, DownloadsAre.Listed, gone = listOf("a"), finished = 2))
+        until("closed") { !there("Remove from the list") }
     }
 
     // Pictures.
@@ -483,6 +691,8 @@ class DownloadsPageTest {
     fun home_on_a_tablet() {
         home()
         save("home-tablet")
+        editing = true
+        save("home-edit-tablet")
     }
 
     @Test
@@ -495,6 +705,12 @@ class DownloadsPageTest {
         save("off")
         shown = DownloadsList(DownloadsAre.Listed)
         save("nothing-yet")
+        for (are in listOf(DownloadsAre.NoGopeed, DownloadsAre.NoAnswer, DownloadsAre.DoorClosed)) {
+            shown = DownloadsList(are)
+            save(are.wire.replace('_', '-'))
+        }
+        shown = DownloadsList(DownloadsAre.NotRunning, starting = true)
+        save("starting")
     }
 
     @Test
@@ -518,6 +734,48 @@ class DownloadsPageTest {
         save("sheet-cancel")
     }
 
+    /** As drawn: for a PC that can leave the file where it is. */
+    @Test
+    fun sheet_with_two_ways_to_remove() {
+        sheets(keeps)
+        tap("ubuntu-26.04-desktop-amd64.iso")
+        save("sheet-keep", black = true)
+        tap("Delete the file too")
+        save("sheet-keep-delete")
+        tap("Cancel")
+        compose.onNodeWithText("Delete the file too").assertExists()
+    }
+
+    @Test
+    fun sheet_with_two_ways_to_remove_and_very_large_text() {
+        RuntimeEnvironment.setFontScale(2f)
+        sheets(keeps)
+        tap("ubuntu-26.04-desktop-amd64.iso")
+        save("sheet-keep-200")
+    }
+
+    @Test
+    fun sheets_of_an_unfinished_one_from_right_to_left() {
+        direction = LayoutDirection.Rtl
+        sheets(keeps)
+        tap("ubuntu-26.04-desktop-amd64.iso")
+        save("sheet-keep-rtl")
+        shown = list
+        compose.waitForIdle()
+        save("sheet-running-rtl")
+    }
+
+    @Test
+    @Config(qualifiers = "w1318dp-h824dp-xhdpi")
+    fun sheets_of_an_unfinished_one_on_a_tablet() {
+        sheets(keeps)
+        tap("ubuntu-26.04-desktop-amd64.iso")
+        save("sheet-keep-tablet")
+        shown = list
+        compose.waitForIdle()
+        save("sheet-running-tablet")
+    }
+
     @Test
     fun sheet_when_all_finish() {
         sheets(list.copy(after = After(true, AfterAction.Sleep, AfterPhase.Counting, 42)))
@@ -531,6 +789,39 @@ class DownloadsPageTest {
         RuntimeEnvironment.setFontScale(2f)
         page()
         save("page-200")
+        compose.onNodeWithTag("finished").performScrollToNode(hasText("walking-guide.pdf"))
+        save("page-200-end")
+    }
+
+    @Test
+    fun the_rest_with_very_large_text() {
+        RuntimeEnvironment.setFontScale(2f)
+        sheets()
+        tap("ubuntu-26.04-desktop-amd64.iso")
+        save("sheet-running-200")
+        tap("Cancel download")
+        save("sheet-cancel-200")
+    }
+
+    @Test
+    fun home_with_very_large_text() {
+        RuntimeEnvironment.setFontScale(2f)
+        home()
+        // To the box after it, so that the bar below covers neither.
+        compose.onNodeWithText("30 min").performScrollTo()
+        save("home-200")
+        layouts = HomeLayouts().run { copy(one = one.resized(HomeBox.Downloads, false)) }
+        compose.waitForIdle()
+        compose.onNodeWithText("30 min").performScrollTo()
+        save("home-small-200")
+    }
+
+    @Test
+    fun a_sheet_from_right_to_left() {
+        direction = LayoutDirection.Rtl
+        sheets()
+        tap("holiday-photos.zip")
+        save("sheet-archive-rtl")
     }
 
     @Test
@@ -547,5 +838,13 @@ class DownloadsPageTest {
     fun page_on_a_tablet() {
         page()
         save("page-tablet", black = true)
+    }
+
+    @Test
+    @Config(qualifiers = "w1318dp-h824dp-xhdpi")
+    fun sheet_on_a_tablet() {
+        sheets()
+        tap("holiday-photos.zip")
+        save("sheet-archive-tablet")
     }
 }

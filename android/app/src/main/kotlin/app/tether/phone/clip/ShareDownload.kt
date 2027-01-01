@@ -78,13 +78,5 @@ sealed interface ForDownload {
             what is Torrent -> Intent(Intent.ACTION_SEND).setType(TORRENT_TYPE).putExtra(Intent.EXTRA_STREAM, what.uri)
             else -> original
         }
-
-        /** Tether was chosen to open something and there are no downloads: as a share too. */
-        fun opened(intent: Intent): Intent {
-            if (intent.action != Intent.ACTION_VIEW) return intent
-            val data = intent.data ?: return intent
-            return if (data.scheme.equals("magnet", ignoreCase = true)) asShare(Link(data.toString()), intent)
-            else asShare(Torrent(data, ""), intent)
-        }
     }
 }

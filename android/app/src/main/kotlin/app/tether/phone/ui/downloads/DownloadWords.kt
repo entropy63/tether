@@ -1,7 +1,13 @@
 package app.tether.phone.ui.downloads
 
+import app.tether.phone.link.DownloadLook
+import app.tether.phone.link.DownloadsDesk
+
 /** The app's own words for every code of `why` in docs/downloads.md. [pc] is the PC's name. */
 fun whyText(code: String?, pc: String): String = when (code) {
+    // Not from the PC.
+    DownloadLook.MAYBE_ADDED -> "$pc did not answer. It may have been added all the same: look at Downloads first."
+    DownloadsDesk.CANNOT_KEEP -> "Gopeed Custom cannot leave the file on $pc now, so nothing was removed."
     // From Tether on the PC.
     "off" -> "Downloads are switched off on $pc."
     "not_running" -> "Gopeed Custom is not running."
@@ -60,3 +66,7 @@ fun whyText(code: String?, pc: String): String = when (code) {
     "other_file" -> "Another file is in its place."
     else -> "Something went wrong on $pc."
 }
+
+/** Of [of] that were wanted, [missing] are not being downloaded. */
+fun missingText(missing: Int, of: Int): String =
+    if (of <= 1) "This could not be added" else "$missing of $of could not be added"

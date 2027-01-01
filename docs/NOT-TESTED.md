@@ -668,7 +668,13 @@ answers, and the calls themselves once against the pretend PC. Only real devices
   Tether is offered. One that is opened (not shared) under another type than `application/x-bittorrent` is
   not offered to Tether.
 - That Tether appears among the apps for `magnet:` links, beside a torrent app on the phone.
-- The windows over another app: how the question looks over the browser, and the keyboard over the field.
+- The windows over another app: how the question looks over the browser, and the keyboard over the field. Pressing
+  Home ends a shared look, a screen that goes dark does not (for two minutes, as long as the PC remembers it).
+  That a tap does not count while another app draws over the question.
+- Leaving Tether to copy the password of an archive, and coming back to the same sheet.
+- "Remove from the list" of an unfinished one: that what has arrived really stays on the PC, and that "Delete the
+  file too" puts it into the Recycle Bin. What stays may have its final name and size and look finished.
+- Files that could not be added ("2 of 5 could not be added"): no pretend PC says that.
 - The notice "A download has finished": with the screen off, on Wi-Fi and away from home, and that a tap opens
   the page. On mobile data it waits until the screen is on, as "Find my phone" does.
 - After Android ended Tether, what finished meanwhile is not told: the phone starts counting anew.

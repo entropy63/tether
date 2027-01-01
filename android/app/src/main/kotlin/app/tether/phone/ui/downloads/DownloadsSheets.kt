@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -32,6 +33,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -64,18 +66,27 @@ private enum class Sure { Delete, Cancel }
 internal fun RowSheet(
     row: Download, busy: Boolean, why: String?, asked: AskedPassword?, pc: String,
     act: (Download, DownloadAsk) -> Unit, close: () -> Unit,
+    /** Nothing can be done until the PC answers again: what is the matter. */
+    waiting: String? = null,
+    /** An unfinished one can leave the list without its file. */
+    canKeep: Boolean = false,
 ) {
     var sure by remember { mutableStateOf<Sure?>(null) }
     // It stands with the others from here on.
     if (row.unpacking) LaunchedEffect(Unit) { close() }
     Sheet(onDismiss = close) {
-        when (sure) {
+        when (sure.takeIf { waiting == null }) {
             Sure.Delete -> ConfirmContent(
                 R.drawable.ic_trash, "Delete the file too?",
-                "${nameOf(row)} (${bytesText(row.size ?: row.done)}) goes to the Recycle Bin on $pc and leaves the list.",
+                if (row.state == DownloadState.Finished) {
+                    "${nameOf(row)} (${bytesText(row.size ?: row.done)}) goes to the Recycle Bin on $pc and leaves the list."
+                } else {
+                    "What has arrived of ${nameOf(row)} (${bytesText(row.done)}) goes to the Recycle Bin on $pc, and it leaves the list."
+                },
                 "Delete file", onCancel = { sure = null },
                 onConfirm = {
-                    act(row, DownloadAsk.removeFile(row.id))
+                    // It may have finished while the question stood here.
+                    act(row, if (row.state == DownloadState.Finished) DownloadAsk.removeFile(row.id) else DownloadAsk.cancel(row.id))
                     close()
                 },
             )
@@ -88,24 +99,26 @@ internal fun RowSheet(
                 },
                 cancel = "Back",
             )
-            null -> RowContent(row, busy, why, asked?.takeIf { it.id == row.id }, pc, act, close) { sure = it }
+            null -> RowContent(row, busy, why, waiting, canKeep, asked?.takeIf { it.id == row.id }, pc, act, close) { sure = it }
         }
     }
 }
 
 @Composable
 private fun ColumnScope.RowContent(
-    row: Download, busy: Boolean, why: String?, asked: AskedPassword?, pc: String,
+    row: Download, busy: Boolean, why: String?, waiting: String?, canKeep: Boolean, asked: AskedPassword?, pc: String,
     act: (Download, DownloadAsk) -> Unit, close: () -> Unit, ask: (Sure) -> Unit,
 ) {
     val colors = LocalColors.current
     Name(row, size = 18f, whole = true)
     val (word, rest) = if (row.active) rowText(row) else "Finished" to doneText(row.copy(canUnpack = false))
+    val about = listOf(word, rest).filter { it.isNotEmpty() }.joinToString(" · ")
     Label(
-        listOf(word, rest).filter { it.isNotEmpty() }.joinToString(" · "), figures(13f, 450), Modifier.padding(top = 4.dp), colors.muted,
+        if (LocalDensity.current.fontScale > 1.3f) unbroken(about) else about, figures(13f, 450), Modifier.padding(top = 4.dp), colors.muted,
     )
     if (row.state == DownloadState.Failed) Label(whyText(row.why, pc), inter(13f, 550), Modifier.padding(top = 4.dp), colors.danger)
     if (row.active) row.part?.let { ThinBar(it, Modifier.padding(top = 12.dp)) }
+    if (waiting != null) Label(waiting, inter(13f, 550), Modifier.padding(top = 10.dp), colors.muted)
     if (why != null && asked == null) Problem(whyText(why, pc))
     Column(Modifier.padding(top = 12.dp)) {
         when (row.state) {
@@ -143,7 +156,17 @@ private fun ColumnScope.RowContent(
                     Glyph(icon, 20.dp)
                     Label(name, inter(15f, 700))
                 }
-                Act(R.drawable.ic_trash, "Cancel download", null, busy, danger = true, last = true) { ask(Sure.Cancel) }
+                if (canKeep) {
+                    Spacer(Modifier.height(10.dp))
+                    Act(R.drawable.ic_list_remove, "Remove from the list", "What is already downloaded stays on $pc.", busy) {
+                        act(row, DownloadAsk.cancelAndKeep(row.id))
+                        close()
+                    }
+                    Act(R.drawable.ic_trash, "Delete the file too", null, busy, danger = true, last = true) { ask(Sure.Delete) }
+                } else {
+                    // This PC can only cancel one together with its file.
+                    Act(R.drawable.ic_trash, "Cancel download", null, busy, danger = true, last = true) { ask(Sure.Cancel) }
+                }
             }
         }
     }
@@ -156,7 +179,8 @@ internal fun kindOf(name: String): String =
 
 @Composable
 private fun Problem(text: String) = Label(
-    text, inter(13f, 550), Modifier.padding(top = 10.dp).semantics { liveRegion = LiveRegionMode.Polite }, LocalColors.current.danger,
+    text, inter(13f, 550), Modifier.padding(top = 10.dp).testTag("sheet said").semantics { liveRegion = LiveRegionMode.Polite },
+    LocalColors.current.danger,
 )
 
 /** The password of an archive. It is here only until it is sent, and nowhere saved. */
@@ -208,7 +232,7 @@ private fun Act(
         Glyph(icon, 22.dp, ink)
         Column(Modifier.weight(1f)) {
             Label(title, inter(14f, 650), color = ink)
-            if (more != null) Label(more, inter(12f, 450), Modifier.padding(top = 2.dp), colors.muted)
+            if (more != null) Label(more, figures(12f, 450), Modifier.padding(top = 2.dp), colors.muted)
         }
     }
     if (!last) Box(Modifier.fillMaxWidth().height(1.dp).background(colors.line))
@@ -226,6 +250,7 @@ internal fun ColumnScope.AfterContent(after: After, pc: String, choose: (AfterAc
     Column(Modifier.selectableGroup()) {
         AfterAction.entries.forEach { one ->
             val on = after.action == one
+            Box(Modifier.fillMaxWidth().height(1.dp).background(colors.line))
             Row(
                 Modifier.fillMaxWidth().selectable(on, role = Role.RadioButton) { choose(one) }.heightIn(min = 56.dp).padding(horizontal = 4.dp),
                 Arrangement.spacedBy(14.dp), Alignment.CenterVertically,

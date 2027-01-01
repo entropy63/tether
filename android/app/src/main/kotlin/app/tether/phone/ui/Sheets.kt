@@ -22,6 +22,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -30,11 +32,18 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import app.tether.phone.ui.theme.LocalColors
 import app.tether.phone.ui.theme.inter
+
+/**
+ * For what another app brings up: a tap does not count while something is drawn on top of the sheet, so that
+ * nobody is led to press through it. The sheet has a window of its own, which the activity's does not speak for.
+ */
+val LocalSheetGuarded = staticCompositionLocalOf { false }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -51,6 +60,10 @@ fun Sheet(onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
         dragHandle = null,
         contentWindowInsets = { WindowInsets(0) },
     ) {
+        if (LocalSheetGuarded.current) {
+            val window = LocalView.current.rootView
+            SideEffect { window.filterTouchesWhenObscured = true }
+        }
         Column(
             Modifier
                 .fillMaxWidth()

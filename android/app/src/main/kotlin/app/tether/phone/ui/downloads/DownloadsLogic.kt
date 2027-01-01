@@ -54,6 +54,10 @@ fun leftText(seconds: Long): String {
     }
 }
 
+/** Very large text breaks in the middle: a number stays with what it counts. */
+fun unbroken(text: String): String =
+    text.replace(Regex("(?<=\\d) (?=[KMGT]?B|min|h|s )"), "\u00A0").replace("B/s", "B/\u2060s")
+
 /** What stands for a name the PC does not know yet. */
 fun nameOf(download: Download): String = download.name.ifBlank { "New download" }
 

@@ -272,6 +272,21 @@ fn the_pretend_downloads_can_be_seen_and_steered() {
     pc.ended(1);
     assert_eq!(ask(json!({ "do": "look_result", "look": look })), no(Why::NoSuchLook));
 
+    // One goes and keeps what has arrived, one does not, and an older download manager cannot.
+    let now = pc.list(0, long, &|| false).unwrap();
+    assert!(now.can_keep);
+    let mut left = now.rows.iter().filter(|r| r.state == DownloadState::Paused).map(|r| r.id.clone());
+    let removed = |moved| DownloadsAnswer::Removed { moved, stayed: 0, why: None, folder_stays: false };
+    assert_eq!(ask(json!({ "do": "cancel", "id": left.next(), "keep": true })), removed(0));
+    std::fs::write(dir.path().join("downloads-no-keep"), "").unwrap();
+    let mut older = pc.list(now.rev, long, &|| false).unwrap();
+    while older.can_keep {
+        older = pc.list(older.rev, long, &|| false).unwrap();
+    }
+    let id = left.next();
+    assert_eq!(ask(json!({ "do": "cancel", "id": id, "keep": true })), no(Why::Unsupported));
+    assert_eq!(ask(json!({ "do": "cancel", "id": id })), removed(1), "it was still there");
+
     std::fs::write(dir.path().join("downloads-off"), "").unwrap();
     // The wait is held all the same: a phone asks again as soon as it ends.
     let start = std::time::Instant::now();

@@ -25,6 +25,7 @@ pub struct Board {
     gone: VecDeque<(String, u64)>,
     finished: u32,
     after: After,
+    can_keep: bool,
     /// The last number given. A phone that says it has seen everything.
     last: u64,
     /// A phone that has seen less than this gets everything anew. All rows are above it.
@@ -49,6 +50,7 @@ impl Default for Board {
             gone: VecDeque::new(),
             finished: 0,
             after: After::default(),
+            can_keep: false,
             last: start,
             floor: start,
             card: DownloadsCard { rev: start, ..DownloadsCard::default() },
@@ -82,7 +84,7 @@ impl Board {
         (self.is, self.starting) = (is, starting);
         self.rows = HashMap::new();
         self.gone = VecDeque::new();
-        (self.finished, self.after) = (0, After::default());
+        (self.finished, self.after, self.can_keep) = (0, After::default(), false);
         self.floor = self.next();
         self.deal();
         true
@@ -138,6 +140,21 @@ impl Board {
         news
     }
 
+    /// Whether the download manager that runs now can take one off the list and keep what has
+    /// arrived. Until it says so it cannot. Whether that is news.
+    pub fn keeps(&mut self, can: bool) -> bool {
+        let news = self.can_keep != can;
+        if news {
+            self.can_keep = can;
+            self.next();
+        }
+        news
+    }
+
+    pub fn can_keep(&self) -> bool {
+        self.can_keep
+    }
+
     fn remove(&mut self, id: &str) {
         // One that no phone has ever seen is none to tell of.
         if self.rows.remove(id).is_some() {
@@ -179,7 +196,7 @@ impl Board {
         if self.is != DownloadsAre::List {
             return Some(now);
         }
-        (now.finished, now.after) = (self.finished, Some(self.after));
+        (now.finished, now.after, now.can_keep) = (self.finished, Some(self.after), self.can_keep);
         now.full = seen < self.floor || seen > self.last;
         let from = if now.full { self.floor } else { seen };
         let rows = self.rows.values().filter(|k| k.rev > from && !(now.full && is_quiet(&k.row)));
@@ -372,6 +389,27 @@ mod tests {
         board.change(true, Vec::new(), &[], 0);
         let now = board.now(now.rev).unwrap();
         assert!(now.full && now.is == DownloadsAre::List && !now.starting);
+    }
+
+    #[test]
+    fn whether_something_can_be_kept_follows_the_download_manager() {
+        let mut board = Board::default();
+        board.change(true, vec![running(1, 1)], &[], 0);
+        let now = board.now(0).unwrap();
+        assert!(!now.can_keep && !board.keeps(false), "not until it says so");
+        assert!(board.keeps(true) && !board.keeps(true));
+        let now = board.now(now.rev).unwrap();
+        assert!(now.can_keep && !now.full && now.rows.is_empty());
+        // An older one took its place.
+        assert!(board.keeps(false));
+        let now = board.now(now.rev).unwrap();
+        assert!(!now.can_keep);
+        // Nobody knows while there is no list.
+        board.keeps(true);
+        board.set(DownloadsAre::NotRunning, false);
+        assert!(!board.can_keep() && !board.now(now.rev).unwrap().can_keep);
+        board.change(true, Vec::new(), &[], 0);
+        assert!(!board.now(0).unwrap().can_keep);
     }
 
     #[test]

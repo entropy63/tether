@@ -31,8 +31,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import app.tether.phone.R
 import app.tether.phone.clip.ClipAccess
@@ -181,10 +179,7 @@ fun SettingsScreen(ui: SettingsUi, actions: SettingsActions, modifier: Modifier 
 
             ui.tellDownloads?.let { on ->
                 Tile(Modifier.fillMaxWidth(), padding = PaddingValues(0.dp)) {
-                    Label(
-                        "Downloads", inter(15f, 700),
-                        Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp).semantics { heading() },
-                    )
+                    Box(Modifier.padding(start = 16.dp, top = 14.dp)) { TileTitle("Downloads") }
                     SwitchRow(
                         "Tell me when a download finishes",
                         if (ui.sync) "A notice on this phone. It names no file." else "Works only while Sync with PC is on.",

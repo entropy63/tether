@@ -6,10 +6,12 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -17,6 +19,7 @@ import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.LayoutDirection
 import app.tether.phone.data.Settings
 import app.tether.phone.ui.settings.SettingsActions
 import app.tether.phone.ui.settings.SettingsScreen
@@ -27,6 +30,8 @@ import app.tether.phone.link.DownloadLook
 import app.tether.phone.link.LinkCode
 import app.tether.phone.ui.downloads.AddDownloadSheet
 import app.tether.phone.ui.downloads.ShareSheet
+import app.tether.phone.ui.downloads.whyText
+import app.tether.phone.ui.theme.BlackColors
 import app.tether.phone.ui.theme.DarkColors
 import app.tether.phone.ui.theme.LightColors
 import app.tether.phone.ui.theme.LocalColors
@@ -42,6 +47,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -80,10 +86,13 @@ class ShareDownloadTest {
         assertNull(of(view("file:///data/data/app.tether.phone/files/x.torrent", "application/x-bittorrent"), "x.torrent"))
         assertNull(of(view("content://app.tether.phone.files/x", "application/x-bittorrent"), "x.torrent"))
         // For the clipboard both become a share, which is all it knows.
-        val magnet = ForDownload.opened(view("magnet:?xt=urn:btih:abc"))
+        fun share(opened: Intent) = ForDownload.asShare(of(opened)!!, opened)
+        val magnet = share(view("magnet:?xt=urn:btih:abc"))
         assertEquals(Intent.ACTION_SEND to "magnet:?xt=urn:btih:abc", magnet.action to magnet.getStringExtra(Intent.EXTRA_TEXT))
-        val share = text("x")
-        assertTrue("a share goes on untouched", ForDownload.opened(share) === share)
+        @Suppress("DEPRECATION")
+        assertEquals(other, share(view("$other", "application/x-bittorrent")).getParcelableExtra<Uri>(Intent.EXTRA_STREAM))
+        val shared = text("https://example.org/a.iso")
+        assertTrue("a share goes on untouched", share(shared) === shared)
     }
 
     @Test
@@ -108,28 +117,69 @@ class ShareDownloadTest {
 
     private var colors: TetherColors by mutableStateOf(DarkColors)
 
+    private fun save(name: String, themes: List<Pair<String, TetherColors>> = listOf("dark" to DarkColors, "light" to LightColors)) {
+        for ((theme, its) in themes) {
+            colors = its
+            compose.waitForIdle()
+            captureScreenRoboImage("${System.getProperty("tether.shots")}/downloads-$name-$theme.png")
+        }
+    }
+
+    private var what: ForDownload by mutableStateOf(ForDownload.Link("https://example.org/images/ubuntu-26.04-desktop-amd64.iso"))
+
     @Test
-    fun the_question_reads_nothing_before_the_choice() {
+    fun the_question_has_two_answers_or_one() {
         val did = mutableListOf<String>()
+        var can by mutableStateOf(true)
+        var direction by mutableStateOf(LayoutDirection.Ltr)
         compose.setContent {
             TetherTheme(colors) {
-                Box(Modifier.fillMaxSize().background(LocalColors.current.window)) {
-                    ShareSheet(
-                        ForDownload.Link("https://example.org/images/ubuntu-26.04-desktop-amd64.iso"), "My-PC",
-                        { did += "download" }, { did += "clipboard" }, {},
-                    )
+                CompositionLocalProvider(LocalLayoutDirection provides direction) {
+                    Box(Modifier.fillMaxSize().background(LocalColors.current.window)) {
+                        ShareSheet(
+                            what, "My-PC", { did += "download"; Unit }.takeIf { can }, { did += "clipboard" }, {},
+                            why = whyText("off", "My-PC"),
+                        )
+                    }
                 }
             }
         }
-        for ((theme, its) in listOf("dark" to DarkColors, "light" to LightColors)) {
-            colors = its
-            compose.waitForIdle()
-            captureScreenRoboImage("${System.getProperty("tether.shots")}/downloads-share-$theme.png")
-        }
+        save("share", listOf("dark" to DarkColors, "light" to LightColors, "black" to BlackColors))
+        direction = LayoutDirection.Rtl
+        save("share-rtl")
+        direction = LayoutDirection.Ltr
+        can = false
+        what = ForDownload.Link("magnet:?xt=urn:btih:abc")
+        save("share-off")
+        compose.onNodeWithText("Downloads are switched off on My-PC.").assertExists()
+        compose.onNodeWithText("Download on My-PC").assertDoesNotExist()
+        what = ForDownload.Link("https://example.org/images/ubuntu-26.04-desktop-amd64.iso")
+        can = true
+        compose.waitForIdle()
         compose.onNodeWithText("example.org/images/ubuntu-26.04-desktop-amd64.iso").assertExists()
         compose.onNodeWithText("Download on My-PC").performClick()
         compose.onNodeWithText("Send to the clipboard").performClick()
         assertEquals(listOf("download", "clipboard"), did)
+    }
+
+    private fun question() = compose.setContent {
+        TetherTheme(colors) {
+            Box(Modifier.fillMaxSize().background(LocalColors.current.window)) { ShareSheet(what, "My-PC", {}, {}, {}) }
+        }
+    }
+
+    @Test
+    fun the_question_with_very_large_text() {
+        RuntimeEnvironment.setFontScale(2f)
+        question()
+        save("share-200")
+    }
+
+    @Test
+    @Config(qualifiers = "w1318dp-h824dp-xhdpi")
+    fun the_question_on_a_tablet() {
+        question()
+        save("share-tablet")
     }
 
     @Test
@@ -163,12 +213,19 @@ class ShareDownloadTest {
         assertTrue(Settings(compose.activity).prefs.value.tellDownloads)
         val asked = mutableListOf<Boolean>()
         var ui by mutableStateOf(songSettings(wanted = false, allowed = false))
-        compose.setContent { TetherTheme(colors) { SettingsScreen(ui, SettingsActions(tellDownloads = { asked += it })) } }
+        compose.setContent {
+            TetherTheme(colors) {
+                Box(Modifier.fillMaxSize().background(LocalColors.current.window)) {
+                    SettingsScreen(ui, SettingsActions(tellDownloads = { asked += it }))
+                }
+            }
+        }
         val row = compose.onNodeWithText("Tell me when a download finishes", substring = true)
         row.assertDoesNotExist()
         ui = ui.copy(tellDownloads = true)
         row.performScrollTo().assertIsOn().performClick()
         assertEquals(listOf(false), asked)
-        captureScreenRoboImage("${System.getProperty("tether.shots")}/downloads-settings-dark.png")
+        // The same look as the titles of the other groups.
+        save("settings", listOf("dark" to DarkColors, "light" to LightColors, "black" to BlackColors))
     }
 }

@@ -19,15 +19,19 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
@@ -52,6 +56,7 @@ import app.tether.phone.R
 import app.tether.phone.link.After
 import app.tether.phone.link.AfterAction
 import app.tether.phone.link.AfterPhase
+import app.tether.phone.link.AskedPassword
 import app.tether.phone.link.DeskUi
 import app.tether.phone.link.Download
 import app.tether.phone.link.DownloadAsk
@@ -62,6 +67,7 @@ import app.tether.phone.link.DownloadsDesk
 import app.tether.phone.link.DownloadsList
 import app.tether.phone.link.LinkUi
 import app.tether.phone.link.Phase
+import app.tether.phone.link.Refused
 import app.tether.phone.link.UnpackState
 import app.tether.phone.link.finishedOf
 import app.tether.phone.ui.BottomFade
@@ -84,6 +90,7 @@ import app.tether.phone.ui.theme.LocalColors
 import app.tether.phone.ui.theme.inter
 import app.tether.phone.ui.touchAround
 import androidx.compose.material3.Text
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 
 private val SIDES = 14.dp
@@ -93,6 +100,9 @@ private val SIDES = 14.dp
  * begin with its end.
  */
 internal fun figures(size: Float, weight: Int) = inter(size, weight).copy(textDirection = TextDirection.Content)
+
+/** So long something that did not work is told of. */
+private const val SAID_MS = 12_000L
 
 /** What the button "Add download" takes of the page. */
 private val ADD_HIGH = 58.dp
@@ -107,18 +117,25 @@ class DownloadsActions(
     /** Another sheet was opened. */
     val forget: () -> Unit = {},
     val add: () -> Unit = {},
+    /** What was refused has been on the screen for long enough. */
+    val said: (Refused) -> Unit = {},
 )
 
 /** The page Downloads. The PC is asked only while it is on the screen, the app is in front and the PC has downloads. */
 @Composable
 fun DownloadsTab(link: LinkUi, newDesk: () -> DownloadsDesk, newLook: () -> DownloadLook, back: () -> Unit) {
     val online = link.phase == Phase.Online && link.state != null
-    val may = online && link.state?.downloads != null
+    val may = online && link.state.downloads != null
     var desk by remember { mutableStateOf<DownloadsDesk?>(null) }
+    // The app is left to copy a password: back here, it is still asked for.
+    var asked by remember { mutableStateOf<AskedPassword?>(null) }
     LifecycleStartEffect(may) {
-        desk = if (may) newDesk().also { it.start() } else null
+        desk = if (may) newDesk().also { it.goOn(asked); it.start() } else null
         onStopOrDispose {
-            desk?.stop()
+            desk?.let {
+                asked = it.ui.value.asked
+                it.stop()
+            }
             desk = null
         }
     }
@@ -126,9 +143,8 @@ fun DownloadsTab(link: LinkUi, newDesk: () -> DownloadsDesk, newLook: () -> Down
     val nothing = remember { MutableStateFlow(DeskUi()) }
     val list by (desk?.list ?: none).collectAsState()
     val ui by (desk?.ui ?: nothing).collectAsState()
-    // Another number of finished ones: their pages are other ones too.
-    val finished = list?.takeIf { it.are == DownloadsAre.Listed && !it.more }?.finished
-    LaunchedEffect(desk, finished) { if (finished != null) desk?.reload() }
+    val told = list?.takeIf { it.are == DownloadsAre.Listed && !it.more }
+    LaunchedEffect(desk, told?.finished, told?.gone, told?.whole) { told?.let { desk?.heard(it) } }
     var adding by remember { mutableStateOf(false) }
     // A look needs a PC that is there; one that went away says so in the sheet.
     if (adding) AddDownloadSheet(link.pcName.ifBlank { "Your PC" }, newLook) { adding = false }
@@ -142,6 +158,7 @@ fun DownloadsTab(link: LinkUi, newDesk: () -> DownloadsDesk, newLook: () -> Down
             after = { desk?.after(it) },
             forget = { desk?.forget() },
             add = { adding = true },
+            said = { desk?.said(it) },
         ),
     )
 }
@@ -168,13 +185,21 @@ fun DownloadsScreen(
     Box(modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().padding(top = 6.dp)) {
             Header(pcName, online, actions.back)
-            if (list != null && quiet == null && list.after.phase == AfterPhase.Counting) {
+            // Also over an empty list: this is the only way here to stop it.
+            if (online && list?.are == DownloadsAre.Listed && list.after.phase == AfterPhase.Counting) {
                 Counting(list.after, pcName, ui.choosing) { actions.after(AfterAction.Nothing) }
             }
-            // An open sheet says it itself.
+            // The sheet of that download says it itself.
+            val refused = ui.refused?.takeIf { held == null || it.id != held }
+            if (refused != null) {
+                LaunchedEffect(refused) {
+                    delay(SAID_MS)
+                    actions.said(refused)
+                }
+            }
             val said = ui.stayed?.let {
                 (if (it.files == 1) "1 file stayed on $pcName. " else "${it.files} files stayed on $pcName. ") + whyText(it.why, pcName)
-            } ?: ui.why?.takeIf { held == null }?.let { whyText(it, pcName) }
+            } ?: refused?.let { whyText(it.why, pcName) }
             if (said != null) {
                 Label(
                     said, inter(13f, 550),
@@ -216,26 +241,50 @@ fun DownloadsScreen(
             }
         }
     }
-    Sheets(list, ui, pcName, held, choosing, actions) {
+    Sheets(list, ui, pcName, quiet?.title, held, choosing, actions) {
         held = null
         choosing = false
     }
 }
 
+private class LastRow(var row: Download? = null, var canKeep: Boolean = false)
+
 @Composable
 private fun Sheets(
-    list: DownloadsList?, ui: DeskUi, pc: String, held: String?, choosing: Boolean, actions: DownloadsActions, close: () -> Unit,
+    list: DownloadsList?, ui: DeskUi, pc: String,
+    /** What the page says instead of a list. */
+    quiet: String?,
+    held: String?, choosing: Boolean, actions: DownloadsActions, close: () -> Unit,
 ) {
+    /** The open one as it was last known. Without a list, as after a look at another app, its sheet waits. */
+    val last = remember { LastRow() }
     if (held == null && !choosing) return
-    val row = held?.let { id -> list?.rows?.get(id) ?: ui.finished.firstOrNull { it.id == id } }
+    val known = held?.let { id ->
+        // What was loaded before can still hold one that has left the list.
+        list?.rows?.get(id) ?: ui.finished.firstOrNull { it.id == id && list?.gone?.contains(id) != true }
+    }
+    val canKeep = list?.canKeep ?: last.canKeep
+    if (known != null) SideEffect {
+        last.row = known
+        last.canKeep = canKeep
+    }
+    // Everything unfinished is told at once; the finished ones come page by page.
+    val waits = held != null && (list == null || known == null && held !in list.gone && (list.more || !ui.loaded))
+    val row = known ?: last.row?.takeIf { waits && it.id == held }
+    val away = list != null && list.are != DownloadsAre.Listed
     // It is gone, or the list is.
-    if (list?.are != DownloadsAre.Listed || held != null && row == null) {
+    if (away || if (held != null) row == null else list == null) {
         LaunchedEffect(Unit) { close() }
         return
     }
     if (row != null) {
-        RowSheet(row, row.id in ui.busy, ui.why, ui.asked, pc, actions.act, close)
-    } else {
+        RowSheet(
+            row, waits || row.id in ui.busy, ui.refused?.takeIf { it.id == row.id }?.why, ui.asked, pc, actions.act, close,
+            // What the page behind it says.
+            waiting = quiet.takeIf { waits },
+            canKeep = canKeep,
+        )
+    } else if (list != null) {
         Sheet(onDismiss = close) {
             AfterContent(list.after, pc) {
                 actions.after(it)
@@ -340,7 +389,10 @@ private fun ActiveRow(row: Download, busy: Boolean, act: (Download, DownloadAsk)
             // While it unpacks there is nothing to do with it.
             Modifier.clickable(enabled = !row.unpacking, onClickLabel = "Open") { open(row) }
                 .padding(start = 14.dp, end = 9.dp, top = 9.dp, bottom = 9.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Arrangement.spacedBy(12.dp),
+            // Beside several lines the button stands with the name.
+            if (large) Alignment.Top else Alignment.CenterVertically,
+        ) {
             Column(Modifier.weight(1f)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Name(row, Modifier.weight(1f, fill = false))
@@ -357,7 +409,7 @@ private fun ActiveRow(row: Download, busy: Boolean, act: (Download, DownloadAsk)
                     buildAnnotatedString {
                         withStyle(first) { append(word) }
                         if (word.isNotEmpty() && rest.isNotEmpty()) append(" · ")
-                        append(rest)
+                        append(if (large) unbroken(rest) else rest)
                     },
                     color = colors.muted, style = figures(12f, 450),
                 )
@@ -413,7 +465,8 @@ private fun FinishedRow(row: Download, busy: Boolean, open: (Download) -> Unit) 
     ) {
         Column(Modifier.weight(1f)) {
             Name(row)
-            Label(doneText(row), figures(12f, 450), Modifier.padding(top = 1.dp), colors.muted)
+            val about = doneText(row)
+            Label(if (LocalDensity.current.fontScale > 1.3f) unbroken(about) else about, figures(12f, 450), Modifier.padding(top = 1.dp), colors.muted)
         }
         Glyph(R.drawable.ic_chevron, 18.dp, colors.muted)
     }
@@ -470,9 +523,10 @@ private fun Counting(after: After, pc: String, pressed: Boolean, cancel: () -> U
 @Composable
 private fun QuietPage(quiet: Quiet, start: () -> Unit, modifier: Modifier) {
     val colors = LocalColors.current
-    Column(
-        modifier.fillMaxWidth().padding(horizontal = 40.dp).padding(bottom = LocalBottomCover.current),
-        Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
+    // Above the middle, as the eye looks for it; it scrolls when very large text does not fit.
+    Box(modifier.fillMaxWidth().padding(bottom = LocalBottomCover.current), BiasAlignment(0f, -0.6f)) { Column(
+        Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 40.dp),
+        Arrangement.spacedBy(6.dp),
         Alignment.CenterHorizontally,
     ) {
         Label(
@@ -484,5 +538,5 @@ private fun QuietPage(quiet: Quiet, start: () -> Unit, modifier: Modifier) {
                 Label("Start it", inter(15f, 700))
             }
         }
-    }
+    } }
 }

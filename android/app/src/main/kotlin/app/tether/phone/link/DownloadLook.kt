@@ -2,6 +2,8 @@ package app.tether.phone.link
 
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 import kotlin.concurrent.thread
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -13,7 +15,9 @@ data class Ticks(val all: Boolean = true, val other: Set<Int> = emptySet()) {
     operator fun contains(n: Int) = (n in other) != all
     fun turned(n: Int) = copy(other = if (n in other) other - n else other + n)
     fun count(files: Int) = if (all) files - other.size else other.size
-    fun list(files: Int): List<Int>? = if (all && other.isEmpty()) null else (0 until files).filter { it in this }
+
+    /** The numbers of the ticked ones, which the PC gives from 0 on without gaps; `null`: all of them. */
+    fun list(files: Int): List<Int>? = if (count(files) == files) null else (0 until files).filter { it in this }
 }
 
 enum class LookStep { Link, Looking, Ready, Added }
@@ -30,6 +34,9 @@ data class LookUi(
     val adding: Boolean = false,
     /** Why it did not work: a code. */
     val why: String? = null,
+    /** So many of what was wanted could not be added, and so many were. */
+    val missing: Int = 0,
+    val added: Int = 0,
 ) {
     /** Bytes of the ticked files; `null` when that is not known. */
     val ticked: Long?
@@ -47,13 +54,19 @@ data class LookUi(
  * One look at a link or a torrent, on a connection of its own: the look belongs to it, so [stop] ends both.
  * The link itself is not kept here.
  */
-class DownloadLook(private val port: DownloadsPort, private val minuteMs: Long = 60_000) {
+class DownloadLook(
+    private val port: DownloadsPort,
+    private val minuteMs: Long = 60_000,
+    /** A PC that says at once that it knows nothing new is asked no more often. */
+    private val soonMs: Long = 1_000,
+) {
     private val _ui = MutableStateFlow(LookUi())
     val ui: StateFlow<LookUi> = _ui.asStateFlow()
 
     private sealed interface Do {
         class Look(val begin: (DownloadsLine) -> Answer<DownloadAnswer>) : Do
         data object More : Do
+        data object Back : Do
         data object Add : Do
         data object Stop : Do
     }
@@ -63,11 +76,25 @@ class DownloadLook(private val port: DownloadsPort, private val minuteMs: Long =
     @Volatile private var line: DownloadsLine? = null
     private var started = false
 
-    /** The app is in front: only then the PC is reminded that somebody still looks at what it found. */
+    /**
+     * The app is in front. Otherwise the PC is asked nothing more, and after two minutes it has forgotten the
+     * look: then it is over here too, and its connection is closed.
+     */
     @Volatile var seen = true
+        set(value) {
+            // Back again: the PC is told at once, or its two minutes could run out before the next reminder.
+            if (value && !field) todo += Do.Back
+            field = value
+            wake()
+        }
 
-    // Only the working thread uses it.
+    private val lock = ReentrantLock()
+    private val changed = lock.newCondition()
+
+    // Only the working thread uses these.
     private var look: String? = null
+    /** A page of files the PC had no time for. */
+    private var again: Int? = null
 
     fun link(link: String) = begin { it.ask(DownloadAsk.look(link)) }
 
@@ -117,30 +144,60 @@ class DownloadLook(private val port: DownloadsPort, private val minuteMs: Long =
     fun stop() {
         stopped = true
         todo += Do.Stop
+        wake()
         line?.let { runCatching { it.cut() } }
+    }
+
+    private fun wake() = lock.withLock { changed.signalAll() }
+
+    /** Waits for [ms] at most; `true` as soon as [met]. */
+    private fun until(ms: Long, met: () -> Boolean): Boolean = lock.withLock {
+        var left = TimeUnit.MILLISECONDS.toNanos(ms)
+        while (!met()) {
+            if (left <= 0) return false
+            left = changed.awaitNanos(left)
+        }
+        true
     }
 
     private fun drop() {
         line?.let { runCatching { it.cut() } }
         line = null
         look = null
+        again = null
     }
 
     private fun back(why: String) {
         look = null
+        again = null
         _ui.value = LookUi(why = why)
     }
 
+    /** Nobody has looked for so long that the PC has forgotten it. */
+    private fun forgotten() {
+        drop()
+        back("no_such_look")
+    }
+
     private fun work() {
+        var unseen = 0
         while (!stopped) {
             try {
-                when (val next = todo.poll(minuteMs, TimeUnit.MILLISECONDS)) {
+                val page = again
+                val next = todo.poll(if (page != null && seen) soonMs else minuteMs, TimeUnit.MILLISECONDS)
+                if (next != null || seen) unseen = 0
+                when (next) {
                     is Do.Look -> look(next.begin)
                     Do.More -> page((_ui.value.found?.page ?: continue) + 1)
+                    Do.Back -> if (look != null) page(again ?: 1)
                     Do.Add -> add()
                     Do.Stop -> break
-                    // The PC forgets it after two.
-                    null -> if (seen && look != null) page(1)
+                    null -> when {
+                        look == null -> {}
+                        seen -> page(page ?: 1)
+                        // The PC forgets it after two.
+                        ++unseen >= 2 -> forgotten()
+                    }
                 }
             } catch (e: InterruptedException) {
                 break
@@ -166,8 +223,13 @@ class DownloadLook(private val port: DownloadsPort, private val minuteMs: Long =
         ((said as? Answer.Ok)?.value as? DownloadAnswer.Look)?.let { begun ->
             look = begun.look
             do {
+                if (!until(minuteMs * 2) { seen || stopped }) return forgotten()
+                if (stopped) return
+                val asked = System.nanoTime()
                 said = on.ask(DownloadAsk.lookResult(begun.look, 1, WAIT_SECONDS))
-            } while (!stopped && (said as? Answer.Ok)?.value == DownloadAnswer.Looking)
+                val looking = (said as? Answer.Ok)?.value == DownloadAnswer.Looking
+                if (looking) until(soonMs - (System.nanoTime() - asked) / 1_000_000) { stopped }
+            } while (looking && !stopped)
         }
         if (!stopped) show(said, more = false)
     }
@@ -176,7 +238,21 @@ class DownloadLook(private val port: DownloadsPort, private val minuteMs: Long =
     private fun page(page: Int) {
         val on = line ?: return
         val said = on.ask(DownloadAsk.lookResult(look ?: return, page, 0))
-        if (stopped || page == 1 && (said as? Answer.Ok)?.value is DownloadAnswer.Ready) return
+        if (stopped) return
+        val answer = (said as? Answer.Ok)?.value
+        // Refused for now: what was found and ticked stays, and the page is asked for again.
+        if (answer is DownloadAnswer.No && answer.why != "no_such_look") {
+            if (page > 1) {
+                again = page
+                _ui.update { it.copy(why = answer.why) }
+            }
+            return
+        }
+        if (page == 1 && answer is DownloadAnswer.Ready) return
+        if (again != null) {
+            again = null
+            _ui.update { it.copy(why = null) }
+        }
         show(said, more = true)
     }
 
@@ -187,7 +263,8 @@ class DownloadLook(private val port: DownloadsPort, private val minuteMs: Long =
                 it.copy(
                     step = LookStep.Ready,
                     found = answer.copy(files = (before + answer.files).distinctBy { file -> file.n }),
-                    folder = it.folder ?: answer.folders.firstOrNull()?.n,
+                    // One chosen that is no longer offered is not swapped for another one unasked.
+                    folder = (if (more) it.folder else answer.folders.firstOrNull()?.n)?.takeIf { n -> answer.folders.any { f -> f.n == n } },
                 )
             }
             is DownloadAnswer.LookFailed -> back(answer.why)
@@ -207,22 +284,33 @@ class DownloadLook(private val port: DownloadsPort, private val minuteMs: Long =
         // One file alone is not asked about, and all of them are not counted up.
         val said = on.ask(DownloadAsk.download(look ?: return, now.folder ?: return, now.ticks.list(found.count)))
         when (val answer = (said as? Answer.Ok)?.value) {
-            is DownloadAnswer.Added -> {
-                look = null
-                _ui.update { it.copy(step = LookStep.Added, adding = false) }
-            }
+            is DownloadAnswer.Added -> added(answer)
             // The look stays, except when it is the look that is gone.
-            is DownloadAnswer.No ->
-                if (answer.why == "no_such_look") back(answer.why) else _ui.update { it.copy(adding = false, why = answer.why) }
+            is DownloadAnswer.No -> when (answer.why) {
+                "no_such_look" -> back(answer.why)
+                // No error: the PC goes on with it, and the list shows what comes of it.
+                "still_working" -> added(DownloadAnswer.Added(emptyList(), 0))
+                else -> _ui.update { it.copy(adding = false, why = answer.why) }
+            }
             null -> {
                 drop()
-                back(NO_ANSWER)
+                // It may have been added all the same: a second try without a look at the list could add it twice.
+                back(MAYBE_ADDED)
             }
             else -> _ui.update { it.copy(adding = false, why = "unknown") }
         }
     }
 
+    private fun added(answer: DownloadAnswer.Added) {
+        look = null
+        again = null
+        _ui.update { it.copy(step = LookStep.Added, adding = false, why = null, missing = answer.missing, added = answer.ids.size) }
+    }
+
     companion object {
+        /** Not a code of the PC's: it did not say what became of "Download". */
+        const val MAYBE_ADDED = "maybe_added"
+
         private const val WAIT_SECONDS = 20
         private const val NO_ANSWER = "no_answer"
         private const val LINK_BYTES = 8 * 1024

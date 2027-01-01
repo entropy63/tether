@@ -57,7 +57,14 @@ internal class FakeDownloads : DownloadsPort {
     private inner class Line(val number: Long) : DownloadsLine {
         private fun <T> next(from: LinkedBlockingQueue<Answer<T>>): Answer<T> {
             val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(20)
-            while (number !in cut && System.nanoTime() < end) from.poll(5, TimeUnit.MILLISECONDS)?.let { return it }
+            while (System.nanoTime() < end) {
+                // One that is cut takes no answer away from the line after it.
+                synchronized(cut) {
+                    if (number in cut) return Answer.Error(LinkCode.Unreachable)
+                    from.poll()?.let { return it }
+                }
+                Thread.sleep(2)
+            }
             return Answer.Error(LinkCode.Unreachable)
         }
         override fun wait(secs: Int, seen: Long): Answer<DownloadsNow?> {
@@ -79,7 +86,7 @@ internal class FakeDownloads : DownloadsPort {
             return next(answers)
         }
         override fun cut() {
-            cut += number
+            synchronized(cut) { cut += number }
         }
     }
 }
@@ -154,6 +161,18 @@ class DownloadsLinkTest {
     }
 
     @Test
+    fun a_file_can_be_kept_only_while_the_pc_says_so() {
+        fun told(more: String) = (DownloadAnswers.now("""{"ok":{"rev":5,"is":"list"$more}}""") as Answer.Ok).value!!
+        assertEquals(
+            listOf(false, true, false, false, false),
+            listOf("", ""","can_keep":true""", ""","can_keep":false""", ""","can_keep":"yes"""", ""","after":{"can_keep":true}""").map { told(it).canKeep },
+        )
+        val able = DownloadsList.NOTHING.with(told(""","can_keep":true"""))
+        assertTrue(able.canKeep)
+        assertEquals(false, able.with(told("")).canKeep)
+    }
+
+    @Test
     fun the_card_is_read() {
         assertEquals(
             Answer.Ok(DownloadsCard(20, DownloadsAre.Listed, false, 2, 1, 1, 0, 0, 43, 22544384, 3)),
@@ -220,6 +239,7 @@ class DownloadsLinkTest {
                 """{"do":"remove","id":"x"}""",
                 """{"do":"remove_file","id":"x"}""",
                 """{"do":"cancel","id":"x"}""",
+                """{"do":"cancel","id":"x","keep":true}""",
                 """{"do":"finished","page":1}""",
                 """{"do":"look","link":"https://example.org/a\"b"}""",
                 """{"do":"look_result","look":"a3","page":1,"secs":20}""",
@@ -436,6 +456,21 @@ class DownloadsLinkTest {
         assertTrue(pc.cards.isEmpty() && pc.asks.isEmpty())
     }
 
+    /** A PC that answers at once and has nothing new, as one might while its downloads are switched off. */
+    @Test
+    fun answers_that_bring_nothing_do_not_make_a_wait_spin() {
+        val list = DownloadsFeed(pc, longArrayOf(20), gapMs = 1, soonMs = 50).also { feeds += it::stop }
+        val card = DownloadsCardFeed(pc, longArrayOf(20), gapMs = 1, soonMs = 50).also { feeds += it::stop }
+        repeat(200) {
+            pc.lists += Answer.Ok(if (it % 2 == 0) null else DownloadsNow(it.toLong(), DownloadsAre.Off, more = true))
+            pc.cardAnswers += Answer.Ok(if (it % 2 == 0) null else DownloadsCard(it.toLong(), DownloadsAre.Off))
+        }
+        list.start()
+        card.start()
+        Thread.sleep(500)
+        assertTrue("${pc.waits.size} and ${pc.cards.size}", pc.waits.size in 2..11 && pc.cards.size in 2..11)
+    }
+
     @Test
     fun home_asks_only_for_the_card() {
         val feed = DownloadsCardFeed(pc, longArrayOf(20), gapMs = 1).also { feeds += it::stop }
@@ -457,7 +492,8 @@ class DownloadsLinkTest {
 
         val ASKS = listOf(
             DownloadAsk.Start, DownloadAsk.pause("x"), DownloadAsk.goOn("x"), DownloadAsk.tryAgain("x"),
-            DownloadAsk.remove("x"), DownloadAsk.removeFile("x"), DownloadAsk.cancel("x"), DownloadAsk.finished(1),
+            DownloadAsk.remove("x"), DownloadAsk.removeFile("x"), DownloadAsk.cancel("x"), DownloadAsk.cancelAndKeep("x"),
+            DownloadAsk.finished(1),
             DownloadAsk.look("https://example.org/a\"b"), DownloadAsk.lookResult("a3", 1, 20), DownloadAsk.lookStop("a3"),
             DownloadAsk.download("a3", 0, listOf(0, 1, 3)), DownloadAsk.download("a3", 2),
             DownloadAsk.unpack("x", false), DownloadAsk.unpack("x", true, "tulip"), DownloadAsk.after(AfterAction.ShutDown),

@@ -142,6 +142,8 @@ data class DownloadsNow(
     /** `null`: not told. */
     val finished: Int? = null,
     val after: After? = null,
+    /** An unfinished one can leave the list and what has arrived stays. */
+    val canKeep: Boolean = false,
 ) {
     override fun toString() = "DownloadsNow"
 }
@@ -157,6 +159,12 @@ data class DownloadsList(
     val after: After = After(),
     /** The rest of the same answer is on its way. */
     val more: Boolean = false,
+    /** What has left the list since it was last told whole. */
+    val gone: Set<String> = emptySet(),
+    /** How often it was told whole. */
+    val whole: Int = 0,
+    /** As the last answer with a list had it: without the word for it, it cannot. */
+    val canKeep: Boolean = false,
 ) {
     /** The newest first. */
     val sorted: List<Download> get() = rows.values.sortedWith(NEWEST)
@@ -177,11 +185,16 @@ data class DownloadsList(
             finished = now.finished ?: finished,
             after = now.after ?: after,
             more = now.more,
+            gone = (if (now.full) emptySet() else gone - now.rows.mapTo(mutableSetOf()) { it.id }) + now.gone,
+            whole = if (now.full) whole + 1 else whole,
+            canKeep = now.canKeep,
         )
     }
 
+    fun without(id: String) = copy(rows = rows - id, gone = gone + id)
+
     /** One row as an answer to an action has it. */
-    fun with(row: Download): DownloadsList = copy(rows = rows + (row.id to row))
+    fun with(row: Download): DownloadsList = copy(rows = rows + (row.id to row), gone = gone - row.id)
 
     override fun toString() = "DownloadsList"
 
@@ -259,6 +272,8 @@ class DownloadAsk private constructor(
     private val more: JsonObject,
     /** Only for unpacking: whether the archive goes afterwards. */
     val unpacks: Boolean? = null,
+    /** What has arrived is to stay. */
+    val keeps: Boolean = false,
 ) {
     fun json(): String = buildJsonObject {
         put("do", what)
@@ -278,7 +293,18 @@ class DownloadAsk private constructor(
         fun tryAgain(id: String) = of("try_again", id)
         fun remove(id: String) = of("remove", id)
         fun removeFile(id: String) = of("remove_file", id)
+        /** What has arrived goes to the Recycle Bin. */
         fun cancel(id: String) = of("cancel", id)
+
+        /** What has arrived stays on the disk. Only for a PC that says it can ([DownloadsList.canKeep]). */
+        fun cancelAndKeep(id: String) = DownloadAsk(
+            "cancel",
+            buildJsonObject {
+                put("id", id)
+                put("keep", true)
+            },
+            keeps = true,
+        )
         fun finished(page: Int) = DownloadAsk("finished", buildJsonObject { put("page", page) })
         fun look(link: String) = DownloadAsk("look", buildJsonObject { put("link", link) })
         fun lookResult(look: String, page: Int, secs: Int) = DownloadAsk(

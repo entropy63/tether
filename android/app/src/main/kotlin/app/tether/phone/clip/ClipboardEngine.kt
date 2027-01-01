@@ -454,10 +454,10 @@ class ClipboardEngine(
         return Read.Taken
     }
 
-    /** What another app shared to Tether; `false` if there is nothing in it to keep. */
     /** The guard for whatever another app hands over. */
     fun mayRead(uri: Uri): Boolean = intake.mayRead(uri)
 
+    /** What another app shared to Tether; `false` if there is nothing in it to keep. */
     fun share(intent: Intent, release: () -> Unit): Boolean {
         // Another app's intent may hold anything.
         val parts = runCatching { Reading.parts(intent, intake::mayRead) }.getOrNull() ?: return false

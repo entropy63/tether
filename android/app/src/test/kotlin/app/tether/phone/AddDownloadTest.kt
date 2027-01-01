@@ -7,16 +7,19 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.LayoutDirection
 import app.tether.phone.link.Answer
 import app.tether.phone.link.DownloadAnswer
 import app.tether.phone.link.DownloadLook
@@ -30,6 +33,7 @@ import app.tether.phone.ui.Sheet
 import app.tether.phone.ui.downloads.AddActions
 import app.tether.phone.ui.downloads.AddContent
 import app.tether.phone.ui.downloads.AddDownloadSheet
+import app.tether.phone.ui.downloads.missingText
 import app.tether.phone.ui.downloads.whyText
 import app.tether.phone.ui.theme.DarkColors
 import app.tether.phone.ui.theme.LightColors
@@ -141,23 +145,145 @@ class AddDownloadTest {
             says(DownloadAnswer.Look("a3"), maps)
             until("found") { quick.ui.value.step == LookStep.Ready }
             quick.turn(1)
-            says(maps, maps)
-            until("reminded") { pc.asks.count { it.endsWith("\"secs\":0}") } >= 2 }
+            // The PC has no time now: that says nothing about the look.
+            says(maps, DownloadAnswer.No("busy"), maps)
+            until("reminded") { pc.asks.count { it.endsWith("\"secs\":0}") } >= 4 }
             assertTrue("what was ticked stays", 1 !in quick.ui.value.ticks)
-            quick.seen = false
-            says(maps, maps, maps)
-            Thread.sleep(60)
-            val asked = pc.asks.size
-            Thread.sleep(150)
-            assertEquals(asked, pc.asks.size)
-            // It was away for too long.
-            pc.answers.clear()
-            quick.seen = true
             says(DownloadAnswer.No("no_such_look"))
             until("it is over") { quick.ui.value.why == "no_such_look" }
         } finally {
             quick.stop()
         }
+    }
+
+    /** As long as the PC keeps a look that nobody asks about: two minutes. */
+    @Test
+    fun a_look_goes_on_after_a_short_absence_and_ends_with_a_long_one() {
+        val away = DownloadLook(pc, minuteMs = 400, soonMs = 1)
+        try {
+            away.link("magnet:?xt=urn:btih:abc")
+            says(DownloadAnswer.Look("a3"))
+            until("it looks") { pc.asks.size == 2 }
+            away.seen = false
+            says(DownloadAnswer.Looking)
+            Thread.sleep(100)
+            assertEquals("nobody looks, nothing is asked", 2, pc.asks.size)
+            away.seen = true
+            until("back in time") { pc.asks.size == 3 }
+            away.seen = false
+            says(DownloadAnswer.Looking)
+            until("too long") { away.ui.value.why == "no_such_look" && away.ui.value.step == LookStep.Link }
+            assertEquals(3, pc.asks.size)
+            assertEquals("its connection is closed", listOf(1L), pc.cut.toList())
+            // The same with something found.
+            away.seen = true
+            away.link("https://example.org/a.zip")
+            says(DownloadAnswer.Look("b"), maps)
+            until("found") { away.ui.value.step == LookStep.Ready }
+            away.seen = false
+            until("too long again") { away.ui.value.why == "no_such_look" && 2L in pc.cut }
+            assertEquals(5, pc.asks.size)
+        } finally {
+            away.stop()
+        }
+    }
+
+    /** The next reminder alone could come after the two minutes are over. */
+    @Test
+    fun back_from_another_app_the_pc_is_told_at_once() {
+        val away = DownloadLook(pc, minuteMs = 60_000, soonMs = 1)
+        try {
+            away.link("https://example.org/a.zip")
+            says(DownloadAnswer.Look("a3"), maps)
+            until("found") { away.ui.value.step == LookStep.Ready }
+            away.seen = false
+            says(maps)
+            away.seen = true
+            until("told") { pc.asks.size == 3 }
+            assertEquals(pc.asks[1].replace("20}", "0}"), pc.asks.last())
+            away.seen = true
+            Thread.sleep(50)
+            assertEquals("nothing was left", 3, pc.asks.size)
+        } finally {
+            away.stop()
+        }
+    }
+
+    @Test
+    fun a_pc_that_says_at_once_that_it_is_still_looking_is_not_asked_in_a_loop() {
+        val slow = DownloadLook(pc, soonMs = 50)
+        try {
+            says(DownloadAnswer.Look("a3"), *Array(200) { DownloadAnswer.Looking })
+            slow.link("magnet:?xt=urn:btih:abc")
+            Thread.sleep(500)
+            assertTrue("${pc.asks.size}", pc.asks.size in 2..12)
+        } finally {
+            slow.stop()
+        }
+    }
+
+    @Test
+    fun a_page_of_files_the_pc_has_no_time_for_comes_later_and_costs_no_ticks() {
+        val many = DownloadLook(pc, soonMs = 10)
+        try {
+            val one = maps.copy(count = 150, pages = 2, files = (0..99).map { LookFile(it, "$it", "", 1) })
+            many.link("https://example.org/many")
+            says(DownloadAnswer.Look("m"), one)
+            until("found") { many.ui.value.step == LookStep.Ready }
+            many.turn(7)
+            many.more()
+            says(DownloadAnswer.No("busy"))
+            until("said") { many.ui.value.why == "busy" }
+            assertEquals(LookStep.Ready, many.ui.value.step)
+            assertTrue(7 !in many.ui.value.ticks && many.ui.value.found!!.files.size == 100)
+            says(one.copy(page = 2, files = (100..149).map { LookFile(it, "$it", "", 1) }))
+            until("there after all") { many.ui.value.found!!.files.size == 150 && many.ui.value.why == null }
+            assertTrue(7 !in many.ui.value.ticks)
+        } finally {
+            many.stop()
+        }
+    }
+
+    private fun found() {
+        look.link("https://example.org/a.zip")
+        says(DownloadAnswer.Look("a3"), maps)
+        until("found") { look.ui.value.step == LookStep.Ready }
+    }
+
+    @Test
+    fun still_working_on_it_is_no_error() {
+        found()
+        look.download()
+        says(DownloadAnswer.No("still_working"))
+        until("added") { look.ui.value.step == LookStep.Added }
+        assertNull(look.ui.value.why)
+        assertEquals("""{"do":"download","look":"a3","folder":0}""", pc.asks.last())
+    }
+
+    @Test
+    fun without_an_answer_it_may_have_been_added() {
+        found()
+        look.download()
+        pc.answers += Answer.Error(LinkCode.Unreachable)
+        until("said") { look.ui.value.step == LookStep.Link && look.ui.value.why == DownloadLook.MAYBE_ADDED }
+        assertTrue("may have been added" in whyText(look.ui.value.why, "My-PC"))
+    }
+
+    @Test
+    fun what_could_not_be_added_is_told_of() {
+        assertEquals("2 of 5 could not be added", missingText(2, 5))
+        assertEquals("This could not be added", missingText(1, 1))
+        var closed = 0
+        var told = 0
+        compose.setContent { TetherTheme(DarkColors) { AddDownloadSheet("My-PC", { look }, added = { told++ }) { closed++ } } }
+        found()
+        look.download()
+        says(DownloadAnswer.Added(listOf("a", "b", "c"), 2))
+        until("told") { runCatching { compose.onNodeWithText("2 of 5 could not be added").assertExists() }.isSuccess }
+        compose.onNodeWithText("The rest is being downloaded on My-PC.").assertExists()
+        assertEquals("it stays until it was read", 0 to 0, closed to told)
+        compose.onNodeWithText("Close").performClick()
+        assertEquals(1 to 0, closed to told)
     }
 
     @Test
@@ -170,6 +296,12 @@ class AddDownloadTest {
         says(one.copy(page = 2, files = (100..199).map { LookFile(it, "$it", "", 1) }))
         until("the second page") { look.ui.value.found!!.files.size == 200 }
         assertEquals("""{"do":"look_result","look":"m","page":2,"secs":0}""", pc.asks.last())
+        // The folder that was chosen is gone on the PC: no other one is taken in its place unasked.
+        look.folder(1)
+        look.more()
+        says(one.copy(page = 3, files = (200..249).map { LookFile(it, "$it", "", 1) }, folders = folders.filter { it.n != 1 }))
+        until("the third page") { look.ui.value.found!!.files.size == 250 }
+        assertNull(look.ui.value.folder)
     }
 
     @Test
@@ -177,6 +309,8 @@ class AddDownloadTest {
         assertNull(Ticks().list(200_000))
         assertEquals(listOf(0, 2), Ticks().turned(1).list(3))
         assertEquals(Ticks(), Ticks().turned(1).turned(1))
+        // Ticked one by one until none is left out: all of them.
+        assertNull(Ticks(all = false).turned(0).turned(1).list(2))
         assertEquals(listOf(1), Ticks(all = false).turned(1).list(3))
         assertEquals(0, Ticks(all = false).count(5))
         assertEquals(maps.size!! - files[3].size!!, LookUi(LookStep.Ready, maps, Ticks().turned(3)).ticked)
@@ -217,16 +351,16 @@ class AddDownloadTest {
     private var colors: TetherColors by mutableStateOf(DarkColors)
     private val did = mutableListOf<Any>()
 
-    private fun sheet() = compose.setContent {
+    private fun sheet(direction: LayoutDirection = LayoutDirection.Ltr) = compose.setContent {
         TetherTheme(colors) {
-            Box(Modifier.fillMaxSize().background(LocalColors.current.window)) {
+            CompositionLocalProvider(LocalLayoutDirection provides direction) { Box(Modifier.fillMaxSize().background(LocalColors.current.window)) {
                 Sheet({}) {
                     AddContent(
                         ui, TextFieldState("https://example.org/files/holiday-video.zip"), "My-PC",
                         AddActions(turn = { did += it }, folder = { did += "folder $it" }, download = { did += "download" }),
                     )
                 }
-            }
+            } }
         }
     }
 
@@ -246,6 +380,12 @@ class AddDownloadTest {
         compose.waitForIdle()
         compose.onNodeWithTag("go").assertDoesNotExist()
         save("add-no-folder")
+        ui = LookUi(LookStep.Added, maps, missing = 2, added = 3)
+        save("add-missing")
+        ui = LookUi(LookStep.Added, plain, missing = 1)
+        compose.waitForIdle()
+        compose.onNodeWithText("This could not be added").assertExists()
+        save("add-missing-one")
     }
 
     @Test
@@ -256,8 +396,11 @@ class AddDownloadTest {
         save("add-failed")
         compose.mainClock.autoAdvance = false
         ui = LookUi(LookStep.Looking)
-        compose.mainClock.advanceTimeBy(500)
-        captureScreenRoboImage("${System.getProperty("tether.shots")}/downloads-add-wait-light.png")
+        for ((theme, its) in listOf("dark" to DarkColors, "light" to LightColors)) {
+            colors = its
+            compose.mainClock.advanceTimeBy(500)
+            captureScreenRoboImage("${System.getProperty("tether.shots")}/downloads-add-wait-$theme.png")
+        }
         ui = LookUi(LookStep.Ready, plain, folder = 1)
         compose.mainClock.advanceTimeBy(500)
         compose.mainClock.autoAdvance = true
@@ -280,6 +423,17 @@ class AddDownloadTest {
         ui = LookUi(LookStep.Ready, maps, Ticks().turned(3), folder = 0)
         sheet()
         save("add-torrent-200")
+        ui = LookUi(why = "not_found")
+        save("add-failed-200")
+    }
+
+    @Test
+    fun from_right_to_left() {
+        ui = LookUi(LookStep.Ready, maps, Ticks().turned(3), folder = 0)
+        sheet(LayoutDirection.Rtl)
+        save("add-torrent-rtl")
+        ui = LookUi()
+        save("add-link-rtl")
     }
 
     @Test

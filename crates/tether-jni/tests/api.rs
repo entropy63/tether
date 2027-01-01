@@ -78,8 +78,14 @@ impl Handler for Fake {
         _: &dyn Fn() -> bool,
     ) -> Option<Option<DownloadsNow>> {
         let row = Download { id: "id-1".into(), name: "رحلة.mp4".into(), ..Download::default() };
-        let now =
-            DownloadsNow { rev: 7, is: DownloadsAre::List, full: true, rows: vec![row], ..DownloadsNow::default() };
+        let now = DownloadsNow {
+            rev: 7,
+            is: DownloadsAre::List,
+            full: true,
+            rows: vec![row],
+            can_keep: true,
+            ..DownloadsNow::default()
+        };
         Some((seen != 7).then_some(now))
     }
     fn downloads_card(
@@ -95,6 +101,9 @@ impl Handler for Fake {
         self.1.lock().unwrap().push(format!("{ask:?}"));
         Some(match ask {
             DownloadsAsk::LookTorrent { .. } => DownloadsAnswer::Look { look: "a3f5".into() },
+            DownloadsAsk::Cancel { keep, .. } => {
+                DownloadsAnswer::Removed { moved: u32::from(!keep), stayed: 0, why: None, folder_stays: false }
+            }
             _ => DownloadsAnswer::Ok,
         })
     }
@@ -259,7 +268,7 @@ fn the_downloads_as_the_phone_reads_them() {
 
     assert_eq!(
         parse(api::downloads_wait(handle, 5, 0)),
-        json!({"ok": {"rev": 7, "is": "list", "full": true, "finished": 0, "rows": [
+        json!({"ok": {"rev": 7, "is": "list", "full": true, "finished": 0, "can_keep": true, "rows": [
             {"id": "id-1", "name": "رحلة.mp4", "state": "unknown", "done": 0, "added": 0}]}})
     );
     assert_eq!(parse(api::downloads_wait(handle, 5, 7)), json!({ "ok": null }));
@@ -272,6 +281,9 @@ fn the_downloads_as_the_phone_reads_them() {
     let done = json!({ "ok": { "is": "ok" } });
     assert_eq!(parse(api::downloads(handle, r#"{"do":"pause","id":"id-1"}"#)), done);
     assert_eq!(parse(api::downloads(handle, r#"{"do":"download","look":"a3f5","folder":0,"files":[0,2]}"#)), done);
+    let removed = |moved: u32| json!({ "ok": { "is": "removed", "moved": moved, "stayed": 0, "folder_stays": false } });
+    assert_eq!(parse(api::downloads(handle, r#"{"do":"cancel","id":"id-1","keep":true}"#)), removed(0));
+    assert_eq!(parse(api::downloads(handle, r#"{"do":"cancel","id":"id-1"}"#)), removed(1));
     let no = |why: &str| json!({ "ok": { "is": "no", "why": why } });
     assert_eq!(parse(api::downloads(handle, r#"{"do":"look","link":"file:///C:/x"}"#)), no("bad_link"));
     assert_eq!(parse(api::downloads(handle, r#"{"do":"run","path":"C:/x"}"#)), no("unknown_action"));

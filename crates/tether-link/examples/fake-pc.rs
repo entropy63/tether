@@ -30,8 +30,9 @@
 //! at its end (or with "web") to a web page, one with "many" to 250 files. A magnet link and any
 //! torrent file lead to five files, and a magnet with "nobody" in it to nothing, for ever. While
 //! there is a file `<folder>/downloads-off` the switch on the PC is off, with `downloads-no` the
-//! download manager is not found, with `downloads-closed` it does not let Tether in, and with `downloads-stopped` it does not run until the phone
-//! starts it, which takes three seconds.
+//! download manager is not found, with `downloads-closed` it does not let Tether in, and with
+//! `downloads-stopped` it does not run until the phone starts it, which takes three seconds. With
+//! `downloads-no-keep` it is an older one, which cannot remove a download and keep what has arrived.
 //!
 //! A paired phone can add another device. Only one code is open at a time, so while there is a
 //! file `<folder>/no-code` it shows none of its own.

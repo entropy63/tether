@@ -3,11 +3,11 @@ package app.tether.phone.ui.downloads
 import android.content.ClipboardManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -102,7 +102,8 @@ fun AddDownloadSheet(
         onStopOrDispose { look.seen = false }
     }
     val ui by look.ui.collectAsState()
-    if (ui.step == LookStep.Added) {
+    // What could not be added is told of first.
+    if (ui.step == LookStep.Added && ui.missing == 0) {
         LaunchedEffect(Unit) {
             added()
             close()
@@ -129,8 +130,22 @@ fun ColumnScope.AddContent(ui: LookUi, field: TextFieldState, pc: String, action
     when (ui.step) {
         LookStep.Link -> LinkStep(ui.why, field, pc, actions)
         LookStep.Looking -> Looking(pc, actions.close)
-        LookStep.Ready, LookStep.Added -> Found(ui, pc, actions)
+        LookStep.Ready -> Found(ui, pc, actions)
+        LookStep.Added -> if (ui.missing > 0) Missing(ui, pc, actions.close) else Found(ui, pc, actions)
     }
+}
+
+/** The PC has begun, and not with everything. */
+@Composable
+private fun Missing(ui: LookUi, pc: String, close: () -> Unit) {
+    Label(
+        missingText(ui.missing, ui.missing + ui.added), inter(20f, 700), Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+    )
+    Label(
+        if (ui.added == 0) "Nothing is being downloaded. Gopeed Custom on $pc may say why." else "The rest is being downloaded on $pc.",
+        inter(14f, 450, 1.4f), Modifier.padding(top = 6.dp), LocalColors.current.muted,
+    )
+    Buttons(close, cancel = "Close")
 }
 
 @Composable
@@ -173,9 +188,10 @@ private fun LinkStep(why: String?, field: TextFieldState, pc: String, actions: A
                             Modifier.heightIn(min = 48.dp), radius = 10.dp,
                         ) { Label("Paste", inter(13.5f, 650)) }
                     } else {
-                        Button({ field.clearText() }, Modifier.size(48.dp), radius = 10.dp, padding = PaddingValues(0.dp)) {
-                            Glyph(R.drawable.ic_close, 18.dp, description = "Clear")
-                        }
+                        Box(
+                            Modifier.size(48.dp).clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button) { field.clearText() },
+                            Alignment.Center,
+                        ) { Glyph(R.drawable.ic_close, 18.dp, description = "Clear") }
                     }
                 }
             },
@@ -186,7 +202,7 @@ private fun LinkStep(why: String?, field: TextFieldState, pc: String, actions: A
             Modifier.padding(top = 8.dp).semantics { liveRegion = LiveRegionMode.Polite },
             if (problem != null) colors.danger else colors.muted,
         )
-        Buttons(actions.close, "Check link", null, field.text.isNotBlank(), ::check)
+        Buttons(actions.close, "Check link", enabled = field.text.isNotBlank(), onGo = ::check)
     }
 }
 
@@ -237,7 +253,7 @@ private fun Found(ui: LookUi, pc: String, actions: AddActions) {
         )
     }
     val some = found.count == 0 || ui.ticks.count(found.count) > 0
-    Buttons(actions.close, "Download", R.drawable.ic_download, some && ui.folder != null && !ui.adding, actions.download)
+    Buttons(actions.close, "Download", R.drawable.ic_download, some && ui.folder != null && !ui.adding, onGo = actions.download)
 }
 
 /** Very large text: two things no longer fit beside each other. */
@@ -318,7 +334,13 @@ private fun FileRow(file: LookFile, on: Boolean, turn: () -> Unit) {
 
 /** What was shared can be downloaded on the PC, or go to the clipboard as everything else does. */
 @Composable
-fun ShareSheet(what: ForDownload, pcName: String, download: () -> Unit, clipboard: () -> Unit, close: () -> Unit) {
+fun ShareSheet(
+    what: ForDownload, pcName: String,
+    /** `null`: this PC shows no downloads now, and [why] says so. */
+    download: (() -> Unit)?,
+    clipboard: () -> Unit, close: () -> Unit,
+    why: String = "",
+) {
     Sheet(onDismiss = close) {
         val (title, about) = when (what) {
             is ForDownload.Link -> "Send link to $pcName" to what.shown
@@ -326,14 +348,18 @@ fun ShareSheet(what: ForDownload, pcName: String, download: () -> Unit, clipboar
         }
         Label(title, inter(20f, 700))
         Text(
-            about, Modifier.padding(top = 6.dp, bottom = 18.dp), LocalColors.current.muted,
-            style = inter(13f, 450).copy(textDirection = TextDirection.Content), maxLines = 2, overflow = TextOverflow.Ellipsis,
+            about, Modifier.padding(top = 6.dp, bottom = if (download != null) 18.dp else 6.dp), LocalColors.current.muted,
+            style = inter(13f, 450).copy(textDirection = TextDirection.Content), maxLines = 4, overflow = TextOverflow.Ellipsis,
         )
-        Button(download, Modifier.fillMaxWidth().heightIn(min = 48.dp), ButtonKind.Primary, radius = 14.dp) {
-            Glyph(R.drawable.ic_download, 20.dp)
-            Label("Download on $pcName", inter(15f, 700))
+        if (download != null) {
+            Button(download, Modifier.padding(bottom = 10.dp).fillMaxWidth().heightIn(min = 48.dp), ButtonKind.Primary, radius = 14.dp) {
+                Glyph(R.drawable.ic_download, 20.dp)
+                Label("Download on $pcName", inter(15f, 700))
+            }
+        } else {
+            Label(why, inter(13f, 550), Modifier.padding(bottom = 18.dp))
         }
-        Button(clipboard, Modifier.padding(top = 10.dp).fillMaxWidth().heightIn(min = 48.dp), radius = 14.dp) {
+        Button(clipboard, Modifier.fillMaxWidth().heightIn(min = 48.dp), radius = 14.dp) {
             Glyph(R.drawable.ic_clipboard, 20.dp)
             Label("Send to the clipboard", inter(15f, 700))
         }
@@ -342,9 +368,11 @@ fun ShareSheet(what: ForDownload, pcName: String, download: () -> Unit, clipboar
 
 /** "Cancel", and beside it what goes on. */
 @Composable
-private fun Buttons(close: () -> Unit, go: String? = null, icon: Int? = null, enabled: Boolean = true, onGo: () -> Unit = {}) {
-    val cancel: @Composable (Modifier) -> Unit = { at ->
-        Button(close, at.heightIn(min = 48.dp), radius = 14.dp) { Label("Cancel", inter(15f, 700)) }
+private fun Buttons(
+    close: () -> Unit, go: String? = null, icon: Int? = null, enabled: Boolean = true, cancel: String = "Cancel", onGo: () -> Unit = {},
+) {
+    val no: @Composable (Modifier) -> Unit = { at ->
+        Button(close, at.heightIn(min = 48.dp), radius = 14.dp) { Label(cancel, inter(15f, 700)) }
     }
     val goOn: @Composable (Modifier) -> Unit = { at ->
         Button(
@@ -358,11 +386,11 @@ private fun Buttons(close: () -> Unit, go: String? = null, icon: Int? = null, en
     if (big()) {
         Column(Modifier.padding(top = 20.dp), Arrangement.spacedBy(10.dp)) {
             if (go != null) goOn(Modifier.fillMaxWidth())
-            cancel(Modifier.fillMaxWidth())
+            no(Modifier.fillMaxWidth())
         }
     } else {
         Row(Modifier.padding(top = 20.dp), Arrangement.spacedBy(10.dp)) {
-            cancel(Modifier.weight(1f))
+            no(Modifier.weight(1f))
             if (go != null) goOn(Modifier.weight(1f))
         }
     }
