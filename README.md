@@ -2,7 +2,7 @@
 
 One app for the PC and the phone. This repository holds both.
 
-## What works now (PC 0.14.0, phone 0.11.0)
+## What works now (PC 0.17.0, phone and tablet 0.14.0)
 
 - Icon near the clock with a small menu, one copy at a time, optional start with Windows.
 - Phone audio: the PC plays the phone's sound over Bluetooth, connects by itself at
@@ -28,6 +28,11 @@ One app for the PC and the phone. This repository holds both.
 - Claude on the same PC can use Tether as a tool: sound, apps, screens, lights and the phone, and
   with a switch of its own each also power and the clipboard history. Off until you allow it; see
   "Tether for Claude" below.
+- Up to eight phones and tablets on one PC. A new one can be added from a phone that is paired.
+- The song that plays, with its picture, on Home of the phone and in the small window at the PC's clock. Stats with the
+  last minute. Home on the phone can be arranged: move, resize, remove and add back its boxes.
+- Optional, off at first, each with Windows' administrator question: windows that run as
+  administrator controlled from the phone, and the processor's temperature (needs the driver PawnIO).
 - Settings window. The theme follows Windows, or is Dark, Black or Light.
 
 ## Tether for Claude
