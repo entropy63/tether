@@ -190,6 +190,7 @@ impl Now {
         }
         self.count_down();
         self.tell();
+        self.board.keeps(!there("downloads-no-keep"));
     }
 
     /// The PC would sleep now; this one only begins anew.
@@ -328,10 +329,11 @@ impl Now {
                 }
                 removed(1)
             }
-            DownloadsAsk::Cancel { id } => {
+            DownloadsAsk::Cancel { keep: true, .. } if !self.board.can_keep() => Err(Why::Unsupported),
+            DownloadsAsk::Cancel { id, keep } => {
                 self.row(&id, |r| r.state != Finished)?;
                 self.off_the_list(&id);
-                removed(1)
+                removed(u32::from(!keep))
             }
             DownloadsAsk::Finished { page } => {
                 let mut all: Vec<Download> = self.rows.iter().filter(|r| r.state == Finished).cloned().collect();

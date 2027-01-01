@@ -5,6 +5,7 @@
 //! here, and anything that does not fit ends the connection. Nothing here prints a name, a link
 //! or a password.
 
+use std::collections::hash_map::{Entry, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -12,7 +13,7 @@ use std::time::{Duration, Instant};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
 use tether_link::downloads::{
-    self, After, AfterAction, AfterPhase, Download, DownloadState, UnpackState, Unpacking, Why,
+    self, After, AfterAction, AfterPhase, Download, DownloadState, UnpackState, Unpacking, Why, FILES_PAGE,
 };
 use zeroize::Zeroizing;
 
@@ -73,7 +74,9 @@ pub trait Gopeed: Send + Sync + 'static {
 
 /// Whether two paths are the same program, as Windows sees it.
 pub fn is_same(a: &Path, b: &Path) -> bool {
-    a == b || a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
+    let (one, other) = (a.to_string_lossy(), b.to_string_lossy());
+    // Both ways: the sign for Kelvin becomes a "k" in small letters, and is another one on a disk.
+    a == b || one.to_lowercase() == other.to_lowercase() && one.to_uppercase() == other.to_uppercase()
 }
 
 /// One question. What is `None` is left out: it refuses what does not belong to an action.
@@ -89,6 +92,9 @@ pub(crate) struct Question<'a> {
     pub since: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub id: Option<&'a str>,
+    /// Only ever `true`, and only to one that says it can: see [`List::can_keep`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub keep: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub page: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -116,6 +122,11 @@ impl Question<'_> {
         let texts: usize = texts.iter().flatten().map(|t| t.len() * 6).sum();
         512 + texts + self.torrent.map_or(0, str::len) + self.files.map_or(0, |f| f.len() * 11)
     }
+}
+
+/// What is left of the time for several questions.
+pub(crate) fn left(until: Instant) -> Duration {
+    until.saturating_duration_since(Instant::now())
 }
 
 /// Why a question has no answer.
@@ -324,6 +335,8 @@ struct TheirList {
     finished: u32,
     #[serde(default)]
     after: TheirAfter,
+    #[serde(default, rename = "canKeep")]
+    can_keep: bool,
 }
 
 /// All that is new since a place in its list.
@@ -336,15 +349,19 @@ pub(crate) struct List {
     pub gone: Vec<String>,
     pub finished: u32,
     pub after: After,
+    /// It can take one that is not finished off the list and keep what has arrived. An older one
+    /// does not say so.
+    pub can_keep: bool,
 }
 
-/// Read what is new since `place`, all parts of it.
+/// Read what is new since `place`, all parts of it, which may take `most` together.
 pub(crate) fn list(line: &mut Line, place: Option<&(String, u64)>, most: Duration) -> Result<List, No> {
+    let until = Instant::now() + most;
     let mut news = List::default();
     let mut place = place.cloned();
     for _ in 0..PARTS {
         let (run, since) = (place.as_ref().map(|p| p.0.as_str()), place.as_ref().map(|p| p.1));
-        let part: TheirList = line.ask(Question { what: "list", run, since, ..Default::default() }, most)?;
+        let part: TheirList = line.ask(Question { what: "list", run, since, ..Default::default() }, left(until))?;
         if part.full {
             // Also when it was started anew in the middle.
             news = List { full: true, ..List::default() };
@@ -352,7 +369,7 @@ pub(crate) fn list(line: &mut Line, place: Option<&(String, u64)>, most: Duratio
         news.rows.extend(ours(part.rows));
         news.gone.extend(part.gone);
         news.place = (part.run, part.counter);
-        (news.finished, news.after) = (part.finished, part.after.ours());
+        (news.finished, news.after, news.can_keep) = (part.finished, part.after.ours(), part.can_keep);
         if !part.more {
             return Ok(news);
         }
@@ -379,15 +396,16 @@ pub(crate) fn finished(line: &mut Line, page: u32, most: Duration) -> Result<dow
     Ok(downloads::FinishedPage { page, pages, count, rows: ours(rows) })
 }
 
-/// Look for a download from the beginning. `None`: it has none with this id, or it is one that
-/// finished very long ago.
+/// Look for a download from the beginning, for no longer than `most`. `None`: it has none with this
+/// id, or it is one that finished very long ago.
 pub(crate) fn find(line: &mut Line, id: &str, most: Duration) -> Result<Option<Download>, No> {
+    let until = Instant::now() + most;
     let known = list(line, None, most)?.rows.into_iter().rfind(|r| r.id == id);
     if known.is_some() {
         return Ok(known);
     }
     for page in 1..=PAGES {
-        let page = finished(line, page, most)?;
+        let page = finished(line, page, left(until))?;
         if let Some(row) = page.rows.into_iter().find(|r| r.id == id) {
             return Ok(Some(row));
         }
@@ -464,29 +482,69 @@ struct TheirFound {
 pub(crate) enum Looked {
     Looking,
     Failed(Why),
-    Ready(downloads::Found),
+    /// With its own numbers for the files of this page.
+    Ready(downloads::Found, Vec<u32>),
 }
 
 pub(crate) fn look_result(line: &mut Line, look: &str, page: u32, most: Duration) -> Result<Looked, No> {
-    let question = Question { what: "look-result", look: Some(look), page: Some(page.max(1)), ..Default::default() };
+    let page = page.max(1);
+    let question = Question { what: "look-result", look: Some(look), page: Some(page), ..Default::default() };
     let found: TheirFound = line.ask(question, most)?;
-    let file = |f: TheirFile| downloads::FoundFile { n: f.n, name: f.name, folder: f.folder, size: f.size };
+    // The phone is promised the numbers from 0 to the last, without gaps: the place in the list.
+    let begins = (page as usize - 1).saturating_mul(FILES_PAGE);
+    let theirs = found.files.iter().map(|f| f.n).collect();
+    let here = (found.count as usize).saturating_sub(begins).min(FILES_PAGE);
+    let file = |(at, f): (usize, TheirFile)| downloads::FoundFile {
+        n: (begins + at) as u32,
+        name: f.name,
+        folder: f.folder,
+        size: f.size,
+    };
     Ok(match found.state.as_str() {
         "looking" => Looked::Looking,
         "failed" => Looked::Failed(found.why.map_or(Why::Unknown, |w| w.code.0)),
-        "ready" => Looked::Ready(downloads::Found {
-            name: found.name,
-            size: found.size,
-            torrent: found.torrent,
-            web_page: found.web_page,
-            count: found.count,
-            page: found.page,
-            pages: found.pages,
-            files: found.files.into_iter().map(file).collect(),
-            folders: found.folders.into_iter().map(|f| downloads::Folder { n: f.n, name: f.name }).collect(),
-        }),
+        // With one too few or too many nobody knows which is which.
+        "ready" if found.files.len() != here => return Err(No::Silent),
+        "ready" => {
+            let found = downloads::Found {
+                name: found.name,
+                size: found.size,
+                torrent: found.torrent,
+                web_page: found.web_page,
+                count: found.count,
+                page: found.page,
+                pages: found.pages,
+                files: found.files.into_iter().enumerate().map(file).collect(),
+                folders: found.folders.into_iter().map(|f| downloads::Folder { n: f.n, name: f.name }).collect(),
+            };
+            Looked::Ready(found, theirs)
+        }
         _ => return Err(No::Silent),
     })
+}
+
+/// Its own numbers for the files at these `places`. `known` has those of the pages that a phone has
+/// looked at; the other pages are asked for.
+pub(crate) fn numbers(
+    line: &mut Line,
+    look: &str,
+    places: &[u32],
+    known: &mut HashMap<u32, Vec<u32>>,
+    until: Instant,
+) -> Result<Vec<u32>, No> {
+    let mut number = |place: &u32| {
+        let (page, at) = (place / FILES_PAGE as u32 + 1, *place as usize % FILES_PAGE);
+        let theirs = match known.entry(page) {
+            Entry::Occupied(known) => known.into_mut(),
+            Entry::Vacant(new) => match look_result(line, look, page, left(until))? {
+                Looked::Ready(_, theirs) => new.insert(theirs),
+                Looked::Failed(why) => return Err(No::Why(why)),
+                Looked::Looking => return Err(No::Why(Why::NotReady)),
+            },
+        };
+        theirs.get(at).copied().ok_or(No::Why(Why::BadFiles))
+    };
+    places.iter().map(&mut number).collect()
 }
 
 #[derive(Deserialize)]
@@ -522,4 +580,20 @@ pub(crate) fn after(line: &mut Line, action: AfterAction, most: Duration) -> Res
     };
     let question = Question { what: "after", action: Some(action), ..Default::default() };
     line.ask::<OneAfter>(question, most).map(|a| a.after.ours())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_path_is_the_same_only_if_windows_says_so() {
+        let same = |a: &str, b: &str| is_same(Path::new(a), Path::new(b));
+        assert!(same(r"C:\Desktop\Gopeed.exe", r"c:\DESKTOP\gopeed.EXE"));
+        assert!(same(r"C:\Übung\مجلد\a.exe", r"c:\übung\مجلد\A.EXE"));
+        // Letters that only look alike, or are one in another writing: other folders on a disk.
+        assert!(!same(r"C:\Desktop\a.exe", "C:\\Des\u{212a}top\\a.exe"));
+        assert!(!same(r"C:\Files\a.exe", "C:\\F\u{131}les\\a.exe"));
+        assert!(!same(r"C:\Strasse\a.exe", r"C:\Straße\a.exe"));
+    }
 }

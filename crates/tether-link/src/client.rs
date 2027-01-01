@@ -45,9 +45,11 @@ const REPLY_TIMEOUT: Duration = Duration::from_secs(8);
 const SHAPE_TIMEOUT: Duration = Duration::from_secs(25);
 /// Pairing waits for a person at the PC, who has a minute.
 const PAIR_TIMEOUT: Duration = Duration::from_secs(75);
-/// Downloads: what the download manager does at once, and what it may take a minute for.
-const DOWNLOADS_TIMEOUT: Duration = Duration::from_secs(30);
-const DOWNLOADS_SLOW: Duration = Duration::from_secs(75);
+/// Downloads: what the download manager does at once, and what it may take a minute for. Longer than
+/// the PC needs at most (22 and 62 seconds, and up to 13 for its turn and a look at the list before), so
+/// that a phone is not told "not reachable" of something that is being done.
+const DOWNLOADS_TIMEOUT: Duration = Duration::from_secs(40);
+const DOWNLOADS_SLOW: Duration = Duration::from_secs(80);
 const DISCOVERY_WAIT: Duration = Duration::from_millis(1500);
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]

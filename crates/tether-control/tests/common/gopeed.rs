@@ -48,6 +48,13 @@ pub struct Door {
     /// What was started.
     pub started: Vec<PathBuf>,
     pub mood: Mood,
+    /// So long each answer takes.
+    pub slow: Duration,
+    /// Its list never comes to an end.
+    pub endless: bool,
+    /// It can take an unfinished one off the list and keep what has arrived. `false`: one of before,
+    /// which does not say anything of it.
+    pub can_keep: bool,
     /// Every question that was asked, and how often the pipe was opened.
     pub asked: Vec<Value>,
     pub opened: u32,
@@ -88,6 +95,9 @@ impl Default for Pretend {
             start: Ok(()),
             started: Vec::new(),
             mood: Mood::Fine,
+            slow: Duration::ZERO,
+            endless: false,
+            can_keep: true,
             asked: Vec::new(),
             opened: 0,
             lines: (0, 0),
@@ -174,13 +184,17 @@ impl Door {
             .chain(self.gone.iter().filter(|g| !full && g.1 > from).map(|(id, rev)| (*rev, Err(id))))
             .collect();
         news.sort_by_key(|n| n.0);
-        let more = news.len() > self.part;
+        let more = news.len() > self.part || self.endless;
         news.truncate(self.part);
-        let counter = if more { news.last().unwrap().0 } else { self.counter };
+        let counter = news.last().filter(|_| more).map_or(self.counter, |n| n.0);
         let rows: Vec<&Value> = news.iter().filter_map(|n| n.1.ok()).collect();
         let gone: Vec<&String> = news.iter().filter_map(|n| n.1.err()).collect();
-        json!({ "run": run, "counter": counter, "full": full, "more": more, "rows": rows, "gone": gone,
-            "finished": self.finished().len(), "after": self.after })
+        let mut list = json!({ "run": run, "counter": counter, "full": full, "more": more, "rows": rows, "gone": gone,
+            "finished": self.finished().len(), "after": self.after });
+        if self.can_keep {
+            list["canKeep"] = true.into();
+        }
+        list
     }
 
     /// What the door says to one question, without what is around it.
@@ -206,9 +220,17 @@ impl Door {
             "pause" => to(self, "paused"),
             "go-on" | "try-again" => to(self, "downloading"),
             "remove" | "remove-file" | "cancel" => {
+                // A field that it does not know.
+                if question.get("keep").is_some() && !self.can_keep {
+                    return Err("bad-request");
+                }
                 self.row(&id).ok_or("no-such")?;
                 self.take(&id);
-                Ok(if what == "remove" { json!({}) } else { json!({ "moved": 1, "stayed": 0, "folderStays": false }) })
+                Ok(if what == "remove" || question["keep"] == true {
+                    json!({})
+                } else {
+                    json!({ "moved": 1, "stayed": 0, "folderStays": false })
+                })
             }
             "look" => {
                 self.made += 1;
@@ -216,7 +238,16 @@ impl Door {
                 self.looks.insert(look.clone(), question.clone());
                 Ok(json!({ "look": look }))
             }
-            "look-result" if self.looks.contains_key(&look) => Ok(self.look.clone()),
+            "look-result" if self.looks.contains_key(&look) => {
+                let mut found = self.look.clone();
+                if let Some(files) = found["files"].as_array().filter(|f| f.len() > 100) {
+                    let page = question["page"].as_u64().unwrap_or(1) as usize;
+                    let shown: Vec<Value> = files.iter().skip((page - 1) * 100).take(100).cloned().collect();
+                    (found["page"], found["pages"]) = (page.into(), files.len().div_ceil(100).into());
+                    found["files"] = shown.into();
+                }
+                Ok(found)
+            }
             "look-stop" => self.looks.remove(&look).map(|_| json!({})).ok_or("no-such-look"),
             "download" => {
                 self.looks.remove(&look).ok_or("no-such-look")?;
@@ -250,6 +281,8 @@ struct Pipe {
     run: u32,
     asks: Vec<u8>,
     says: Vec<u8>,
+    /// When it says it.
+    at: Instant,
     closed: bool,
 }
 
@@ -282,6 +315,7 @@ impl Stream for Pipe {
             return false;
         }
         self.asks.extend(bytes);
+        self.at = Instant::now() + self.door.door().slow;
         while let Some(end) = self.asks.iter().position(|b| *b == b'\n') {
             let line: Vec<u8> = self.asks.drain(..=end).collect();
             let question: Value = serde_json::from_slice(&line).unwrap();
@@ -320,7 +354,7 @@ impl Stream for Pipe {
                 room.fill(b'a');
                 return Some(room.len());
             }
-            if !self.says.is_empty() {
+            if !self.says.is_empty() && Instant::now() >= self.at {
                 let length = room.len().min(self.says.len());
                 room[..length].copy_from_slice(&self.says[..length]);
                 self.says.drain(..length);
@@ -363,7 +397,14 @@ impl Gopeed for Pretend {
         door.lines.1 = door.lines.1.max(door.lines.0);
         let run = door.run;
         drop(door);
-        Ok(Box::new(Pipe { door: self.clone(), run, asks: Vec::new(), says: Vec::new(), closed: false }))
+        Ok(Box::new(Pipe {
+            door: self.clone(),
+            run,
+            asks: Vec::new(),
+            says: Vec::new(),
+            at: Instant::now(),
+            closed: false,
+        }))
     }
     fn behind(&self) -> Option<PathBuf> {
         let door = self.door();

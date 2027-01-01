@@ -54,10 +54,12 @@ there is something the phone does not have, at most about once a second, or `{"o
 {"ok":{"rev":1798672000000318,"is":"list","full":true,"finished":250,
  "rows":[{"id":"V1StGXR8_Z5jdHi6B-myT","name":"مسلسل","state":"downloading","size":734003200,
           "done":104857600,"speed":5242880,"files":12,"torrent":true,"added":1798362000000}],
- "after":{"can":true,"action":"nothing","phase":"off","seconds":0,"paused":0,"failed":false}}}
+ "after":{"can":true,"action":"nothing","phase":"off","seconds":0,"paused":0,"failed":false},
+ "can_keep":true}}
 
 {"ok":{"rev":1798672000000321,"is":"list","gone":["4f90d13a42bKwQ2mXn7Lp"],"finished":249,
- "after":{"can":true,"action":"nothing","phase":"off","seconds":0,"paused":0,"failed":false}}}
+ "after":{"can":true,"action":"nothing","phase":"off","seconds":0,"paused":0,"failed":false},
+ "can_keep":true}}
 {"ok":{"rev":1798672000000322,"is":"not_running","finished":0}}
 {"ok":{"rev":1798672000000323,"is":"not_running","starting":true,"finished":0}}
 {"ok":null}
@@ -74,10 +76,14 @@ there is something the phone does not have, at most about once a second, or `{"o
 | `gone` | ids that are not in the list any more. One the phone never knew may be among them. Missing when there are none |
 | `finished` | how many finished ones there are in all. Without a list it is 0 and means nothing |
 | `after` | what happens when all finish. Always all of it, and missing without a list |
+| `can_keep` | `true`: an unfinished download can be removed and keep what has arrived, see "Removing an unfinished download". It is in every answer with a list, changed or not, so the last answer counts. Missing means `false`: an older Gopeed Custom, or not known |
 
 - With `full`, `rows` has all that are not finished, and the finished ones that still upload or
   unpack. The other finished ones are on the pages of `finished`. Later, a download that has just
   finished comes once more as a row with the state `finished`.
+- A `finished` row can come at any time without `full`, also one that finished long ago: in the parts
+  after a `more`, or when something about it has changed. It belongs to the finished ones, whether it
+  was known or not, and says nothing about having finished just now: `waitNews` does.
 - The order of the rows means nothing: sort by `added`.
 - When `finished` changes, the pages have changed: load them again if they are on the screen.
 - It may go on being asked with `off`, `not_running` and the others: it costs nothing and tells
@@ -146,7 +152,8 @@ that has not changed.
 | `{"do":"try_again","id":"…"}` | `failed`, `downloading` | the same |
 | `{"do":"remove","id":"…"}` | `finished`, not while it unpacks | `{"is":"removed","moved":0,"stayed":0,"folder_stays":false}`. The file stays on the PC |
 | `{"do":"remove_file","id":"…"}` | the same | `{"is":"removed","moved":1,"stayed":0,"folder_stays":false}`. Ask the person first |
-| `{"do":"cancel","id":"…"}` | everything that is not `finished`, also `failed` | the same. Ask the person first |
+| `{"do":"cancel","id":"…"}` | everything that is not `finished`, also `failed` | the same. What has arrived goes to the Recycle Bin. Ask the person first |
+| `{"do":"cancel","id":"…","keep":true}` | the same, and only while the list says `can_keep` | `{"is":"removed","moved":0,"stayed":0,"folder_stays":false}`. What has arrived stays on the PC, untouched |
 | `{"do":"finished","page":1}` | | a page, see below |
 | `{"do":"look","link":"https://…"}` | `http`, `https`, `magnet`; at most 8 KB | `{"is":"look","look":"a3f5c0d1e2b49786"}` |
 | `{"do":"look_result","look":"…","page":1,"secs":20}` | | see below |
@@ -160,8 +167,7 @@ file's name, and nothing for all downloads at once.
 
 `removed`: `moved` files are in the Recycle Bin, `stayed` files are still on the disk, `why` says why
 for the first of these; `folder_stays`: its own folder is still there. It is off the list in every
-case, also when files stayed. So there is no way to take an **unfinished** download off the list and
-keep what has arrived.
+case, also when files stayed.
 
 `still_working`: it goes on, and the list shows what comes of it.
 
@@ -171,6 +177,19 @@ keep what has arrived.
 
 50 on a page, the newest first. A page beyond the last has no rows. Rows move to other pages when
 something finishes or is removed: drop doubles by `id`.
+
+### Removing an unfinished download
+
+| `can_keep` of the last list | Show |
+| --- | --- |
+| `true` | two entries: "Remove from the list" (`cancel` with `"keep":true`) and "Delete the file too" (`cancel` without `keep`) |
+| missing or `false` | one: "Cancel download" (`cancel` without `keep`). It deletes what has arrived, so say that |
+
+**Never send `keep` unless the last list said `can_keep`.** A PC from before this field does not know
+`keep`, reads a plain `cancel` and deletes the file. A PC that knows it refuses with `unsupported` when
+Gopeed Custom cannot do it or nobody knows yet, and does nothing at all: it never makes a `cancel`
+without `keep` of it. `can_keep` can change while the page is open, when Gopeed Custom is replaced by an
+older or a newer one. `keep` left out is `false`, so an older phone cancels as before.
 
 ### Adding a download
 
@@ -190,8 +209,17 @@ something finishes or is removed: drop doubles by `id`.
    100 files on a page; ask for the others with `page`. `web_page` `true`: the server sent a web page,
    often to sign in at, and not the file. `folders`: six at most; none: a folder has to be set in
    Gopeed Custom first. `size` is missing when not known, `folder` when there is none; `name` can be empty.
+
+   **The `n` of the files are 0 to `count` - 1, without gaps, in the order of the list**: the page `p`
+   begins with `100 * (p - 1)`. The PC promises that, whatever numbers Gopeed Custom has. So files of
+   pages that were never loaded can be picked too, as with "all but this one". The `n` of the folders
+   promise nothing: send only one that was shown.
 4. `download` with the `n` of a folder and the `n` of the files; without `files`: all. After that the
    look is used up. When it is refused, the look stays.
+5. `{"is":"added","ids":["…"],"missing":0}`. Nearly always one id. A link can lead to several files that
+   each become a download; `missing` is how many of those could not be added, and the others are in the
+   list. Above 0, tell the person, with `missing` of `missing` + the number of `ids`: "2 of 5 could not
+   be added". If none could be added it is not `added` but `no`, with the reason.
 
 **A look belongs to the connection (`handle`) it was begun on.** All of these calls go over that one,
 and when it ends, the PC gives the look up: closing the sheet is `look_stop` or `close(handle)`,
@@ -281,7 +309,10 @@ stop it, is written at its top.
   A number of 200,000 or more is not `bad_files`: it gives `{"error":"invalid"}`.
 - An action that a newer phone knows and this PC does not is `unknown_action`, and the connection
   goes on.
-- The frame that held a password is wiped after use, on both sides.
+- Everything of Tether's own that held a password is wiped after use, on both sides: the message, the
+  text taken out of it, and the question to Gopeed Custom. What cannot be wiped: the phone's `String`
+  and what Android copies of it, and, when `"`, `\` or `/` in it had to be escaped, the place where the
+  JSON reader puts such a text together.
 
 ## What is fixed, and what may still change
 

@@ -41,8 +41,9 @@ const INVITE_IDLE: Duration = Duration::from_secs(8);
 /// address. Paired phones are counted apart, so strangers cannot take their place.
 const MAX_WAITING: usize = 24;
 const MAX_WAITING_PER_ADDRESS: usize = 4;
-/// A phone holds separate connections for commands, input, waiting and transfers.
-const MAX_PER_PHONE: usize = 14;
+/// A phone holds separate connections for commands, input, waiting and transfers: up to 14 with the
+/// downloads open. The others are room for those that a change of the network left dead.
+const MAX_PER_PHONE: usize = 20;
 
 /// Runs a step while the phone cannot be removed. `false`: it is not paired any more, and the
 /// step did not run.
@@ -136,7 +137,7 @@ pub trait Handler: Send + Sync + 'static {
     }
     /// As [`Handler::wait_ring`] and, with `paused`, [`Handler::wait_ring_or_audio`], but
     /// also return as soon as a download has finished since `downloads`, the last
-    /// [`DownloadsDone::mark`].
+    /// [`DownloadsDone::mark`]. `gone` as for [`Handler::media_wait`].
     fn wait_news(
         &self,
         phone: Fingerprint,
@@ -144,6 +145,7 @@ pub trait Handler: Send + Sync + 'static {
         paused: Option<bool>,
         _downloads: u64,
         timeout: Duration,
+        _gone: &dyn Fn() -> bool,
     ) -> Option<News> {
         let heard = match paused {
             Some(paused) => self.wait_ring_or_audio(phone, seen, paused, timeout),
@@ -719,7 +721,10 @@ fn serve(stream: TcpStream, config: Arc<ServerConfig>, shared: &Shared, id: u64)
                         let timeout = Duration::from_secs(u64::from(secs.min(MAX_WAIT_SECS)));
                         let heard = |(ring, paused)| News { ring, paused, downloads: None };
                         let answer = match (downloads, paused) {
-                            (Some(mark), paused) => shared.handler.wait_news(phone, seen, paused, mark, timeout),
+                            (Some(mark), paused) => {
+                                let gone = || tls.sock.gone();
+                                shared.handler.wait_news(phone, seen, paused, mark, timeout, &gone)
+                            }
                             (None, Some(paused)) => {
                                 shared.handler.wait_ring_or_audio(phone, seen, paused, timeout).map(heard)
                             }

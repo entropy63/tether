@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::json;
-use tether_link::client::{self, LinkError};
+use tether_link::client::{self, LinkError, PcRecord};
 use tether_link::downloads::*;
 use tether_link::server::News;
 use tether_link::types::{Request, Response};
@@ -39,7 +39,15 @@ impl Handler for Pc {
     fn wait_ring_or_audio(&self, _: Fingerprint, _: u64, _: bool, _: Duration) -> Option<(Option<u64>, Option<bool>)> {
         Some((Some(4), Some(false)))
     }
-    fn wait_news(&self, _: Fingerprint, _: u64, paused: Option<bool>, mark: u64, _: Duration) -> Option<News> {
+    fn wait_news(
+        &self,
+        _: Fingerprint,
+        _: u64,
+        paused: Option<bool>,
+        mark: u64,
+        _: Duration,
+        _: &dyn Fn() -> bool,
+    ) -> Option<News> {
         Some(News { ring: None, paused, downloads: Some(DownloadsDone { mark: mark + 1, count: 1 }) })
     }
     fn downloads_wait(
@@ -107,6 +115,11 @@ impl Handler for Pc {
 }
 
 fn connected(pc: Pc) -> (Arc<Pc>, Session, Server, tempfile::TempDir) {
+    let (pc, phone, record, server, dir) = paired(pc);
+    (pc, Session::open(&phone, &record).unwrap(), server, dir)
+}
+
+fn paired(pc: Pc) -> (Arc<Pc>, Identity, PcRecord, Server, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let pc = Arc::new(pc);
     let store = Arc::new(Mutex::new(PhoneStore::load(dir.path().join("phones.json"))));
@@ -115,7 +128,7 @@ fn connected(pc: Pc) -> (Arc<Pc>, Session, Server, tempfile::TempDir) {
     let phone = Identity::generate().unwrap();
     let code = server.open_pairing(vec![Ipv4Addr::LOCALHOST]).unwrap();
     let record = client::pair(&phone, &code.to_text(), "Phone").unwrap();
-    (pc, Session::open(&phone, &record).unwrap(), server, dir)
+    (pc, phone, record, server, dir)
 }
 
 fn row(name: &str) -> Download {
@@ -206,6 +219,28 @@ fn finished_downloads_come_with_the_wait_only_when_asked_for() {
     assert!(serde_json::from_value::<Request>(text).is_ok());
 }
 
+/// The connections a phone can have at once, as counted in its code: clipboard 2, waiting to be
+/// called 1, sound 2, its own 1, Downloads 4 (the list, what is done, when all finish, a link that is
+/// looked at), a link shared from another app 1, and for a moment those of Home that is being left: the
+/// song, the card, the mixer. After a change of the network the first six may be there twice.
+#[test]
+fn a_phone_with_everything_open_loses_no_connection() {
+    let (_pc, phone, record, _server, _dir) = paired(Pc::default());
+    // Each says something before the next comes, which proves whose it is.
+    let connect = || {
+        let mut session = Session::open(&phone, &record).unwrap();
+        session.state().unwrap();
+        session
+    };
+    let mut open: Vec<Session> = (0..14 + 6).map(|_| connect()).collect();
+    for (n, session) in open.iter_mut().enumerate() {
+        assert!(session.state().is_ok(), "the PC ended number {n}");
+    }
+    // One more than it can have: the oldest goes, which is dead if any is.
+    open.push(connect());
+    assert!(open[20].state().is_ok() && open[0].state().is_err() && open[1].state().is_ok());
+}
+
 #[test]
 fn a_pc_without_downloads_says_so() {
     let (_pc, mut session, _server, _dir) = connected(Pc { without: true, ..Pc::default() });
@@ -271,6 +306,21 @@ fn the_pretend_downloads_can_be_seen_and_steered() {
     assert_eq!(ask(json!({ "do": "look_result", "look": look })), DownloadsAnswer::Looking);
     pc.ended(1);
     assert_eq!(ask(json!({ "do": "look_result", "look": look })), no(Why::NoSuchLook));
+
+    // One goes and keeps what has arrived, one does not, and an older download manager cannot.
+    let now = pc.list(0, long, &|| false).unwrap();
+    assert!(now.can_keep);
+    let mut left = now.rows.iter().filter(|r| r.state == DownloadState::Paused).map(|r| r.id.clone());
+    let removed = |moved| DownloadsAnswer::Removed { moved, stayed: 0, why: None, folder_stays: false };
+    assert_eq!(ask(json!({ "do": "cancel", "id": left.next(), "keep": true })), removed(0));
+    std::fs::write(dir.path().join("downloads-no-keep"), "").unwrap();
+    let mut older = pc.list(now.rev, long, &|| false).unwrap();
+    while older.can_keep {
+        older = pc.list(older.rev, long, &|| false).unwrap();
+    }
+    let id = left.next();
+    assert_eq!(ask(json!({ "do": "cancel", "id": id, "keep": true })), no(Why::Unsupported));
+    assert_eq!(ask(json!({ "do": "cancel", "id": id })), removed(1), "it was still there");
 
     std::fs::write(dir.path().join("downloads-off"), "").unwrap();
     // The wait is held all the same: a phone asks again as soon as it ends.

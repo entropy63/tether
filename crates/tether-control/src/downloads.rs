@@ -107,8 +107,19 @@ struct Waiters {
 struct Look {
     phone: Fingerprint,
     connection: u64,
-    /// How many files there are, and the numbers of the folders, once it is ready.
-    ready: Option<(u32, Vec<u32>)>,
+    ready: Option<Ready>,
+}
+
+/// What a look has found.
+#[derive(Clone)]
+struct Ready {
+    /// So many files.
+    count: u32,
+    /// The numbers of the folders.
+    folders: Vec<u32>,
+    /// The download manager's own numbers for the files, by the pages that the phone has seen. The
+    /// phone knows the files by their place.
+    files: HashMap<u32, Vec<u32>>,
 }
 
 struct Coming {
@@ -555,6 +566,7 @@ impl Shared {
                     program = behind.wrote().map(|wrote| (behind, wrote));
                     (now.place, now.looked_at, now.started) = (Some(list.place), Some(asked_at), None);
                     now.board.change(list.full, list.rows, &list.gone, since);
+                    now.board.keeps(list.can_keep);
                     now.board.head(list.finished, list.after);
                 }
                 Some(Told::Not(is)) => {
@@ -634,6 +646,10 @@ impl Shared {
                 DownloadsAre::DoorClosed => Why::DoorClosed,
                 _ => Why::NoAnswer,
             })?;
+            // That may have taken a moment, and it was switched off in it.
+            if lock(self).turn != turn {
+                return Err(Why::Closing);
+            }
             let answer = ask(&mut line);
             if matches!(answer, Ok(_) | Err(No::Why(_))) {
                 let mut now = lock(self);
@@ -695,14 +711,15 @@ impl Shared {
             self.hurry();
             Ok(DownloadsAnswer::Row { row })
         };
-        let gone_from_list = |what, id: &str, most, allowed: &dyn Fn(&Download) -> Result<(), Why>| {
-            self.check(turn, id, allowed)?;
-            let question = || Question { what, id: Some(id), ..Default::default() };
-            let removed = self.talk(turn, |line| gopeed::removed(line, question(), most))?;
-            lock(self).served.remove(id);
-            self.hurry();
-            Ok(removed)
-        };
+        let off_the_list =
+            |what, id: &str, keep: Option<bool>, most, allowed: &dyn Fn(&Download) -> Result<(), Why>| {
+                self.check(turn, id, allowed)?;
+                let question = || Question { what, id: Some(id), keep, ..Default::default() };
+                let removed = self.talk(turn, |line| gopeed::removed(line, question(), most))?;
+                lock(self).served.remove(id);
+                self.hurry();
+                Ok(removed)
+            };
         match ask {
             DownloadsAsk::Start => self.start(turn).map(|_| DownloadsAnswer::Ok),
             DownloadsAsk::Pause { id } => row("pause", &id, &|r| {
@@ -712,18 +729,32 @@ impl Shared {
                 row("go-on", &id, &|r| state(matches!(r.state, Downloading | Waiting | Paused)))
             }
             DownloadsAsk::TryAgain { id } => row("try-again", &id, &|r| state(matches!(r.state, Downloading | Failed))),
-            DownloadsAsk::Remove { id } => gone_from_list("remove", &id, times.act, &resting),
-            DownloadsAsk::RemoveFile { id } => gone_from_list("remove-file", &id, times.act_long, &resting),
-            DownloadsAsk::Cancel { id } => gone_from_list("cancel", &id, times.act_long, &|r| {
-                state(matches!(r.state, Downloading | Waiting | Paused | Failed))
-            }),
+            DownloadsAsk::Remove { id } => off_the_list("remove", &id, None, times.act, &resting),
+            DownloadsAsk::RemoveFile { id } => off_the_list("remove-file", &id, None, times.act_long, &resting),
+            // Never without the word in the place of a no: that would delete what is to be kept.
+            DownloadsAsk::Cancel { keep: true, .. } if !lock(self).board.can_keep() => Err(Why::Unsupported),
+            DownloadsAsk::Cancel { id, keep } => {
+                let unfinished = |r: &Download| state(matches!(r.state, Downloading | Waiting | Paused | Failed));
+                let removed = off_the_list("cancel", &id, keep.then_some(true), times.act_long, &unfinished);
+                removed.map_err(|why| match why {
+                    // An older one has taken its place since, which does not know the word.
+                    Why::BadRequest if keep => {
+                        self.hurry();
+                        Why::Unsupported
+                    }
+                    why => why,
+                })
+            }
             DownloadsAsk::Finished { page } => {
                 let page = self.talk(turn, |line| gopeed::finished(line, page, times.act))?;
                 let mut now = lock(self);
                 if now.served.len() + page.rows.len() > SERVED {
                     now.served.clear();
                 }
-                now.served.extend(page.rows.iter().map(|r| (r.id.clone(), r.clone())));
+                // Not those of a program that is not the one any more.
+                if now.turn == turn {
+                    now.served.extend(page.rows.iter().map(|r| (r.id.clone(), r.clone())));
+                }
                 Ok(DownloadsAnswer::Finished(page))
             }
             DownloadsAsk::Look { link } => self.look(phone, connection, turn, Some(&link), None),
@@ -772,22 +803,29 @@ impl Shared {
                 Ok(DownloadsAnswer::Ok)
             }
             DownloadsAsk::Download { look, folder, files } => {
-                let (count, folders) = self.my_look(phone, connection, &look)?.ok_or(Why::NotReady)?;
-                if !folders.contains(&folder) {
+                let mut ready = self.my_look(phone, connection, &look)?.ok_or(Why::NotReady)?;
+                if !ready.folders.contains(&folder) {
                     return Err(Why::BadFolder);
                 }
-                let files = files.map(|f| f.numbers());
-                if files.as_ref().is_some_and(|f| f.is_empty() || f.iter().any(|n| *n >= count)) {
+                let places = files.map(|f| f.numbers());
+                if places.as_ref().is_some_and(|f| f.is_empty() || f.iter().any(|n| *n >= ready.count)) {
                     return Err(Why::BadFiles);
                 }
-                let question = || Question {
-                    what: "download",
-                    look: Some(&look),
-                    folder: Some(folder),
-                    files: files.as_deref(),
-                    ..Default::default()
-                };
-                let (ids, missing) = self.talk(turn, |line| gopeed::download(line, question(), times.act))?;
+                let (ids, missing) = self.talk(turn, |line| {
+                    let until = Instant::now() + times.act;
+                    let files = match &places {
+                        Some(places) => Some(gopeed::numbers(line, &look, places, &mut ready.files, until)?),
+                        None => None,
+                    };
+                    let question = Question {
+                        what: "download",
+                        look: Some(&look),
+                        folder: Some(folder),
+                        files: files.as_deref(),
+                        ..Default::default()
+                    };
+                    gopeed::download(line, question, gopeed::left(until))
+                })?;
                 lock(self).looks.remove(&look);
                 self.hurry();
                 Ok(DownloadsAnswer::Added { ids, missing })
@@ -821,6 +859,9 @@ impl Shared {
     fn start(self: &Arc<Self>, turn: u64) -> Result<(), Why> {
         let exe = {
             let mut now = lock(self);
+            if now.turn != turn {
+                return Err(Why::Closing);
+            }
             if now.starting(&self.times) {
                 return Ok(());
             }
@@ -877,10 +918,8 @@ impl Shared {
         Err(Why::Off)
     }
 
-    /// What is known of a look of this connection: how many files and which folders, once it is
-    /// ready.
-    #[allow(clippy::type_complexity)]
-    fn my_look(&self, phone: Fingerprint, connection: u64, id: &str) -> Result<Option<(u32, Vec<u32>)>, Why> {
+    /// What a look of this connection has found, once it is ready.
+    fn my_look(&self, phone: Fingerprint, connection: u64, id: &str) -> Result<Option<Ready>, Why> {
         let now = lock(self);
         let look = now.looks.get(id).filter(|l| (l.phone, l.connection) == (phone, connection));
         look.map(|l| l.ready.clone()).ok_or(Why::NoSuchLook)
@@ -907,10 +946,16 @@ impl Shared {
             }
             match found? {
                 Looked::Failed(why) => return Ok(DownloadsAnswer::LookFailed { why }),
-                Looked::Ready(found) => {
-                    let folders = found.folders.iter().map(|f| f.n).collect();
+                Looked::Ready(found, theirs) => {
                     if let Some(look) = lock(self).looks.get_mut(id) {
-                        look.ready = Some((found.count, folders));
+                        let (count, folders) = (found.count, found.folders.iter().map(|f| f.n).collect());
+                        // What has changed meanwhile has other files behind the numbers.
+                        let before = look.ready.take().filter(|r| r.count == count);
+                        let mut files = before.map(|r| r.files).unwrap_or_default();
+                        if !theirs.is_empty() {
+                            files.insert(page.max(1), theirs);
+                        }
+                        look.ready = Some(Ready { count, folders, files });
                     }
                     return Ok(DownloadsAnswer::Ready(found));
                 }

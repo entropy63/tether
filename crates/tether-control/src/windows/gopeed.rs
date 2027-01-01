@@ -8,6 +8,7 @@ use std::os::windows::io::OwnedHandle;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -44,6 +45,8 @@ const BESIDE: [&str; 2] = ["libgopeed.dll", "FORK.md"];
 
 pub(super) struct OnThisPc {
     pipe: HSTRING,
+    /// Another program was there the last time: the log says so once and not every second.
+    another: AtomicBool,
 }
 
 impl OnThisPc {
@@ -53,7 +56,7 @@ impl OnThisPc {
     }
 
     fn at(name: &str) -> Self {
-        Self { pipe: HSTRING::from(format!(r"\\.\pipe\{name}")) }
+        Self { pipe: HSTRING::from(format!(r"\\.\pipe\{name}")), another: AtomicBool::new(false) }
     }
 
     /// An open pipe, and the program behind it. Nothing has been sent.
@@ -240,8 +243,12 @@ fn running() -> impl Iterator<Item = PathBuf> {
 impl Gopeed for OnThisPc {
     fn open(&self, exe: &Path) -> Result<Box<dyn Stream>, OpenNo> {
         let (pipe, process, program) = self.connect()?;
-        if !is_same(&program, exe) {
+        let another = !is_same(&program, exe);
+        if another && !self.another.load(Ordering::Relaxed) {
             log::warn!("downloads: another program is at the pipe of Gopeed Custom");
+        }
+        self.another.store(another, Ordering::Relaxed);
+        if another {
             return Err(OpenNo::Another);
         }
         // SAFETY: a new event, and ours.

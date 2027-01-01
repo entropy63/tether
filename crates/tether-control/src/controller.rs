@@ -1144,6 +1144,7 @@ impl<M: Machine> Handler for Controller<M> {
         paused: Option<bool>,
         downloads: u64,
         timeout: Duration,
+        gone: &dyn Fn() -> bool,
     ) -> Option<News> {
         let options = &self.inner.options;
         let _listens = self.inner.downloads.as_ref().map(Downloads::listen);
@@ -1151,9 +1152,11 @@ impl<M: Machine> Handler for Controller<M> {
         let changed = || {
             paused.is_some_and(|p| self.inner.hooks.phone_audio_paused() != Some(p))
                 || done().is_some_and(|d| d.mark != downloads)
+                || gone()
         };
-        // Only the pause has to be looked at: a finished download says so by itself.
-        let every = if paused.is_some() { WATCH_PAUSE } else { timeout };
+        // A finished download says so by itself. What is left is a phone that went: the download
+        // manager is not to be asked for it once more.
+        let every = if paused.is_some() { WATCH_PAUSE } else { options.downloads.signal };
         let also: (&dyn Fn() -> bool, _) = (&changed, every);
         let ring = self.inner.calls.wait_or(phone, seen, timeout, &*options.clock, options.ring_valid, Some(also));
         Some(News { ring, paused: paused.and_then(|_| self.inner.hooks.phone_audio_paused()), downloads: done() })

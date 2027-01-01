@@ -277,6 +277,10 @@ pub struct DownloadsNow {
     pub finished: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub after: Option<After>,
+    /// One that is not finished can go off the list and keep what has arrived: `keep` of
+    /// [`DownloadsAsk::Cancel`]. `false` with an older download manager or PC.
+    #[serde(skip_serializing_if = "is_false")]
+    pub can_keep: bool,
 }
 
 /// The same in short, for Home.
@@ -416,9 +420,13 @@ pub enum DownloadsAsk {
     RemoveFile {
         id: String,
     },
-    /// The same for one that is not finished.
+    /// The same for one that is not finished. With `keep` what has arrived stays where it is, as
+    /// with [`DownloadsAsk::Remove`]: only to a PC that says [`DownloadsNow::can_keep`], as one
+    /// that does not know the field would delete it.
     Cancel {
         id: String,
+        #[serde(default, skip_serializing_if = "is_false")]
+        keep: bool,
     },
     /// A page of the finished ones, from 1, the newest first.
     Finished {
@@ -500,7 +508,7 @@ impl DownloadsAsk {
         let fine = |fine: bool, why| if fine { Ok(()) } else { Err(why) };
         match self {
             Start => Ok(()),
-            Pause { id } | GoOn { id } | TryAgain { id } | Remove { id } | RemoveFile { id } | Cancel { id } => {
+            Pause { id } | GoOn { id } | TryAgain { id } | Remove { id } | RemoveFile { id } | Cancel { id, .. } => {
                 fine(is_download_id(id), Why::NoSuch)
             }
             Finished { page } => fine(*page >= 1, Why::BadRequest),
@@ -527,7 +535,7 @@ impl DownloadsAsk {
 #[derive(Serialize, Deserialize, Clone, Default, PartialEq, Eq)]
 #[serde(default)]
 pub struct FoundFile {
-    /// The number to pick it by.
+    /// The number to pick it by: its place in the whole list, from 0 to [`Found::count`] - 1.
     pub n: u32,
     pub name: String,
     /// The last folder it is in.
@@ -626,7 +634,7 @@ pub enum DownloadsAnswer {
     Added {
         /// Nearly always one. At most 100.
         ids: Vec<String>,
-        /// So many could not be added.
+        /// So many more could not be added: the phone says "2 of 5 could not be added".
         #[serde(default)]
         missing: u32,
     },
@@ -956,6 +964,22 @@ mod tests {
         let read: Download = serde_json::from_value(newer).unwrap();
         assert_eq!((read.state, read.why), (DownloadState::Unknown, Some(Why::Unknown)));
         assert_eq!(read.unpack.unwrap().state, UnpackState::Unknown);
+    }
+
+    #[test]
+    fn cancel_stays_as_it_was_unless_something_is_to_be_kept() {
+        let cancel = |keep| DownloadsAsk::Cancel { id: "a".into(), keep };
+        let (before, kept) = (json!({ "do": "cancel", "id": "a" }), json!({ "do": "cancel", "id": "a", "keep": true }));
+        assert_eq!(serde_json::to_value(cancel(false)).unwrap(), before);
+        assert_eq!(serde_json::to_value(cancel(true)).unwrap(), kept);
+        assert!(serde_json::from_value::<DownloadsAsk>(before).unwrap() == cancel(false));
+        assert!(serde_json::from_value::<DownloadsAsk>(kept).unwrap() == cancel(true));
+        // The list of a PC that cannot, to the letter as before.
+        let list = serde_json::to_value(DownloadsNow { rev: 3, ..DownloadsNow::default() }).unwrap();
+        assert!(list.get("can_keep").is_none(), "{list}");
+        let can = serde_json::to_value(DownloadsNow { can_keep: true, ..DownloadsNow::default() }).unwrap();
+        assert_eq!(can["can_keep"], true);
+        assert!(!serde_json::from_value::<DownloadsNow>(list).unwrap().can_keep);
     }
 
     #[test]

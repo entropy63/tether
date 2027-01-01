@@ -652,6 +652,13 @@ stopped. Only a real PC shows:
   at its link type, in the usual folders, and at a running gopeed.exe.
 - That the real one lets Tether in and understands every question: list, pages, pause, go on, delete,
   unpack, links, magnets, torrents, "when all finish".
+- A torrent with more than 100 files, of which some are picked: that just these come. Tether tells the
+  phone their places and asks Gopeed Custom by its own numbers, page by page; tried with pretend ones.
+- An unfinished download removed with "Remove from the list": that the real one says it can (only a new build
+  does), that what has arrived is still on the disk, and that an older build leaves the phone with "Cancel
+  download" alone.
+- Phone and tablet at once, with Downloads open on both: Gopeed Custom has room for three connections, and
+  Tether never holds more.
 - "Start it" from the phone: that it comes up without a window, and how long it takes until its pipe is
   open (Tether waits 30 seconds).
 - That a download begun at the PC is noticed while a phone only waits for "finished": Tether goes by how

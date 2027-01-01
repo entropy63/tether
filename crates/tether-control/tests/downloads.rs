@@ -378,6 +378,19 @@ fn an_answer_that_nobody_asked_for_ends_the_connection() {
 }
 
 #[test]
+fn a_list_that_never_ends_is_left_in_time() {
+    let (pc, downloads) = on(&[("a", "downloading")]);
+    (pc.door().endless, pc.door().slow) = (true, ms(50));
+    let start = Instant::now();
+    assert_eq!(list(&downloads).is, DownloadsAre::NoAnswer);
+    assert!(start.elapsed() < ms(1000), "{:?}", start.elapsed());
+    let start = Instant::now();
+    // Each answer comes in time, and all together would hold a place for very long.
+    assert_eq!(ask(&downloads, json!({ "do": "pause", "id": "a" })), no(Why::NoAnswer));
+    assert!(start.elapsed() < ms(1000), "{:?}", start.elapsed());
+}
+
+#[test]
 fn all_places_taken_is_waited_for() {
     let (pc, downloads) = on(&[("a", "downloading")]);
     pc.door().busy = 2;
@@ -409,6 +422,61 @@ fn each_action_is_done_where_it_is_allowed_and_nowhere_else() {
             }
         }
     }
+}
+
+/// How it was told to cancel.
+fn cancels(pc: &Pretend) -> Vec<serde_json::Value> {
+    pc.door().asked.iter().filter(|q| q["do"] == "cancel").map(|q| q["keep"].clone()).collect()
+}
+
+#[test]
+fn an_unfinished_one_can_go_and_keep_what_has_arrived() {
+    let states = ["downloading", "waiting", "paused", "failed"];
+    for state in states {
+        let (pc, downloads) = on(&[("a", state), ("b", state)]);
+        assert!(list(&downloads).can_keep);
+        let kept = ask(&downloads, json!({ "do": "cancel", "id": "a", "keep": true }));
+        let nothing = DownloadsAnswer::Removed { moved: 0, stayed: 0, why: None, folder_stays: false };
+        assert_eq!(kept, nothing, "{state}");
+        // As before, without a word that an older one does not know.
+        let deleted = ask(&downloads, json!({ "do": "cancel", "id": "b" }));
+        assert!(matches!(deleted, DownloadsAnswer::Removed { moved: 1, .. }), "{state}");
+        assert_eq!(cancels(&pc), [json!(true), json!(null)]);
+    }
+    let (pc, downloads) = on(&[("a", "finished")]);
+    assert!(list(&downloads).can_keep);
+    assert_eq!(ask(&downloads, json!({ "do": "cancel", "id": "a", "keep": true })), no(Why::WrongState));
+    assert_eq!(ask(&downloads, json!({ "do": "cancel", "id": "nope", "keep": true })), no(Why::NoSuch));
+    assert!(cancels(&pc).is_empty());
+}
+
+#[test]
+fn what_cannot_be_kept_is_never_deleted_in_its_place() {
+    let keep = json!({ "do": "cancel", "id": "a", "keep": true });
+    // Nobody has asked for the list, so nobody knows.
+    let (pc, downloads) = on(&[("a", "downloading")]);
+    assert_eq!(ask(&downloads, keep.clone()), no(Why::Unsupported));
+    assert_eq!(pc.door().opened, 0, "it is told nothing");
+    // An older one.
+    pc.door().can_keep = false;
+    assert!(!list(&downloads).can_keep);
+    assert_eq!(ask(&downloads, keep.clone()), no(Why::Unsupported));
+    assert!(cancels(&pc).is_empty());
+    // It is newer after its restart, and that is news for a page that is open.
+    let seen = list(&downloads).rev;
+    pc.door().can_keep = true;
+    pc.restart();
+    let mut now = downloads.wait(seen, LONG, STAY).unwrap();
+    while !now.can_keep {
+        now = downloads.wait(now.rev, LONG, STAY).unwrap();
+    }
+    // An older one took its place, and no phone has looked since: that one refuses, and that is all.
+    wait_until(|| !downloads.holds().0);
+    pc.door().can_keep = false;
+    pc.restart();
+    assert_eq!(ask(&downloads, keep), no(Why::Unsupported));
+    assert_eq!(cancels(&pc), [json!(true)], "never without the word");
+    assert_eq!(names(&list(&downloads)), ["a.zip"]);
 }
 
 #[test]
@@ -543,6 +611,79 @@ fn a_link_is_looked_at_and_then_downloaded_by_numbers_only() {
     let asked = pc.door().asked.iter().find(|q| q["do"] == "download").unwrap().clone();
     assert_eq!((&asked["folder"], &asked["files"]), (&json!(1), &json!([0, 2])));
     assert_eq!(get(1, json!(null)), no(Why::NoSuchLook), "it is used up");
+}
+
+/// What it was asked to download.
+fn files_asked_for(pc: &Pretend) -> serde_json::Value {
+    pc.door().asked.iter().rfind(|q| q["do"] == "download").unwrap()["files"].clone()
+}
+
+#[test]
+fn files_have_the_number_of_their_place_whatever_number_it_has_for_them() {
+    let (pc, downloads) = on(&[]);
+    let look = look(&downloads, ME, 1);
+    let mut gaps = found();
+    for (at, n) in [3, 7, 8].into_iter().enumerate() {
+        gaps["files"][at]["n"] = n.into();
+    }
+    pc.door().look = gaps;
+    let DownloadsAnswer::Ready(ready) = ask(&downloads, json!({ "do": "look_result", "look": look })) else { panic!() };
+    let seen: Vec<(u32, &str)> = ready.files.iter().map(|f| (f.n, f.name.as_str())).collect();
+    assert_eq!(seen, [(0, "a"), (1, "b"), (2, "c")]);
+    let get = |files: serde_json::Value| {
+        ask(&downloads, json!({ "do": "download", "look": look, "folder": 0, "files": files }))
+    };
+    // Its own numbers mean nothing here.
+    assert_eq!(get(json!([3])), no(Why::BadFiles));
+    assert_eq!(pc.count("download"), 0);
+    assert!(matches!(get(json!([0, 2])), DownloadsAnswer::Added { .. }));
+    assert_eq!(files_asked_for(&pc), json!([3, 8]));
+}
+
+#[test]
+fn files_of_pages_that_no_phone_has_seen_can_be_picked_too() {
+    let (pc, downloads) = on(&[]);
+    let look = look(&downloads, ME, 1);
+    let mut large = found();
+    large["count"] = 250.into();
+    large["files"] = (0..250).map(|n| json!({ "n": n * 2 + 3, "name": format!("{n}.mkv") })).collect();
+    pc.door().look = large;
+    let result = |page: u32| match ask(&downloads, json!({ "do": "look_result", "look": look, "page": page })) {
+        DownloadsAnswer::Ready(found) => found,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!((result(1).files[99].n, result(3).files[0].n, result(3).files.len()), (99, 200, 50));
+    assert!(result(4).files.is_empty());
+    let before = pc.count("look-result");
+    let files = json!([0, 99, 100, 149, 249]);
+    let what = json!({ "do": "download", "look": look, "folder": 0, "files": files });
+    assert!(matches!(ask(&downloads, what), DownloadsAnswer::Added { .. }));
+    assert_eq!(files_asked_for(&pc), json!([3, 201, 203, 301, 501]));
+    assert_eq!(pc.count("look-result") - before, 1, "only the page that was missing");
+}
+
+#[test]
+fn a_look_that_failed_meanwhile_says_why_when_it_is_to_be_downloaded() {
+    let (pc, downloads) = on(&[]);
+    let look = look(&downloads, ME, 1);
+    let mut large = found();
+    large["count"] = 150.into();
+    large["files"] = (0..150).map(|n| json!({ "n": n, "name": "a" })).collect();
+    pc.door().look = large;
+    assert!(matches!(ask(&downloads, json!({ "do": "look_result", "look": look })), DownloadsAnswer::Ready(_)));
+    pc.door().look = json!({ "state": "failed", "why": { "code": "timeout", "text": "x" } });
+    let what = json!({ "do": "download", "look": look, "folder": 0, "files": [120] });
+    assert_eq!(ask(&downloads, what), no(Why::Timeout));
+}
+
+#[test]
+fn a_page_with_files_missing_is_no_answer() {
+    let (pc, downloads) = on(&[]);
+    let look = look(&downloads, ME, 1);
+    let mut short = found();
+    short["count"] = 4.into();
+    pc.door().look = short;
+    assert_eq!(ask(&downloads, json!({ "do": "look_result", "look": look })), no(Why::NoAnswer));
 }
 
 #[test]
@@ -703,6 +844,19 @@ fn turned_off_while_it_does_not_answer_that_holds_nobody() {
         assert!(!downloads.on() && downloads.done(0).is_none());
         assert!(start.elapsed() < ms(100), "{:?}", start.elapsed());
     });
+}
+
+#[test]
+fn turned_off_while_a_place_is_waited_for_nothing_is_done_any_more() {
+    let (pc, downloads) = on(&[]);
+    pc.door().busy = 3;
+    std::thread::scope(|s| {
+        let after = s.spawn(|| ask(&downloads, json!({ "do": "after", "action": "shut_down" })));
+        wait_until(|| pc.door().busy < 3);
+        downloads.set(false, None);
+        assert_eq!(after.join().unwrap(), no(Why::Off));
+    });
+    assert_eq!(pc.count("after"), 0);
 }
 
 #[test]
@@ -871,6 +1025,49 @@ fn switched_off_the_wait_for_news_is_held_and_switching_on_ends_it() {
     rig.controller.downloads().unwrap().set(true, exe());
     assert_eq!(news.join().unwrap().downloads.unwrap().count, 0);
     assert!(start.elapsed() < ms(1000));
+}
+
+#[test]
+fn nothing_goes_on_for_a_phone_whose_connection_is_cut() {
+    let pc = Pretend::default();
+    pc.put(row("a", "a.zip", "paused"));
+    let rig = rig(&pc);
+    let downloads = rig.controller.downloads().unwrap();
+    downloads.set(true, exe());
+    *rig.app.paused.lock().unwrap() = Some(false);
+    for wait in ["list", "card", "news", "news and pause"] {
+        let mut phone = rig.connect();
+        let closer = phone.closer().unwrap();
+        let waits = std::thread::spawn(move || {
+            // What there is, and then a long wait for more.
+            match wait {
+                "list" => {
+                    let seen = phone.downloads_wait(5, 0).unwrap().unwrap().rev;
+                    phone.downloads_wait(30, seen).map(|now| now.is_none())
+                }
+                "card" => {
+                    let seen = phone.downloads_card(5, 0).unwrap().unwrap().rev;
+                    phone.downloads_card(30, seen).map(|now| now.is_none())
+                }
+                _ => {
+                    let paused = (wait == "news and pause").then_some(false);
+                    let mark = phone.wait_news(5, 0, paused, 0).unwrap().downloads.unwrap().mark;
+                    phone.wait_news(30, 0, paused, mark).map(|news| news.downloads.unwrap().count == 0)
+                }
+            }
+        });
+        std::thread::sleep(ms(200));
+        assert!(downloads.holds().0 && !waits.is_finished(), "{wait}: it waits");
+        let cut = Instant::now();
+        closer.close();
+        // An error, or on Windows the PC's last word, and that is no news.
+        assert!(waits.join().unwrap().unwrap_or(true) && cut.elapsed() < ms(1000), "{wait}: {:?}", cut.elapsed());
+        let start = Instant::now();
+        while downloads.holds().0 {
+            assert!(start.elapsed() < ms(3000), "{wait}: still asked for, and nobody waits");
+            std::thread::sleep(ms(5));
+        }
+    }
 }
 
 #[test]
