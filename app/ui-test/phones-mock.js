@@ -125,7 +125,7 @@
     },
     phones_ring({ id }) {
       const rung = state.phones.find((p) => p.id === id);
-      if (!rung || !rung.connected) throw "This phone is not connected.";
+      if (!rung || !rung.connected) throw "This device is not connected.";
       return state.picksUp;
     },
     ring_notice() {

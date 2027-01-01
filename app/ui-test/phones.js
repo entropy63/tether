@@ -273,7 +273,7 @@ test("a phone that is not connected cannot be rung", { rule: true, phones: [{}] 
   assert.ok(await page.isDisabled(".ph-ring"));
   assert.match(await page.getAttribute(".ph-ring", "title"), /^Not connected\./);
   assert.ok(await shows(page, "ph-away"));
-  assert.match(await page.textContent("#ph-away"), /only while its clipboard sync is on or Tether is open on it/);
+  assert.match(await page.textContent("#ph-away"), /^A device can be rung only while its clipboard sync is on or Tether is open on it\.$/);
   assert.ok(await page.isEnabled(".ph-remove"));
   assert.deepEqual(await calls(page, "phones_ring"), []);
 });
@@ -281,10 +281,10 @@ test("a phone that is not connected cannot be rung", { rule: true, phones: [{}] 
 test("an unanswered call from the tray opens this page and says why",
   { rule: true, phones: [{ connected: false }] }, async (page) => {
     assert.ok(!(await shows(page, "page-phones")));
-    await page.evaluate(() => window.__phones.unanswered("No phone is connected."));
+    await page.evaluate(() => window.__phones.unanswered("No device is connected."));
     await settle(page);
     assert.ok(await shows(page, "page-phones"));
-    assert.equal(await page.textContent("#ph-ring"), "No phone is connected.");
+    assert.equal(await page.textContent("#ph-ring"), "No device is connected.");
     assert.deepEqual(await calls(page, "phones_state"), [{ opened: true }]);
   });
 

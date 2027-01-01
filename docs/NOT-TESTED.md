@@ -656,3 +656,26 @@ a screen reader calls, at the sizes of a phone and a tablet. Only a real device 
 - A real keyboard: Tab from box to box, the arrows and Delete.
 - Turning the device, split screen and DeX while editing: below 640 dp Home is one column, from there two, each
   with an arrangement of its own.
+
+## Large text on Home, and names in the PC's windows (after PC 0.17.0 and phone 0.14.0)
+
+Every box of Home and Edit Home was laid out 360 dp wide, small and wide, at 100 to 200 % text, and its
+lines were read back: no word is broken in two. Only a real device shows:
+
+- The same in Samsung's own letters, if another font is chosen in Android's settings: some are wider.
+- Names that the person or Windows gives, such as an output's, still end in dots where they are too long.
+- The name on the PC's popup with a real phone and a real tablet connected, one after the other and both.
+
+## Stop Tether in the background (phone, after 0.14.0)
+
+Settings, right under "Sync with PC". Tested without a device: after Stop the service, its notice and its loops
+are gone, nothing starts at boot, after an update or from a tile, widget or share, and every switch is as it
+was after "Turn on again". Only a real device shows:
+
+- That the PC sees the phone leave within a few seconds of Stop, and that no connection of Tether is left.
+  Hanging up wakes a waiting read on Android but not on Windows, where the tests run.
+- A restart of the phone, and an update of the app, while it is stopped: no notice and nothing in "Active apps".
+- What the battery page says of Tether after a day stopped, against a day with sync on.
+- Samsung's own limits ("Sleeping apps", "Deep sleeping apps"): whether sync comes back by itself after "Turn
+  on again" when the phone has put Tether to sleep meanwhile.
+- The tiles of Quick Settings that were already open when it was stopped: "Stopped" shows at the next opening.

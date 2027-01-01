@@ -53,7 +53,7 @@ const GAMEPAD: &str = "gamepad";
 /// Where the person gets the driver behind the gamepad. Tether never installs it.
 const DRIVER_PAGE: &str = "https://github.com/nefarius/ViGEmBus/releases/latest";
 /// Why a phone may not hear a call.
-const UNREACHABLE: &str = "A phone can be rung only while its clipboard sync is on or Tether is open on it.";
+const UNREACHABLE: &str = "A device can be rung only while its clipboard sync is on or Tether is open on it.";
 /// After a code is used or a question answered, the listener stays this long before
 /// it may close, so that the phone still gets its reply.
 const LINGER: Duration = Duration::from_secs(3);
@@ -168,7 +168,7 @@ impl Hooks for AppHooks {
             if let Some(phones) = app.try_state::<Phones>() {
                 phones.settle(&mut phones.link());
                 changed(&app);
-                // "Phone connected" in the popup, and "Find my phone" in the tray.
+                // What is connected, in the popup, and "Find my phone" in the tray.
                 popup::history_changed(&app);
                 phones.update_tray();
                 phones.sound_changed();
@@ -958,9 +958,9 @@ pub fn find(app: &AppHandle, only: Option<Fingerprint>) {
             return;
         }
         *phones.notice() = Some(match targets.as_slice() {
-            [] => format!("No phone is connected. {UNREACHABLE}"),
+            [] => format!("No device is connected. {UNREACHABLE}"),
             [(_, name)] => no_answer(name),
-            _ => format!("No phone answered. {UNREACHABLE}"),
+            _ => format!("No device answered. {UNREACHABLE}"),
         });
         phones.update_tray();
         // A window that is still being made asks by itself once its page runs.
@@ -1093,7 +1093,7 @@ pub fn phones_cancel(phones: State<'_, Phones>) -> PhonesView {
 pub fn phones_ring(phones: State<'_, Phones>, id: String) -> Result<bool, String> {
     let phone = Fingerprint::from_hex(&id).ok_or("Unknown phone")?;
     if !phones.connected().iter().any(|(connected, _)| *connected == phone) {
-        return Err(format!("This phone is not connected. {UNREACHABLE}"));
+        return Err(format!("This device is not connected. {UNREACHABLE}"));
     }
     Ok(phones.controller.ring(phone))
 }

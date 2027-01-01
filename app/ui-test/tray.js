@@ -24,6 +24,9 @@ const emit = async (page, name) => {
   await settle(page);
 };
 
+const TWO = { sync: { paired: true, connected: true }, sound: true, phones: { phones: [{ id: "p1" }, { id: "t1" }] }, devices: [
+  { id: "p1", name: "Phone", connected: true }, { id: "t1", name: "Tablet", connected: true }] };
+
 test("nothing is asked until the icon is clicked", HERE, async (page) => {
   assert.deepEqual(await calls(page, "tray_state"), []);
   assert.ok(!(await shows(page, "tray")));
@@ -108,12 +111,20 @@ test("with the phone away, its controls are grey and say why", { sync: { paired:
   async (page) => {
     await emit(page, "tray-show");
     assert.equal(await text(page, "t-state"), "Not connected");
-    assert.equal(await text(page, "t-why"), "Phone not connected.");
+    assert.equal(await text(page, "t-why"), "Galaxy S23 Ultra is not connected.");
     for (const id of ["t-prev", "t-play", "t-next", "t-mute", "t-vol", "t-ring", "t-send"]) {
       assert.ok(await off(page, id), id);
     }
     assert.equal(await page.evaluate(() => document.activeElement.id), "tray");
   });
+
+test("one that has not said it can be controlled is named too: it may be a tablet", { ...TWO, sound: null }, async (page) => {
+  await emit(page, "tray-show");
+  await page.locator("#t-pick").click();
+  await page.locator("#t-devices-rows button").nth(1).click();
+  await settle(page);
+  assert.equal(await text(page, "t-why"), "Tether on Tablet has not said it can be controlled.");
+});
 
 test("Esc closes it, and closing puts the history back", HERE, async (page) => {
   await emit(page, "tray-show");
@@ -134,9 +145,6 @@ test("from the phone controls to the history, ready to type", HERE, async (page)
   assert.ok(await page.locator("main.pop").isVisible());
   assert.equal(await page.evaluate(() => document.activeElement.id), "q");
 });
-
-const TWO = { sync: { paired: true, connected: true }, sound: true, phones: { phones: [{ id: "p1" }, { id: "t1" }] }, devices: [
-  { id: "p1", name: "Phone", connected: true }, { id: "t1", name: "Tablet", connected: true }] };
 
 test("one device: no arrow and the words of before", HERE, async (page) => {
   await emit(page, "tray-show");

@@ -7,6 +7,7 @@ import android.content.Intent
 import android.widget.Toast
 import app.tether.phone.TetherApp
 import app.tether.phone.clip.Notices
+import app.tether.phone.ui.sayStopped
 import kotlinx.coroutines.launch
 
 /** The buttons on Tether's notification, and its clearing. Not exported: only that notification reaches it. */
@@ -21,6 +22,12 @@ class SwitchReceiver : BroadcastReceiver() {
         if (intent.getBooleanExtra(EXTRA_ICON, false) &&
             context.getSystemService(KeyguardManager::class.java).isDeviceLocked
         ) return
+        if (app.settings.prefs.value.stopped) {
+            // One that was left over, or pressed at that moment.
+            notices.cancelSyncOff()
+            if (intent.action != CLEARED && intent.action != HIDE) sayStopped(app)
+            return
+        }
         when (intent.action) {
             CANCEL_FILE -> intent.getStringExtra(EXTRA_ID)?.let(clipboard::cancelTransfer)
             CLEARED -> clipboard.noticeCleared()

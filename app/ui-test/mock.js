@@ -221,6 +221,7 @@
       return { items: all.slice(offset, offset + limit).map((x) => row(x, tab)), total: all.length,
         problem: info.problem,
         sync: { on: clipboard.sync, paired: phone.paired, connected: clipboard.sync && phone.connected,
+          names: clipboard.sync && phone.connected ? phone.names || [settings.audio.phone.name] : [],
           several: !!phone.several } };
     },
     clip_transfer({ id }) {

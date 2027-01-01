@@ -54,11 +54,13 @@ pub struct ListView {
     sync: SyncView,
 }
 
-#[derive(Serialize, Clone, Copy)]
+#[derive(Serialize)]
 pub struct SyncView {
     on: bool,
     paired: bool,
     connected: bool,
+    /// What the connected ones are called: phones and tablets alike.
+    names: Vec<String>,
     /// More than one device is paired.
     several: bool,
 }
@@ -113,12 +115,7 @@ pub fn clip_list(
     let started = std::time::Instant::now();
     // Both asked before the history is locked.
     let devices = handle.try_state::<Phones>().map(|p| p.seen()).unwrap_or_default();
-    let sync = SyncView {
-        on: settings.sync,
-        paired: !devices.is_empty(),
-        connected: devices.iter().any(|d| d.connected),
-        several: devices.len() > 1,
-    };
+    let sync = sync_view(settings.sync, &devices);
     let named: &[Seen] = if sync.several { &devices } else { &[] };
     let transfers: HashMap<String, tether_sync::Transfer> = sync::transfers(&handle).into_iter().collect();
     let history = clip.history();
@@ -139,11 +136,17 @@ pub fn clip_list(
     view
 }
 
+/// What the popup says of the sync and the paired devices.
+fn sync_view(on: bool, devices: &[Seen]) -> SyncView {
+    let names: Vec<String> = devices.iter().filter(|d| d.connected).map(|d| d.name.clone()).collect();
+    SyncView { on, paired: !devices.is_empty(), connected: !names.is_empty(), names, several: devices.len() > 1 }
+}
+
 fn content(clip: &Clip, id: &str) -> Result<Content, String> {
     let history = clip.history();
     let store = history.store.as_ref().ok_or("The history is not open")?;
     store.content(id).map_err(|_| match store.away(id) {
-        Some(_) => "It is still on the phone. Press Transfer first.".to_string(),
+        Some(_) => "It is still on your phone or tablet. Press Transfer first.".to_string(),
         None => "This item could not be read".to_string(),
     })
 }
@@ -394,4 +397,23 @@ pub fn restart_explorer(
     winv::restart_explorer()?;
     clip.apply_shortcut(&app.settings().clipboard);
     Ok(commands::current(&handle, &app))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn seen(name: &str, connected: bool) -> Seen {
+        Seen { id: name.to_lowercase(), name: name.into(), connected }
+    }
+
+    #[test]
+    fn the_popup_hears_the_names_of_the_devices_that_are_connected() {
+        let view = sync_view(true, &[seen("Phone", false), seen("Tablet", true)]);
+        assert!(view.on && view.paired && view.connected && view.several);
+        assert_eq!(view.names, ["Tablet"]);
+        let none = sync_view(false, &[seen("Phone", false)]);
+        assert!(!none.on && none.paired && !none.connected && !none.several);
+        assert!(none.names.is_empty());
+    }
 }

@@ -18,8 +18,10 @@ data class Prefs(
     val smallWidgets: Map<Int, List<WidgetButton>> = emptyMap(),
     /** The permissions step has been seen. */
     val setupSeen: Boolean = false,
-    /** Copies go to the PC and come from it. */
-    val sync: Boolean = true,
+    /** The switch for sync. Whether it may run is [sync]. */
+    val syncSwitch: Boolean = true,
+    /** "Stop Tether in the background": nothing runs or starts by itself. The switches keep what they say. */
+    val stopped: Boolean = false,
     /** Private copies are shown as dots until asked for. */
     val dots: Boolean = true,
     /** The clipboard screen asks for the fingerprint (or screen lock) first. */
@@ -30,7 +32,10 @@ data class Prefs(
     val pcSong: Boolean = false,
     /** The boxes of Home, for a narrow page and for a wide one. */
     val home: HomeLayouts = HomeLayouts(),
-)
+) {
+    /** Copies go to the PC and come from it, and the PC may call this phone. */
+    val sync get() = syncSwitch && !stopped
+}
 
 class Settings(context: Context) {
     private val store = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
@@ -46,7 +51,8 @@ class Settings(context: Context) {
             if (buttons.isEmpty()) null else id to buttons
         }.toMap(),
         setupSeen = store.getBoolean(SETUP, false),
-        sync = store.getBoolean(SYNC, true),
+        syncSwitch = store.getBoolean(SYNC, true),
+        stopped = store.getBoolean(STOPPED, false),
         dots = store.getBoolean(DOTS, true),
         lockHistory = store.getBoolean(LOCK, true),
         pcSound = store.getBoolean(PC_SOUND, true),
@@ -71,6 +77,8 @@ class Settings(context: Context) {
 
     fun setSync(on: Boolean) = save { putBoolean(SYNC, on) }
 
+    fun setStopped(stopped: Boolean) = save { putBoolean(STOPPED, stopped) }
+
     fun setDots(on: Boolean) = save { putBoolean(DOTS, on) }
 
     fun setLockHistory(on: Boolean) = save { putBoolean(LOCK, on) }
@@ -92,6 +100,7 @@ class Settings(context: Context) {
         const val SMALL = "small_widget_"
         const val SETUP = "setup_seen"
         const val SYNC = "clip_sync"
+        const val STOPPED = "background_stopped"
         const val DOTS = "clip_dots"
         const val LOCK = "clip_lock"
         const val PC_SOUND = "pc_sound"

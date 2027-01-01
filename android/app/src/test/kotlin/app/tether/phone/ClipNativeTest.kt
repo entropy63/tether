@@ -30,6 +30,7 @@ import app.tether.phone.link.Answer
 import app.tether.phone.link.Answers
 import app.tether.phone.link.NativeLink
 import app.tether.phone.link.Network
+import app.tether.phone.ui.StopWords
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
@@ -48,6 +49,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.shadows.ShadowToast
 import java.io.File
 
 /** Another app's content: the files put into [files], by the last part of their address. */
@@ -210,6 +212,14 @@ class ClipNativeTest {
         assertEquals(3, engine.history().size)
         assertNull(runBlocking { engine.content(file.id) })
 
+        // Shared while Tether is stopped in the background: kept, said so, and nothing is started for it.
+        app.setStopped(true)
+        shadowOf(app as Application).clearStartedServices()
+        assertTrue(engine.share(Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_TEXT, "for later")) {})
+        until("kept while stopped") { ShadowToast.getTextOfLatestToast() == StopWords.KEPT }
+        assertEquals("for later", engine.history().first().preview)
+        assertNull(shadowOf(app as Application).nextStartedService)
+
         // Nothing of it is readable on disk.
         val onDisk = File(app.noBackupFilesDir, "clip/history").walk().filter { it.isFile }
         assertFalse(onDisk.any { "sample password" in it.readBytes().decodeToString() })
@@ -328,6 +338,12 @@ class ClipNativeTest {
             until("the move failed") { sync.transfers.value[stuck.id]?.failed == true }
             FakeProvider.full = false
             sync.serviceStopped()
+            // Hanging up ends a waiting read at once on Android. Windows does not wake one (see
+            // tether-link's tests), so there the two that wait for the PC are left out.
+            val waits = if (File.separatorChar == '\\') setOf("tether-clip-wait", "tether-ring-wait") else emptySet()
+            fun threads() = Thread.getAllStackTraces().keys
+                .filter { it.isAlive && it.name.startsWith("tether-") && it.name !in waits }.toSet()
+            val before = threads()
             val restarted = engine(pcs).also { engine = it }
             restarted.serviceStarted()
             val moved = File(app.cacheDir, "media/Download/Tether/late.bin")
@@ -342,6 +358,17 @@ class ClipNativeTest {
             power.turnScreenOn(true)
             app.sendBroadcast(Intent(Intent.ACTION_SCREEN_ON))
             until("synced again") { restarted.status.value == SyncStatus.Synced }
+
+            // Stopped, nothing of it goes on, and it comes back.
+            assertTrue((threads() - before).isNotEmpty())
+            restarted.serviceStopped()
+            val end = System.currentTimeMillis() + 8_000
+            while ((threads() - before).isNotEmpty()) {
+                check(System.currentTimeMillis() < end) { "still there: ${(threads() - before).map { it.name }}" }
+                Thread.sleep(20)
+            }
+            restarted.serviceStarted()
+            until("synced after that") { restarted.status.value == SyncStatus.Synced }
 
             tell("off", "off")
             until("off on the PC") {

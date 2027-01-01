@@ -179,10 +179,16 @@ class TetherApp : Application() {
             syncOn = { settings.prefs.value.sync },
             setSync = { on ->
                 settings.setSync(on)
-                clipboard.setSync(on)
+                clipboard.setSync(settings.prefs.value.sync)
             },
             once = repository::once,
         )
+    }
+
+    /** "Stop Tether in the background", and "Turn on again". Only the app's own screens do either. */
+    fun setStopped(stopped: Boolean) {
+        settings.setStopped(stopped)
+        clipboard.setSync(settings.prefs.value.sync)
     }
 
     /** Whether the phone's sound plays on the PC, as the PC last said; `null` if unknown. */

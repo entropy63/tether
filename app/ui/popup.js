@@ -33,7 +33,8 @@
   // Enter in this showing of the popup: seen at all, and only as one "still down".
   let enterSeen = false;
   let lone = false;
-  let sync = null; // { on, paired, connected }, from the last list
+  let sync = null; // { on, paired, connected, names }, from the last list
+  let chipSays = ""; // all of what the chip stands for, also where it is shortened
   let reloading = null; // the reloads asked for by changes, one at a time
   let again = false; // something changed while one was on its way
   const away = new Set(); // ids whose content is still on the phone, as last heard
@@ -389,13 +390,35 @@
     return ["clipboard", "Nothing copied yet", "Text, pictures and files you copy show up here."];
   }
 
+  // Which device is there: a tablet is no phone. A name too long for the line loses its middle.
+  function sayConnected(names) {
+    const said = names.length > 1 ? names.length + " devices connected" : (names[0] || "Device") + " connected";
+    const box = $("chip-text");
+    if (chipSays === said) return;
+    chipSays = said;
+    box.textContent = said;
+    $("chip").removeAttribute("title");
+    if (names.length !== 1) return;
+    const letters = Array.from(names[0]);
+    for (let keep = letters.length - 1; keep > 1 && box.scrollWidth > box.clientWidth; keep--) {
+      const end = Math.floor(keep / 2);
+      box.textContent = letters.slice(0, keep - end).join("").trimEnd() + "\u2026" +
+        letters.slice(-end).join("").trimStart() + " connected";
+      $("chip").title = said;
+    }
+  }
+
   function renderSync() {
     const off = !!sync && !sync.on;
     const live = !!sync && sync.on && sync.connected;
-    const text = off ? "Sync off" : live ? "Phone connected" : "";
-    $("chip").hidden = !text;
+    $("chip").hidden = !off && !live;
     $("chip-dot").className = "dot " + (off ? "warn" : "ok");
-    if ($("chip-text").textContent !== text) $("chip-text").textContent = text;
+    if (live) {
+      sayConnected(sync.names);
+    } else if (chipSays !== (off ? "Sync off" : "")) {
+      chipSays = $("chip-text").textContent = off ? "Sync off" : "";
+      $("chip").removeAttribute("title");
+    }
     $("syncoff").hidden = !off || adding || problem === "locked";
   }
 
@@ -954,6 +977,11 @@
   // Nothing shown with Show stays on screen once the popup is left.
   window.addEventListener("blur", hideSecrets);
   window.addEventListener("focus", () => { if (!adding) q.focus(); });
+  // Measured with other letters, the name on the chip was cut for them.
+  document.fonts.addEventListener("loadingdone", () => {
+    chipSays = "";
+    renderSync();
+  });
 
   (async () => {
     await listen("popup-open", open);

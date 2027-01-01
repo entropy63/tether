@@ -4,6 +4,7 @@ import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasScrollAction
@@ -29,6 +30,7 @@ import app.tether.phone.link.PcRepository
 import app.tether.phone.link.PcState
 import app.tether.phone.link.Phase
 import app.tether.phone.ui.AppRoot
+import app.tether.phone.ui.StopWords
 import app.tether.phone.ui.clip.CheckResult
 import app.tether.phone.ui.home.HomeBox
 import app.tether.phone.ui.home.HomeLayouts
@@ -304,5 +306,55 @@ class AppRootTest {
         // Settings is not a tab, but the bar still leads away from it.
         click("Clipboard")
         compose.onNodeWithTag("row link").assertExists()
+    }
+
+    /** Pressed by what it does: the bar may lie over where it is. */
+    private fun press(text: String) {
+        compose.onNodeWithText(text).performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitForIdle()
+    }
+
+    @Test
+    fun tether_is_stopped_in_the_background_only_after_a_yes_and_home_has_the_way_back() {
+        compose.onNodeWithText(StopWords.NOW).assertDoesNotExist()
+        click("Settings")
+        press(StopWords.STOP)
+        for (what in listOf("Find my phone", "clipboard sync", "files from the PC", "pausing this phone's sound")) {
+            compose.onNodeWithText(what, substring = true).assertExists()
+        }
+        click("Cancel")
+        assertFalse(app.settings.prefs.value.stopped)
+        assertTrue(clipboard.calls.isEmpty())
+
+        press(StopWords.STOP)
+        click("Stop")
+        assertTrue(app.settings.prefs.value.stopped)
+        assertEquals(listOf("sync false"), clipboard.calls)
+        compose.onNodeWithText(StopWords.NOW).assertExists()
+        compose.onNodeWithText(StopWords.STOP).assertDoesNotExist()
+        // The switch says what comes back.
+        compose.onNodeWithText("Sync with PC").assertIsOn()
+
+        home()
+        compose.onNodeWithText(StopWords.NOW).assertIsDisplayed()
+        // The app itself goes on.
+        compose.onNodeWithText("Power").assertExists()
+        click(StopWords.ON)
+        compose.onNodeWithText(StopWords.NOW).assertDoesNotExist()
+        assertFalse(app.settings.prefs.value.stopped)
+        assertEquals(listOf("sync false", "sync true"), clipboard.calls)
+    }
+
+    @Test
+    fun turned_on_again_from_the_clipboard_sync_that_was_off_is_still_off() {
+        app.settings.setSync(false)
+        app.settings.setStopped(true)
+        click("Clipboard")
+        compose.onNodeWithText("Sync is off. Copies stay on this phone.").assertDoesNotExist()
+        click(StopWords.ON)
+        assertEquals(listOf("sync false"), clipboard.calls)
+        compose.onNodeWithText("Sync is off. Copies stay on this phone.").assertExists()
+        click("Turn on")
+        assertEquals(listOf("sync false", "sync true"), clipboard.calls)
     }
 }

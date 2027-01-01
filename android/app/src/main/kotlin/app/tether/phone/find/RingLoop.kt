@@ -24,6 +24,9 @@ interface RingPort {
         }
 
     fun close(handle: Long)
+
+    /** Shut a connection that a [wait] may be blocked on. */
+    fun cut(handle: Long)
 }
 
 class LinkRingPort(private val link: Link) : RingPort {
@@ -32,6 +35,7 @@ class LinkRingPort(private val link: Link) : RingPort {
     override fun waitWatching(handle: Long, secs: Int, seen: Long, paused: Boolean) =
         Answers.woken(link.waitWatching(handle, secs, seen, paused))
     override fun close(handle: Long) = link.close(handle)
+    override fun cut(handle: Long) = link.cut(handle)
 }
 
 /** The paired PC, when it may be called now. */
@@ -62,6 +66,8 @@ class RingLoop(
     private class Run {
         @Volatile var stopped = false
         @Volatile var stamp: String? = null
+        /** The connection it waits on. */
+        @Volatile var held: Long? = null
         val poked = Semaphore(0)
     }
 
@@ -81,11 +87,13 @@ class RingLoop(
         run = null
         old.stopped = true
         old.poked.release()
+        // The PC would answer only after two minutes, and until then count this phone as there.
+        old.held?.let { runCatching { port.cut(it) } }
     }
 
     /**
-     * Start over on a new connection, when the old one is dead or for another PC. A call
-     * that is still blocked ends by itself and its answer is thrown away.
+     * Start over on a new connection, when the old one is dead or for another PC. An
+     * answer that was on its way is thrown away.
      */
     @Synchronized
     fun restart() {
@@ -117,6 +125,7 @@ class RingLoop(
         fun close() {
             handle?.let { runCatching { port.close(it) } }
             handle = null
+            mine.held = null
         }
 
         fun pause(code: LinkCode?) {
@@ -153,6 +162,8 @@ class RingLoop(
                         continue
                     }
                 }
+                // Before the next look at `stopped`, so that [stop] either cuts this or is seen.
+                mine.held = open
                 if (mine.stopped) break
                 val asked = System.nanoTime()
                 val now = pause()

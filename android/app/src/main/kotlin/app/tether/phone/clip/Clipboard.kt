@@ -50,7 +50,7 @@ interface Clipboard {
     fun tryOtherWays()
     /** A window came over the app, which Android's question about the log would. */
     fun focusLost()
-    /** The sync switch changed. */
+    /** Whether sync may run changed: its switch, or Tether was stopped in the background or turned on again. */
     fun setSync(on: Boolean)
     /** The switch that lets the PC control this phone's sound changed. */
     fun setPcSound(on: Boolean)

@@ -17,7 +17,7 @@ use crate::{commands, phones, popup, window, App};
 const ID: &str = "tether";
 const FIND: &str = "Find my phone";
 /// Shown greyed: a phone hears a call only while it is connected.
-const FIND_NONE: &str = "Find my phone (no phone connected)";
+const FIND_NONE: &str = "Find my phone (no device connected)";
 
 pub struct TrayItems {
     status: MenuItem<Wry>,

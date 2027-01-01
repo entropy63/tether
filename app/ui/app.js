@@ -54,7 +54,7 @@
     const on = sound.connected;
     $("snd-dot").className = on ? "dot ok" : "dot";
     const doing = sound.playing === null ? "Connected" : sound.playing ? "Playing" : "Paused";
-    $("snd-text").textContent = on ? doing : "Phone not connected";
+    $("snd-text").textContent = on ? doing : "Not connected";
     $("snd-name").textContent = sound.name;
     $("snd-play-icon").setAttribute("d", on && sound.playing ? "M8 5v14M16 5v14" : "M8 5l11 7-11 7z");
     $("snd-mute-icon").setAttribute("d", sound.muted ? CROSS : WAVES);

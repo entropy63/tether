@@ -127,7 +127,7 @@ pub fn fetch(app: &AppHandle, id: &str) -> Result<(), String> {
     let paired = app.try_state::<Phones>().map(|p| p.paired()).unwrap_or_default();
     let asked = app.try_state::<Sync>().is_some_and(|s| s.hub.want(id, &paired));
     if !asked {
-        return Err("This cannot be fetched. Check that sync is on and a phone is paired.".into());
+        return Err("This cannot be fetched. Check that sync is on and a device is paired.".into());
     }
     popup::history_changed(app);
     Ok(())

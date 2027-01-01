@@ -283,7 +283,11 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
                 }
                 fun setSync(on: Boolean) {
                     app.settings.setSync(on)
-                    clipboard.setSync(on)
+                    clipboard.setSync(app.settings.prefs.value.sync)
+                }
+                fun setStopped(stopped: Boolean) {
+                    app.settings.setStopped(stopped)
+                    clipboard.setSync(app.settings.prefs.value.sync)
                 }
                 var tileSaid by remember { mutableStateOf<String?>(null) }
 
@@ -324,7 +328,8 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
                                 pairedAt = app.store.pairedAt(),
                                 version = BuildConfig.VERSION_NAME,
                                 localNetworkMissing = localNetwork.state != Permission.Allowed,
-                                sync = prefs.sync,
+                                sync = prefs.syncSwitch,
+                                stopped = prefs.stopped,
                                 dots = prefs.dots,
                                 lockHistory = prefs.lockHistory,
                                 screenLock = screenLock,
@@ -359,6 +364,7 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
                                 },
                                 allowLocalNetwork = localNetwork.allow,
                                 sync = ::setSync,
+                                stop = ::setStopped,
                                 pcSound = { on ->
                                     app.settings.setPcSound(on)
                                     clipboard.setPcSound(on)
@@ -405,7 +411,8 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
                             clipboard, app.historyLock, check,
                             lockHistory = prefs.lockHistory,
                             dots = prefs.dots,
-                            turnSyncOn = { setSync(true) },
+                            turnSyncOn = { if (prefs.stopped) setStopped(false) else setSync(true) },
+                            stopped = prefs.stopped,
                             setup = setup,
                         )
 
@@ -445,10 +452,12 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
                                     apps = { screen = Screen.Apps },
                                     gamepad = { screen = Screen.Pad },
                                     edit = { editing = true },
+                                    turnOn = { setStopped(false) },
                                 ),
                                 clock = SystemClock::elapsedRealtime,
                                 phoneName = remember { phoneName(context) },
                                 notice = notice,
+                                stopped = prefs.stopped,
                                 scroll = homeScroll,
                                 layouts = prefs.home,
                                 song = song,

@@ -56,7 +56,7 @@
   const TRASH = "M5 7h14M10 7V5h4v2M7 7l1 13h8l1-13";
   const PEN = "M4 20h4L19 9l-4-4L4 16zM13 7l4 4";
   const RING = "M9 5h6a1.5 1.5 0 0 1 1.5 1.5v11A1.5 1.5 0 0 1 15 19H9a1.5 1.5 0 0 1-1.5-1.5v-11A1.5 1.5 0 0 1 9 5zM4 9v6M20 9v6";
-  const UNREACHABLE = "A phone can be rung only while its clipboard sync is on or Tether is open on it.";
+  const UNREACHABLE = "A device can be rung only while its clipboard sync is on or Tether is open on it.";
 
   // What became of a call.
   function say(text) {

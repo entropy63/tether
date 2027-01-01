@@ -50,6 +50,8 @@ import app.tether.phone.ui.LocalBottomCover
 import app.tether.phone.ui.HEADER_UNDER_TEXT
 import app.tether.phone.ui.PAGE_TITLE
 import app.tether.phone.ui.PageHeader
+import app.tether.phone.ui.StopRow
+import app.tether.phone.ui.StopWords
 import app.tether.phone.ui.SwitchKnob
 import app.tether.phone.ui.Tile
 import app.tether.phone.ui.TileTitle
@@ -75,6 +77,8 @@ data class SettingsUi(
     val version: String,
     val localNetworkMissing: Boolean,
     val sync: Boolean = true,
+    /** Tether is stopped in the background; the switches show what comes back. */
+    val stopped: Boolean = false,
     val dots: Boolean = true,
     val lockHistory: Boolean = true,
     /** The phone has a screen lock, which the history lock needs. */
@@ -107,6 +111,7 @@ class SettingsActions(
     val removePc: () -> Unit = {},
     val allowLocalNetwork: () -> Unit = {},
     val sync: (Boolean) -> Unit = {},
+    val stop: (Boolean) -> Unit = {},
     val dots: (Boolean) -> Unit = {},
     val lockHistory: (Boolean) -> Unit = {},
     val setup: SetupActions = SetupActions(),
@@ -151,11 +156,20 @@ fun SettingsScreen(ui: SettingsUi, actions: SettingsActions, modifier: Modifier 
             HomeTile(ui.wideSound, actions.editHome, actions.wideSound)
 
             Tile(Modifier.fillMaxWidth(), padding = PaddingValues(0.dp)) {
-                SwitchRow("Sync with PC", "Copies appear on both devices.", ui.sync, actions.sync)
+                SwitchRow(
+                    "Sync with PC", if (ui.stopped) StopWords.WAITS else "Copies appear on both devices.",
+                    ui.sync, actions.sync,
+                )
+                Divider()
+                StopRow(ui.stopped, actions.stop)
                 Divider()
                 SwitchRow(
                     "Let the PC control this phone's sound",
-                    if (ui.sync) "Play, pause, skip and volume." else "Works only while Sync with PC is on.",
+                    when {
+                        ui.stopped -> StopWords.WAITS
+                        ui.sync -> "Play, pause, skip and volume."
+                        else -> "Works only while Sync with PC is on."
+                    },
                     ui.pcSound, actions.pcSound,
                 )
                 Divider()
@@ -280,7 +294,11 @@ internal fun ThemeTile(chosen: ThemeChoice, choose: (ThemeChoice) -> Unit) {
 @Composable
 private fun SongRow(ui: SettingsUi, change: (Boolean) -> Unit) = SwitchRow(
     "Show the song on your PC",
-    (if (ui.sync && ui.pcSound) "" else "Works only while the two switches above are on. ") +
+    when {
+        ui.stopped -> StopWords.WAITS + " "
+        ui.sync && ui.pcSound -> ""
+        else -> "Works only while the two switches above are on. "
+    } +
         "Android calls this notification access. Tether uses it only for the song's name and picture " +
         "and reads no notifications.",
     ui.pcSong && ui.songAllowed, change,
