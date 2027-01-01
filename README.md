@@ -2,7 +2,7 @@
 
 One app for the PC and the phone. This repository holds both.
 
-## What works now (PC 0.18.0, phone and tablet 0.15.0)
+## What works now (PC 0.19.0, phone and tablet 0.16.0)
 
 - Icon near the clock with a small menu, one copy at a time, optional start with Windows.
 - Phone audio: the PC plays the phone's sound over Bluetooth, connects by itself at
@@ -40,6 +40,13 @@ One app for the PC and the phone. This repository holds both.
   cancelled, and its file goes too.
 - "Stop Tether in the background" in the phone's settings: no sync, no notice and no waiting for the PC until you
   turn it on again. Tether still controls the PC while it is open.
+- The phone or tablet as this PC's webcam, for the apps on the PC that use a camera: front or back, each lens by
+  itself, 360p to 4K as far as that lens gives it, zoom, and moving the picture while zoomed in. Home
+  network only. The phone starts its camera only while an app on the PC uses it, and shows that it is on. Of
+  several devices it is the one that was chosen last. Off until you switch it on, in Tether's settings on the PC
+  and in those of the phone. It needs Windows 11, and Windows asks once for an administrator's yes, to put the
+  camera part in its place (`docs/camera.md`). **No real camera has run with it yet:** it was tried only with
+  pretend ones, see `docs/NOT-TESTED.md`.
 - Optional, off at first, each with Windows' administrator question: windows that run as
   administrator controlled from the phone, and the processor's temperature (needs the driver PawnIO).
 - Settings window. The theme follows Windows, or is Dark, Black or Light.
@@ -97,7 +104,14 @@ To try the built program against a pretend Tether, without touching an installed
 On Windows, with Rust and Node:
 
     cargo test --workspace
+    cargo test -p tether --bin tether
+    cargo build -p tether-camera --profile camera-dll
+    export TETHER_CAMERA_DLL="$PWD/target/camera-dll/tether_camera.dll"
     cd app && npx @tauri-apps/cli@2 build
+
+The second line runs the tests of the program itself, which the first leaves out. The next two (for Git
+Bash) put the camera part into the program, so that a phone can be this PC's webcam. Without them Tether
+works and shows nothing of a camera.
 
 The installer lands in `target/release/bundle/nsis/`. It installs for the current user
 only and needs no admin rights. On Linux, `cargo test` runs the logic tests and

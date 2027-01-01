@@ -7,7 +7,11 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
+    <!-- To scan the code on the PC, and as the PC's camera once that is turned on. -->
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- The PC's camera: a quiet service holds the right to it while that switch is on.
+         The camera itself is open only while an app on the PC uses it. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
 
     <!-- Clipboard sync. A quiet foreground service keeps it running while the sync switch
          is on, also after a restart. -->
@@ -93,6 +97,36 @@
             android:showWhenLocked="true"
             android:taskAffinity=""
             android:turnScreenOn="true" />
+
+        <!-- "Light up the screen" when the PC camera goes on, over the lock screen. Like all of the
+             PC camera not exported: no other app can turn it on, off or round. -->
+        <activity
+            android:name=".camera.CameraSignActivity"
+            android:configChanges="keyboard|keyboardHidden|orientation|screenLayout|screenSize|smallestScreenSize|uiMode"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleInstance"
+            android:showWhenLocked="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Tether.Black"
+            android:turnScreenOn="true" />
+        <!-- A window with nothing to see: Android lets an app begin with the camera only from the screen. -->
+        <activity
+            android:name=".camera.CameraTapActivity"
+            android:configChanges="keyboard|keyboardHidden|orientation|screenLayout|screenSize|smallestScreenSize|uiMode"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleInstance"
+            android:showWhenLocked="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Tether.Unseen" />
+        <service
+            android:name=".camera.CameraService"
+            android:exported="false"
+            android:foregroundServiceType="camera" />
+        <receiver
+            android:name=".camera.CameraReceiver"
+            android:exported="false" />
 
         <!-- Takes the focus for a moment to read the clipboard, then finishes. -->
         <activity

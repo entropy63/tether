@@ -7,6 +7,7 @@
 //! * `Dpapi`: seals the history's key to the Windows sign-in.
 //! * `winv`: takes Win+V over from Windows, if the person asks for it.
 //! * `Reader` / `serve_pictures`: reads the text in pictures, for search.
+//! * `camera`: Tether as a camera of Windows, and the pipe its pictures go through.
 //!
 //! On other systems the same names exist as inert stand-ins so the workspace builds
 //! and its logic tests run everywhere. The modules that only work on bytes and rules
@@ -16,6 +17,8 @@
 
 #[cfg(windows)]
 mod autostart;
+#[cfg(windows)]
+pub mod camera;
 #[cfg(windows)]
 mod clip_host;
 #[cfg(windows)]

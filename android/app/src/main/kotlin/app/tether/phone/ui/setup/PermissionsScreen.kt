@@ -81,7 +81,7 @@ fun PermissionsScreen(
                 localNetwork, allowLocalNetwork,
             )
             PermissionRow(
-                R.drawable.ic_camera, "Camera", "Only to scan the code on your PC, once.",
+                R.drawable.ic_camera, "Camera", "To scan the code on your PC. Later only if you turn on PC camera.",
                 camera, allowCamera,
             )
             PermissionRow(

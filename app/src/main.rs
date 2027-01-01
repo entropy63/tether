@@ -2,6 +2,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 #[cfg(windows)]
+mod camera;
+#[cfg(windows)]
 mod claude;
 mod clip_commands;
 mod commands;
@@ -230,6 +232,13 @@ fn main() {
         std::process::exit(tether_win::screen::serve_screen(&args));
     }
     #[cfg(windows)]
+    match std::env::args().nth(1).as_deref() {
+        Some(camera::FLAG) => std::process::exit(tether_win::camera::serve_camera()),
+        Some(camera::CARD_FLAG) => std::process::exit(tether_win::camera::probe_card()),
+        Some(camera::REMOVE_FLAG) => std::process::exit(i32::from(!camera::remove())),
+        _ => {}
+    }
+    #[cfg(windows)]
     if std::env::args().nth(1).as_deref() == Some(shape::FLAG) {
         std::process::exit(tether_control::screens::serve());
     }
@@ -288,6 +297,30 @@ fn main() {
             phones::phones_allow,
             phones::phones_allow_away,
             #[cfg(windows)]
+            camera::camera_state,
+            #[cfg(windows)]
+            camera::camera_switch,
+            #[cfg(windows)]
+            camera::camera_remove,
+            #[cfg(windows)]
+            camera::camera_choose,
+            #[cfg(windows)]
+            camera::camera_side,
+            #[cfg(windows)]
+            camera::camera_lens,
+            #[cfg(windows)]
+            camera::camera_quality,
+            #[cfg(windows)]
+            camera::camera_auto,
+            #[cfg(windows)]
+            camera::camera_zoom,
+            #[cfg(windows)]
+            camera::camera_move,
+            #[cfg(windows)]
+            camera::camera_middle,
+            #[cfg(windows)]
+            camera::camera_picture,
+            #[cfg(windows)]
             claude::claude_state,
             #[cfg(windows)]
             claude::set_claude,
@@ -341,6 +374,8 @@ fn main() {
             RunEvent::Exit => {
                 #[cfg(windows)]
                 claude::close(app);
+                #[cfg(windows)]
+                camera::stop(app);
                 // A mouse button a phone holds would stay down.
                 if let Some(phones) = app.try_state::<phones::Phones>() {
                     phones.stop();

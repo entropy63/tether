@@ -24,7 +24,7 @@ use tether_control::approval::{Approval, ANSWER_TIME};
 use tether_control::heat::{DriverInstall, HeatSwitch, HeatView, InstallSays};
 use tether_control::{
     admin_helper, driver_setup, firewall, heat_reader, net, public_network, run_as_administrator, Controller, Hooks,
-    LightsSetting, Machine, PadSays, SystemMachine,
+    LightsSetting, Machine, Options, PadSays, SystemMachine,
 };
 use tether_core::StatusKind;
 use tether_link::screen::{ScreenAsk, ScreenNo, ScreenSizes, ScreenSource};
@@ -36,6 +36,8 @@ use tether_link::{
 };
 use tether_win::Dpapi;
 
+#[cfg(windows)]
+use crate::camera;
 use crate::{commands, popup, screen, shape, tray, window, App};
 
 /// Tells the settings page to look again.
@@ -53,7 +55,8 @@ const GAMEPAD: &str = "gamepad";
 /// Where the person gets the driver behind the gamepad. Tether never installs it.
 const DRIVER_PAGE: &str = "https://github.com/nefarius/ViGEmBus/releases/latest";
 /// Why a phone may not hear a call.
-const UNREACHABLE: &str = "A device can be rung only while its clipboard sync is on or Tether is open on it.";
+const UNREACHABLE: &str =
+    "A device can be rung only while its clipboard sync or PC camera is on, or Tether is open on it.";
 /// After a code is used or a question answered, the listener stays this long before
 /// it may close, so that the phone still gets its reply.
 const LINGER: Duration = Duration::from_secs(3);
@@ -486,6 +489,11 @@ impl Phones {
         self.store().phones().iter().map(|p| p.fingerprint).collect()
     }
 
+    #[cfg(windows)]
+    pub fn list(&self) -> Vec<PairedPhone> {
+        self.store().phones().to_vec()
+    }
+
     /// The paired phones that are connected now: only these can be rung.
     pub fn connected(&self) -> Vec<(Fingerprint, String)> {
         let link = self.link();
@@ -887,7 +895,13 @@ pub fn start(app: &AppHandle, data: &Path, local: &Path) {
     }
     let machine = SystemMachine::default();
     let (input, seen) = (machine.admin.clone(), machine.heat.clone());
-    let controller = Arc::new(Controller::new(machine, AppHooks(app.clone()), local.join("phone-control.json")));
+    let options = Options {
+        #[cfg(windows)]
+        camera: camera::start(app, local),
+        ..Options::default()
+    };
+    let state = local.join("phone-control.json");
+    let controller = Arc::new(Controller::with_options(machine, AppHooks(app.clone()), state, options));
     let around = AdminAround { app: app.clone(), controller: controller.clone() };
     let admin = AdminSwitch::new(input, admin_helper::helper(), around);
     if app.try_state::<App>().is_some_and(|a| a.settings().admin_windows) {
@@ -1158,6 +1172,8 @@ pub fn phones_rename(phones: State<'_, Phones>, id: String, name: String) -> Res
         // The new name is everywhere at once.
         changed(&phones.app);
         popup::phone_changed(&phones.app);
+        #[cfg(windows)]
+        camera::changed(&phones.app);
         phones.update_tray();
     }
     renamed.map_err(|no| match no {

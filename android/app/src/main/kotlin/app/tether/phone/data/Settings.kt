@@ -11,6 +11,9 @@ import kotlinx.coroutines.flow.asStateFlow
 
 enum class ThemeChoice { System, Dark, Black, Light }
 
+/** What a call for the camera does while the phone is locked. */
+enum class CameraLocked { TurnOn, Ask }
+
 data class Prefs(
     val theme: ThemeChoice = ThemeChoice.System,
     val widgetButtons: List<WidgetButton> = WidgetButtons.DEFAULT,
@@ -32,11 +35,20 @@ data class Prefs(
     val pcSong: Boolean = false,
     /** One notice when a download on the PC has finished. */
     val tellDownloads: Boolean = true,
+    /** The switch "Use as the PC's camera", as the person left it: see [camera]. */
+    val cameraSwitch: Boolean = false,
+    val cameraLocked: CameraLocked = CameraLocked.TurnOn,
+    /** Signs when the camera goes on, each once. */
+    val cameraLight: Boolean = false,
+    val cameraVibrate: Boolean = false,
     /** The boxes of Home, for a narrow page and for a wide one. */
     val home: HomeLayouts = HomeLayouts(),
 ) {
     /** Copies go to the PC and come from it, and the PC may call this phone. */
     val sync get() = syncSwitch && !stopped
+
+    /** Programs on the paired PC may turn on this phone's camera, at home. */
+    val camera get() = cameraSwitch && !stopped
 }
 
 class Settings(context: Context) {
@@ -60,6 +72,11 @@ class Settings(context: Context) {
         pcSound = store.getBoolean(PC_SOUND, true),
         pcSong = store.getBoolean(PC_SONG, false),
         tellDownloads = store.getBoolean(TELL_DOWNLOADS, true),
+        cameraSwitch = store.getBoolean(CAMERA, false),
+        cameraLocked = CameraLocked.entries.firstOrNull { it.name == store.getString(CAMERA_LOCKED, null) }
+            ?: CameraLocked.TurnOn,
+        cameraLight = store.getBoolean(CAMERA_LIGHT, false),
+        cameraVibrate = store.getBoolean(CAMERA_VIBRATE, false),
         home = HomeLayouts(
             HomeLayout.decode(store.getString(HOME_ONE, null), HomeLayout.ONE),
             HomeLayout.decode(store.getString(HOME_TWO, null), HomeLayout.TWO),
@@ -91,6 +108,18 @@ class Settings(context: Context) {
     fun setPcSong(on: Boolean) = save { putBoolean(PC_SONG, on) }
 
     fun setTellDownloads(on: Boolean) = save { putBoolean(TELL_DOWNLOADS, on) }
+    /** The switch as the rest of the app has seen it pressed. */
+    var cameraWas: Boolean
+        get() = store.getBoolean(CAMERA_WAS, false)
+        set(value) = store.edit().putBoolean(CAMERA_WAS, value).apply()
+
+    fun setCamera(on: Boolean) = save { putBoolean(CAMERA, on) }
+
+    fun setCameraLocked(locked: CameraLocked) = save { putString(CAMERA_LOCKED, locked.name) }
+
+    fun setCameraLight(on: Boolean) = save { putBoolean(CAMERA_LIGHT, on) }
+
+    fun setCameraVibrate(on: Boolean) = save { putBoolean(CAMERA_VIBRATE, on) }
 
     fun setHome(layout: HomeLayout) =
         save { putString(if (layout.columns.size == 2) HOME_TWO else HOME_ONE, layout.encode()) }
@@ -112,6 +141,11 @@ class Settings(context: Context) {
         const val PC_SOUND = "pc_sound"
         const val PC_SONG = "pc_song"
         const val TELL_DOWNLOADS = "tell_downloads"
+        const val CAMERA = "camera"
+        const val CAMERA_WAS = "camera_was"
+        const val CAMERA_LOCKED = "camera_locked"
+        const val CAMERA_LIGHT = "camera_light"
+        const val CAMERA_VIBRATE = "camera_vibrate"
         const val HOME_ONE = "home_one"
         const val HOME_TWO = "home_two"
     }

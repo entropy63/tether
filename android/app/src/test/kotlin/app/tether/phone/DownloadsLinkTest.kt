@@ -8,6 +8,7 @@ import app.tether.phone.link.Answers
 import app.tether.phone.link.Download
 import app.tether.phone.link.DownloadAnswer
 import app.tether.phone.link.DownloadLook
+import app.tether.phone.link.CameraAnswers
 import app.tether.phone.link.DownloadAnswers
 import app.tether.phone.link.DownloadAsk
 import app.tether.phone.link.DownloadState
@@ -25,11 +26,10 @@ import app.tether.phone.link.LinkCode
 import app.tether.phone.link.LinkDownloadsPort
 import app.tether.phone.link.LookFile
 import app.tether.phone.link.LookFolder
-import app.tether.phone.link.News
+import app.tether.phone.link.WokenAll
 import app.tether.phone.link.PcState
 import app.tether.phone.link.Unpack
 import app.tether.phone.link.UnpackState
-import app.tether.phone.link.Woken
 import java.lang.reflect.Proxy
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.LinkedBlockingQueue
@@ -219,12 +219,12 @@ class DownloadsLinkTest {
         assertEquals(DownloadAnswer.No("unknown"), read("""{"is":"no"}"""))
         assertEquals(DownloadAnswer.Unknown, read("""{"is":"poem"}"""))
         assertEquals(
-            Answer.Ok(News(Woken(null, true), DownloadsMark(7, 1))),
-            DownloadAnswers.news("""{"ok":{"ring":null,"paused":true,"downloads":{"mark":7,"count":1}}}"""),
+            Answer.Ok(WokenAll(null, true, null, DownloadsMark(7, 1))),
+            CameraAnswers.wokenAll("""{"ok":{"ring":null,"paused":true,"downloads":{"mark":7,"count":1}}}"""),
         )
         assertEquals(
-            Answer.Ok(News(Woken(3, null), null)),
-            DownloadAnswers.news("""{"ok":{"ring":3,"paused":null,"downloads":null}}"""),
+            Answer.Ok(WokenAll(3, null, null)),
+            CameraAnswers.wokenAll("""{"ok":{"ring":3,"paused":null,"downloads":null}}"""),
         )
     }
 
@@ -392,8 +392,8 @@ class DownloadsLinkTest {
             ok(DownloadAnswers.answer("""{"ok":{"is":"$it"}}"""))
         }
         ok(DownloadAnswers.answer("""{"ok":{}}"""))
-        ok(DownloadAnswers.news("""{"ok":{}}"""))
-        assertNull(ok(DownloadAnswers.news("""{"ok":{"downloads":{}}}""")).downloads)
+        ok(CameraAnswers.wokenAll("""{"ok":{}}"""))
+        assertNull(ok(CameraAnswers.wokenAll("""{"ok":{"downloads":{}}}""")).downloads)
         val now = ok(DownloadAnswers.now("""{"ok":{"rev":3,"is":"list","after":{}}}"""))!!
         assertTrue(now.gone.isEmpty() && now.rows.isEmpty())
         assertEquals(DownloadsAre.DoorClosed, ok(DownloadAnswers.now("""{"ok":{"rev":3,"is":"door_closed"}}"""))!!.are)

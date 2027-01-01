@@ -37,7 +37,7 @@ use windows::Win32::Storage::FileSystem::{
     FILE_SHARE_NONE, FILE_SHARE_READ,
 };
 
-use super::{firewall, pipe};
+use super::{elevate, pipe};
 use crate::heat::{FetchNo, Setup, Shop, StartNo, Step};
 
 /// PawnIO 2.2.0, from the maker's own release. Another version needs another Tether.
@@ -103,9 +103,9 @@ struct Held {
 impl Setup for Held {
     fn run(&self, step: Step) -> Result<u32, StartNo> {
         let arguments = if step == Step::Install { INSTALL } else { REMOVE };
-        firewall::elevated(&self.path, arguments, PATIENCE).map_err(|e| match e {
-            firewall::Error::Refused => StartNo::Refused,
-            firewall::Error::Failed => StartNo::Failed,
+        elevate::elevated(&self.path, arguments, PATIENCE).map_err(|e| match e {
+            elevate::Error::Refused => StartNo::Refused,
+            elevate::Error::Failed => StartNo::Failed,
         })
     }
 }

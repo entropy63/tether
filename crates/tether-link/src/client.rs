@@ -1,7 +1,8 @@
 //! The phone side of the link.
 
+use crate::camera::{CameraNo, CameraReady, CameraStream, NoCamera};
 use crate::screen::{self, Packet, ScreenAsk, ScreenInfo, ScreenNo, ScreenSizes, MAX_SIZES};
-use std::io::{self, Read, Write};
+use std::io::{self, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4, TcpStream, ToSocketAddrs};
 use std::time::{Duration, Instant};
 
@@ -16,7 +17,7 @@ use crate::downloads::{
 use crate::identity::{Fingerprint, Identity};
 use crate::pad::{PadFrame, PadReply, PadState, Parts, LEAVE, MOST_UNANSWERED, SILENCE};
 use crate::pairing::PairCode;
-use crate::server::News;
+use crate::server::Woken;
 use crate::song::{self, Picture, Pieces, Song, SongNow, PICTURE_PART};
 use crate::store::{clean_name, clean_text};
 use crate::timed::Timed;
@@ -341,22 +342,9 @@ impl Drop for PadStream {
         }
         // Closing a socket with unread answers in it makes the other side forget what it has
         // not read yet, which would be "the page is closed". So the rest is read first.
-        let until = Instant::now() + GOODBYE;
         let _ = self.flush();
-        let sock = &mut self.tls.sock.sock;
-        let _ = sock.shutdown(std::net::Shutdown::Write);
-        if sock.set_nonblocking(false).is_err() {
-            return;
-        }
-        let mut rest = [0; 512];
-        loop {
-            let left = until.saturating_duration_since(Instant::now());
-            if left < Duration::from_millis(1) || sock.set_read_timeout(Some(left)).is_err() {
-                return;
-            }
-            if !matches!(sock.read(&mut rest), Ok(1..)) {
-                return;
-            }
+        if self.tls.sock.sock.set_nonblocking(false).is_ok() {
+            self.tls.sock.leave(GOODBYE);
         }
     }
 }
@@ -574,7 +562,7 @@ impl Session {
     /// Wait up to `secs` seconds for the PC to call this phone.
     pub fn wait(&mut self, secs: u32, seen: u64) -> Result<Option<u64>, LinkError> {
         let limit = REPLY_TIMEOUT + Duration::from_secs(u64::from(secs));
-        match self.request_within(Request::Wait { secs, seen, paused: None, downloads: None }, limit)? {
+        match self.request_within(Request::Wait { secs, seen, paused: None, downloads: None, camera: None }, limit)? {
             Response::Wait { ring, .. } => Ok(ring),
             _ => Err(LinkError::Protocol),
         }
@@ -590,19 +578,57 @@ impl Session {
         paused: bool,
     ) -> Result<(Option<u64>, Option<bool>), LinkError> {
         let limit = REPLY_TIMEOUT + Duration::from_secs(u64::from(secs));
-        match self.request_within(Request::Wait { secs, seen, paused: Some(paused), downloads: None }, limit)? {
+        let ask = Request::Wait { secs, seen, paused: Some(paused), downloads: None, camera: None };
+        match self.request_within(ask, limit)? {
             Response::Wait { ring, paused, .. } => Ok((ring, paused)),
             _ => Err(LinkError::Protocol),
         }
     }
 
-    /// As [`Session::wait`] and, with `paused`, [`Session::wait_watching`], answered also when
-    /// a download has finished since `downloads`, the last mark (0: none). Only when the PC's
-    /// state has `downloads`.
-    pub fn wait_news(&mut self, secs: u32, seen: u64, paused: Option<bool>, downloads: u64) -> Result<News, LinkError> {
+    /// Wait up to `secs` seconds for everything the PC calls a phone for. `paused` as in
+    /// [`Session::wait_watching`]. `downloads`, the last mark (0: none), only when the PC's state
+    /// has `downloads`: then it is answered also when one has finished since. `camera` only when
+    /// the state has a `camera`, and then the answer tells a call other than the one that was
+    /// `seen`, or its end.
+    pub fn wait_all(
+        &mut self,
+        secs: u32,
+        seen: u64,
+        paused: Option<bool>,
+        downloads: Option<u64>,
+        camera: Option<CameraReady>,
+    ) -> Result<Woken, LinkError> {
         let limit = REPLY_TIMEOUT + Duration::from_secs(u64::from(secs));
-        match self.request_within(Request::Wait { secs, seen, paused, downloads: Some(downloads) }, limit)? {
-            Response::Wait { ring, paused, downloads } => Ok(News { ring, paused, downloads }),
+        match self.request_within(Request::Wait { secs, seen, paused, downloads, camera }, limit)? {
+            Response::Wait { ring, paused, downloads, camera } => {
+                Ok(Woken { ring, paused, downloads, camera: camera.map(|c| c.fit()) })
+            }
+            _ => Err(LinkError::Protocol),
+        }
+    }
+
+    /// Be the PC's camera for call `call`. This session then carries the video and nothing
+    /// else.
+    pub fn camera(mut self, call: u64) -> Result<Result<CameraStream, NoCamera>, LinkError> {
+        match self.request(Request::Camera { call })? {
+            Response::Camera { info } if info.is_valid() => Ok(Ok(CameraStream::new(self.tls, info))),
+            Response::NoCamera { why } => Ok(Err(why)),
+            _ => Err(LinkError::Protocol),
+        }
+    }
+
+    /// The person chose the front or the back camera on the phone. How it is then.
+    pub fn camera_side(&mut self, front: bool) -> Result<State, LinkError> {
+        match self.request(Request::CameraSide { front })? {
+            Response::State { state } => Ok(state),
+            _ => Err(LinkError::Protocol),
+        }
+    }
+
+    /// There is no video for call `call`.
+    pub fn camera_no(&mut self, call: u64, why: CameraNo) -> Result<(), LinkError> {
+        match self.request(Request::CameraNo { call, why })? {
+            Response::Noted => Ok(()),
             _ => Err(LinkError::Protocol),
         }
     }

@@ -8,7 +8,7 @@ use std::time::Duration;
 use serde_json::json;
 use tether_link::client::{self, LinkError, PcRecord};
 use tether_link::downloads::*;
-use tether_link::server::News;
+use tether_link::server::{WaitAsk, Woken};
 use tether_link::types::{Request, Response};
 use tether_link::{
     Command, CommandError, Fingerprint, Handler, Identity, PhoneStore, Server, ServerOptions, Session, State,
@@ -39,16 +39,14 @@ impl Handler for Pc {
     fn wait_ring_or_audio(&self, _: Fingerprint, _: u64, _: bool, _: Duration) -> Option<(Option<u64>, Option<bool>)> {
         Some((Some(4), Some(false)))
     }
-    fn wait_news(
-        &self,
-        _: Fingerprint,
-        _: u64,
-        paused: Option<bool>,
-        mark: u64,
-        _: Duration,
-        _: &dyn Fn() -> bool,
-    ) -> Option<News> {
-        Some(News { ring: None, paused, downloads: Some(DownloadsDone { mark: mark + 1, count: 1 }) })
+    fn wait_all(&self, phone: Fingerprint, ask: &WaitAsk, timeout: Duration, _: &dyn Fn() -> bool) -> Option<Woken> {
+        // Said also to one that did not ask: the link itself keeps it back.
+        let downloads = Some(DownloadsDone { mark: ask.downloads.unwrap_or(0) + 1, count: 1 });
+        let (ring, paused) = match (ask.downloads, ask.paused) {
+            (None, Some(paused)) => self.wait_ring_or_audio(phone, ask.seen, paused, timeout)?,
+            (_, paused) => (None, paused),
+        };
+        Some(Woken { ring, paused, downloads, camera: None })
     }
     fn downloads_wait(
         &self,
@@ -206,15 +204,16 @@ fn finished_downloads_come_with_the_wait_only_when_asked_for() {
     let (_pc, mut session, _server, _dir) = connected(Pc::default());
     let done = Some(DownloadsDone { mark: 8, count: 1 });
     assert_eq!(
-        session.wait_news(5, 0, Some(true), 7).unwrap(),
-        News { ring: None, paused: Some(true), downloads: done }
+        session.wait_all(5, 0, Some(true), Some(7), None).unwrap(),
+        Woken { paused: Some(true), downloads: done, ..Woken::default() }
     );
     assert_eq!(session.wait_watching(5, 0, true).unwrap(), (Some(4), Some(false)));
+    assert_eq!(session.wait_all(5, 0, None, None, None).unwrap(), Woken::default());
     // As before to the letter, for a phone and a PC of before.
-    let wait = Request::Wait { secs: 5, seen: 0, paused: Some(true), downloads: None };
+    let wait = Request::Wait { secs: 5, seen: 0, paused: Some(true), downloads: None, camera: None };
     let text = json!({ "type": "wait", "secs": 5, "seen": 0, "paused": true });
     assert_eq!(serde_json::to_value(&wait).unwrap(), text);
-    let answer = Response::Wait { ring: None, paused: None, downloads: None };
+    let answer = Response::Wait { ring: None, paused: None, downloads: None, camera: None };
     assert_eq!(serde_json::to_value(&answer).unwrap(), json!({ "type": "wait", "ring": null, "paused": null }));
     assert!(serde_json::from_value::<Request>(text).is_ok());
 }

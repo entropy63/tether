@@ -312,10 +312,10 @@ class Notices(private val context: Context) {
         const val DOWNLOADS_ID = 46
         private const val RESUME_CHANNEL = "resume"
         const val SERVICE_ID = 41
-        private const val RESUME_ID = 42
+        const val RESUME_ID = 42
         const val OFF_ID = 43
         private const val FILE_CHANNEL = "files"
-        private const val FILE_ID = 44
+        const val FILE_ID = 44
         const val RETURNED_ID = 45
     }
 }

@@ -9,6 +9,7 @@
 <link rel="stylesheet" href="black.css">
 <link rel="stylesheet" href="phones.css">
 <link rel="stylesheet" href="stats.css">
+<link rel="stylesheet" href="camera.css">
 </head>
 <body>
 <header class="tb" data-tauri-drag-region>
@@ -163,7 +164,7 @@
       <p class="banner-note" id="ph-tail" role="status" hidden>To reach this PC from away with Tailscale, Windows Firewall has to allow it once. <button type="button" class="bt" id="ph-tail-allow">Allow</button></p>
       <ul class="set ph-list" id="ph-list" aria-label="Paired phones" hidden></ul>
       <p class="note ph-empty" id="ph-none" hidden>No phone is paired.</p>
-      <p class="note" id="ph-away" hidden>A device can be rung only while its clipboard sync is on or Tether is open on it.</p>
+      <p class="note" id="ph-away" hidden>A device can be rung only while its clipboard sync or PC camera is on, or Tether is open on it.</p>
       <p class="note" id="ph-ring" role="status" hidden></p>
       <h2>Pair a phone</h2>
       <div class="set ph-card">
@@ -227,6 +228,7 @@
           </div>
         </div>
       </div>
+      <div id="cam" hidden></div>
       <div id="ph-pad" hidden>
         <h2>Gamepad</h2>
         <div class="set">
@@ -447,5 +449,6 @@
 <script src="phones.js"></script>
 <script src="claude.js"></script>
 <script src="stats.js"></script>
+<script src="camera.js"></script>
 </body>
 </html>

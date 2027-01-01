@@ -164,6 +164,8 @@ fun HomeScreen(
     song: SongUi? = null,
     /** The PC's downloads in short, see [rememberDownloadsCard]. */
     downloads: DownloadsCard? = null,
+    /** Right under the PC's name. */
+    top: @Composable () -> Unit = {},
 ) {
     val colors = LocalColors.current
     // The command waiting for "are you sure".
@@ -187,7 +189,8 @@ fun HomeScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Header(ui)
-            if (stopped) StoppedLine(actions.turnOn, Modifier.padding(horizontal = 4.dp))
+            // Never both: stopped, nothing of Tether runs here that could be told of.
+            if (stopped) StoppedLine(actions.turnOn, Modifier.padding(horizontal = 4.dp)) else top()
             if (ui.offerPairAgain) {
                 Notice("Pair again to keep using it.", "Pair again", actions.pairAgain)
             }

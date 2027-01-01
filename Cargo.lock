@@ -3611,7 +3611,7 @@ dependencies = [
 
 [[package]]
 name = "tether"
-version = "0.18.0"
+version = "0.19.0"
 dependencies = [
  "base64 0.22.1",
  "log",
@@ -3624,6 +3624,7 @@ dependencies = [
  "tether-clip",
  "tether-control",
  "tether-core",
+ "tether-frames",
  "tether-link",
  "tether-mcp",
  "tether-sync",
@@ -3635,14 +3636,24 @@ dependencies = [
 
 [[package]]
 name = "tether-actions"
-version = "0.18.0"
+version = "0.19.0"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
+name = "tether-camera"
+version = "1.0.0"
+dependencies = [
+ "tempfile",
+ "tether-frames",
+ "windows 0.101.0",
+ "windows-core 0.101.0",
+]
+
+[[package]]
 name = "tether-clip"
-version = "0.18.0"
+version = "0.19.0"
 dependencies = [
  "chacha20poly1305",
  "getrandom 0.3.4",
@@ -3656,7 +3667,7 @@ dependencies = [
 
 [[package]]
 name = "tether-control"
-version = "0.18.0"
+version = "0.19.0"
 dependencies = [
  "base64 0.22.1",
  "log",
@@ -3665,6 +3676,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "tempfile",
+ "tether-frames",
  "tether-link",
  "tether-win",
  "windows 0.101.0",
@@ -3674,7 +3686,7 @@ dependencies = [
 
 [[package]]
 name = "tether-core"
-version = "0.18.0"
+version = "0.19.0"
 dependencies = [
  "log",
  "serde",
@@ -3683,8 +3695,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "tether-frames"
+version = "0.19.0"
+
+[[package]]
 name = "tether-jni"
-version = "0.18.0"
+version = "0.19.0"
 dependencies = [
  "jni",
  "serde",
@@ -3698,7 +3714,7 @@ dependencies = [
 
 [[package]]
 name = "tether-link"
-version = "0.18.0"
+version = "0.19.0"
 dependencies = [
  "base64 0.22.1",
  "log",
@@ -3714,7 +3730,7 @@ dependencies = [
 
 [[package]]
 name = "tether-mcp"
-version = "0.18.0"
+version = "0.19.0"
 dependencies = [
  "log",
  "serde",
@@ -3729,7 +3745,7 @@ dependencies = [
 
 [[package]]
 name = "tether-sync"
-version = "0.18.0"
+version = "0.19.0"
 dependencies = [
  "base64 0.22.1",
  "log",
@@ -3742,15 +3758,20 @@ dependencies = [
 
 [[package]]
 name = "tether-win"
-version = "0.18.0"
+version = "0.19.0"
 dependencies = [
  "log",
  "png",
+ "tempfile",
+ "tether-camera",
  "tether-clip",
+ "tether-control",
  "tether-core",
+ "tether-frames",
  "tether-link",
  "tether-sync",
  "windows 0.101.0",
+ "windows-core 0.101.0",
  "windows-registry",
 ]
 

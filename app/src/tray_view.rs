@@ -45,6 +45,8 @@ pub struct TrayState {
     sync: bool,
     send: Option<FileSend>,
     song: Option<TraySong>,
+    #[cfg(windows)]
+    camera: tether_control::camera::View,
 }
 
 /// What the phone shown plays. Of this page only: it is in no other answer, and Claude
@@ -107,6 +109,8 @@ pub fn tray_state(handle: AppHandle, app: State<'_, App>, id: Option<String>) ->
         sync: settings.clipboard.sync,
         send,
         song,
+        #[cfg(windows)]
+        camera: crate::camera::view(&handle),
     }
 }
 

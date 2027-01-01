@@ -19,6 +19,7 @@ qrcode = { version = "0.15", default-features = false, features = ["svg"] }
 tether-clip = { path = "../crates/tether-clip" }
 tether-control = { path = "../crates/tether-control" }
 tether-core = { path = "../crates/tether-core" }
+tether-frames = { path = "../crates/tether-frames" }
 tether-link = { path = "../crates/tether-link" }
 tether-mcp = { path = "../crates/tether-mcp" }
 tether-sync = { path = "../crates/tether-sync" }

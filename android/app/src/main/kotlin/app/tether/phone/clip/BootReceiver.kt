@@ -13,5 +13,6 @@ class BootReceiver : BroadcastReceiver() {
         // A restart while the phone was ringing left the alarm volume at the top.
         app.ringer.restore()
         if (app.settings.prefs.value.sync) ClipService.start(app)
+        app.camera.booted()
     }
 }

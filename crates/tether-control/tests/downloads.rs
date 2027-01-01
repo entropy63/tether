@@ -969,7 +969,7 @@ fn a_pc_without_downloads_says_so() {
     let mut rig = common::rig();
     assert_eq!(rig.session.state().unwrap().downloads, None);
     assert!(rig.session.downloads_wait(0, 0).is_err() && rig.session.downloads_card(0, 0).is_err());
-    let news = rig.session.wait_news(0, 0, None, 0).unwrap();
+    let news = rig.session.wait_all(0, 0, None, Some(0), None).unwrap();
     assert_eq!(news.downloads, None);
 }
 
@@ -979,7 +979,7 @@ fn a_phone_sees_steers_and_hears_over_the_link() {
     pc.put(row("a", "a.zip", "downloading"));
     let mut rig = rig(&pc);
     assert_eq!(rig.session.state().unwrap().downloads, Some(false));
-    assert_eq!(rig.session.wait_news(0, 0, None, 0).unwrap().downloads, None);
+    assert_eq!(rig.session.wait_all(0, 0, None, Some(0), None).unwrap().downloads, None);
     rig.controller.downloads().unwrap().set(true, exe());
     assert_eq!(rig.session.state().unwrap().downloads, Some(true));
     assert_eq!(pc.door().opened, 0, "the state never asks it");
@@ -987,11 +987,11 @@ fn a_phone_sees_steers_and_hears_over_the_link() {
     let now = rig.session.downloads_wait(5, 0).unwrap().unwrap();
     assert_eq!(names(&now), ["a.zip"]);
     assert_eq!(rig.session.downloads_card(5, 0).unwrap().unwrap().downloading, 1);
-    let mark = rig.session.wait_news(5, 0, None, 0).unwrap().downloads.unwrap();
+    let mark = rig.session.wait_all(5, 0, None, Some(0), None).unwrap().downloads.unwrap();
     assert_eq!(mark.count, 0);
     // The wait that is open anyway ends by itself as soon as it is known.
     let mut waits = rig.connect();
-    let news = std::thread::spawn(move || (waits.wait_news(20, 0, None, mark.mark), Instant::now()));
+    let news = std::thread::spawn(move || (waits.wait_all(20, 0, None, Some(mark.mark), None), Instant::now()));
     std::thread::sleep(ms(50));
     let finished = Instant::now();
     pc.set("a", "state", "finished".into());
@@ -1014,12 +1014,12 @@ fn switched_off_the_wait_for_news_is_held_and_switching_on_ends_it() {
     *rig.app.paused.lock().unwrap() = Some(true);
     for paused in [None, Some(true)] {
         let start = Instant::now();
-        let news = rig.session.wait_news(1, 0, paused, 7).unwrap();
+        let news = rig.session.wait_all(1, 0, paused, Some(7), None).unwrap();
         assert!(news.downloads.is_none() && start.elapsed() >= ms(950), "{:?}", start.elapsed());
     }
     assert_eq!(pc.door().opened, 0);
     let mut waits = rig.connect();
-    let news = std::thread::spawn(move || waits.wait_news(20, 0, None, 7).unwrap());
+    let news = std::thread::spawn(move || waits.wait_all(20, 0, None, Some(7), None).unwrap());
     std::thread::sleep(ms(50));
     let start = Instant::now();
     rig.controller.downloads().unwrap().set(true, exe());
@@ -1051,8 +1051,8 @@ fn nothing_goes_on_for_a_phone_whose_connection_is_cut() {
                 }
                 _ => {
                     let paused = (wait == "news and pause").then_some(false);
-                    let mark = phone.wait_news(5, 0, paused, 0).unwrap().downloads.unwrap().mark;
-                    phone.wait_news(30, 0, paused, mark).map(|news| news.downloads.unwrap().count == 0)
+                    let mark = phone.wait_all(5, 0, paused, Some(0), None).unwrap().downloads.unwrap().mark;
+                    phone.wait_all(30, 0, paused, Some(mark), None).map(|news| news.downloads.unwrap().count == 0)
                 }
             }
         });
@@ -1116,8 +1116,8 @@ fn a_call_still_comes_through_the_wait_with_news() {
     let rig = rig(&pc);
     rig.controller.downloads().unwrap().set(true, exe());
     let mut waits = rig.connect();
-    let mark = waits.wait_news(5, 0, None, 0).unwrap().downloads.unwrap().mark;
-    let news = std::thread::spawn(move || waits.wait_news(20, 0, None, mark).unwrap());
+    let mark = waits.wait_all(5, 0, None, Some(0), None).unwrap().downloads.unwrap().mark;
+    let news = std::thread::spawn(move || waits.wait_all(20, 0, None, Some(mark), None).unwrap());
     std::thread::sleep(ms(50));
     let (controller, me) = (rig.controller.clone(), rig.phone.fingerprint());
     std::thread::spawn(move || controller.ring(me));

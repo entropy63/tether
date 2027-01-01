@@ -41,7 +41,7 @@ class DownloadsNewsTest {
                 calls += "cut ${args[0]}"
                 gone += args[0] as Long
             }
-            "waitRing", "waitWatching", "waitNews" -> {
+            "waitRing", "waitWatching", "waitAll" -> {
                 calls += method.name + args.drop(1).joinToString(" ", " ")
                 val end = System.currentTimeMillis() + 10_000
                 var said: String? = null
@@ -82,7 +82,7 @@ class DownloadsNewsTest {
         until(3)
         answers += """{"ok":{"ring":null,"paused":false,"downloads":{"mark":53,"count":3}}}"""
         until(4)
-        assertEquals(listOf(0, 50, 50, 53).map { "waitNews 120 7 -1 $it" }, waits())
+        assertEquals(listOf(0, 50, 50, 53).map { "waitAll 120 7 -1 $it -1 0 []" }, waits())
         assertEquals(listOf(3), finished.toList())
         assertEquals("once for each connection", 2, calls.count { it == "state" })
     }
@@ -101,7 +101,7 @@ class DownloadsNewsTest {
         for ((news, paused, wait) in listOf(
             Triple(false, null, "waitRing 120 7"),
             Triple(false, true, "waitWatching 120 7 true"),
-            Triple(true, true, "waitNews 120 7 1 0"),
+            Triple(true, true, "waitAll 120 7 1 0 -1 0 []"),
         )) {
             calls.clear()
             gone.clear()
@@ -133,7 +133,7 @@ class DownloadsNewsTest {
         until("so is this") { calls.count { it == "close" } == 2 }
         loop.start()
         until(4)
-        assertEquals(listOf(0, 50, 50, 0).map { "waitNews 120 7 -1 $it" }, waits())
+        assertEquals(listOf(0, 50, 50, 0).map { "waitAll 120 7 -1 $it -1 0 []" }, waits())
     }
 
     @Test
@@ -169,7 +169,7 @@ class DownloadsNewsTest {
         until(2)
         Thread.sleep(600)
         // The plain one is held for its two minutes, and nothing more is asked meanwhile.
-        assertEquals(listOf("waitNews 120 7 -1 0", "waitRing 120 7"), waits())
+        assertEquals(listOf("waitAll 120 7 -1 0 -1 0 []", "waitRing 120 7"), waits())
         slow.stop()
         answers += """{"error":"unreachable"}"""
     }

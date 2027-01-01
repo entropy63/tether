@@ -5,11 +5,11 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
-use tether_jni::api;
+use tether_jni::{api, camera};
 use tether_link::downloads::{
     Download, DownloadsAnswer, DownloadsAre, DownloadsAsk, DownloadsCard, DownloadsDone, DownloadsNow,
 };
-use tether_link::server::{Handler, News, Server, ServerOptions};
+use tether_link::server::{Handler, Server, ServerOptions, WaitAsk, Woken};
 use tether_link::song::{Picture, Song, SongNow};
 use tether_link::types::{AppEntry, AppIcon, AppList};
 use tether_link::{Command, CommandError, Fingerprint, PhoneStore, Projection, State, TimerAction, WakeTarget};
@@ -58,16 +58,9 @@ impl Handler for Fake {
     fn phone_picture(&self, _: Fingerprint, picture: Picture) {
         self.1.lock().unwrap().push(picture.id().into());
     }
-    fn wait_news(
-        &self,
-        _: Fingerprint,
-        _: u64,
-        paused: Option<bool>,
-        mark: u64,
-        _: Duration,
-        _: &dyn Fn() -> bool,
-    ) -> Option<News> {
-        Some(News { ring: None, paused, downloads: Some(DownloadsDone { mark: mark + 2, count: 2 }) })
+    fn wait_all(&self, _: Fingerprint, ask: &WaitAsk, _: Duration, _: &dyn Fn() -> bool) -> Option<Woken> {
+        let downloads = ask.downloads.map(|mark| DownloadsDone { mark: mark + 2, count: 2 });
+        Some(Woken { paused: ask.paused, downloads, ..Woken::default() })
     }
     fn downloads_wait(
         &self,
@@ -282,9 +275,12 @@ fn the_downloads_as_the_phone_reads_them() {
     assert_eq!(parse(api::downloads_wait(handle, 5, 7)), json!({ "ok": null }));
     assert_eq!(parse(api::downloads_card(handle, 5, 0))["ok"]["downloading"], 2);
     assert_eq!(parse(api::downloads_card(handle, 5, 7)), json!({ "ok": null }));
-    let news = json!({"ok": {"ring": null, "paused": true, "downloads": {"mark": 7, "count": 2}}});
-    assert_eq!(parse(api::wait_news(handle, 5, 0, Some(true), 5)), news);
-    assert_eq!(parse(api::wait_news(handle, 5, 0, None, 5))["ok"]["paused"], Value::Null);
+    let news = json!({"ok": {"ring": null, "paused": true, "downloads": {"mark": 7, "count": 2}, "camera": null}});
+    let wait = |paused, mark| parse(camera::wait_all(handle, 5, 0, paused, mark, -1, 0, ""));
+    assert_eq!(wait(1, 5), news);
+    assert_eq!(wait(-1, 5)["ok"]["paused"], Value::Null);
+    assert_eq!(wait(-1, 0)["ok"]["downloads"]["mark"], 2, "0 is said too");
+    assert_eq!(wait(1, -1)["ok"]["downloads"], Value::Null, "it asked for none");
 
     let done = json!({ "ok": { "is": "ok" } });
     assert_eq!(parse(api::downloads(handle, r#"{"do":"pause","id":"id-1"}"#)), done);

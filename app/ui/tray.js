@@ -254,6 +254,7 @@
     $("t-send").disabled = (!several() && !!why) || !state.sync;
     $("t-send").title = !state.sync ? "Turn on clipboard sync to send files" : "";
     showSend(state.send);
+    window.trayCamera(state.camera);
     say(note);
     fit();
   }
@@ -327,6 +328,12 @@
     }
   });
 
+  // From the camera's own view (camera.js), with its height.
+  document.addEventListener("tray-back", () => {
+    height = 0;
+    load();
+  });
+
   function view(phone) {
     tray.hidden = !phone;
     if (!phone) forgetArt();
@@ -354,8 +361,10 @@
       // Its own handler ran while the history was still hidden.
       $("q").focus();
     });
-    await listen("tray-changed", () => {
+    const changed = () => {
       if (shown() && !document.hidden) load();
-    });
+    };
+    await listen("tray-changed", changed);
+    await listen("camera", changed);
   })();
 })();

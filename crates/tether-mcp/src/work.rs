@@ -56,7 +56,8 @@ pub struct Work<M: Machine, A: Around> {
 }
 
 const NO_PHONE: &str = "No phone is paired with this PC.";
-const AWAY: &str = "The phone is not connected. It is while its clipboard sync is on or Tether is open on it.";
+const AWAY: &str =
+    "The phone is not connected. It is while its clipboard sync or PC camera is on, or Tether is open on it.";
 /// The phone rings that long. Claude does not start it again and again.
 const BETWEEN_RINGS_MS: u64 = 60_000;
 const CANNOT: &str = "This PC cannot do that.";

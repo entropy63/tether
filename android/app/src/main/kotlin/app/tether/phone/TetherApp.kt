@@ -7,11 +7,17 @@ import android.os.SystemClock
 import app.tether.phone.apps.AppShelf
 import app.tether.phone.apps.AppsFeed
 import app.tether.phone.apps.LinkAppsPort
+import app.tether.phone.camera.CameraHooks
 import app.tether.phone.clip.Clipboard
 import app.tether.phone.clip.ClipboardEngine
+import app.tether.phone.clip.Notices
 import app.tether.phone.data.KeystoreBox
 import app.tether.phone.find.AndroidRingDevice
+import app.tether.phone.find.LinkRingPort
+import app.tether.phone.find.PcTargets
+import app.tether.phone.find.PcWait
 import app.tether.phone.find.PrefsRingMemory
+import app.tether.phone.find.RingLoop
 import app.tether.phone.find.Ringer
 import app.tether.phone.input.InputSession
 import app.tether.phone.input.AndroidMotion
@@ -105,6 +111,39 @@ class TetherApp : Application() {
     /** "Find my phone". */
     val ringer by lazy { Ringer(AndroidRingDevice(this), PrefsRingMemory(this)) }
 
+    /** The one connection that waits for the PC's calls. */
+    val pcWait: PcWait by lazy {
+        val network = AndroidNetwork(this)
+        val targets = PcTargets(this, store, network)
+        PcWait(network, targets::sync, targets::camera) { wait ->
+            RingLoop(
+                LinkRingPort(link),
+                target = wait::target,
+                stamp = targets::stamp,
+                seen = { ringer.seen },
+                ring = { ringer.ring(it) },
+                // So that the notification's button follows a pause made on the PC.
+                pause = { lastState()?.takeIf { it.audioWatch && wait.holds(PcWait.User.Sync) }?.phoneAudioPaused },
+                pauseChanged = { scope.launch { switches.audio() } },
+                camera = camera,
+                news = {
+                    wait.holds(PcWait.User.Sync) && settings.prefs.value.tellDownloads && lastState()?.downloads != null
+                },
+                finished = { count ->
+                    if (!downloadsSeen && settings.prefs.value.sync) {
+                        Notices(this).downloads(count, repository.ui.value.pcName)
+                    }
+                },
+            )
+        }
+    }
+
+    /** This phone as the PC's camera. */
+    val camera by lazy { CameraHooks(this, pc = ::lastState) }
+
+    /** What the PC last said, also a while ago. */
+    private fun lastState() = repository.ui.value.let { it.state ?: it.lastState }
+
     /** For one opening of the PC's volume mixer. */
     fun mixerFeed() = MixerFeed(
         LinkMixerPort(link, store, AndroidNetwork(this)) { hasLocalNetwork(this) },
@@ -184,6 +223,7 @@ class TetherApp : Application() {
                 repository.pair(qr, phoneName(this)).also {
                     if (it is Answer.Ok) {
                         ringer.forget()
+                        camera.pairingChanged()
                         clipboard.pairingChanged()
                         scope.launch(Dispatchers.IO) { appShelf.tidy() }
                     }
@@ -208,9 +248,11 @@ class TetherApp : Application() {
     }
 
     /** "Stop Tether in the background", and "Turn on again". Only the app's own screens do either. */
-    fun setStopped(stopped: Boolean) {
+    fun setStopped(stopped: Boolean, clipboard: Clipboard = this.clipboard) {
         settings.setStopped(stopped)
         clipboard.setSync(settings.prefs.value.sync)
+        // A call that runs ends at once.
+        camera.switchChanged()
     }
 
     /** Whether the phone's sound plays on the PC, as the PC last said; `null` if unknown. */
@@ -223,6 +265,7 @@ class TetherApp : Application() {
     fun removePc() {
         scope.launch {
             ringer.forget()
+            camera.pairingChanged()
             repository.forget()
             clipboard.pairingChanged()
             withContext(Dispatchers.IO) { appShelf.tidy() }

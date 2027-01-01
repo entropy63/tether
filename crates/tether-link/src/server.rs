@@ -12,6 +12,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use rustls::{ServerConfig, ServerConnection, StreamOwned};
 use serde_json::Value;
 
+use crate::camera::{self, CameraCall, CameraChosen, CameraInfo, CameraNo, CameraReady, CameraSink, NoCamera};
 use crate::downloads::{
     DownloadsAnswer, DownloadsAsk, DownloadsCard, DownloadsDone, DownloadsNow, MAX_DOWNLOADS_WAIT_SECS,
 };
@@ -49,14 +50,29 @@ const MAX_PER_PHONE: usize = 20;
 /// step did not run.
 pub type Paired<'a> = &'a dyn Fn(&mut dyn FnMut()) -> bool;
 
-/// What a phone hears that waits to be called.
+/// What a phone waits for in [`Request::Wait`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WaitAsk {
+    /// The last call it rang for.
+    pub seen: u64,
+    pub paused: Option<bool>,
+    /// The last [`DownloadsDone::mark`], 0 for none. `None`: it does not ask for downloads.
+    pub downloads: Option<u64>,
+    /// `None`: it does not speak of a camera.
+    pub camera: Option<CameraReady>,
+    /// It is not on the home network: its camera is not called.
+    pub away: bool,
+}
+
+/// What ended that wait; each `None` when it was something else, or nothing.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct News {
+pub struct Woken {
     pub ring: Option<u64>,
     /// As in [`Handler::wait_ring_or_audio`].
     pub paused: Option<bool>,
     /// Only for one that asked, and only while downloads are switched on.
     pub downloads: Option<DownloadsDone>,
+    pub camera: Option<CameraCall>,
 }
 
 /// What the PC part of the app provides.
@@ -135,24 +151,41 @@ pub trait Handler: Send + Sync + 'static {
     ) -> Option<(Option<u64>, Option<bool>)> {
         self.wait_ring(phone, seen, timeout).map(|ring| (ring, None))
     }
-    /// As [`Handler::wait_ring`] and, with `paused`, [`Handler::wait_ring_or_audio`], but
-    /// also return as soon as a download has finished since `downloads`, the last
-    /// [`DownloadsDone::mark`]. `gone` as for [`Handler::media_wait`].
-    fn wait_news(
+    /// Block until there is something of all that the phone waits for, or `timeout` has
+    /// passed: a call, the pause, a download that has finished since `ask.downloads`, its
+    /// camera. `None`: this PC does not call phones. `gone` as for [`Handler::media_wait`]:
+    /// worth a look when a camera is wanted or now and then, not all the time.
+    fn wait_all(
         &self,
         phone: Fingerprint,
-        seen: u64,
-        paused: Option<bool>,
-        _downloads: u64,
+        ask: &WaitAsk,
         timeout: Duration,
         _gone: &dyn Fn() -> bool,
-    ) -> Option<News> {
-        let heard = match paused {
-            Some(paused) => self.wait_ring_or_audio(phone, seen, paused, timeout),
-            None => self.wait_ring(phone, seen, timeout).map(|ring| (ring, None)),
+    ) -> Option<Woken> {
+        let (ring, paused) = match ask.paused {
+            Some(paused) => self.wait_ring_or_audio(phone, ask.seen, paused, timeout)?,
+            None => (self.wait_ring(phone, ask.seen, timeout)?, None),
         };
-        heard.map(|(ring, paused)| News { ring, paused, downloads: None })
+        Some(Woken { ring, paused, ..Woken::default() })
     }
+    /// Take the video of this phone's camera for call `call`. Must answer within a few
+    /// seconds. Only one connection carries it: the newest.
+    fn camera(&self, _phone: Fingerprint, _call: u64) -> Result<(CameraInfo, Box<dyn CameraSink>), NoCamera> {
+        Err(NoCamera::Off)
+    }
+    /// The device that is the camera, if `phone` may hear of it:
+    /// [`camera::CameraPhones::chosen_for`].
+    fn camera_chosen(&self, _phone: Fingerprint) -> Option<Fingerprint> {
+        None
+    }
+    /// Whether `phone` would use its front camera: [`camera::CameraPhones::front`].
+    fn camera_front(&self, _phone: Fingerprint) -> Option<bool> {
+        None
+    }
+    /// The person chose that on the phone: [`camera::CameraPhones::use_side`].
+    fn camera_side(&self, _phone: Fingerprint, _front: bool) {}
+    /// The phone sends no video for call `call`.
+    fn camera_no(&self, _phone: Fingerprint, _call: u64, _why: CameraNo) {}
     /// The phone's media sound changed. `false`: this PC does not show it.
     fn media_report(&self, _phone: Fingerprint, _media: PhoneMedia) -> bool {
         false
@@ -717,23 +750,33 @@ fn serve(stream: TcpStream, config: Arc<ServerConfig>, shared: &Shared, id: u64)
                         Some(stats) => Response::Stats { stats },
                         None => Response::Refused { why: Refusal::Command(CommandError::Unavailable) },
                     },
-                    Request::Wait { secs, seen, paused, downloads } => {
+                    Request::Wait { secs, seen, paused, downloads, camera } => {
                         let timeout = Duration::from_secs(u64::from(secs.min(MAX_WAIT_SECS)));
-                        let heard = |(ring, paused)| News { ring, paused, downloads: None };
-                        let answer = match (downloads, paused) {
-                            (Some(mark), paused) => {
-                                let gone = || tls.sock.gone();
-                                shared.handler.wait_news(phone, seen, paused, mark, timeout, &gone)
+                        let camera = camera.map(|c| CameraReady { lenses: camera::clean(c.lenses), ..c });
+                        let ask = WaitAsk { seen, paused, downloads, camera, away };
+                        match shared.handler.wait_all(phone, &ask, timeout, &|| tls.sock.gone()) {
+                            Some(Woken { ring, paused, downloads, camera }) => {
+                                let downloads = downloads.filter(|_| ask.downloads.is_some());
+                                Response::Wait { ring, paused, downloads, camera: camera.filter(|_| may_call(&ask)) }
                             }
-                            (None, Some(paused)) => {
-                                shared.handler.wait_ring_or_audio(phone, seen, paused, timeout).map(heard)
-                            }
-                            (None, None) => shared.handler.wait_ring(phone, seen, timeout).map(|r| heard((r, None))),
-                        };
-                        match answer {
-                            Some(News { ring, paused, downloads }) => Response::Wait { ring, paused, downloads },
                             None => Response::Refused { why: Refusal::Command(CommandError::Unavailable) },
                         }
+                    }
+                    Request::Camera { call } => match camera_for(shared, phone, call, away) {
+                        Ok((info, mut sink)) => {
+                            reply(&mut tls, message.seq, Response::Camera { info })?;
+                            // Taken off the list ("Remove"), the socket is shut and this ends.
+                            return camera::serve(&mut tls, sink.as_mut(), &|| shared.stop.load(Ordering::SeqCst));
+                        }
+                        Err(why) => Response::NoCamera { why },
+                    },
+                    Request::CameraSide { front } => {
+                        shared.handler.camera_side(phone, front);
+                        Response::State { state: state_for(shared, phone, away) }
+                    }
+                    Request::CameraNo { call, why } => {
+                        shared.handler.camera_no(phone, call, why);
+                        Response::Noted
                     }
                     Request::MediaReport { media, battery, song } => {
                         shared.handler.battery(phone, battery.filter(|b| b.percent <= 100));
@@ -897,7 +940,33 @@ fn admit(shared: &Shared, id: u64, phone: Fingerprint, sock: &mut Timed) -> io::
 
 fn state_for(shared: &Shared, phone: Fingerprint, away: bool) -> State {
     let invite = shared.handler.may_invite().then_some(!away);
-    State { ring: shared.handler.ringing(phone), invite, ..shared.handler.state() }
+    let camera_chosen = shared.handler.camera_chosen(phone).and_then(|chosen| {
+        let name = lock(&shared.store).phones().iter().find(|p| p.fingerprint == chosen)?.name.clone();
+        Some(CameraChosen { here: chosen == phone, name })
+    });
+    let camera_front = shared.handler.camera_front(phone);
+    State { ring: shared.handler.ringing(phone), invite, camera_chosen, camera_front, ..shared.handler.state() }
+}
+
+/// Whether the camera of the phone that waits like this may be called, whatever the handler says.
+fn may_call(ask: &WaitAsk) -> bool {
+    !ask.away && ask.camera.as_ref().is_some_and(|ready| ready.on)
+}
+
+/// Where the video of `phone` for call `call` goes.
+fn camera_for(
+    shared: &Shared,
+    phone: Fingerprint,
+    call: u64,
+    away: bool,
+) -> Result<(CameraInfo, Box<dyn CameraSink>), NoCamera> {
+    if away {
+        return Err(NoCamera::Home);
+    }
+    if call == 0 {
+        return Err(NoCamera::Gone);
+    }
+    shared.handler.camera(phone, call)
 }
 
 fn run(shared: &Shared, phone: Fingerprint, command: &Command, away: bool) -> Response {
@@ -1124,6 +1193,71 @@ mod tests {
         // And this is what tells the two apart.
         let ip = |a: &str| a.parse::<IpAddr>().unwrap();
         assert!(discovery::is_local(ip("192.168.1.20")) && !discovery::is_local(ip("100.64.1.2")));
+    }
+
+    /// The same for the camera: the address of the caller cannot be made up in a test.
+    #[test]
+    fn the_camera_is_for_home() {
+        struct Nothing;
+        impl CameraSink for Nothing {
+            fn take(&mut self, _: camera::Packet) -> bool {
+                true
+            }
+            fn say(&mut self) -> Option<Vec<u8>> {
+                None
+            }
+        }
+        struct Takes;
+        impl Handler for Takes {
+            fn state(&self) -> State {
+                State::default()
+            }
+            fn run(&self, _: &Command) -> Result<(), CommandError> {
+                Ok(())
+            }
+            fn pc_name(&self) -> String {
+                "My-PC".into()
+            }
+            fn wake_targets(&self, _: Ipv4Addr) -> Vec<WakeTarget> {
+                Vec::new()
+            }
+            fn approve_pairing(&self, _: &str) -> bool {
+                false
+            }
+            fn camera(&self, _: Fingerprint, _: u64) -> Result<(CameraInfo, Box<dyn CameraSink>), NoCamera> {
+                Ok((CameraInfo::new(camera::LensId::new("0").unwrap(), 720), Box::new(Nothing)))
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let shared = |handler: Arc<dyn Handler>| Shared {
+            handler,
+            store: Arc::new(Mutex::new(PhoneStore::load(dir.path().join("phones.json")))),
+            door: Door::default(),
+            port: 5,
+            live: Mutex::default(),
+            input_gate: RwLock::new(()),
+            stop: AtomicBool::new(false),
+            pc: Fingerprint([9; 32]),
+        };
+        let phone = Fingerprint([1; 32]);
+        let takes = shared(Arc::new(Takes));
+        assert_eq!(camera_for(&takes, phone, 7, true).err(), Some(NoCamera::Home));
+        assert_eq!(camera_for(&takes, phone, 0, false).err(), Some(NoCamera::Gone));
+        assert!(camera_for(&takes, phone, 7, false).is_ok());
+        // A PC that has no camera says so.
+        assert_eq!(camera_for(&shared(Arc::new(Pc)), phone, 7, false).err(), Some(NoCamera::Off));
+
+        // And nobody away is called, nor with the switch off, nor an older phone.
+        let ask = |on, away| WaitAsk {
+            downloads: None,
+            seen: 0,
+            paused: None,
+            camera: Some(CameraReady { on, ..CameraReady::default() }),
+            away,
+        };
+        assert!(may_call(&ask(true, false)));
+        assert!(!may_call(&ask(true, true)) && !may_call(&ask(false, false)));
+        assert!(!may_call(&WaitAsk { camera: None, ..ask(true, false) }));
     }
 
     fn over_by(why: InviteEnd) -> crate::types::InviteNow {

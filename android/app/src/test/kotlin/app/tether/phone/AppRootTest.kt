@@ -346,6 +346,25 @@ class AppRootTest {
     }
 
     @Test
+    fun stopping_names_the_camera_while_its_switch_is_on_and_its_row_waits() {
+        app.settings.setCamera(true)
+        says(SampleState.copy(camera = true))
+        click("Settings")
+        press(StopWords.STOP)
+        compose.onNodeWithText("the PC camera", substring = true).assertExists()
+        click("Stop")
+        assertFalse(app.settings.prefs.value.camera)
+        compose.onNodeWithText("Use as the PC's camera").assertIsOn()
+        compose.onNodeWithText("Apps on your PC can turn on", substring = true).assertDoesNotExist()
+        press(StopWords.ON)
+        assertTrue(app.settings.prefs.value.camera)
+        compose.onNodeWithText("Apps on your PC can turn on", substring = true).assertExists()
+        app.settings.setCamera(false)
+        press(StopWords.STOP)
+        compose.onNodeWithText("the PC camera", substring = true).assertDoesNotExist()
+    }
+
+    @Test
     fun settings_have_sync_then_stop_and_further_down_the_downloads() {
         says(SampleState.copy(downloads = true))
         click("Settings")

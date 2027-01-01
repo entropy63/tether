@@ -92,15 +92,9 @@ object DownloadAnswers {
         }
     }
 
-    /** What ended [Link.waitNews]. */
-    fun news(text: String): Answer<News> = read(text) {
-        val o = it as JsonObject
-        News(
-            Woken(o.number("ring"), o.flag("paused")),
-            (o["downloads"] as? JsonObject)?.takeIf { d -> d.primitive("mark") != null }
-                ?.let { d -> DownloadsMark(d.rev("mark"), d.count("count") ?: 0) },
-        )
-    }
+    /** Of a wait for everything: see [CameraAnswers.wokenAll]. */
+    fun mark(o: JsonObject): DownloadsMark? = (o["downloads"] as? JsonObject)?.takeIf { it.primitive("mark") != null }
+        ?.let { DownloadsMark(it.rev("mark"), it.count("count") ?: 0) }
 
     private const val UNKNOWN = "unknown"
     private const val FOLDERS = 6

@@ -159,6 +159,8 @@ pub struct Settings {
     /// Phones may see and steer the downloads of this program on the PC: its full path, as the
     /// person saw it when turning that on. `None`: off.
     pub downloads_from: Option<String>,
+    /// The PC's apps may use a phone or tablet as a webcam. Off until turned on here.
+    pub camera: bool,
     pub claude: ClaudeSettings,
     /// The paired device that the phone controls beside the clock are for: its key in hex.
     /// `None` until the person chooses.
@@ -178,6 +180,7 @@ impl Default for Settings {
             admin_windows: false,
             cpu_temperature: false,
             downloads_from: None,
+            camera: false,
             claude: ClaudeSettings::default(),
             tray_phone: None,
         }
@@ -362,6 +365,8 @@ mod tests {
         // Not from before there was such a thing.
         assert!(!read(r#"{"version":1,"screen_share":true}"#).0.match_shape);
         assert!(!read(r#"{"version":1,"screen_share":true}"#).0.admin_windows);
+        assert!(!read(r#"{"version":1,"screen_share":true}"#).0.camera);
+        assert!(read(r#"{"version":1,"camera":true}"#).0.camera);
         assert!(read(r#"{"version":1,"admin_windows":true}"#).0.admin_windows);
         assert!(!read(r#"{"version":1,"admin_windows":true}"#).0.cpu_temperature);
         assert!(read(r#"{"version":1,"cpu_temperature":true}"#).0.cpu_temperature);

@@ -29,10 +29,8 @@ import app.tether.phone.TetherApp
 import app.tether.phone.data.KeystoreBox
 import app.tether.phone.data.PcStore
 import app.tether.phone.data.SecretBox
-import app.tether.phone.find.LinkRingPort
-import app.tether.phone.find.RingLoop
-import app.tether.phone.find.RingTarget
-import app.tether.phone.find.Ringer
+import app.tether.phone.find.PcTargets
+import app.tether.phone.find.PcWait
 import app.tether.phone.link.AndroidNetwork
 import app.tether.phone.link.Link
 import app.tether.phone.link.Network
@@ -50,7 +48,6 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -62,9 +59,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.time.LocalDateTime
@@ -93,7 +88,8 @@ class ClipboardEngine(
     private val pcs: PcStore = app.store,
     private val network: Network = AndroidNetwork(app),
     link: Link = app.link,
-    ringer: Ringer = app.ringer,
+    /** Waits for the PC's calls: "Find my phone", and more. */
+    private val rings: PcWait = app.pcWait,
     sound: SoundDevice = AndroidSoundDevice(app),
 ) : Clipboard, NoticedCopies {
     private val folder = File(app.noBackupFilesDir, "clip")
@@ -136,30 +132,13 @@ class ClipboardEngine(
     override val copyCheck: StateFlow<CopyCheck> = _copyCheck.asStateFlow()
 
     private val loop = SyncLoop(store, Host(), incoming)
-    /** Waits to be called for "Find my phone", for as long as the service runs. */
-    private val rings = RingLoop(
-        LinkRingPort(link),
-        target = ::ringTarget,
-        stamp = ::ringStamp,
-        seen = { ringer.seen },
-        ring = { ringer.ring(it) },
-        // So that the notification's button follows a pause made on the PC.
-        pause = { app.repository.ui.value.let { it.state ?: it.lastState }?.takeIf { it.audioWatch }?.phoneAudioPaused },
-        pauseChanged = ::lookAtAudio,
-        news = {
-            app.settings.prefs.value.tellDownloads &&
-                app.repository.ui.value.let { it.state ?: it.lastState }?.downloads != null
-        },
-        finished = { count ->
-            if (!app.downloadsSeen && !stopped()) notices.downloads(count, app.repository.ui.value.pcName)
-        },
-    )
+    private val targets = PcTargets(app, pcs, network)
     /** Lets the PC control this phone's sound, for as long as the service runs. */
     private val sounds = SoundLoop(
         LinkSoundPort(link),
         sound,
-        target = ::ringTarget,
-        stamp = ::ringStamp,
+        target = targets::sync,
+        stamp = targets::stamp,
         allowed = { app.settings.prefs.value.let { it.sync && it.pcSound } },
         songs = AndroidSongDevice(app) { app.settings.prefs.value.pcSong },
     )
@@ -670,9 +649,9 @@ class ClipboardEngine(
         } else {
             app.registerReceiver(screen, filter)
         }
-        network.watch(::networkChanged)
+        network.watch(::moved)
         loop.start()
-        rings.start()
+        rings.hold(PcWait.User.Sync)
         sounds.start()
         notices.cancelSyncOff()
         // The button follows what the PC says, from wherever that was learnt.
@@ -696,7 +675,7 @@ class ClipboardEngine(
         app.unregisterReceiver(screen)
         network.stopWatching()
         loop.stop()
-        rings.stop()
+        rings.release(PcWait.User.Sync)
         sounds.stop()
         logs.stop()
         notices.cancelResume()
@@ -748,9 +727,13 @@ class ClipboardEngine(
     }
 
     override fun networkChanged() {
+        rings.restart()
+        moved()
+    }
+
+    private fun moved() {
         if (!serving) return
         loop.moved()
-        rings.restart()
         sounds.restart()
     }
 
@@ -812,26 +795,6 @@ class ClipboardEngine(
         if (record == null || pcs.forgotten) return null
         val identity = runCatching { pcs.identity() }.getOrNull() ?: return null
         return Pairing(identity, record, stamp)
-    }
-
-    // Find my phone.
-
-    private fun ringStamp(): String? {
-        val record = pcs.record() ?: return null
-        if (pcs.forgotten) return null
-        val pc = runCatching { Json.parseToJsonElement(record).jsonObject["pc"].toString() }.getOrNull()
-        return "$pc ${pcs.pairedAt()}"
-    }
-
-    /** As for sync, except that the screen may be off: that is when a phone gets lost. */
-    private fun ringTarget(): RingTarget? {
-        if (!app.settings.prefs.value.sync || !hasLocalNetwork(app) || !network.online()) return null
-        // On mobile data these waiting connections are only held while the screen is on.
-        if (network.metered() && !app.getSystemService(PowerManager::class.java).isInteractive) return null
-        if (pcs.forgotten) return null
-        val record = pcs.record() ?: return null
-        val identity = runCatching { pcs.identity() }.getOrNull() ?: return null
-        return RingTarget(identity, record)
     }
 
     // Housekeeping.

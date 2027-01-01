@@ -159,6 +159,32 @@ class DialerTest {
     }
 
     @Test
+    fun the_camera_goes_home_or_nowhere() {
+        fun camera(): String {
+            tried.clear()
+            val answer = dialer.openHome(ByteArray(1), record)
+            return if ("\"ok\"" in answer) "ok" else answer.substringAfter("\"error\":\"").substringBefore('"')
+        }
+        typed = "my-pc"
+        phone.vpn = true
+        assertEquals("ok", camera())
+        assertEquals(listOf("home on wifi"), tried)
+        // The PC is off: nothing else is tried.
+        homeUp = false
+        assertEquals("unreachable", camera())
+        assertEquals(listOf("home on wifi"), tried)
+        // Another Wi-Fi, also with Tether on the screen.
+        phone.atHome = false
+        assertEquals("not_home", camera())
+        assertTrue(tried.isEmpty())
+        // Mobile data.
+        phone.atHome = true
+        phone.wifi = false
+        assertEquals("not_home", camera())
+        assertTrue(tried.isEmpty())
+    }
+
+    @Test
     fun only_tailscale_addresses_and_names_can_be_entered() {
         for (ok in listOf("100.64.0.1", "100.127.255.254", "my-pc", "my-pc.tail1234.ts.net")) {
             assertTrue(ok, isAwayAddress(ok))

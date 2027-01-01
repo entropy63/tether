@@ -9,6 +9,7 @@
 <link rel="stylesheet" href="black.css">
 <link rel="stylesheet" href="popup.css">
 <link rel="stylesheet" href="tray.css">
+<link rel="stylesheet" href="camera.css">
 </head>
 <body class="popup">
 <svg class="sprite" aria-hidden="true">
@@ -103,6 +104,7 @@
     <button type="button" class="link" id="t-devices-cancel" hidden>Cancel</button>
   </div>
   <p class="why" id="t-playing" hidden><span id="t-playing-text" role="status"></span> <button type="button" class="link" id="t-playing-show">Show</button></p>
+  <div class="card" id="t-cam" hidden></div>
   <div class="card media" id="t-media" role="group" aria-label="Phone media">
     <img class="art" id="t-art" alt="" hidden>
     <div class="song" id="t-song" hidden>
@@ -149,5 +151,6 @@
 </section>
 <script src="popup.js"></script>
 <script src="tray.js"></script>
+<script src="camera.js"></script>
 </body>
 </html>

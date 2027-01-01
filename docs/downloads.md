@@ -28,7 +28,7 @@ external fun downloadsWait(handle: Long, secs: Int, seen: Long): String
 external fun downloadsCard(handle: Long, secs: Int, seen: Long): String
 external fun downloads(handle: Long, ask: String): String
 external fun downloadsTorrent(handle: Long, torrent: ByteArray): String
-external fun waitNews(handle: Long, secs: Int, seen: Long, paused: Int, downloads: Long): String
+external fun waitAll(handle: Long, secs: Int, seen: Long, paused: Int, downloads: Long, camera: Int, cameraSeen: Long, lenses: String): String
 ```
 
 Each gives `{"ok": …}` or `{"error": "<code>"}` as every call does. `unavailable`: this PC has no
@@ -40,7 +40,7 @@ an error but `{"ok":{"is":"no","why":"…"}}`.
 | `downloadsWait` | one of its own | while the page Downloads is on the screen |
 | `downloadsCard` | one of its own | while Home is on the screen, and `state.downloads` is `true` |
 | `downloads`, `downloadsTorrent` | another one: `cancel` and `remove_file` can take a minute | when the person does something |
-| `waitNews` | the one that waits to be called (`RingLoop`) | instead of `waitRing` and `waitWatching`, when `state.downloads` is not `null` and the person wants to hear of finished downloads |
+| `waitAll` | the one that waits to be called (`RingLoop`) | instead of `waitRing` and `waitWatching`, when `state.downloads` is not `null` and the person wants to hear of finished downloads |
 
 Leaving the page ends its wait with `cut(handle)`. The PC then stops asking by itself.
 
@@ -83,7 +83,7 @@ there is something the phone does not have, at most about once a second, or `{"o
   finished comes once more as a row with the state `finished`.
 - A `finished` row can come at any time without `full`, also one that finished long ago: in the parts
   after a `more`, or when something about it has changed. It belongs to the finished ones, whether it
-  was known or not, and says nothing about having finished just now: `waitNews` does.
+  was known or not, and says nothing about having finished just now: `waitAll` does.
 - The order of the rows means nothing: sort by `added`.
 - When `finished` changes, the pages have changed: load them again if they are on the screen.
 - It may go on being asked with `off`, `not_running` and the others: it costs nothing and tells
@@ -249,14 +249,13 @@ The phone has its own words for each. A code it does not know reads as `unknown`
   `other_file`.
 - `unknown`.
 
-## A download has finished: `waitNews(handle, secs, seen, paused, downloads)`
+## A download has finished: `waitAll(handle, secs, seen, paused, downloads, camera, cameraSeen, lenses)`
 
-As `waitWatching`: `seen` is the last call the phone rang for. `paused` is 1 or 0 as the phone last
-saw the pause of its sound, or -1 when the PC need not watch it. `downloads` is the last `mark`, 0 for
-none.
+The one wait for everything: `camera.md` has the rest of it. `downloads` is the last `mark`, 0 for none,
+or -1 when the phone does not want to hear of them.
 
 ```json
-{"ok":{"ring":null,"paused":true,"downloads":{"mark":1798672000000007,"count":1}}}
+{"ok":{"ring":null,"paused":true,"downloads":{"mark":1798672000000007,"count":1},"camera":null}}
 ```
 
 - It is answered at once when `mark` is not the last one: for 0 that is only to get the first

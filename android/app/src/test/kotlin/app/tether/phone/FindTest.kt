@@ -10,13 +10,11 @@ import app.tether.phone.find.RingActivity
 import app.tether.phone.find.RingDevice
 import app.tether.phone.find.RingLoop
 import app.tether.phone.find.RingMemory
-import app.tether.phone.find.RingPort
 import app.tether.phone.find.RingTarget
 import app.tether.phone.find.Ringer
 import app.tether.phone.link.Answer
 import app.tether.phone.link.Answers
 import app.tether.phone.link.LinkCode
-import app.tether.phone.link.Opened
 import app.tether.phone.link.Woken
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -33,8 +31,6 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.LinkedBlockingQueue
-import java.util.concurrent.TimeUnit
 
 private class FakeDevice : RingDevice {
     var level = 3
@@ -207,45 +203,6 @@ class RingerTest {
     }
 }
 
-private class FakeRingPort : RingPort {
-    val answers = LinkedBlockingQueue<Answer<Long?>>()
-    val asked = CopyOnWriteArrayList<Long>()
-    val opened = CopyOnWriteArrayList<Long>()
-    val closed = CopyOnWriteArrayList<Long>()
-
-    override fun open(identity: ByteArray, record: String): Answer<Opened> {
-        val handle = opened.size + 1L
-        opened.add(handle)
-        return Answer.Ok(Opened(handle, record))
-    }
-
-    override fun wait(handle: Long, secs: Int, seen: Long): Answer<Long?> {
-        assertEquals(120, secs)
-        asked.add(seen)
-        // Blocks, as the real one does, until the PC has something to say.
-        return answers.poll(10, TimeUnit.SECONDS) ?: Answer.Error(LinkCode.Unreachable)
-    }
-
-    val watched = CopyOnWriteArrayList<Boolean>()
-    val pauseAnswers = LinkedBlockingQueue<Woken>()
-
-    override fun waitWatching(handle: Long, secs: Int, seen: Long, paused: Boolean): Answer<Woken> {
-        watched.add(paused)
-        return pauseAnswers.poll(10, TimeUnit.SECONDS)?.let { Answer.Ok(it) } ?: Answer.Error(LinkCode.Unreachable)
-    }
-
-    override fun close(handle: Long) {
-        closed.add(handle)
-    }
-
-    /** As the real one: the call that waits on it ends. */
-    override fun cut(handle: Long) {
-        cut.add(handle)
-        answers.add(Answer.Error(LinkCode.Unreachable))
-    }
-    val cut = CopyOnWriteArrayList<Long>()
-}
-
 class RingLoopTest {
     private val port = FakeRingPort()
     private val rung = CopyOnWriteArrayList<Long>()
@@ -369,7 +326,7 @@ class RingLoopTest {
         until { port.asked.size == 1 }
         loop.stop()
         until { port.closed.size == 1 }
-        assertEquals(listOf(1L), port.cut)
+        assertEquals(listOf(1L), port.cuts.toList())
         assertEquals("no new connection", 1, port.opened.size)
     }
 

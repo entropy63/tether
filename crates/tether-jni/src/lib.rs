@@ -2,6 +2,7 @@
 //! identity, JSON text for everything else. The JSON forms are in [`api`].
 
 pub mod api;
+pub mod camera;
 pub mod clip;
 pub mod pad;
 pub mod screen;
@@ -128,22 +129,6 @@ pub extern "system" fn Java_app_tether_phone_core_Native_waitWatching(
     paused: jboolean,
 ) -> jstring {
     let result = api::wait_watching(handle, secs.max(0) as u32, seen.max(0) as u64, paused != 0);
-    out(&mut env, result)
-}
-
-#[no_mangle]
-pub extern "system" fn Java_app_tether_phone_core_Native_waitNews(
-    mut env: JNIEnv,
-    _class: JClass,
-    handle: jlong,
-    secs: jint,
-    seen: jlong,
-    // Below 0: the PC need not watch it.
-    paused: jint,
-    downloads: jlong,
-) -> jstring {
-    let paused = (paused >= 0).then_some(paused != 0);
-    let result = api::wait_news(handle, secs.max(0) as u32, seen.max(0) as u64, paused, downloads.max(0) as u64);
     out(&mut env, result)
 }
 
@@ -479,4 +464,94 @@ pub extern "system" fn Java_app_tether_phone_core_Native_padSend(
     sticks: jlong,
 ) -> jlong {
     pad::send(handle, keys, sticks)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_app_tether_phone_core_Native_waitAll(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    secs: jint,
+    seen: jlong,
+    // Below 0 these three are not said.
+    paused: jint,
+    downloads: jlong,
+    camera: jint,
+    camera_seen: jlong,
+    lenses: JString,
+) -> jstring {
+    let lenses = text(&mut env, &lenses);
+    let (secs, seen) = (secs.max(0) as u32, seen.max(0) as u64);
+    let result = camera::wait_all(handle, secs, seen, paused, downloads, camera, camera_seen, &lenses);
+    out(&mut env, result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_app_tether_phone_core_Native_cameraStart(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    call: jlong,
+) -> jstring {
+    let result = camera::start(handle, call);
+    out(&mut env, result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_app_tether_phone_core_Native_cameraUse(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) -> jstring {
+    out(&mut env, camera::using(handle))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_app_tether_phone_core_Native_cameraSide(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    front: jboolean,
+) -> jstring {
+    out(&mut env, camera::side(handle, front != 0))
+}
+
+/// Null: it is over.
+#[no_mangle]
+pub extern "system" fn Java_app_tether_phone_core_Native_cameraSwap(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    kind: jint,
+    data: JByteArray,
+    size: jint,
+) -> jbyteArray {
+    let said = part(&mut env, &data, size).and_then(|body| camera::swap(handle, kind, &body));
+    let Some(said) = said else {
+        // Also when it was the array that could not be: then nothing was sent.
+        api::close(handle);
+        return std::ptr::null_mut();
+    };
+    env.byte_array_from_slice(&said).map(|a| a.into_raw()).unwrap_or(std::ptr::null_mut())
+}
+
+/// The first `size` bytes of an array that may be longer.
+fn part(env: &mut JNIEnv, data: &JByteArray, size: jint) -> Option<Vec<u8>> {
+    let have = usize::try_from(env.get_array_length(data).ok()?).ok()?;
+    let mut body = vec![0; camera::body_size(size, have)?];
+    env.get_byte_array_region(data, 0, &mut body).ok()?;
+    Some(body.into_iter().map(|b: i8| b as u8).collect())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_app_tether_phone_core_Native_cameraNo(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    call: jlong,
+    why: JString,
+) -> jstring {
+    let why = text(&mut env, &why);
+    let result = camera::no(handle, call, &why);
+    out(&mut env, result)
 }

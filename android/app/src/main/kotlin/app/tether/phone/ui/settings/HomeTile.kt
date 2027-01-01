@@ -73,15 +73,16 @@ internal fun HomeTile(wideSound: Boolean, edit: () -> Unit, setWideSound: (Boole
 }
 
 @Composable
-private fun Words(title: String, why: String, modifier: Modifier) {
+internal fun Words(title: String, why: String, modifier: Modifier) {
     Column(modifier) {
         Label(title, inter(14f, 650))
         Label(why, inter(12f, 450), Modifier.padding(top = 2.dp), LocalColors.current.muted)
     }
 }
 
+/** One of a few short choices beside each other. */
 @Composable
-private fun Size(name: String, on: Boolean, choose: () -> Unit) {
+internal fun Size(name: String, on: Boolean, choose: () -> Unit) {
     val colors = LocalColors.current
     Box(
         Modifier

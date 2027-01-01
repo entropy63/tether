@@ -3,6 +3,10 @@
 //!
 //!     cargo run -p tether-link --example fake-pc -- <address-the-phone-uses> <folder>
 //!
+//! It listens on this machine only, so that Windows never asks the person about its firewall. An
+//! emulator gets here too, by 10.0.2.2. A real phone does not: that needs `--network`, and then
+//! Windows asks once for each folder the program is started from.
+//!
 //! It writes the QR text to `<folder>/qr.txt`, a new one whenever the last was used,
 //! every command to `<folder>/commands.log` and every report of the phone's sound to
 //! `<folder>/media.log`. It asks each phone's media to do three things, once.
@@ -33,6 +37,17 @@
 //! download manager is not found, with `downloads-closed` it does not let Tether in, and with
 //! `downloads-stopped` it does not run until the phone starts it, which takes three seconds. With
 //! `downloads-no-keep` it is an older one, which cannot remove a download and keep what has arrived.
+//! It can want the phone's camera (`docs/camera.md`) and is steered with files in the folder:
+//! while there is `camera-call` an app holds the camera, with pictures of 720 lines or of as
+//! many as the file says; while there is `camera-off` the switch on the PC is off, and with
+//! `camera-none` this PC has no such thing. These are done once, and vanish: `camera-key` asks
+//! for a picture that stands on its own, `camera-flip` for the other side, `camera-lens` for
+//! the lens with the id in the file, `camera-quality` for so many lines from the lens in use,
+//! `camera-view` for its zoom and place ("250 -1000 0"), and `camera-auto` lets the phone
+//! change the lens by itself, or no more if there is a 0 in it.
+//! What comes is written to `<folder>/camera.log`, a line each: `open <call> <lens> <lines>`,
+//! `look <turn> <front> <warm>`, `picture <key> <bytes>`, `end <why>`, `closed`, and
+//! `no <call> <why>`.
 //!
 //! A paired phone can add another device. Only one code is open at a time, so while there is a
 //! file `<folder>/no-code` it shows none of its own.
@@ -44,12 +59,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use tether_link::camera::{CameraInfo, CameraNo, CameraSink, NoCamera};
 use tether_link::downloads::{DownloadsAnswer, DownloadsAsk, DownloadsCard, DownloadsNow};
 use tether_link::pad::{PadReply, PadSeat, PadState, LOCKED};
 use tether_link::screen::{
     self, ListedSize, Packet, Screen, ScreenAsk, ScreenInfo, ScreenNo, ScreenSizes, ScreenSource, ShapeNow,
 };
-use tether_link::server::{Handler, News, Paired, Server, ServerOptions};
+use tether_link::server::{Handler, Paired, Server, ServerOptions, WaitAsk, Woken};
 use tether_link::song::{Picture, Song, SongNow};
 use tether_link::types::AudioOutput;
 use tether_link::types::{
@@ -63,6 +79,10 @@ use tether_link::{Command, CommandError, Identity, PhoneStore, Projection, State
 mod bands;
 #[path = "fake-pc-downloads/pretend.rs"]
 mod pretend;
+// The tests use more of it.
+#[allow(dead_code)]
+#[path = "fake-pc-camera/camera.rs"]
+mod camera;
 
 struct Fake {
     address: Ipv4Addr,
@@ -74,6 +94,7 @@ struct Fake {
     /// The phone's picture is wanted.
     picture: AtomicBool,
     downloads: pretend::Downloads,
+    camera: Arc<camera::Camera>,
 }
 
 /// What the pretend PC plays.
@@ -302,7 +323,47 @@ impl Handler for Fake {
     }
 
     fn state(&self) -> State {
-        State { downloads: self.downloads.on(), ..self.state.lock().unwrap().clone() }
+        let camera = self.camera.state().filter(|_| !self.log.with_file_name("camera-none").exists());
+        State { camera, downloads: self.downloads.on(), ..self.state.lock().unwrap().clone() }
+    }
+
+    /// It calls a phone for its camera and tells of finished downloads, and nothing else.
+    fn wait_all(&self, phone: Fingerprint, ask: &WaitAsk, timeout: Duration, gone: &dyn Fn() -> bool) -> Option<Woken> {
+        let Some(mark) = ask.downloads else {
+            return ask.camera.as_ref().map(|_| self.camera.wait(phone, ask, timeout, gone));
+        };
+        let end = Instant::now() + timeout;
+        loop {
+            // In turns: each of the two has a wait of its own.
+            let left = end.saturating_duration_since(Instant::now());
+            let step = if ask.camera.is_some() { left.min(Duration::from_millis(200)) } else { left };
+            let downloads = self.downloads.done(mark, step);
+            let finished = downloads.is_some_and(|d| d.mark != mark);
+            let camera = ask.camera.as_ref().and_then(|_| self.camera.wait(phone, ask, Duration::ZERO, gone).camera);
+            if finished || camera.is_some() || step == left || gone() {
+                return Some(Woken { paused: ask.paused, downloads, camera, ..Woken::default() });
+            }
+        }
+    }
+
+    fn camera(&self, phone: Fingerprint, call: u64) -> Result<(CameraInfo, Box<dyn CameraSink>), NoCamera> {
+        self.camera.open(phone, call)
+    }
+
+    fn camera_front(&self, phone: Fingerprint) -> Option<bool> {
+        self.camera.front(phone)
+    }
+
+    fn camera_side(&self, phone: Fingerprint, front: bool) {
+        self.camera.side(phone, front);
+    }
+
+    fn camera_chosen(&self, phone: Fingerprint) -> Option<Fingerprint> {
+        self.camera.chosen_for(phone)
+    }
+
+    fn camera_no(&self, _phone: Fingerprint, call: u64, why: CameraNo) {
+        self.camera.no(call, why);
     }
 
     fn input(
@@ -509,18 +570,6 @@ impl Handler for Fake {
         ])
     }
 
-    fn wait_news(
-        &self,
-        _phone: Fingerprint,
-        _seen: u64,
-        paused: Option<bool>,
-        downloads: u64,
-        timeout: Duration,
-        _gone: &dyn Fn() -> bool,
-    ) -> Option<News> {
-        Some(News { ring: None, paused, downloads: self.downloads.done(downloads, timeout) })
-    }
-
     fn downloads_wait(
         &self,
         _phone: Fingerprint,
@@ -573,6 +622,9 @@ impl Handler for Fake {
     }
 }
 
+/// The only way to listen on the whole network, see the top.
+const NETWORK: &str = "--network";
+
 fn main() {
     let mut args = std::env::args().skip(1);
     let address: Ipv4Addr = args.next().and_then(|a| a.parse().ok()).expect("address the phone uses");
@@ -623,7 +675,23 @@ fn main() {
         song: true,
         // As the file says that stands for the switch.
         downloads: None,
+        // As the files in the folder say.
+        camera: None,
+        // The server fills these in.
+        camera_chosen: None,
+        camera_front: None,
     };
+    let log = folder.join("camera.log");
+    let camera = camera::Camera::new(move |line| {
+        if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(&log) {
+            let _ = writeln!(file, "{line}");
+        }
+    });
+    let (steered, mut files) = (camera.clone(), camera::Files::new(&folder));
+    std::thread::spawn(move || loop {
+        files.look(&steered);
+        std::thread::sleep(Duration::from_millis(50));
+    });
     let handler = Arc::new(Fake {
         address,
         state: Mutex::new(state),
@@ -633,10 +701,17 @@ fn main() {
         music: Mutex::new(Music { rev: u64::MAX / 2 + 5, second: false, playing: true, at: (84_000, Instant::now()) }),
         picture: AtomicBool::new(false),
         downloads: pretend::Downloads::new(folder.clone()),
+        camera,
     });
     let store = Arc::new(Mutex::new(PhoneStore::load(folder.join("phones.json"))));
     let identity = Identity::generate().expect("identity");
-    let server = Server::start(ServerOptions::default(), &identity, store, handler).expect("server");
+    // The port is in the code; the usual ones belong to a Tether that runs here.
+    let options = if std::env::args().any(|a| a == NETWORK) {
+        ServerOptions::default()
+    } else {
+        ServerOptions { port: 0, discovery_port: 0, loopback_only: true }
+    };
+    let server = Server::start(options, &identity, store, handler).expect("server");
     loop {
         if folder.join("no-code").exists() {
             server.close_pairing();

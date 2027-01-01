@@ -32,9 +32,10 @@ object StopWords {
     const val STOP = "Stop Tether in the background"
     const val WHY = "No sync, no notice, no waiting for your PC, until you turn it on again."
     const val QUESTION = "$STOP?"
-    /** [downloads]: the PC has some to tell of. */
-    fun loss(downloads: Boolean) = "Until you turn it on again, these will not work: Find my phone, clipboard sync, " +
+    /** [downloads]: the PC has some to tell of. [camera]: this is the PC's camera, as far as its switch goes. */
+    fun loss(downloads: Boolean, camera: Boolean) = "Until you turn it on again, these will not work: Find my phone, clipboard sync, " +
         "files from the PC, " + (if (downloads) "the notice of a finished download, " else "") +
+        (if (camera) "the PC camera, " else "") +
         "and pausing this phone's sound from the PC.\n\n" +
         "Tether still controls your PC while it is open."
     const val YES = "Stop"
@@ -53,7 +54,7 @@ fun sayStopped(context: Context) = Toast.makeText(context, StopWords.NOW, Toast.
 
 /** In Settings: the button and its question, or what it came to and the way back. */
 @Composable
-internal fun StopRow(stopped: Boolean, downloads: Boolean, set: (Boolean) -> Unit) {
+internal fun StopRow(stopped: Boolean, downloads: Boolean, camera: Boolean, set: (Boolean) -> Unit) {
     val colors = LocalColors.current
     var asking by rememberSaveable { mutableStateOf(false) }
     if (stopped) {
@@ -79,7 +80,7 @@ internal fun StopRow(stopped: Boolean, downloads: Boolean, set: (Boolean) -> Uni
     }
     if (asking) {
         ConfirmSheet(
-            R.drawable.ic_pause, StopWords.QUESTION, StopWords.loss(downloads), StopWords.YES,
+            R.drawable.ic_pause, StopWords.QUESTION, StopWords.loss(downloads, camera), StopWords.YES,
             onCancel = { asking = false },
             onConfirm = {
                 asking = false

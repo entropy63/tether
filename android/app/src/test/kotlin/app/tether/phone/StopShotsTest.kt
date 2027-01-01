@@ -32,6 +32,7 @@ import app.tether.phone.ui.clip.SetupActions
 import app.tether.phone.ui.home.HomeActions
 import app.tether.phone.ui.home.HomeScreen
 import app.tether.phone.ui.home.homeUi
+import app.tether.phone.ui.settings.CameraUi
 import app.tether.phone.ui.settings.SettingsActions
 import app.tether.phone.ui.settings.SettingsScreen
 import app.tether.phone.ui.settings.SettingsUi
@@ -83,6 +84,7 @@ class StopShotsTest {
             SettingsUi(
                 theme = ThemeChoice.Dark, widgetButtons = WidgetButtons.DEFAULT, pcName = "My-PC", phase = Phase.Online,
                 pairedAt = null, version = "0.1.0", localNetworkMissing = false, access = Allowed, stopped = stopped, tellDownloads = true,
+                camera = CameraUi(on = true, stopped = stopped),
             ),
             SettingsActions(stop = { stopped = it }),
         )

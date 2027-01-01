@@ -4,6 +4,7 @@
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 
+use crate::camera::{CameraCall, CameraChosen, CameraInfo, CameraNo, CameraReady, NoCamera};
 use crate::downloads::{DownloadsAnswer, DownloadsAsk, DownloadsCard, DownloadsDone, DownloadsNow};
 use crate::song::{PicturePart, Song, SongNow};
 
@@ -804,6 +805,18 @@ pub struct State {
     /// off. It does not say whether the download manager runs.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub downloads: Option<bool>,
+    /// Whether the phone may be this PC's camera ([`Request::Camera`]): `None` when the PC
+    /// cannot, as an older one, `Some(false)` while the switch on the PC is off.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub camera: Option<bool>,
+    /// Which device is the camera. Only for a phone that has spoken of its camera in its wait,
+    /// and only while one is chosen.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub camera_chosen: Option<CameraChosen>,
+    /// Whether this phone, as the camera, would use its front one. As above, and only once it
+    /// has told of its lenses.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub camera_front: Option<bool>,
 }
 
 /// How to wake the PC: read by the PC itself and stored on the phone.
@@ -1012,6 +1025,24 @@ pub enum Request {
         /// download has finished since. Only to a PC whose [`State::downloads`] is there.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         downloads: Option<u64>,
+        /// The PC also answers when it wants this phone's camera, and when it wants it no
+        /// more. Only to a PC whose [`State::camera`] is there. See `docs/camera.md`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        camera: Option<CameraReady>,
+    },
+    /// Be the PC's camera, in answer to its call. The connection that asks carries only the
+    /// video from then on (see [`crate::camera`]).
+    Camera {
+        call: u64,
+    },
+    /// The person chose the front or the back camera on the phone. Answered with the state.
+    CameraSide {
+        front: bool,
+    },
+    /// There is no video for that call.
+    CameraNo {
+        call: u64,
+        why: CameraNo,
     },
     /// The phone's media sound changed. See `docs/phone-sound.md`.
     MediaReport {
@@ -1113,6 +1144,9 @@ impl std::fmt::Debug for Request {
             Request::Pad { .. } => f.write_str("Pad"),
             Request::Stats => f.write_str("Stats"),
             Request::Wait { .. } => f.write_str("Wait"),
+            Request::Camera { .. } => f.write_str("Camera"),
+            Request::CameraSide { .. } => f.write_str("CameraSide"),
+            Request::CameraNo { why, .. } => write!(f, "CameraNo {why:?}"),
             Request::MediaReport { .. } => f.write_str("MediaReport"),
             Request::MediaWait { .. } => f.write_str("MediaWait"),
             Request::MixerWait { .. } => f.write_str("MixerWait"),
@@ -1174,7 +1208,19 @@ pub enum Response {
         /// In answer to a `Wait` with `downloads`; `None` while they are switched off.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         downloads: Option<DownloadsDone>,
+        /// In answer to a `Wait` with `camera`, when that is not the call it knew.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        camera: Option<CameraCall>,
     },
+    /// The video may come.
+    Camera {
+        info: CameraInfo,
+    },
+    NoCamera {
+        why: NoCamera,
+    },
+    /// In answer to [`Request::CameraNo`].
+    Noted,
     Media {
         actions: Vec<MediaAction>,
     },
@@ -1238,6 +1284,9 @@ impl std::fmt::Debug for Response {
             Response::Input { blocked } => write!(f, "Input {blocked:?}"),
             Response::Stats { .. } => f.write_str("Stats"),
             Response::Wait { ring, .. } => write!(f, "Wait {ring:?}"),
+            Response::Camera { .. } => f.write_str("Camera"),
+            Response::NoCamera { why } => write!(f, "NoCamera {why:?}"),
+            Response::Noted => f.write_str("Noted"),
             Response::Media { actions } => write!(f, "Media {actions:?}"),
             Response::Mixer { .. } => f.write_str("Mixer"),
             Response::Song { .. } => f.write_str("Song"),

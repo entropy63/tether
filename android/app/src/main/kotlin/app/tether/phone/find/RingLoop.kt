@@ -3,12 +3,15 @@ package app.tether.phone.find
 import app.tether.phone.clip.Backoff
 import app.tether.phone.link.Answer
 import app.tether.phone.link.Answers
-import app.tether.phone.link.DownloadAnswers
+import app.tether.phone.link.CameraAnswers
+import app.tether.phone.link.CameraCall
+import app.tether.phone.link.CameraReady
+import app.tether.phone.link.DownloadsMark
 import app.tether.phone.link.Link
 import app.tether.phone.link.LinkCode
-import app.tether.phone.link.News
 import app.tether.phone.link.Opened
 import app.tether.phone.link.Woken
+import app.tether.phone.link.WokenAll
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
@@ -16,6 +19,9 @@ import kotlin.concurrent.thread
 /** The connection that only waits to be called. Every call blocks. */
 interface RingPort {
     fun open(identity: ByteArray, record: String): Answer<Opened>
+
+    /** As [open], over the home network or not at all. */
+    fun openHome(identity: ByteArray, record: String): Answer<Opened> = open(identity, record)
     fun wait(handle: Long, secs: Int, seen: Long): Answer<Long?>
 
     /** As [wait], answered also when the PC's phone-audio pause is no longer [paused]. */
@@ -25,17 +31,45 @@ interface RingPort {
             is Answer.Error -> answer
         }
 
-    /** The PC of this connection knows about downloads: only then [waitNews] is asked. */
-    fun hasDownloads(handle: Long): Answer<Boolean> = Answer.Ok(false)
+    /** What the PC of this connection knows: an older one is never told of the rest. */
+    fun knows(handle: Long): Answer<PcKnows> = Answer.Ok(PcKnows())
 
-    /** As [waitWatching], answered also when a download has finished. [paused] `null`: the PC need not watch it. */
-    fun waitNews(handle: Long, secs: Int, seen: Long, paused: Boolean?, mark: Long): Answer<News> =
-        Answer.Error(LinkCode.Unavailable)
+    /**
+     * As [waitWatching], answered also when a download has finished since [mark], and when the PC calls for
+     * the camera. What is `null` is not said, and the PC need not watch it. Only for a PC that [knows] one of them.
+     */
+    fun waitAll(
+        handle: Long, secs: Int, seen: Long, paused: Boolean?, mark: Long?, camera: CameraReady?,
+    ): Answer<WokenAll> = Answer.Error(LinkCode.Unavailable)
+
+    /** The side of this phone that the person chose, for the PC to keep. */
+    fun side(handle: Long, front: Boolean): Boolean = false
 
     fun close(handle: Long)
 
-    /** Shut a connection that a [wait] may be blocked on. */
-    fun cut(handle: Long)
+    /** [close], also from under a call that waits, and from any thread. */
+    fun cut(handle: Long) = Unit
+}
+
+data class PcKnows(val downloads: Boolean = false, val camera: Boolean = false)
+
+/** This phone as the PC's camera, as far as the wait has to do with it. Called on the thread that waits. */
+interface CameraWait {
+    /** `null`: nothing is said of a camera. */
+    fun ready(): CameraReady?
+
+    /** The last press of the camera's switch that the PC has not heard of, 0 for none. */
+    fun pressed(): Long
+
+    /** The PC has heard of that press, or never will. */
+    fun told(press: Long)
+
+    /** The side that was chosen while the PC could not hear of it; `null`: it knows. */
+    fun side(): Boolean? = null
+    fun sideTold(front: Boolean) = Unit
+
+    /** Must not wait for anything: the PC is asked again only after this. */
+    fun called(call: CameraCall)
 }
 
 class LinkRingPort(private val link: Link) : RingPort {
@@ -43,24 +77,40 @@ class LinkRingPort(private val link: Link) : RingPort {
     override fun wait(handle: Long, secs: Int, seen: Long) = Answers.ring(link.waitRing(handle, secs, seen))
     override fun waitWatching(handle: Long, secs: Int, seen: Long, paused: Boolean) =
         Answers.woken(link.waitWatching(handle, secs, seen, paused))
-    override fun hasDownloads(handle: Long) = when (val state = Answers.state(link.state(handle))) {
-        is Answer.Ok -> Answer.Ok(state.value.downloads != null)
+    override fun openHome(identity: ByteArray, record: String) = Answers.open(link.openHome(identity, record))
+    override fun knows(handle: Long) = when (val state = Answers.state(link.state(handle))) {
+        is Answer.Ok -> Answer.Ok(PcKnows(state.value.downloads != null, state.value.camera != null))
         is Answer.Error -> state
     }
-    override fun waitNews(handle: Long, secs: Int, seen: Long, paused: Boolean?, mark: Long) =
-        DownloadAnswers.news(link.waitNews(handle, secs, seen, paused?.let { if (it) 1 else 0 } ?: -1, mark))
+    override fun waitAll(handle: Long, secs: Int, seen: Long, paused: Boolean?, mark: Long?, camera: CameraReady?) =
+        CameraAnswers.wokenAll(
+            link.waitAll(
+                handle, secs, seen,
+                paused = if (paused == null) -1 else if (paused) 1 else 0,
+                downloads = mark ?: -1,
+                camera = if (camera == null) -1 else (if (camera.on) 1 else 0) + if (camera.tablet) 2 else 0,
+                cameraSeen = camera?.seen ?: 0,
+                lenses = camera?.lenses ?: "[]",
+            ),
+        )
+    override fun side(handle: Long, front: Boolean) = Answers.state(link.cameraSide(handle, front)) is Answer.Ok
     override fun close(handle: Long) = link.close(handle)
     override fun cut(handle: Long) = link.cut(handle)
 }
 
 /** The paired PC, when it may be called now. */
-class RingTarget(val identity: ByteArray, val record: String) {
+class RingTarget(
+    val identity: ByteArray,
+    val record: String,
+    /** Only the home network will do. */
+    val home: Boolean = false,
+) {
     override fun toString() = "RingTarget"
 }
 
 /**
- * While sync is on: hold one more connection to the PC and ask to be told when it is
- * looking for this phone. It costs next to nothing: one thread blocked in one read,
+ * While sync is on, or this phone may be the PC's camera: hold one more connection to the PC
+ * and ask to be told when it calls. See [PcWait]. It costs next to nothing: one thread blocked in one read,
  * no wake lock, no polling, and after a failure longer and longer pauses.
  */
 class RingLoop(
@@ -77,6 +127,7 @@ class RingLoop(
     private val pause: () -> Boolean? = { null },
     /** The PC says the pause has changed. */
     private val pauseChanged: () -> Unit = {},
+    private val camera: CameraWait? = null,
     /** The person wants to hear of finished downloads, and the PC was last known to have some. */
     private val news: () -> Boolean = { false },
     /** So many downloads have finished. */
@@ -86,7 +137,7 @@ class RingLoop(
         @Volatile var stopped = false
         @Volatile var stamp: String? = null
         /** The connection it waits on. */
-        @Volatile var held: Long? = null
+        @Volatile var handle: Long? = null
         val poked = Semaphore(0)
     }
 
@@ -116,13 +167,13 @@ class RingLoop(
         run = null
         old.stopped = true
         old.poked.release()
-        // The PC would answer only after two minutes, and until then count this phone as there.
-        old.held?.let { runCatching { port.cut(it) } }
+        // So that the PC knows at once, and calls nobody over it.
+        old.handle?.let { runCatching { port.cut(it) } }
     }
 
     /**
-     * Start over on a new connection, when the old one is dead or for another PC. An
-     * answer that was on its way is thrown away.
+     * Start over on a new connection, when the old one is dead, for another PC, or because
+     * what the old one said to the PC is no longer so.
      */
     @Synchronized
     fun restart() {
@@ -145,21 +196,19 @@ class RingLoop(
     }
 
     private fun work(mine: Run) {
-        var handle: Long? = null
         var failures = 0
         // The pause as this phone knows it, and the last the PC said of it over this wait.
         var known: Boolean? = null
         var told: Boolean? = null
-        // Whether the PC of this connection has downloads; `null`: not asked.
-        var downloads: Boolean? = null
-        // The last wait for news brought nothing, and at once: the next one is a plain wait.
+        // Of the PC of this connection; `null`: not asked.
+        var knows: PcKnows? = null
+        // The last wait said the downloads too and was over at once, for nothing: the next one leaves them out.
         var plain = false
 
         fun close() {
-            handle?.let { runCatching { port.close(it) } }
-            handle = null
-            mine.held = null
-            downloads = null
+            mine.handle?.let { runCatching { port.close(it) } }
+            mine.handle = null
+            knows = null
         }
 
         fun pause(code: LinkCode?) {
@@ -189,15 +238,17 @@ class RingLoop(
                     mine.poked.acquire()
                     continue
                 }
-                val open = handle ?: when (val opened = port.open(to.identity, to.record)) {
-                    is Answer.Ok -> opened.value.handle.also { handle = it }
-                    is Answer.Error -> {
-                        pause(opened.code)
-                        continue
+                val open = mine.handle ?: run {
+                    val opened = if (to.home) port.openHome(to.identity, to.record) else port.open(to.identity, to.record)
+                    when (opened) {
+                        // Before the next look at `stopped`, so that [stop] either cuts this or is seen.
+                        is Answer.Ok -> opened.value.handle.also { mine.handle = it }
+                        is Answer.Error -> {
+                            pause(opened.code)
+                            continue
+                        }
                     }
                 }
-                // Before the next look at `stopped`, so that [stop] either cuts this or is seen.
-                mine.held = open
                 if (mine.stopped) break
                 val asked = System.nanoTime()
                 val now = pause()
@@ -206,12 +257,15 @@ class RingLoop(
                     told = now
                 }
                 val watched = told
+                // Before what is said of it: a press in between is then told once more.
+                val press = camera?.pressed() ?: 0
+                val ready = camera?.ready()
                 val wanted = news()
                 // What finishes while nobody wants to hear of it is not told later.
                 if (!wanted) mark = null
-                if (wanted && downloads == null) {
-                    when (val has = port.hasDownloads(open)) {
-                        is Answer.Ok -> downloads = has.value
+                if ((ready != null || wanted) && knows == null) {
+                    when (val has = port.knows(open)) {
+                        is Answer.Ok -> knows = has.value
                         is Answer.Error -> {
                             close()
                             pause(has.code)
@@ -219,21 +273,30 @@ class RingLoop(
                         }
                     }
                 }
-                var idle = false
-                val answer = if (wanted && downloads == true && !plain) {
-                    val last = mark?.takeIf { it.stamp == pairing }?.mark ?: 0
-                    when (val said = port.waitNews(open, WAIT_SECONDS, seen(), watched, last)) {
+                val hasCamera = knows?.camera == true
+                // An older PC never hears of it.
+                if (press != 0L && ready?.on != true && !hasCamera) camera?.told(press)
+                if (hasCamera) camera?.side()?.let { if (port.side(open, it)) camera.sideTold(it) }
+                if (mine.stopped) break
+                // The PC takes the phone whose switch it saw go on, so it has to see it off first.
+                val saying = press != 0L && ready != null && hasCamera
+                val said = ready?.takeIf { hasCamera }?.let { if (saying) it.copy(on = false, seen = 0) else it }
+                val last = if (wanted && knows?.downloads == true && !plain) {
+                    mark?.takeIf { it.stamp == pairing }?.mark ?: 0
+                } else {
+                    null
+                }
+                var call: CameraCall? = null
+                var done: DownloadsMark? = null
+                val answer = if (said != null || last != null) {
+                    when (val all = port.waitAll(open, if (saying) 0 else WAIT_SECONDS, seen(), watched, last, said)) {
                         is Answer.Ok -> {
-                            // Under the lock: one that was stopped leaves no mark behind.
-                            val done = synchronized(this) {
-                                if (mine.stopped) null else said.value.downloads?.also { mark = Mark(pairing, it.mark) }
-                            }
-                            if (mine.stopped) break
-                            if (done != null && done.count > 0) finished(done.count)
-                            idle = said.value.downloads == null && said.value.woken.ring == null
-                            Answer.Ok(said.value.woken)
+                            call = all.value.camera?.takeIf { it.call != said?.seen }
+                            done = all.value.downloads
+                            // Here the pause is only named when it is news.
+                            Answer.Ok(Woken(all.value.ring, all.value.paused ?: watched))
                         }
-                        is Answer.Error -> said
+                        is Answer.Error -> all
                     }
                 } else if (watched == null) {
                     when (val plain = port.wait(open, WAIT_SECONDS, seen())) {
@@ -247,16 +310,25 @@ class RingLoop(
                     is Answer.Ok -> {
                         failures = 0
                         val number = answer.value.ring
+                        // Under the lock: one that was stopped leaves no mark behind.
+                        synchronized(this) {
+                            if (!mine.stopped) done?.let { mark = Mark(pairing, it.mark) }
+                        }
                         if (mine.stopped) break
                         if (number != null) ring(number)
-                        if (watched != null && answer.value.paused != watched) {
+                        done?.count?.let { if (it > 0) finished(it) }
+                        if (saying) camera?.told(press)
+                        call?.let { camera?.called(it) }
+                        val paused = watched != null && answer.value.paused != watched
+                        if (paused) {
                             // What the PC said is what it is waited against from now on.
                             told = answer.value.paused
                             pauseChanged()
                         }
-                        // A PC that answers at once, whatever it says, is not asked in a loop.
-                        val soon = System.nanoTime() - asked < soonMs * 1_000_000
-                        plain = idle && soon
+                        // A PC that answers at once, whatever it says, is not asked in a loop. Only what it
+                        // says of the camera is followed up at once: the call may be over again soon.
+                        val soon = !saying && call == null && System.nanoTime() - asked < soonMs * 1_000_000
+                        plain = soon && last != null && done == null && number == null && !paused
                         if (soon) {
                             mine.poked.tryAcquire(soonMs, TimeUnit.MILLISECONDS)
                         }

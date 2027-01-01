@@ -105,6 +105,8 @@ data class SettingsUi(
     val addDevice: AddDevice? = null,
     /** The box "Sound" on Home. */
     val wideSound: Boolean = false,
+    /** `null` hides the group. */
+    val camera: CameraUi? = null,
 )
 
 class SettingsActions(
@@ -132,6 +134,7 @@ class SettingsActions(
     val addDevice: () -> Unit = {},
     val editHome: () -> Unit = {},
     val wideSound: (Boolean) -> Unit = {},
+    val camera: CameraActions = CameraActions(),
 )
 
 @Composable
@@ -164,7 +167,7 @@ fun SettingsScreen(ui: SettingsUi, actions: SettingsActions, modifier: Modifier 
                     ui.sync, actions.sync,
                 )
                 Divider()
-                StopRow(ui.stopped, downloads = ui.tellDownloads != null, actions.stop)
+                StopRow(ui.stopped, downloads = ui.tellDownloads != null, camera = ui.camera?.on == true, actions.stop)
                 Divider()
                 SwitchRow(
                     "Let the PC control this phone's sound",
@@ -206,6 +209,7 @@ fun SettingsScreen(ui: SettingsUi, actions: SettingsActions, modifier: Modifier 
                 }
             }
 
+            ui.camera?.let { CameraTile(it, actions.camera) }
             AwayTile(ui.awayFromPc, ui.awayByHand, actions.saveAway)
             WakeTile(ui.wakeHelper, ui.helperSaid, actions.saveHelper)
 
@@ -325,7 +329,7 @@ private fun SongRow(ui: SettingsUi, change: (Boolean) -> Unit) = SwitchRow(
 )
 
 @Composable
-private fun SwitchRow(
+internal fun SwitchRow(
     title: String,
     why: String,
     on: Boolean,

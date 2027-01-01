@@ -95,7 +95,7 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 /// Run `what` on a session, and drop the session if the connection is gone.
-fn with<T: Serialize>(handle: i64, what: impl FnOnce(&mut Session) -> Result<T, LinkError>) -> String {
+pub(crate) fn with<T: Serialize>(handle: i64, what: impl FnOnce(&mut Session) -> Result<T, LinkError>) -> String {
     let Some(session) = lock(sessions()).get(&handle).cloned() else { return error("unreachable") };
     let result = what(&mut lock(&session));
     if matches!(result, Err(LinkError::Unreachable | LinkError::NotPaired | LinkError::Protocol)) {
@@ -149,17 +149,6 @@ pub fn wait(handle: i64, secs: u32, seen: u64) -> String {
 pub fn wait_watching(handle: i64, secs: u32, seen: u64, paused: bool) -> String {
     with(handle, |s| {
         s.wait_watching(secs, seen, paused).map(|(ring, paused)| json!({ "ring": ring, "paused": paused }))
-    })
-}
-
-/// As [`wait`] and, with `paused`, [`wait_watching`], answered also when a download has finished
-/// since `downloads`, the last `mark` (0: none). `ok` is
-/// `{"ring":…,"paused":…,"downloads":{"mark":…,"count":1}}`; `downloads` is null while they are
-/// switched off on the PC. Only for a PC whose state has `downloads`.
-pub fn wait_news(handle: i64, secs: u32, seen: u64, paused: Option<bool>, downloads: u64) -> String {
-    with(handle, |s| {
-        s.wait_news(secs, seen, paused, downloads)
-            .map(|n| json!({ "ring": n.ring, "paused": n.paused, "downloads": n.downloads }))
     })
 }
 
@@ -290,6 +279,7 @@ pub fn close(handle: i64) {
     lock(closers()).remove(&handle);
     crate::screen::forget(handle);
     crate::pad::forget(handle);
+    crate::camera::forget(handle);
 }
 
 /// The session itself, when nothing else is using it, to make something else of. Its

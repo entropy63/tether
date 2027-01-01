@@ -45,7 +45,7 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 
-use super::{firewall, input};
+use super::{elevate, input};
 use crate::admin::{Line, Link, Own, StartNo, Started, Starter};
 
 /// One kind of helper. No two share a name for their pipes, nor a first word.
@@ -292,9 +292,9 @@ impl Starter for Helper {
     fn start(&self) -> Result<Started, StartNo> {
         let exe = std::env::current_exe().map_err(|_| StartNo::Failed)?;
         let (link, helper) = start_with(self.0, |name| {
-            firewall::start_elevated(&exe, &format!("{} {name}", self.0.flag)).map_err(|e| match e {
-                firewall::Error::Refused => StartNo::Refused,
-                firewall::Error::Failed => StartNo::Failed,
+            elevate::start_elevated(&exe, &format!("{} {name}", self.0.flag)).map_err(|e| match e {
+                elevate::Error::Refused => StartNo::Refused,
+                elevate::Error::Failed => StartNo::Failed,
             })
         })?;
         let ended = move || {

@@ -262,7 +262,7 @@ test("Ring calls the phone and says that it rings", { rule: true, phones: [{}] }
 test("a phone that does not pick up is said plainly", { rule: true, phones: [{}], picksUp: false }, async (page) => {
   await go(page);
   await click(page, ".ph-ring");
-  assert.match(await page.textContent("#ph-ring"), /^Galaxy S23 Ultra did not answer\. .*clipboard sync is on/);
+  assert.match(await page.textContent("#ph-ring"), /^Galaxy S23 Ultra did not answer\. .*clipboard sync or PC camera is on/);
   assert.ok(await page.isEnabled(".ph-ring"));
 });
 
@@ -273,7 +273,7 @@ test("a phone that is not connected cannot be rung", { rule: true, phones: [{}] 
   assert.ok(await page.isDisabled(".ph-ring"));
   assert.match(await page.getAttribute(".ph-ring", "title"), /^Not connected\./);
   assert.ok(await shows(page, "ph-away"));
-  assert.match(await page.textContent("#ph-away"), /^A device can be rung only while its clipboard sync is on or Tether is open on it\.$/);
+  assert.match(await page.textContent("#ph-away"), /^A device can be rung only while its clipboard sync or PC camera is on, or Tether is open on it\.$/);
   assert.ok(await page.isEnabled(".ph-remove"));
   assert.deepEqual(await calls(page, "phones_ring"), []);
 });

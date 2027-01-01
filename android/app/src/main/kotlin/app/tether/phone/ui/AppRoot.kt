@@ -48,6 +48,7 @@ import app.tether.phone.ui.home.EditHomeScreen
 import app.tether.phone.ui.home.MixerMenu
 import app.tether.phone.ui.home.HomeActions
 import app.tether.phone.ui.home.HomeBox
+import app.tether.phone.ui.home.CameraLine
 import app.tether.phone.ui.home.HomeScreen
 import app.tether.phone.ui.home.homeColumns
 import app.tether.phone.ui.home.homeUi
@@ -61,6 +62,7 @@ import app.tether.phone.ui.settings.HelperSaid
 import app.tether.phone.ui.settings.helperSaid
 import app.tether.phone.ui.settings.SettingsActions
 import app.tether.phone.ui.settings.SettingsScreen
+import app.tether.phone.ui.settings.rememberCameraSettings
 import app.tether.phone.ui.settings.SettingsUi
 import app.tether.phone.ui.settings.addDevice
 import app.tether.phone.ui.setup.InvitePage
@@ -300,10 +302,8 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
                     app.settings.setSync(on)
                     clipboard.setSync(app.settings.prefs.value.sync)
                 }
-                fun setStopped(stopped: Boolean) {
-                    app.settings.setStopped(stopped)
-                    clipboard.setSync(app.settings.prefs.value.sync)
-                }
+                fun setStopped(stopped: Boolean) = app.setStopped(stopped, clipboard)
+                val cameraSettings = rememberCameraSettings(app.camera, prefs, link)
                 var tileSaid by remember { mutableStateOf<String?>(null) }
 
                 WithBottomBar(
@@ -359,6 +359,7 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
                                 tileSaid = tileSaid,
                                 addDevice = addDevice(link, screenLock),
                                 wideSound = home.isWide(HomeBox.Sound),
+                                camera = cameraSettings.ui,
                             ),
                             SettingsActions(
                                 checkCopies = clipboard::allowLogs,
@@ -394,6 +395,7 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
                                     app.settings.setTellDownloads(on)
                                     clipboard.tellDownloadsChanged()
                                 },
+                                camera = cameraSettings.actions,
                                 dots = { on -> unlessOff("Show passwords", on, app.settings::setDots) },
                                 lockHistory = { on -> unlessOff("Turn off the lock", on, app.settings::setLockHistory) },
                                 setup = setup,
@@ -497,6 +499,7 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
                                 layouts = prefs.home,
                                 song = song,
                                 downloads = downloads,
+                                top = { CameraLine(app.camera) },
                             )
                         }
                     }

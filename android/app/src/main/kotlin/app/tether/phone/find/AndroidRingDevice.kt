@@ -202,6 +202,6 @@ class AndroidRingDevice(context: Context) : RingDevice {
 
     companion object {
         private const val CHANNEL = "find"
-        const val NOTICE_ID = 43
+        const val NOTICE_ID = 48
     }
 }

@@ -4,6 +4,7 @@ import app.tether.phone.link.AfterAction
 import app.tether.phone.link.Answer
 import app.tether.phone.link.Answers
 import app.tether.phone.link.DownloadAnswer
+import app.tether.phone.link.CameraAnswers
 import app.tether.phone.link.DownloadAnswers
 import app.tether.phone.link.DownloadAsk
 import app.tether.phone.link.DownloadState
@@ -97,7 +98,7 @@ class DownloadsNativeTest {
             assertTrue(result((hands.torrent(torrent) as Answer.Ok).value) is DownloadAnswer.Ready)
 
             val waits = (dial() as Answer.Ok).value.also { open += { link.cut(it) } }
-            val news = (DownloadAnswers.news(link.waitNews(waits, 5, 0, -1, 0)) as Answer.Ok).value
+            val news = (CameraAnswers.wokenAll(link.waitAll(waits, 5, 0, -1, 0, -1, 0, "[]")) as Answer.Ok).value
             assertNotNull(news.downloads)
             assertEquals(0, news.downloads!!.count)
         }

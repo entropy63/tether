@@ -30,6 +30,33 @@ object Native {
     external fun waitRing(handle: Long, secs: Int, seen: Long): String
     external fun waitWatching(handle: Long, secs: Int, seen: Long, paused: Boolean): String
 
+    /**
+     * For all that a PC calls a phone for; only for a PC whose state has `downloads` or `camera`. [paused],
+     * [downloads] and [camera] are -1 for "not said", and have to be for a PC that does not know of them.
+     * [paused] is 1 or 0, [downloads] the last mark of docs/downloads.md, [camera] the phone's switch, 2 and 3
+     * on a tablet, [cameraSeen] the last call it heard of, and [lenses] what it can send.
+     */
+    external fun waitAll(
+        handle: Long, secs: Int, seen: Long, paused: Int, downloads: Long, camera: Int, cameraSeen: Long, lenses: String,
+    ): String
+
+    // The phone as the PC's camera: docs/camera.md. Only for a PC whose state has `camera`.
+
+    /** Turns the connection into the video for [call]. After this the handle takes only [cameraSwap], [cameraUse], [close] and [cut]. */
+    external fun cameraStart(handle: Long, call: Long): String
+
+    /** Sends the first [size] bytes of [data] as one packet. What the PC has said meanwhile; `null`: it is over. */
+    external fun cameraSwap(handle: Long, kind: Int, data: ByteArray, size: Int): ByteArray?
+
+    /** What the PC wants sent now, after its `u` or `v`. Asks nobody and answers at once. */
+    external fun cameraUse(handle: Long): String
+
+    /** The front camera or the back one, chosen on the phone. Gives the state after that. */
+    external fun cameraSide(handle: Long, front: Boolean): String
+
+    /** Why there is no video for [call]. */
+    external fun cameraNo(handle: Long, call: Long, why: String): String
+
     /** `media` is `{"volume":40,"muted":false,"playing":true}`. See docs/phone-sound.md. */
     external fun mediaReport(handle: Long, media: String): String
 
@@ -60,9 +87,6 @@ object Native {
     external fun downloads(handle: Long, ask: String): String
 
     external fun downloadsTorrent(handle: Long, torrent: ByteArray): String
-
-    /** As [waitWatching], and also answered when downloads have finished. [paused] is 1, 0 or -1 for "need not watch". */
-    external fun waitNews(handle: Long, secs: Int, seen: Long, paused: Int, downloads: Long): String
 
     /** A code for another device: a secret, and over with this connection. */
     external fun invite(handle: Long): String

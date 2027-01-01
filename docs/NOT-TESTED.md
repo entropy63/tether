@@ -728,3 +728,78 @@ answers, and the calls themselves once against the pretend PC. Only real devices
 - After Android ended Tether, what finished meanwhile is not told: the phone starts counting anew.
 - TalkBack on the page and its sheets, and a torrent of very many files.
 - How much battery the page and the box take while something downloads.
+
+## The phone as the PC's camera (after PC 0.18.0 and phone 0.15.0)
+
+The messages are in `docs/camera.md`, what the PC's pages get in `docs/camera-page.md`. All of it ran
+inside test programs: a pretend phone on one end, the camera part's own code on the other, and between them
+Tether's real connection, pipe and second process. **Nothing was ever registered in Windows, and no app has
+seen this camera yet.** What that did not show:
+
+- Putting the camera part in place and taking it away with administrator rights, and what Windows asks.
+- That apps list "Tether phone camera" and take it: Windows' Camera app, Discord, Teams, Zoom, a browser, OBS;
+  which size each takes, and that older ones without NV12 get a picture.
+- Windows' camera service as the one who loads the part: its rights to the file and to the pipe, and that it
+  lets the part go when no app uses it.
+- A PC without Microsoft's Visual C++ runtime: the camera part no longer asks for it, read from the file.
+- Making the camera anew after another quality was chosen, while an app is open that listed it before.
+- Windows' own switches: Settings > Privacy > Camera, and whether the camera comes back by itself after it.
+- Any real camera, and a phone's encoder: the video of the tests is made by Windows' encoder.
+- Real Wi-Fi: how many pictures arrive, the delay, and a change of network in the middle.
+- 4K from a phone, and for an hour: heat on the phone, and how busy the graphics card is.
+- Sleep: an app that had the camera open when the PC went to sleep, and after it woke.
+- The uninstaller's question, and the checks for the camera part in `ci/build-pc.sh`, which need its tools.
+- That a phone over Tailscale is refused: the decision is a unit test, no such connection was made.
+- Two real devices, one of which is chosen while the other is the camera.
+
+### The phone app
+
+Its rules, its one waiting connection, the service, the notices and the screens ran with a pretend camera,
+a pretend encoder and a pretend PC; the calls themselves over real sockets on this machine. **No camera has
+been opened by this code.** Only a real phone and tablet show:
+
+- That the camera and the encoder start at all, for every lens and size the app lists, and that the list is
+  true: which lenses Android gives, their zoom, and 30 pictures a second in each size. Above all the lenses
+  behind another camera (`0.2`), which Android may name and still refuse.
+- That the picture is upright, held in every direction and while it is turned, front and back, and on a tablet
+  whose sensors lie the other way. That writing held up to the front camera can be read.
+- The camera while the phone is locked and dark, also after hours of sleep: that the service keeps the right to
+  it. After Tether was swiped away, after Android ended it, after a restart, after an update of the app, with
+  and without "Appear on top".
+- Samsung's own battery rules: whether the service lives through a night.
+- Android's green dot, and that it goes within a second after the app on the PC lets go.
+- Another camera app in between, and a phone call with video: that the PC's picture stops and comes back.
+- The notices as the phone draws them, on the lock screen too; Stop and Flip there without unlocking.
+- "Light up the screen" on a dark phone, with and without "Appear on top", and that it goes dark again by
+  itself; "Vibrate", and that the tablet has no such row if it cannot.
+- Ask first: the tap on a locked phone starts the camera without unlocking it.
+- Delay, heat and battery in half an hour of video in each size, and one size less when it gets warm.
+- Wi-Fi gone for two seconds and for a minute, and a Wi-Fi that Android calls metered: there the phone does
+  not wait for the camera.
+- Phone and tablet both switched on: that only the chosen one is asked, that "Use this phone" changes it while
+  an app uses the camera, and how long the picture is gone then.
+- Another lens, size or side while an app uses the camera: how long the picture stands still. Each time the
+  camera is opened anew. And 4K: whether the phone's Wi-Fi and its heat allow it for more than a minute.
+- Zoom: that each lens goes as far as the list says and stays the same lens all the way. The main camera is
+  often several in one, and its picture is cut instead of zoomed to keep Android on the one lens; some phones
+  may still go over to another, also close up or in the dark.
+- Moving while zoomed in: that the picture goes the way it is pulled, up to all four edges and no further, on
+  the front and the back camera and with the phone held in every direction.
+- The lenses behind another camera (`0.2`): zoomed only where Android says their picture can be cut, else the
+  list says they cannot zoom. Whether a phone that says so does it.
+- The lens `auto`: whether the phone and the tablet offer it at all, that the picture goes over from wide to
+  long while it zooms, and how much it jumps there.
+- Twenty changes a second while the person drags: that the video stays smooth and how far it lags behind.
+- "Stop Tether in the background" while an app uses the camera: that the green dot goes at once, and that the
+  camera is ready again after "Turn on again".
+
+## The camera on the PC's pages (Settings, Phones, Camera; the popup near the clock)
+
+Only in a browser with the app part faked (`app/ui-test/camera.js`), among it with what the app's own code
+says in every state (`camera-answers.json`). What that did not show:
+
+- The real app behind it, Windows' question, and a real picture: how late it is, and how moving and
+  zooming feel when the phone answers over Wi-Fi.
+- The popup as a real window: its height when the camera's view opens and closes, and that the
+  preview goes on after the window has slept.
+- Windows' own text size and its high contrast, a real screen reader, touch.

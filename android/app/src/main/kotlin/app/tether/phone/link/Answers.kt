@@ -45,6 +45,14 @@ enum class LinkCode(val wire: String) {
     NotHome("not_home"),
     /** Only this app says it: the other computer that is to wake the PC did not answer. */
     NoHelper("no_helper"),
+    /** The switch for the camera on the PC is off. */
+    CameraOff("camera_off"),
+    /** Another phone is the PC's camera. */
+    CameraTaken("camera_taken"),
+    /** The PC says that this connection does not come from home. */
+    CameraHome("camera_home"),
+    /** That call is over. */
+    CameraGone("camera_gone"),
     ;
 
     companion object {
@@ -187,6 +195,12 @@ data class PcState(
      * show: it drops the link on every request about them. See docs/downloads.md.
      */
     val downloads: Boolean? = null,
+    /** Whether the switch for the phone's camera is on there; `null` from a PC that cannot use one: it is told nothing of it. */
+    val camera: Boolean? = null,
+    /** Which device that PC asks for its camera; `null`: none is chosen, or it has not heard of this one's. */
+    val cameraChosen: ChosenCamera? = null,
+    /** Which side of this one it uses. */
+    val cameraFront: Boolean? = null,
 ) {
     /** The same JSON the core sends, for remembering the last state. */
     fun toJson(): String = buildJsonObject {
@@ -251,6 +265,14 @@ data class PcState(
         put("invite", invite)
         put("song", song)
         downloads?.let { put("downloads", it) }
+        camera?.let { put("camera", it) }
+        cameraChosen?.let {
+            putJsonObject("camera_chosen") {
+                put("here", it.here)
+                put("name", it.name)
+            }
+        }
+        cameraFront?.let { put("camera_front", it) }
     }.toString()
 }
 
@@ -595,6 +617,11 @@ object Answers {
         invite = o.flag("invite"),
         song = o.flag("song") == true,
         downloads = o.flag("downloads"),
+        camera = o.flag("camera"),
+        cameraChosen = (o["camera_chosen"] as? JsonObject)?.let {
+            ChosenCamera(it.flag("here") ?: return@let null, it.text("name").orEmpty())
+        },
+        cameraFront = o.flag("camera_front"),
     )
 
     private fun JsonObject.percent(key: String) = number(key)?.coerceIn(0, 100)?.toInt()

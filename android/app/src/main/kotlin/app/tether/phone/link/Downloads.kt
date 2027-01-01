@@ -339,7 +339,5 @@ class DownloadAsk private constructor(
     }
 }
 
-/** What ended a wait for news: as [Woken], and how many downloads have finished since the last [DownloadsMark]. */
-data class News(val woken: Woken, val downloads: DownloadsMark?)
-
+/** So many downloads have finished since the last of these; the number is the PC's own. */
 data class DownloadsMark(val mark: Long, val count: Int)

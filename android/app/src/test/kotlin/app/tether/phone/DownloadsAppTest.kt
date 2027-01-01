@@ -92,7 +92,7 @@ class DownloadsAppTest {
     private val kept = CopyOnWriteArrayList<String>()
     private val cut = CopyOnWriteArrayList<Long>()
     private val news = LinkedBlockingQueue<String>()
-    /** What `waitNews` was asked from. */
+    /** What `waitAll` was asked from. */
     private val marks = CopyOnWriteArrayList<Long>()
     private val torrents = CopyOnWriteArrayList<ByteArray>()
     @Volatile private var state = PcState(downloads = true)
@@ -119,9 +119,9 @@ class DownloadsAppTest {
                 asked += call.name
                 if (args!![2] == 0L) """{"ok":{"rev":1,"is":"list","downloading":2}}""" else held(handle)
             }
-            "waitNews" -> {
+            "waitAll" -> {
                 asked += call.name
-                marks += args!!.last() as Long
+                marks += args!![4] as Long
                 var said = news.poll(5, TimeUnit.MILLISECONDS)
                 while (said == null && !over && handle !in cut) said = news.poll(5, TimeUnit.MILLISECONDS)
                 said ?: """{"error":"unreachable"}"""
@@ -425,7 +425,7 @@ class DownloadsAppTest {
             meanwhile()
             assertFalse(box().there())
         }
-        assertEquals("asked", emptyList<String>(), asked.filter { it != "waitNews" })
+        assertEquals("asked", emptyList<String>(), asked.filter { it != "waitAll" })
     }
 
     private val shade get() = shadowOf(app.getSystemService(NotificationManager::class.java))
@@ -449,9 +449,9 @@ class DownloadsAppTest {
         until("the page") { compose.onNodeWithText("Nothing downloaded yet").there() }
         until("the notice goes") { notice() == null }
         // Seen on the page itself.
-        val before = asked.count { it == "waitNews" }
+        val before = asked.count { it == "waitAll" }
         finished(3, 1)
-        until("told") { asked.count { it == "waitNews" } > before }
+        until("told") { asked.count { it == "waitAll" } > before }
         meanwhile()
         assertEquals(null, notice())
 
@@ -477,7 +477,7 @@ class DownloadsAppTest {
         engine.serviceStarted()
         finished(1, 0)
         finished(2, 1)
-        until("the notice") { notice() != null && asked.count { it == "waitNews" } == 3 }
+        until("the notice") { notice() != null && asked.count { it == "waitAll" } == 3 }
 
         app.setStopped(true)
         // What Android does when the service is stopped.
@@ -485,7 +485,7 @@ class DownloadsAppTest {
         assertEquals("the notice goes too", null, notice())
         finished(3, 1)
         meanwhile()
-        assertEquals("no wait", 3, asked.count { it == "waitNews" })
+        assertEquals("no wait", 3, asked.count { it == "waitAll" })
         assertEquals(null, notice())
 
         // The app itself goes on, the page too.
@@ -497,14 +497,14 @@ class DownloadsAppTest {
         until("the page") { compose.onNodeWithText("Nothing downloaded yet").there() }
         assertTrue("downloadsWait" in asked)
         meanwhile()
-        assertEquals("still no wait", 3, asked.count { it == "waitNews" })
+        assertEquals("still no wait", 3, asked.count { it == "waitAll" })
         compose.onNodeWithContentDescription("Back").performClick()
         idle()
 
         news.clear()
         app.setStopped(false)
         engine.serviceStarted()
-        until("it waits again") { asked.count { it == "waitNews" } == 4 }
+        until("it waits again") { asked.count { it == "waitAll" } == 4 }
         assertEquals("what finished meanwhile is not told", 0L, marks.last())
         finished(9, 0)
         finished(10, 2)

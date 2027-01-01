@@ -64,6 +64,7 @@ class NativeCoreTest {
                 check(System.currentTimeMillis() < deadline) { "the pretend PC did not start" }
                 Thread.sleep(100)
             }
+            assertListensHereOnly(qrFile.readText())
             val store = PcStore(folder.newFolder("phone"), FlipBox())
             val wifi = object : Network {
                 override fun useWifi() = true

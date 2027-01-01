@@ -97,6 +97,8 @@ pub struct Pc {
     pub pad: Vec<String>,
     /// How many states the driver still refuses.
     pub pad_refuses: u32,
+    /// When it refused each.
+    pub pad_refused: Vec<Instant>,
     pub pad_gone: bool,
     pub rumble: (u8, u8),
 }
@@ -143,6 +145,7 @@ impl Default for Pc {
             plug_fails: None,
             pad: Vec::new(),
             pad_refuses: 0,
+            pad_refused: Vec::new(),
             pad_gone: false,
             rumble: (0, 0),
         }
@@ -408,6 +411,7 @@ impl Pad for FakePad {
         }
         if pc.pad_refuses > 0 {
             pc.pad_refuses -= 1;
+            pc.pad_refused.push(Instant::now());
             return Err(PadError::NotTaken);
         }
         let pressed = |buttons| PadState { buttons, ..PadState::default() };

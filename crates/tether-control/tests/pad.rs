@@ -610,10 +610,16 @@ fn a_refused_state_is_repeated_and_comes_again_with_the_next_message() {
     assert_eq!(rig.given(), ["in", "A"], "within the same message");
     // Refused for longer than it is tried.
     rig.pc.pc().pad_refuses = u32::MAX;
+    rig.pc.pc().pad_refused.clear();
     let start = Instant::now();
     seat.set(&NONE).unwrap();
-    let took = start.elapsed();
-    assert!((Duration::from_millis(3)..Duration::from_millis(40)).contains(&took), "{took:?}");
+    let tried = std::mem::take(&mut rig.pc.pc().pad_refused);
+    // By the tries and not by how long it all took: on a busy PC a pause may take any time. Each
+    // but the last was made within the three milliseconds, and the last one after them.
+    assert!(tried.len() > 1, "{} tries", tried.len());
+    let (first, before, last) = (tried[0], tried[tried.len() - 2], tried[tried.len() - 1]);
+    assert!(before - first < Duration::from_millis(3), "{:?}", before - first);
+    assert!(last - start >= Duration::from_millis(3), "{:?}", last - start);
     assert!(rig.given().is_empty());
     rig.pc.pc().pad_refuses = 0;
     seat.set(&NONE).unwrap();

@@ -1,0 +1,6 @@
+[package]
+name = "tether-frames"
+description = "Finished camera pictures between Tether and the camera part Windows loads."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true

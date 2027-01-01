@@ -13,6 +13,9 @@ pub mod admin;
 pub mod approval;
 mod apps;
 pub mod bar;
+pub mod camera;
+#[cfg_attr(not(windows), allow(dead_code))]
+pub mod camera_files;
 mod controller;
 pub mod downloads;
 mod glide;
@@ -54,8 +57,8 @@ pub use start_menu::AppTimes;
 mod windows;
 #[cfg(windows)]
 pub use windows::{
-    admin as admin_helper, firewall, heat as heat_reader, own_window, public_network, run_as_administrator,
-    setup as driver_setup, shape as screens, stats_report, SystemMachine,
+    admin as admin_helper, camera_setup, firewall, heat as heat_reader, own_window, public_network,
+    run_as_administrator, setup as driver_setup, shape as screens, stats_report, SystemMachine,
 };
 #[cfg(windows)]
 pub use windows::{sizes_report, Driver};
@@ -64,5 +67,6 @@ pub use windows::{sizes_report, Driver};
 mod other;
 #[cfg(not(windows))]
 pub use other::{
-    admin_helper, driver_setup, firewall, heat_reader, public_network, run_as_administrator, SystemMachine,
+    admin_helper, camera_setup, driver_setup, firewall, heat_reader, public_network, run_as_administrator,
+    SystemMachine,
 };

@@ -41,6 +41,7 @@ async function open(browser, file, { config = {}, scheme = "dark", viewport, sca
   if (black) await page.addInitScript(() => { window.startBlack = true; });
   await page.addInitScript({ path: path.join(__dirname, "mock.js") });
   await page.addInitScript({ path: path.join(__dirname, "phones-mock.js") });
+  await page.addInitScript({ path: path.join(__dirname, "camera-mock.js") });
   await page.goto("http://tether.test/" + file);
   if (READY[file]) await page.waitForFunction((c) => window.__mock.named(c).length > 0, READY[file]);
   await page.evaluate(() => document.fonts.ready);

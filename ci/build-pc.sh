@@ -16,6 +16,28 @@ export CARGO_TARGET_X86_64_PC_WINDOWS_GNULLVM_LINKER=x86_64-w64-mingw32-clang
 export CARGO_TARGET_X86_64_PC_WINDOWS_GNULLVM_RUSTFLAGS="-C target-feature=+crt-static"
 out=${CARGO_TARGET_DIR:-$PWD/target}/$target/release
 
+# The camera part goes into the program. A profile of its own: a panic in it must not end the
+# camera service of Windows.
+cargo build -p tether-camera --profile camera-dll --target "$target" --locked
+camera=${CARGO_TARGET_DIR:-$PWD/target}/$target/camera-dll/tether_camera.dll
+python3 -I ci/pe-check.py "$camera"
+# It only copies pictures: no network, and nothing that is not on every Windows.
+if llvm-readobj --coff-imports "$camera" | grep -iE 'Name: (libunwind|libc\+\+|ws2_32|winhttp|wininet)'; then
+  echo "FAIL the camera part asks for that" >&2
+  exit 1
+fi
+gives=$(llvm-readobj --coff-exports "$camera" | awk '/Name:/ {print $2}' | sort | xargs)
+if [[ $gives != "DllCanUnloadNow DllGetClassObject" ]]; then
+  echo "FAIL the camera part gives other names: $gives" >&2
+  exit 1
+fi
+clsid=$(grep -oE 'CLSID\\\{[0-9A-F-]+\}' app/installer-hooks.nsh | head -1)
+if [[ -z $clsid ]] || ! grep -qF "$clsid" crates/tether-control/src/camera_files.rs; then
+  echo "FAIL the uninstaller looks for another camera part" >&2
+  exit 1
+fi
+export TETHER_CAMERA_DLL=$camera
+
 rm -rf "$out/bundle"
 (cd app && "$TAURI" build --target "$target" --no-bundle)
 shopt -s nullglob

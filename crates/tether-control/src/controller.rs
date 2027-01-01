@@ -9,10 +9,11 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::Value;
+use tether_link::camera::{CameraInfo, CameraNo, CameraSink, NoCamera};
 use tether_link::downloads::{DownloadsAnswer, DownloadsAsk, DownloadsCard, DownloadsNow};
 use tether_link::pad::{PadReply, PadSeat, PadState};
 use tether_link::screen::{ScreenAsk, ScreenNo, ScreenSizes, ScreenSource};
-use tether_link::server::{News, Paired};
+use tether_link::server::{Paired, WaitAsk, Woken};
 use tether_link::song::{Picture, Song, SongNow};
 use tether_link::types::{
     AppIcon, AppList, Battery, Blocked, InputEvent, MediaAction, Mixer, PadAsk, PadNo, PhoneMedia, ScaleUndo,
@@ -20,6 +21,7 @@ use tether_link::types::{
 };
 use tether_link::{Command, CommandError, Fingerprint, Handler, Projection, State, TimerAction, WakeTarget};
 
+use crate::camera::{self, CameraRoom};
 use crate::downloads::{DownloadTimes, Downloads};
 use crate::input::Input;
 use crate::lights::{self, LightsSetting};
@@ -29,7 +31,7 @@ use crate::net;
 use crate::pad::Seats;
 use crate::phone_media::{Media, PhoneSound};
 use crate::phone_song::PhoneSongs;
-use crate::ring::Calls;
+use crate::ring::{Calls, Look};
 use crate::saved::{Saved, SavedFile};
 use crate::song::{Players, SongTimes, Songs};
 use crate::start_menu::{AppTimes, Shell, StartMenu};
@@ -165,6 +167,8 @@ pub struct Options {
     /// Asking the download manager.
     pub downloads: DownloadTimes,
     pub clock: Arc<dyn Fn() -> SystemTime + Send + Sync>,
+    /// A phone as this PC's camera. `None`: this PC cannot do that.
+    pub camera: Option<Arc<CameraRoom>>,
 }
 
 impl Default for Options {
@@ -189,12 +193,13 @@ impl Default for Options {
             song: SongTimes::default(),
             downloads: DownloadTimes::default(),
             clock: Arc::new(SystemTime::now),
+            camera: None,
         }
     }
 }
 
-/// How often a phone that wants to know has the pause of its sound looked at.
-const WATCH_PAUSE: Duration = Duration::from_millis(500);
+/// How often a wait looks whether the phone's sound was paused.
+const AUDIO_LOOK: Duration = Duration::from_millis(500);
 
 #[derive(Default)]
 struct Slot {
@@ -483,7 +488,11 @@ impl<M: Machine> Controller<M> {
             downloads,
             pads: Seats::default(),
         };
-        Self { inner: Arc::new(inner) }
+        let inner = Arc::new(inner);
+        if let Some(camera) = &inner.options.camera {
+            camera.on_call(camera::while_there(&inner, |inner| inner.calls.nudge()));
+        }
+        Self { inner }
     }
 
     pub fn machine(&self) -> &M {
@@ -629,6 +638,9 @@ impl<M: Machine> Controller<M> {
         self.inner.input.release(&self.inner.machine, phone);
         self.inner.pads.forget(phone);
         self.inner.calls.forget(phone);
+        if let Some(camera) = self.camera_room() {
+            camera.forget(phone);
+        }
         self.inner.media.forget(phone);
         self.inner.phone_songs.forget(phone);
         let mut saved = lock(&self.inner.saved);
@@ -648,6 +660,9 @@ impl<M: Machine> Controller<M> {
         for (key, undo) in lock(&self.inner.scales).drain() {
             self.inner.unscale(&key, &undo);
         }
+        if let Some(camera) = self.camera_room() {
+            camera.stop();
+        }
         self.inner.calls.close();
         self.inner.media.close();
         self.inner.phone_songs.close();
@@ -655,6 +670,10 @@ impl<M: Machine> Controller<M> {
         if let Some(downloads) = &self.inner.downloads {
             downloads.close();
         }
+    }
+
+    fn camera_room(&self) -> Option<&CameraRoom> {
+        self.inner.options.camera.as_deref()
     }
 
     /// It changes what the person at the PC sees, so it goes with the mouse and keyboard.
@@ -1030,6 +1049,10 @@ impl<M: Machine> Handler for Controller<M> {
             song: machine.has_song(),
             // From memory: its pipe is never asked for this.
             downloads: self.inner.downloads.as_ref().map(Downloads::on),
+            camera: self.camera_room().map(CameraRoom::allowed),
+            // The server fills these in as well.
+            camera_chosen: None,
+            camera_front: None,
         }
     }
 
@@ -1131,35 +1154,42 @@ impl<M: Machine> Handler for Controller<M> {
         timeout: Duration,
     ) -> Option<(Option<u64>, Option<bool>)> {
         let options = &self.inner.options;
-        let changed = || self.inner.hooks.phone_audio_paused() != Some(paused);
-        let also: (&dyn Fn() -> bool, _) = (&changed, WATCH_PAUSE);
-        let ring = self.inner.calls.wait_or(phone, seen, timeout, &*options.clock, options.ring_valid, Some(also));
+        let look = || match self.inner.hooks.phone_audio_paused() {
+            now if now != Some(paused) => Look::Now,
+            _ => Look::Not(AUDIO_LOOK),
+        };
+        let ring = self.inner.calls.wait_or(phone, seen, timeout, &*options.clock, options.ring_valid, Some(&look));
         Some((ring, self.inner.hooks.phone_audio_paused()))
     }
 
-    fn wait_news(
-        &self,
-        phone: Fingerprint,
-        seen: u64,
-        paused: Option<bool>,
-        downloads: u64,
-        timeout: Duration,
-        gone: &dyn Fn() -> bool,
-    ) -> Option<News> {
+    fn wait_all(&self, phone: Fingerprint, ask: &WaitAsk, timeout: Duration, gone: &dyn Fn() -> bool) -> Option<Woken> {
         let options = &self.inner.options;
-        let _listens = self.inner.downloads.as_ref().map(Downloads::listen);
-        let done = || self.inner.downloads.as_ref().and_then(|d| d.done(downloads));
-        let changed = || {
-            paused.is_some_and(|p| self.inner.hooks.phone_audio_paused() != Some(p))
-                || done().is_some_and(|d| d.mark != downloads)
-                || gone()
+        // From away there is no camera, and such a wait says nothing about it either.
+        let room = self.camera_room().filter(|_| !ask.away);
+        let _waits = room.map(|room| room.waits(phone, ask.camera.as_ref()));
+        let list = self.inner.downloads.as_ref().zip(ask.downloads);
+        let _listens = list.map(|(downloads, _)| downloads.listen());
+        let paused = || ask.paused.and_then(|_| self.inner.hooks.phone_audio_paused());
+        let done = || list.and_then(|(downloads, mark)| downloads.done(mark));
+        let called = || room.zip(ask.camera.as_ref()).and_then(|(room, ready)| room.news(phone, ready));
+        let look = || {
+            let stands = room.is_some_and(CameraRoom::calls);
+            let finished = done().is_some_and(|done| Some(done.mark) != ask.downloads);
+            // A phone that went: while a camera is wanted it matters soon whether it is still
+            // there, and for one that is gone the download manager is not to be asked any more.
+            if paused() != ask.paused || finished || called().is_some() || ((stands || list.is_some()) && gone()) {
+                return Look::Now;
+            }
+            // A finished download and a wanted camera say so by themselves.
+            let steps = [
+                ask.paused.map(|_| AUDIO_LOOK),
+                list.map(|_| options.downloads.signal),
+                stands.then_some(camera::LOOK),
+            ];
+            Look::Not(steps.into_iter().flatten().min().unwrap_or(Duration::MAX))
         };
-        // A finished download says so by itself. What is left is a phone that went: the download
-        // manager is not to be asked for it once more.
-        let every = if paused.is_some() { WATCH_PAUSE } else { options.downloads.signal };
-        let also: (&dyn Fn() -> bool, _) = (&changed, every);
-        let ring = self.inner.calls.wait_or(phone, seen, timeout, &*options.clock, options.ring_valid, Some(also));
-        Some(News { ring, paused: paused.and_then(|_| self.inner.hooks.phone_audio_paused()), downloads: done() })
+        let ring = self.inner.calls.wait_or(phone, ask.seen, timeout, &*options.clock, options.ring_valid, Some(&look));
+        Some(Woken { ring, paused: paused(), downloads: done(), camera: called() })
     }
 
     fn downloads_wait(
@@ -1195,6 +1225,30 @@ impl<M: Machine> Handler for Controller<M> {
     fn downloads_ended(&self, phone: Fingerprint, connection: u64) {
         if let Some(downloads) = &self.inner.downloads {
             downloads.ended(phone, connection);
+        }
+    }
+
+    fn camera(&self, phone: Fingerprint, call: u64) -> Result<(CameraInfo, Box<dyn CameraSink>), NoCamera> {
+        self.camera_room().ok_or(NoCamera::Off)?.take(phone, call)
+    }
+
+    fn camera_chosen(&self, phone: Fingerprint) -> Option<Fingerprint> {
+        self.camera_room()?.chosen_for(phone)
+    }
+
+    fn camera_front(&self, phone: Fingerprint) -> Option<bool> {
+        self.camera_room()?.front(phone)
+    }
+
+    fn camera_side(&self, phone: Fingerprint, front: bool) {
+        if let Some(camera) = self.camera_room() {
+            camera.side(phone, front);
+        }
+    }
+
+    fn camera_no(&self, phone: Fingerprint, call: u64, why: CameraNo) {
+        if let Some(camera) = self.camera_room() {
+            camera.says_no(phone, call, why);
         }
     }
 

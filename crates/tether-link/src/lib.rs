@@ -12,6 +12,7 @@
 //! Nothing here is platform specific. Later parts (clipboard sync) add their own
 //! messages beside the control ones.
 
+pub mod camera;
 pub mod client;
 pub mod discovery;
 pub mod downloads;
