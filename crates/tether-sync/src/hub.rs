@@ -10,6 +10,7 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 use serde::Serialize;
 use serde_json::Value;
 use tether_clip::{content_hash, Applied, Arrived, Change, ChangeBody, Content, Limits, Policy, Store, Tab};
+use tether_link::Fingerprint;
 
 use crate::files;
 use crate::wire::{self, Answer, Ask, Need, Part, Reply, Request, Why};
@@ -96,12 +97,51 @@ impl Offer {
     }
 }
 
+/// What one device has said about itself.
+#[derive(Default)]
+struct Device {
+    /// Its last wait said whether it fetches what is offered. `None`: not heard since the start.
+    takes_files: Option<bool>,
+    /// How many of its waits are held now, and when it last said anything.
+    waiting: u32,
+    seen: Option<Instant>,
+}
+
+/// A device heard this recently is there: apps pause for 2 s between two waits.
+const PRESENT: Duration = Duration::from_secs(10);
+
+impl Device {
+    fn present(&self) -> bool {
+        self.waiting > 0 || self.seen.is_some_and(|at| at.elapsed() < PRESENT)
+    }
+}
+
 #[derive(Default)]
 struct Want {
     total: u64,
     /// For each file: the staged path and how much of it is here, and whether that is all.
     files: BTreeMap<u32, (PathBuf, u64, bool)>,
     failed: bool,
+    /// Who has the content: known from the item, or the first that began to send it.
+    home: Option<Fingerprint>,
+    /// Whom it can be asked of, and who has said that it cannot send it.
+    paired: Vec<Fingerprint>,
+    refused: Vec<Fingerprint>,
+}
+
+impl Want {
+    /// Whether the content is to come from `who`.
+    fn takes(&self, who: Fingerprint) -> bool {
+        !self.refused.contains(&who) && self.home.is_none_or(|h| h == who || self.refused.contains(&h))
+    }
+
+    /// `who` cannot send it. `true`: nobody is left to ask.
+    fn refuse(&mut self, who: Fingerprint, devices: &HashMap<Fingerprint, Device>) -> bool {
+        self.refused.push(who);
+        // When its home says no, most likely nobody has it: one that is away is not waited for.
+        let there = |p: &Fingerprint| self.home.is_none() || devices.get(p).is_some_and(Device::present);
+        !self.paired.iter().any(|p| !self.refused.contains(p) && there(p))
+    }
 }
 
 type PartKey = (String, Part);
@@ -123,9 +163,9 @@ struct State {
     /// The content last sent to the phone, so that each piece does not read it again.
     serving: Option<(PartKey, Arc<Vec<u8>>)>,
     wanted: BTreeMap<String, Want>,
-    offers: BTreeMap<String, Offer>,
-    /// The phone's last wait said it fetches what is offered.
-    takes_files: bool,
+    /// By the device that is to fetch it, and the item.
+    offers: HashMap<(Fingerprint, String), Offer>,
+    devices: HashMap<Fingerprint, Device>,
     /// Goes up with everything a waiting phone should look at.
     news: u64,
 }
@@ -189,47 +229,73 @@ impl<L: Library> Hub<L> {
         self.wake(&mut state);
     }
 
-    /// Transfer was pressed: ask the phone for this item's content.
-    pub fn want(&self, id: &str) -> bool {
-        let total = self.store(|s| s.item(id).filter(|i| i.away).map(|i| i.file_bytes)).flatten();
-        let Some(total) = total else { return false };
+    /// Transfer was pressed: ask the device that has this item's content, or all that are
+    /// `paired` if that is not known. `false`: nobody can be asked.
+    pub fn want(&self, id: &str, paired: &[Fingerprint]) -> bool {
+        let item = self.store(|s| s.item(id).filter(|i| i.away)).flatten();
+        let Some(item) = item.filter(|_| !paired.is_empty()) else { return false };
+        let home = item.home.as_deref().and_then(Fingerprint::from_hex).filter(|h| paired.contains(h));
         let mut state = self.state();
         if state.off {
             return false;
         }
         let want = state.wanted.entry(id.to_owned()).or_default();
-        (want.total, want.failed) = (total, false);
+        (want.total, want.failed, want.home) = (item.file_bytes, false, home);
+        (want.paired, want.refused) = (paired.to_vec(), Vec::new());
         self.wake(&mut state);
         true
     }
 
-    /// "Send a file": have the phone fetch this one-file item now. `false` when the
-    /// phone app cannot do that (it then shows the item with a Transfer button).
-    pub fn offer(&self, id: &str) -> bool {
+    /// "Send a file": have the device `to` fetch this one-file item, now or when it is back.
+    /// `false` when its app cannot do that (it then shows the item with a Transfer button).
+    pub fn offer(&self, to: Fingerprint, id: &str) -> bool {
         let total = self.store(|s| s.item(id).filter(|i| i.file_count == 1).map(|i| i.file_bytes)).flatten();
         let Some(total) = total else { return false };
         let mut state = self.state();
-        if state.off || !state.takes_files {
+        if state.off || state.devices.get(&to).is_some_and(|d| d.takes_files == Some(false)) {
             return false;
         }
         let sent = Sent { done: 0, total, state: Sending::Waiting };
-        state.offers.insert(id.to_owned(), Offer { sent, told: None, asked: None });
+        state.offers.insert((to, id.to_owned()), Offer { sent, told: None, asked: None });
         self.wake(&mut state);
         true
     }
 
-    /// The person at the PC stopped a send.
-    pub fn withdraw(&self, id: &str) {
+    /// The person at the PC stopped a send to this device.
+    pub fn withdraw(&self, to: Fingerprint, id: &str) {
         let mut state = self.state();
-        if let Some(offer) = state.offers.get_mut(id).filter(|o| o.open()) {
+        if let Some(offer) = state.offers.get_mut(&(to, id.to_owned())).filter(|o| o.open()) {
             offer.sent.state = Sending::Cancelled;
         }
         self.wake(&mut state);
     }
 
-    /// How a send is going.
-    pub fn sending(&self, id: &str) -> Option<Sent> {
-        self.state().offers.get(id).map(|o| o.sent)
+    /// How a send to this device is going.
+    pub fn sending(&self, to: Fingerprint, id: &str) -> Option<Sent> {
+        self.state().offers.get(&(to, id.to_owned())).map(|o| o.sent)
+    }
+
+    /// The device was removed: nothing waits for it any more.
+    pub fn forget(&self, who: Fingerprint) {
+        let mut state = self.state();
+        state.devices.remove(&who);
+        state.offers.retain(|(to, _), _| *to != who);
+        let State { wanted, parts, .. } = &mut *state;
+        for (id, want) in wanted {
+            want.paired.retain(|p| *p != who);
+            if want.home == Some(who) || want.paired.iter().all(|p| want.refused.contains(p)) {
+                want.failed = true;
+                self.drop_what_came(id, want, parts);
+            }
+        }
+        self.wake(&mut state);
+    }
+
+    /// Half of a content is of no use when nobody sends the rest.
+    fn drop_what_came(&self, id: &str, want: &mut Want, parts: &mut Parts) {
+        want.files.clear();
+        parts.remove(&(id.to_owned(), Part::Image));
+        files::discard(&self.folder, id);
     }
 
     /// The person stopped a transfer. What had arrived is removed.
@@ -259,43 +325,65 @@ impl<L: Library> Hub<L> {
             .collect()
     }
 
-    /// Answer one message from a paired phone. May block while it asks to wait.
-    pub fn handle(&self, body: Value, clock: impl Fn() -> u64) -> (Value, Effects) {
+    /// Answer one message from the paired phone `who`. May block while it asks to wait.
+    pub fn handle(&self, who: Fingerprint, body: Value, clock: impl Fn() -> u64) -> (Value, Effects) {
         let mut effects = Effects::default();
         let reply = match serde_json::from_value::<Request>(body) {
             Err(_) => no(Why::Bad),
             Ok(request) if request.v != wire::VERSION => no(Why::Version),
-            Ok(Request { now, ask, .. }) => self.answer(ask, now, &clock, &mut effects),
+            Ok(Request { now, ask, .. }) => self.answer(who, ask, now, &clock, &mut effects),
         };
         let answer = Answer { now: clock(), reply };
         (serde_json::to_value(answer).unwrap_or(Value::Null), effects)
     }
 
-    fn answer(&self, ask: Ask, theirs: u64, clock: &impl Fn() -> u64, effects: &mut Effects) -> Reply {
+    fn answer(
+        &self,
+        who: Fingerprint,
+        ask: Ask,
+        theirs: u64,
+        clock: &impl Fn() -> u64,
+        effects: &mut Effects,
+    ) -> Reply {
+        self.state().devices.entry(who).or_default().seen = Some(Instant::now());
         if let Ask::Wait { epoch, cursor, secs, takes_files } = ask {
-            self.state().takes_files = takes_files;
-            return self.wait(&epoch, cursor, secs);
+            {
+                let mut state = self.state();
+                state.devices.entry(who).or_default().takes_files = Some(takes_files);
+                if !takes_files {
+                    // Offered before this app was heard: it has the item with a Transfer button.
+                    let before = state.offers.len();
+                    state.offers.retain(|(to, _), o| *to != who || !o.open());
+                    effects.transfers |= state.offers.len() < before;
+                }
+            }
+            return self.wait(who, &epoch, cursor, secs);
         }
         if self.state().off {
             return no(Why::Off);
         }
         match ask {
             Ask::Hello => self.store(|s| Reply::Hello { epoch: s.epoch().to_owned() }).unwrap_or(no(Why::Off)),
-            Ask::Push { changes } => self.push(changes, theirs, clock(), effects),
+            Ask::Push { changes } => self.push(who, changes, theirs, clock(), effects),
             Ask::Pull { epoch, cursor } => self.pull(&epoch, cursor),
-            Ask::Get { id, part, offset } => self.serve(&id, part, offset, effects),
-            Ask::Put { id, part, offset, total, tag, data } => self.put(&id, part, offset, total, tag, &data, effects),
+            Ask::Get { id, part, offset } => self.serve(who, &id, part, offset, effects),
+            Ask::Put { id, part, offset, total, tag, data } => {
+                self.put(who, &id, part, offset, total, tag, &data, effects)
+            }
             Ask::Cancel { id } => {
                 let mut state = self.state();
-                if let Some(offer) = state.offers.get_mut(&id).filter(|o| o.open()) {
+                if let Some(offer) = state.offers.get_mut(&(who, id.clone())).filter(|o| o.open()) {
                     offer.sent.state = Sending::Cancelled;
                     effects.transfers = true;
                 }
-                if let Some(want) = state.wanted.get_mut(&id) {
-                    want.failed = true;
-                    want.files.clear();
-                    files::discard(&self.folder, &id);
+                let State { wanted, devices, parts, .. } = &mut *state;
+                // From another than the one that is asked it counts for nothing.
+                if let Some(want) = wanted.get_mut(&id).filter(|w| w.takes(who)) {
+                    want.failed |= want.refuse(who, devices);
+                    self.drop_what_came(&id, want, parts);
                     effects.transfers = true;
+                    // Another one may be asked now.
+                    self.wake(&mut state);
                 }
                 Reply::Pushed { done: vec![id], need: Vec::new(), renamed: Vec::new() }
             }
@@ -303,17 +391,26 @@ impl<L: Library> Hub<L> {
         }
     }
 
-    fn wait(&self, epoch: &str, cursor: u64, secs: u32) -> Reply {
+    fn wait(&self, who: Fingerprint, epoch: &str, cursor: u64, secs: u32) -> Reply {
+        self.state().devices.entry(who).or_default().waiting += 1;
+        let reply = self.news_for(who, epoch, cursor, secs);
+        // Not there any more: it was removed meanwhile.
+        if let Some(device) = self.state().devices.get_mut(&who) {
+            device.waiting = device.waiting.saturating_sub(1);
+            device.seen = Some(Instant::now());
+        }
+        reply
+    }
+
+    fn news_for(&self, who: Fingerprint, epoch: &str, cursor: u64, secs: u32) -> Reply {
         let until = Instant::now() + Duration::from_secs(u64::from(secs.min(wire::MAX_WAIT_SECS)));
         loop {
             let (seen, off, wanted, due) = {
                 let state = self.state();
-                let wanted: Vec<String> =
-                    state.wanted.iter().filter(|(_, w)| !w.failed).map(|(id, _)| id.clone()).take(20).collect();
-                let due: Vec<String> = match state.takes_files {
-                    true => state.offers.iter().filter(|(_, o)| o.due()).map(|(id, _)| id.clone()).take(20).collect(),
-                    false => Vec::new(),
-                };
+                let asked = state.wanted.iter().filter(|(_, w)| !w.failed && w.takes(who));
+                let wanted: Vec<String> = asked.map(|(id, _)| id.clone()).take(20).collect();
+                let mine = state.offers.iter().filter(|((to, _), o)| *to == who && o.due());
+                let due: Vec<String> = mine.map(|((_, id), _)| id.clone()).take(20).collect();
                 (state.news, state.off, wanted, due)
             };
             if !off {
@@ -322,7 +419,7 @@ impl<L: Library> Hub<L> {
                 if changes || !wanted.is_empty() || !due.is_empty() {
                     let mut state = self.state();
                     for id in &due {
-                        if let Some(offer) = state.offers.get_mut(id) {
+                        if let Some(offer) = state.offers.get_mut(&(who, id.clone())) {
                             offer.told = Some(Instant::now());
                         }
                     }
@@ -341,7 +438,7 @@ impl<L: Library> Hub<L> {
         }
     }
 
-    fn push(&self, changes: Vec<Change>, theirs: u64, now: u64, effects: &mut Effects) -> Reply {
+    fn push(&self, who: Fingerprint, changes: Vec<Change>, theirs: u64, now: u64, effects: &mut Effects) -> Reply {
         if changes.len() > wire::PAGE_ITEMS {
             return no(Why::Bad);
         }
@@ -364,7 +461,7 @@ impl<L: Library> Hub<L> {
                         continue;
                     }
                     wire::shift_change(&mut change, theirs, now);
-                    let arrived = match arrival(store, &change, &parts, &limits, now) {
+                    let arrived = match arrival(store, who, &change, &parts, &limits, now) {
                         Arrival::Ready(arrived) => arrived,
                         Arrival::Need(wanted) => {
                             need.push(Need { id: sent, parts: wanted });
@@ -467,18 +564,19 @@ impl<L: Library> Hub<L> {
     }
 
     /// [`Self::get`], keeping count of a file that was sent from here.
-    fn serve(&self, id: &str, part: Part, offset: u64, effects: &mut Effects) -> Reply {
-        let offered = part == Part::File(0) && self.state().offers.contains_key(id);
+    fn serve(&self, who: Fingerprint, id: &str, part: Part, offset: u64, effects: &mut Effects) -> Reply {
+        let key = (who, id.to_owned());
+        let offered = part == Part::File(0) && self.state().offers.contains_key(&key);
         if !offered {
             return self.get(id, part, offset);
         }
-        if self.state().offers.get(id).is_some_and(|o| o.sent.state == Sending::Cancelled) {
+        if self.state().offers.get(&key).is_some_and(|o| o.sent.state == Sending::Cancelled) {
             // Said once: a later Transfer on the phone works again.
-            self.state().offers.remove(id);
+            self.state().offers.remove(&key);
             return no(Why::Cancelled);
         }
         let reply = self.get(id, part, offset);
-        if let Some(offer) = self.state().offers.get_mut(id).filter(|o| o.open()) {
+        if let Some(offer) = self.state().offers.get_mut(&key).filter(|o| o.open()) {
             offer.asked = Some(Instant::now());
             match &reply {
                 Reply::Data { total, data, .. } => {
@@ -530,7 +628,17 @@ impl<L: Library> Hub<L> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn put(&self, id: &str, part: Part, offset: u64, total: u64, tag: u64, data: &str, effects: &mut Effects) -> Reply {
+    fn put(
+        &self,
+        who: Fingerprint,
+        id: &str,
+        part: Part,
+        offset: u64,
+        total: u64,
+        tag: u64,
+        data: &str,
+        effects: &mut Effects,
+    ) -> Reply {
         let piece = wire::decode(data);
         let Some(piece) = piece.filter(|p| {
             wire::is_id(id) && total <= part.limit() && offset.checked_add(p.len() as u64).is_some_and(|e| e <= total)
@@ -538,11 +646,17 @@ impl<L: Library> Hub<L> {
             return no(Why::Bad);
         };
         if let Part::File(n) = part {
-            return self.put_file(id, n, offset, total, tag, &piece, effects);
+            return self.put_file(who, id, n, offset, total, tag, &piece, effects);
         }
         let key = (id.to_owned(), part);
         let complete = {
             let mut state = self.state();
+            if let Some(want) = state.wanted.get_mut(id).filter(|_| part == Part::Image) {
+                if !want.takes(who) {
+                    return no(Why::Cancelled);
+                }
+                want.home = Some(who);
+            }
             if offset == 0 {
                 state.parts.remove(&key);
                 let held: usize = state.parts.values().map(Vec::len).sum();
@@ -591,6 +705,7 @@ impl<L: Library> Hub<L> {
     #[allow(clippy::too_many_arguments)]
     fn put_file(
         &self,
+        who: Fingerprint,
         id: &str,
         n: u32,
         offset: u64,
@@ -601,7 +716,10 @@ impl<L: Library> Hub<L> {
     ) -> Reply {
         let Some(names) = self.store(|s| s.away(id)).flatten() else { return no(Why::Gone) };
         let mut state = self.state();
-        let Some(want) = state.wanted.get_mut(id).filter(|w| !w.failed) else { return no(Why::Cancelled) };
+        let Some(want) = state.wanted.get_mut(id).filter(|w| !w.failed && w.takes(who)) else {
+            return no(Why::Cancelled);
+        };
+        want.home = Some(who);
         let Some(announced) = names.get(n as usize).map(|f| f.size) else { return no(Why::Bad) };
         if total > announced.saturating_add(wire::GROWTH) {
             want.failed = true;
@@ -745,6 +863,7 @@ enum Arrival {
 /// What a pushed change brings, or what is still missing.
 fn arrival(
     store: &Store,
+    who: Fingerprint,
     change: &Change,
     parts: &HashMap<(String, Part), Vec<u8>>,
     limits: &Limits,
@@ -766,9 +885,10 @@ fn arrival(
     if !saved && days > 0 && at.is_some_and(|at| now.saturating_sub(at) > days * DAY_MS) {
         return Arrival::Refused;
     }
+    let away = |thumb| ready(Arrived::Away { thumb, home: Some(who.to_hex()) });
     let held = |part, len: u64| parts.get(&(change.id.clone(), part)).filter(|p| p.len() as u64 == len);
     let content = match body {
-        ChangeBody::Files { .. } => return ready(Arrived::Away { thumb: Vec::new() }),
+        ChangeBody::Files { .. } => return away(Vec::new()),
         ChangeBody::Text { text: Some(text), .. } => wire::text(text.clone().into_bytes()),
         ChangeBody::Text { len, .. } => match held(Part::Text, *len) {
             Some(bytes) => wire::text(bytes.clone()),
@@ -780,7 +900,7 @@ fn arrival(
             if *len > wire::AUTO_IMAGE {
                 return match small_missing {
                     true => Arrival::Need(vec![Part::Thumb]),
-                    false => ready(Arrived::Away { thumb: small.unwrap_or_default() }),
+                    false => away(small.unwrap_or_default()),
                 };
             }
             match held(Part::Image, *len) {

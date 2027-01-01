@@ -1,5 +1,6 @@
 package app.tether.phone
 
+import app.tether.phone.ui.screen.words
 import app.tether.phone.ui.screen.PaneUi
 import app.tether.phone.ui.screen.PreviewSettings
 import app.tether.phone.ui.screen.ScreenPane
@@ -7,6 +8,7 @@ import app.tether.phone.link.ScreenScale
 import app.tether.phone.link.Command
 import app.tether.phone.ui.screen.FullScreenContent
 import app.tether.phone.ui.screen.FullActions
+import app.tether.phone.ui.screen.MatchUi
 import app.tether.phone.screen.ScreenUi
 import app.tether.phone.screen.PcScreen
 import app.tether.phone.input.toJson
@@ -18,6 +20,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -178,6 +182,9 @@ private fun session(port: ScreenPort, sink: PictureSink = FakeSink(), ask: Strin
 @RunWith(RobolectricTestRunner::class)
 @Config(qualifiers = "w412dp-h915dp-xhdpi")
 class ScreenPreviewTest {
+    /** A picture of the shape of a phone of 800 by 400. */
+    private val OWN = 1600 to 800
+
     @get:Rule val compose = createComposeRule()
 
     @Test
@@ -232,6 +239,30 @@ class ScreenPreviewTest {
     @Test
     fun a_stream_that_breaks_off_is_said_to_be_lost() {
         assertEquals(ScreenPhase.Lost, session(FakeScreenPort()).ui.value.phase)
+    }
+
+    /** Gives up on the picture after [tries] key pictures. */
+    private class Unable(var tries: Int) : PictureSink {
+        lateinit var viewer: PictureSink.Viewer
+        override fun begin(viewer: PictureSink.Viewer) { this.viewer = viewer }
+        override fun sizes(width: Int, height: Int) = Unit
+        override fun picture(data: ByteArray, offset: Int, key: Boolean): Boolean {
+            if (!key) return false
+            if (--tries > 0) viewer.needsKey() else viewer.cannotShow()
+            return false
+        }
+    }
+
+    @Test
+    fun pictures_that_cannot_be_shown_end_the_viewing_with_words_and_a_tap() {
+        val port = FakeScreenPort(null, bytes(2, 9), bytes(1, 9), bytes(1, 9), bytes(2, 9), bytes(1, 9), bytes(2, 9))
+        val viewing = session(port, Unable(2))
+        // Once for each failure, however many pictures come in between.
+        assertEquals(1, port.keys)
+        assertEquals(1, port.cuts)
+        assertEquals(ScreenPhase.NotDrawn, viewing.ui.value.phase)
+        val (said, again) = words(ScreenPhase.NotDrawn)!!
+        assertTrue(said, again && said.endsWith("Tap to try again."))
     }
 
     private var metered = false
@@ -695,7 +726,7 @@ class ScreenPreviewTest {
         touch: Boolean,
         sent: MutableList<InputEvent>,
         actions: FullActions? = null,
-        fill: Boolean = false,
+        match: MatchUi = MatchUi(),
         pointer: Pair<Float, Float>? = null,
         screens: List<PcScreen> = listOf(main),
         menuAtFirst: Boolean = false,
@@ -703,9 +734,10 @@ class ScreenPreviewTest {
         size: Pair<Int, Int> = 1280 to 720,
         direction: LayoutDirection = LayoutDirection.Ltr,
         text: Float = 1f,
+        adminWindows: Boolean = false,
     ) {
         val info = ScreenInfo(screens, 0, size.first, size.second).takeIf { phase == ScreenPhase.Showing }
-        val pane = PaneUi(ScreenUi(phase, info), Quality.WIFI, screens = screens, shown = screens[0])
+        val pane = PaneUi(ScreenUi(phase, info), Quality.WIFI, screens = screens, shown = screens[0], adminWindows = adminWindows)
         at = pointer
         compose.setContent {
             val density = LocalDensity.current.density
@@ -713,7 +745,7 @@ class ScreenPreviewTest {
                 TetherTheme(dark = true) {
                     Box(Modifier.height(high)) {
                         FullScreenContent(
-                            pane, touch, { _, _ -> }, actions ?: FullActions(send = { sent += it }), menuAtFirst, fill,
+                            pane, touch, { _, _ -> }, actions ?: FullActions(send = { sent += it }), menuAtFirst, match,
                             pointer = { at },
                         )
                     }
@@ -1012,74 +1044,29 @@ class ScreenPreviewTest {
         assertEquals(listOf("touch true", "settings", "exit"), asked)
     }
 
-    /** The PC's pixel under a touch at [at] of the view, in Fill. */
-    private fun touched(at: Offset): Pair<Int, Int> {
-        val sent = mutableListOf<InputEvent>()
-        full(touch = true, sent, fill = true)
-        compose.onNodeWithTag("full").performTouchInput { down(Offset(width * at.x, height * at.y)); up() }
-        compose.waitForIdle()
-        return (sent.first() as InputEvent.Touch).let { it.x to it.y }
-    }
-
-    // 800 by 450 is 16:9; at 400 high the picture is 450 high and 25 are cut above and below.
     @Test
     @Config(qualifiers = "w800dp-h400dp-land-xhdpi")
-    fun in_fill_a_touch_lands_on_what_is_under_the_finger() {
-        val (x, y) = touched(Offset(0.5f, 0.5f))
-        assertEquals(-960f, x.toFloat(), 2f)
-        assertEquals(540f, y.toFloat(), 2f)
-    }
-
-    @Test
-    @Config(qualifiers = "w800dp-h400dp-land-xhdpi")
-    fun in_fill_the_corner_is_where_the_cut_is() {
-        val (x, y) = touched(Offset(0f, 0f))
-        assertEquals(-1920f, x.toFloat(), 2f)
-        assertEquals(25f / 450 * 1080, y.toFloat(), 3f)
-    }
-
-    @Test
-    @Config(qualifiers = "w800dp-h400dp-land-xhdpi")
-    fun the_handle_slides_the_picture_only_with_fill_and_touch() {
-        full(touch = true, mutableListOf(), fill = true)
-        fun top() = compose.onNodeWithTag("full picture").getUnclippedBoundsInRoot().top.value
-        assertEquals(-25f, top(), 1f)
-        compose.onNodeWithContentDescription("Slide the picture").performTouchInput {
-            down(center); repeat(10) { moveBy(Offset(0f, 20.dp.toPx())) }; up()
-        }
-        compose.waitForIdle()
-        assertEquals(0f, top(), 1f)
-    }
-
-    @Test
-    @Config(qualifiers = "w800dp-h400dp-land-xhdpi")
-    fun as_a_touchpad_the_picture_follows_the_pointer_and_has_no_handle() {
-        full(touch = false, mutableListOf(), fill = true, pointer = 0.5f to 1f)
-        compose.onNodeWithContentDescription("Slide the picture").assertDoesNotExist()
-        assertEquals(-50f, compose.onNodeWithTag("full picture").getUnclippedBoundsInRoot().top.value, 1f)
-    }
-
-    @Test
-    @Config(qualifiers = "w800dp-h400dp-land-xhdpi")
-    fun the_menu_chooses_fit_or_fill_and_the_screen() {
+    fun the_menu_chooses_fit_or_match_phone_and_the_screen() {
         val asked = mutableListOf<String>()
         full(
             touch = false, mutableListOf(),
-            FullActions(fill = { asked += "fill $it" }, screen = { asked += "screen $it" }),
+            FullActions(match = { asked += "match $it" }, screen = { asked += "screen $it" }),
+            match = MatchUi(can = true),
             screens = listOf(main, main.copy(id = 1, name = "Screen 2", x = 0)),
         )
         compose.onNodeWithContentDescription("Options").performClick()
         compose.onNodeWithText("Fit").assertIsSelected()
-        compose.onNodeWithText("Fill").performScrollTo().performClick()
+        compose.onNodeWithText("The PC's monitor takes the phone's shape while this is open.").assertExists()
+        compose.onNodeWithText("Match phone").performScrollTo().performClick()
         compose.onNodeWithText("Screen 2").performScrollTo().performClick()
-        assertEquals(listOf("fill true", "screen 1"), asked)
+        assertEquals(listOf("match true", "screen 1"), asked)
     }
 
     @Test
     @Config(qualifiers = "w800dp-h400dp-land-xhdpi")
     fun the_buttons_fade_on_the_picture_and_a_tap_on_a_faded_one_works() {
         compose.mainClock.autoAdvance = false
-        full(touch = false, mutableListOf(), fill = true)
+        full(touch = false, mutableListOf(), size = OWN)
         fun faded() = compose.onNodeWithTag("side buttons").fetchSemanticsNode().config[Faded]
         compose.mainClock.advanceTimeBy(2_500)
         assertFalse(faded())
@@ -1089,6 +1076,53 @@ class ScreenPreviewTest {
         compose.mainClock.advanceTimeBy(5_000)
         assertFalse("not with the menu open", faded())
         compose.onNodeWithText("Exit full screen").assertExists()
+    }
+
+    private val shield get() = compose.onNodeWithContentDescription("Administrator windows can be controlled")
+
+    @Test
+    @Config(qualifiers = "w800dp-h400dp-land-xhdpi")
+    fun a_shield_under_the_buttons_says_that_administrator_windows_can_be_controlled() {
+        val sent = mutableListOf<InputEvent>()
+        full(touch = true, sent, size = OWN, adminWindows = true)
+        val at = shield.assertIsDisplayed().getBoundsInRoot()
+        val above = compose.onNodeWithContentDescription("Keyboard").getBoundsInRoot()
+        assertTrue(at.top >= above.bottom && at.left >= above.left && at.right <= above.right)
+        // It is nothing to press: the finger is one on the picture under it.
+        shield.performTouchInput {
+            down(center)
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(listOf(TouchPhase.Down, TouchPhase.Up), sent.map { (it as InputEvent.Touch).phase })
+    }
+
+    @Test
+    @Config(qualifiers = "w800dp-h400dp-land-xhdpi")
+    fun without_that_switch_there_is_no_shield() {
+        full(touch = true, mutableListOf(), size = OWN)
+        shield.assertDoesNotExist()
+    }
+
+    @Test
+    fun the_shield_comes_and_goes_with_what_the_pc_says() {
+        val tools = tools(FakeScreenPort(ScreenPhase.Unavailable))
+        tools.prefs.on = false
+        val state = SampleState.copy(input = true, screen = true)
+        var link by mutableStateOf(LinkUi(Phase.Online, "My-PC", state))
+        compose.setContent {
+            TetherTheme(dark = true) {
+                KeysTab(link, { InputSession(NoInput, CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined) { 0L } }, {}, screen = tools)
+            }
+        }
+        shield.assertDoesNotExist()
+        link = link.copy(state = state.copy(adminWindows = true))
+        shield.assertIsDisplayed()
+        // Away, nothing is known of it.
+        link = link.copy(phase = Phase.Off)
+        shield.assertDoesNotExist()
+        link = link.copy(phase = Phase.Online, state = state)
+        shield.assertDoesNotExist()
     }
 
     @Test
@@ -1101,104 +1135,27 @@ class ScreenPreviewTest {
     }
 
     @Test
-    fun the_choice_of_fill_is_kept_and_starts_as_fit() {
-        val app = RuntimeEnvironment.getApplication()
-        assertFalse(ScreenPrefs(app).fill)
-        ScreenPrefs(app).fill = true
-        assertTrue(ScreenPrefs(app).fill)
-    }
-
-    /** Everything on the way to the PC, in Fill. */
-    private fun heard(act: () -> Unit): List<InputEvent> {
-        val sent = mutableListOf<InputEvent>()
-        full(touch = true, sent, fill = true)
-        act()
-        compose.waitForIdle()
-        return sent
-    }
-
-    @Test
-    @Config(qualifiers = "w800dp-h400dp-land-xhdpi")
-    fun in_fill_two_fingers_are_two_fingers_also_after_sliding() {
-        val sent = heard {
-            slide(20.dp)
-            compose.onNodeWithTag("full").performTouchInput {
-                down(0, Offset(width / 2f, 0f))
-                down(1, Offset(0f, 200.dp.toPx()))
-                up(1)
-                up(0)
-            }
-        }
-        // Slid to its upper edge: the first row of the PC is the first of the phone.
-        assertEquals(
-            listOf(
-                InputEvent.Touch(0, TouchPhase.Down, -960, 0), InputEvent.Touch(1, TouchPhase.Down, -1920, 480),
-                InputEvent.Touch(1, TouchPhase.Up, -1920, 480), InputEvent.Touch(0, TouchPhase.Up, -960, 0),
-            ),
-            sent,
-        )
-    }
-
-    /** Drag the handle ten times [by], downwards. */
-    private fun slide(by: Dp) {
-        compose.onNodeWithContentDescription("Slide the picture").performTouchInput {
-            down(center)
-            repeat(10) { moveBy(Offset(0f, by.toPx())) }
-            up()
-        }
-        compose.waitForIdle()
-    }
-
-    @Test
     @Config(qualifiers = "w800dp-h400dp-land-xhdpi")
     fun nothing_done_to_the_side_buttons_reaches_the_pc() {
         compose.mainClock.autoAdvance = false
-        val sent = heard {
-            compose.mainClock.advanceTimeBy(4_000)
-            slide((-20).dp)
-            compose.mainClock.advanceTimeBy(4_000)
-            compose.onNodeWithContentDescription("Options").performTouchInput { down(center); moveBy(Offset(-300f, 0f)); up() }
-            compose.onNodeWithContentDescription("Keyboard").performClick()
-        }
-        assertEquals(emptyList<InputEvent>(), sent)
-    }
-
-    @Test
-    @Config(qualifiers = "w800dp-h400dp-land-xhdpi")
-    fun by_touch_the_picture_does_not_move_away_under_the_finger() {
-        full(touch = true, mutableListOf(), fill = true)
-        at = 0.5f to 1f
-        compose.waitForIdle()
-        assertEquals(-25f, box(compose.onNodeWithTag("full picture")).top.value, 1f)
-    }
-
-    // 32:9, so there is something to slide sideways: 1422 wide.
-    @Test
-    @Config(qualifiers = "w800dp-h400dp-land-xhdpi")
-    fun right_to_left_phones_do_not_mirror_the_picture() {
         val sent = mutableListOf<InputEvent>()
-        full(touch = false, sent, fill = true, pointer = 1f to 0.5f, size = 2560 to 720, direction = LayoutDirection.Rtl)
-        fun picture() = box(compose.onNodeWithTag("full picture"))
-        assertEquals(800f, picture().right.value, 1f)
-        at = 0f to 0.5f
+        full(touch = true, sent, size = OWN)
+        compose.mainClock.advanceTimeBy(4_000)
+        compose.onNodeWithContentDescription("Options").performTouchInput { down(center); moveBy(Offset(-300f, 0f)); up() }
+        compose.onNodeWithContentDescription("Keyboard").performClick()
         compose.waitForIdle()
-        assertEquals(0f, picture().left.value, 1f)
+        assertEquals(emptyList<InputEvent>(), sent)
     }
 
     @Test
     @Config(qualifiers = "w800dp-h400dp-land-xhdpi")
     fun right_to_left_a_touch_lands_on_what_is_under_the_finger() {
         val sent = mutableListOf<InputEvent>()
-        full(touch = true, sent, fill = true, pointer = 0f to 0.5f, size = 2560 to 720, direction = LayoutDirection.Rtl)
-        compose.onNodeWithContentDescription("Slide the picture").performTouchInput {
-            down(center)
-            repeat(10) { moveBy(Offset(-100.dp.toPx(), 0f)) }
-            up()
-        }
-        compose.onNodeWithTag("full").performTouchInput { down(Offset(width / 2f, height / 2f)); up() }
+        full(touch = true, sent, direction = LayoutDirection.Rtl)
+        // 711 wide in 800: 44 dp of bar at each side.
+        compose.onNodeWithTag("full").performTouchInput { down(Offset(width / 4f, height / 2f)); up() }
         compose.waitForIdle()
-        // At its right edge: 400 dp from it in the middle of the phone.
-        assertEquals(-1920 + 1920 * (1 - 400 / 1422.2f), (sent.first() as InputEvent.Touch).x.toFloat(), 3f)
+        assertEquals(-1920 + 1920 * (200 - 44.4f) / 711.1f, (sent.first() as InputEvent.Touch).x.toFloat(), 3f)
     }
 
     /** How often anything was composed again, in all windows. */
@@ -1213,63 +1170,31 @@ class ScreenPreviewTest {
     @Test
     @Config(qualifiers = "w800dp-h400dp-land-xhdpi")
     fun a_moving_pointer_composes_nothing_and_the_surface_stays() {
-        full(touch = false, mutableListOf(), fill = true, pointer = 0.5f to 0.5f)
+        full(touch = false, mutableListOf(), pointer = 0.5f to 0.5f)
         compose.waitForIdle()
         val (before, surface) = composed() to surface()
         for (step in 0..60) {
             at = 0.5f to step / 60f
             compose.waitForIdle()
         }
-        assertEquals(-50f, box(compose.onNodeWithTag("full picture")).top.value, 1f)
         assertEquals(before, composed())
         assertFalse(surface.isLayoutRequested)
         assertSame(surface, surface())
-    }
-
-    /** With Fit all of the picture is there: the pointer has no say in where. */
-    @Test
-    @Config(qualifiers = "w800dp-h400dp-land-xhdpi")
-    fun only_fill_places_the_picture_by_the_pointer() {
-        var fill by mutableStateOf(false)
-        var reads = 0
-        at = 0.5f to 0.5f
-        val pane = PaneUi(ScreenUi(ScreenPhase.Showing, ScreenInfo(listOf(main), 0, 1280, 720)), Quality.WIFI)
-        compose.setContent {
-            TetherTheme(dark = true) {
-                FullScreenContent(pane, false, { _, _ -> }, FullActions(), fill = fill, pointer = {
-                    reads++
-                    at
-                })
-            }
-        }
-        // The arrow is drawn from it as well, in both.
-        fun readsOfTenMoves(): Int {
-            compose.waitForIdle()
-            val before = reads
-            for (step in 1..10) {
-                at = 0.5f to step / 10f
-                compose.waitForIdle()
-            }
-            return reads - before
-        }
-        val fit = readsOfTenMoves()
-        fill = true
-        assertEquals(fit + 10, readsOfTenMoves())
     }
 
     @Test
     @Config(qualifiers = "w800dp-h400dp-land-xhdpi")
     fun the_buttons_do_not_fade_under_a_finger() {
         compose.mainClock.autoAdvance = false
-        full(touch = true, mutableListOf(), fill = true)
+        full(touch = true, mutableListOf(), size = OWN)
         fun faded() = compose.onNodeWithTag("side buttons").fetchSemanticsNode().config[Faded]
         compose.mainClock.advanceTimeBy(3_500)
         assertTrue(faded())
-        val handle = compose.onNodeWithContentDescription("Slide the picture")
-        handle.performTouchInput { down(center) }
+        val button = compose.onNodeWithContentDescription("Keyboard")
+        button.performTouchInput { down(center) }
         compose.mainClock.advanceTimeBy(5_000)
         assertFalse(faded())
-        handle.performTouchInput { up() }
+        button.performTouchInput { up() }
         compose.mainClock.advanceTimeBy(2_500)
         assertFalse(faded())
         compose.mainClock.advanceTimeBy(1_000)
@@ -1281,7 +1206,7 @@ class ScreenPreviewTest {
     fun the_buttons_do_not_fade_for_a_screen_reader() {
         compose.mainClock.autoAdvance = false
         val reader = shadowOf(RuntimeEnvironment.getApplication().getSystemService(AccessibilityManager::class.java))
-        full(touch = false, mutableListOf(), fill = true)
+        full(touch = false, mutableListOf(), size = OWN)
         fun faded() = compose.onNodeWithTag("side buttons").fetchSemanticsNode().config[Faded]
         compose.mainClock.advanceTimeBy(3_500)
         assertTrue(faded())
@@ -1296,37 +1221,9 @@ class ScreenPreviewTest {
     @Config(qualifiers = "w800dp-h400dp-land-xhdpi")
     fun the_buttons_do_not_fade_while_there_is_no_picture() {
         compose.mainClock.autoAdvance = false
-        full(touch = false, mutableListOf(), fill = true, phase = ScreenPhase.Lost)
+        full(touch = false, mutableListOf(), phase = ScreenPhase.Lost)
         compose.mainClock.advanceTimeBy(5_000)
         assertFalse(compose.onNodeWithTag("side buttons").fetchSemanticsNode().config[Faded])
-    }
-
-    // The room above the phone's keyboard.
-    @Test
-    @Config(qualifiers = "w800dp-h150dp-land-xhdpi")
-    fun while_typing_the_handle_is_still_there_to_slide_with() {
-        full(touch = true, mutableListOf(), fill = true)
-        val handle = box(compose.onNodeWithContentDescription("Slide the picture"))
-        assertEquals(48f, (handle.bottom - handle.top).value, 0.5f)
-        assertTrue(handle.bottom <= 150.dp)
-        slide(30.dp)
-        assertEquals(0f, box(compose.onNodeWithTag("full picture")).top.value, 1f)
-    }
-
-    @Test
-    @Config(qualifiers = "w800dp-h400dp-land-xhdpi")
-    fun the_keyboard_opens_and_closes_and_the_picture_is_where_it_was() {
-        full(touch = true, mutableListOf(), fill = true)
-        slide(20.dp)
-        fun top() = box(compose.onNodeWithTag("full picture")).top.value
-        assertEquals(0f, top(), 1f)
-        high = 150.dp
-        compose.waitForIdle()
-        // What was in the middle, 200 from its top, is so still.
-        assertEquals(75f - 200, top(), 1f)
-        high = 400.dp
-        compose.waitForIdle()
-        assertEquals(0f, top(), 1f)
     }
 
     private val three = listOf(
@@ -1340,10 +1237,10 @@ class ScreenPreviewTest {
         full(
             touch = false, mutableListOf(),
             FullActions(
-                touchMode = { asked += "touch" }, fill = { asked += "fill" }, screen = { asked += "screen $it" },
+                touchMode = { asked += "touch" }, match = { asked += "match $it" }, screen = { asked += "screen $it" },
                 exit = { asked += "exit" },
             ),
-            fill = true, screens = three + main.copy(id = 3, name = "Screen 4", x = 3840), text = 2f, menuAtFirst = true,
+            match = MatchUi(can = true, on = true), screens = three + main.copy(id = 3, name = "Screen 4", x = 3840), text = 2f, menuAtFirst = true,
         )
         for (each in listOf("Touch", "Fit", "Main screen", "Screen 4", "Preview settings", "Exit full screen")) {
             val node = compose.onNodeWithText(each)
@@ -1352,7 +1249,7 @@ class ScreenPreviewTest {
             assertTrue(each, box(node).top >= 10.dp && box(node).bottom <= 350.dp)
             if (each != "Preview settings") node.performClick()
         }
-        assertEquals(listOf("touch", "fill", "screen 0", "screen 3", "exit"), asked)
+        assertEquals(listOf("touch", "match false", "screen 0", "screen 3", "exit"), asked)
     }
 
     @Test
@@ -1379,7 +1276,6 @@ class ScreenPreviewTest {
     fun full_screen_shows_another_screen_and_leaves_one_that_cannot_be_shown() {
         val port = TwoScreensPort()
         val tools = slow(port)
-        tools.prefs.fill = false
         var chosen by mutableStateOf<Int?>(null)
         compose.setContent {
             TetherTheme(dark = true) { ScreenPreview(tools, true, chosen = chosen, choose = { chosen = it }) }
@@ -1399,30 +1295,25 @@ class ScreenPreviewTest {
         compose.onNodeWithText("Screen 1").performScrollTo().performClick()
         compose.waitUntil(10_000) { port.asked.size == 3 }
         assertEquals(listOf("null", "1", "0"), port.asked.map(::screenIn))
-        compose.onNodeWithText("Fill").performScrollTo().performClick()
-        compose.onNodeWithText("Fill").assertIsSelected()
-        assertTrue(tools.prefs.fill)
     }
 
     @Test
     fun the_pointer_composes_nothing_all_the_way_from_the_pcs_messages() {
         val port = TwoScreensPort()
         val tools = slow(port)
-        tools.prefs.fill = true
         tools.prefs.touch = false
         compose.setContent { TetherTheme(dark = true) { ScreenPreview(tools, true) } }
         compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription("Full screen").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithContentDescription("Full screen").performClick()
         // With the menu open nothing fades meanwhile, and it is seen to stay as it is too.
         compose.onNodeWithContentDescription("Options").performClick()
-        // The phone is upright here, so the picture is much wider than it.
-        fun picture() = box(compose.onNodeWithTag("full picture"))
+        fun taken() = port.packets.isEmpty()
         port.packets += bytes(8, 0, 0, 128, 0)
-        compose.waitUntil(10_000) { picture().left.value > -1f }
+        compose.waitUntil(10_000) { taken() }
         compose.waitForIdle()
         val before = composed()
-        port.packets += bytes(8, 255, 255, 128, 0)
-        compose.waitUntil(10_000) { picture().right.value < 413f }
+        for (step in 1..20) port.packets += bytes(8, step * 12, 255, 128, 0)
+        compose.waitUntil(10_000) { taken() }
         compose.waitForIdle()
         assertEquals(before, composed())
     }
@@ -1447,13 +1338,13 @@ class ScreenPreviewTest {
     }
 
     private var touching by mutableStateOf(true)
-    private var filling by mutableStateOf(true)
+    private var matching by mutableStateOf(MatchUi(can = true, on = true))
     private var shows by mutableStateOf(PaneUi(ScreenUi(), Quality.WIFI))
 
     /** A full screen whose choices change while it is there. */
     private fun changing(sent: MutableList<InputEvent> = mutableListOf()) = compose.setContent {
         TetherTheme(dark = true) {
-            FullScreenContent(shows, touching, { _, _ -> }, FullActions(send = { sent += it }), fill = filling, pointer = { at })
+            FullScreenContent(shows, touching, { _, _ -> }, FullActions(send = { sent += it }), match = matching, pointer = { at })
         }
     }
 
@@ -1462,40 +1353,10 @@ class ScreenPreviewTest {
         screens = listOf(screen), shown = screen,
     )
 
-    /** Slid by hand, [screen] is where it was after the picture was away and came back in other [sizes]. */
-    private fun keeps(screen: PcScreen, vararg sizes: Pair<Int, Int>) {
-        shows = pane(screen, ScreenPhase.Showing, sizes[0])
-        changing()
-        slide(20.dp)
-        val slid = box(compose.onNodeWithTag("full picture"))
-        assertEquals(0f, slid.top.value, 1f)
-        at = 0.5f to 1f
-        for (size in sizes.drop(1)) {
-            for ((phase, of) in listOf(ScreenPhase.Connecting to null, ScreenPhase.Connecting to size, ScreenPhase.Showing to size)) {
-                shows = pane(screen, phase, of)
-                compose.waitForIdle()
-                val now = box(compose.onNodeWithTag("full picture"))
-                assertEquals("$phase $of", slid.top.value, now.top.value, 1f)
-                assertEquals("$phase $of", slid.bottom.value, now.bottom.value, 1f)
-            }
-        }
-    }
-
-    @Test
-    @Config(qualifiers = "w800dp-h400dp-land-xhdpi")
-    fun a_slid_picture_that_comes_back_is_where_it_was() =
-        keeps(main.copy(height = 1200), 1152 to 720, 1152 to 720, 864 to 540)
-
-    // The PC sends even numbers only, so the shape is a little different each time.
-    @Test
-    @Config(qualifiers = "w800dp-h400dp-land-xhdpi")
-    fun a_slid_picture_of_an_odd_shape_is_where_it_was_too() =
-        keeps(main.copy(width = 1366, height = 768), 1280 to 720, 960 to 540, 1366 to 768)
-
     /** Nothing but what [act] does happens to a finger that is down; it is lifted after that. */
     private fun whileDown(down: () -> Unit, act: () -> Unit) {
         touching = true
-        filling = true
+        matching = MatchUi(can = true, on = true)
         shows = pane(main, ScreenPhase.Showing, 1280 to 720)
         compose.waitForIdle()
         down()
@@ -1516,7 +1377,7 @@ class ScreenPreviewTest {
         changing(sent)
         val choices = mapOf(
             "touchpad" to { touching = false },
-            "fit" to { filling = false },
+            "fit" to { matching = MatchUi(can = true) },
             "no picture" to { shows = pane(other, ScreenPhase.Connecting, null) },
             "screen" to { shows = pane(other, ScreenPhase.Showing, 1280 to 720) },
         )
@@ -1537,7 +1398,7 @@ class ScreenPreviewTest {
         changing(sent)
         val choices = mapOf(
             "touch" to { touching = true },
-            "fit" to { filling = false },
+            "fit" to { matching = MatchUi(can = true) },
             "no picture" to { shows = pane(other, ScreenPhase.Connecting, null) },
             "screen" to { shows = pane(other, ScreenPhase.Showing, 1280 to 720) },
         )
@@ -1563,40 +1424,26 @@ class ScreenPreviewTest {
 
     @Test
     @Config(qualifiers = "w800dp-h400dp-land-xhdpi")
-    fun the_buttons_fade_again_after_the_handle_went_from_under_a_finger() {
-        compose.mainClock.autoAdvance = false
-        shows = pane(main, ScreenPhase.Showing, 1280 to 720)
-        changing()
-        compose.mainClock.advanceTimeBy(1_000)
-        compose.onNodeWithContentDescription("Slide the picture").performTouchInput { down(center) }
-        compose.mainClock.advanceTimeBy(5_000)
-        assertFalse(faded())
-        touching = false
-        compose.waitForIdle()
-        compose.mainClock.advanceTimeBy(1_000)
-        compose.onNodeWithContentDescription("Slide the picture").assertDoesNotExist()
-        compose.mainClock.advanceTimeBy(3_500)
-        assertTrue(faded())
-    }
-
-    @Test
-    @Config(qualifiers = "w800dp-h400dp-land-xhdpi")
     fun the_buttons_do_not_fade_under_one_finger_when_another_leaves() {
         compose.mainClock.autoAdvance = false
-        shows = pane(main, ScreenPhase.Showing, 1280 to 720)
+        shows = pane(main, ScreenPhase.Showing, OWN)
         changing()
         compose.mainClock.advanceTimeBy(1_000)
         fun middle(name: String) = compose.onNodeWithContentDescription(name).fetchSemanticsNode().boundsInRoot.center
-        val (handle, keyboard) = middle("Slide the picture") to middle("Keyboard")
+        val (options, keyboard) = middle("Options") to middle("Keyboard")
         val all = compose.onNodeWithTag("full")
         all.performTouchInput {
-            down(0, handle)
+            down(0, options)
             down(1, keyboard)
             up(1)
         }
         compose.mainClock.advanceTimeBy(5_000)
         assertFalse(faded())
-        all.performTouchInput { up(0) }
+        // Lifted beside the button, so nothing is opened by it.
+        all.performTouchInput {
+            moveTo(0, options - Offset(300f, 0f))
+            up(0)
+        }
         compose.waitForIdle()
         compose.mainClock.advanceTimeBy(3_500)
         assertTrue(faded())

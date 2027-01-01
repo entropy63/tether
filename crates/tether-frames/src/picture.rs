@@ -154,8 +154,8 @@ mod tests {
     }
 
     #[test]
-    fn the_dlls_own_words_are_there_in_both_sizes() {
-        for size in [Size::P720, Size::P1080] {
+    fn the_dlls_own_words_are_there_in_every_size() {
+        for size in Size::ALL {
             let picture = own_words(size);
             assert_eq!(picture.len(), size.nv12());
             let light = picture[..size.width() * size.height()].iter().filter(|y| **y > 200).count();

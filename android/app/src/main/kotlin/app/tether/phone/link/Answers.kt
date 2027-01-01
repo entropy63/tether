@@ -1,5 +1,9 @@
 package app.tether.phone.link
 
+import app.tether.phone.screen.ListedSize
+import app.tether.phone.screen.PcSize
+import app.tether.phone.screen.PcSizes
+import app.tether.phone.screen.ShapeNow
 import app.tether.phone.sound.MediaAction
 import java.nio.ByteBuffer
 import java.util.Base64
@@ -39,6 +43,8 @@ enum class LinkCode(val wire: String) {
     NoAway("no_away"),
     /** Only the home network will do. */
     NotHome("not_home"),
+    /** Only this app says it: the other computer that is to wake the PC did not answer. */
+    NoHelper("no_helper"),
     ;
 
     companion object {
@@ -150,6 +156,10 @@ data class PcState(
     val middle: Boolean = false,
     /** The PC can be asked for its screen in 1440 lines; an older one refuses that. */
     val p1440: Boolean = false,
+    /** Whether a monitor may take the phone's shape: a switch at the PC. `null`: none there can. */
+    val matchShape: Boolean? = null,
+    /** Whether a screen may have another size while the phone watches: the same switch. `null`: it cannot. */
+    val pcSize: Boolean? = null,
     /** What TV mode does; `null` from a PC that cannot be told. */
     val tvSettings: TvSettings? = null,
     /** TV mode is on and its sound output did not appear. */
@@ -164,6 +174,14 @@ data class PcState(
     val mic: Mic? = null,
     /** This phone may list the PC's apps and open one. */
     val apps: Boolean = false,
+    /** The PC knows the gamepad, and phones may use its mouse and keyboard. It says nothing of the driver. */
+    val gamepad: Boolean = false,
+    /** This phone's mouse, keyboard and touches reach the PC's administrator windows too: a switch on the PC. */
+    val adminWindows: Boolean = false,
+    /** This phone may add another device; `false` while it is away from home, `null` from a PC that cannot. */
+    val invite: Boolean? = null,
+    /** The PC tells what it plays, and knows the track before. */
+    val song: Boolean = false,
 ) {
     /** The same JSON the core sends, for remembering the last state. */
     fun toJson(): String = buildJsonObject {
@@ -197,6 +215,8 @@ data class PcState(
         put("smooth", smooth)
         put("middle", middle)
         put("p1440", p1440)
+        matchShape?.let { put("match_shape", it) }
+        pcSize?.let { put("pc_size", it) }
         tvSettings?.let { tv ->
             putJsonObject("tv_settings") {
                 put("screen", tv.screen.wire)
@@ -221,6 +241,10 @@ data class PcState(
         }
         put("mic", mic?.let { buildJsonObject { put("volume", it.volume); put("muted", it.muted) } } ?: JsonNull)
         put("apps", apps)
+        put("gamepad", gamepad)
+        put("admin_windows", adminWindows)
+        put("invite", invite)
+        put("song", song)
     }.toString()
 }
 
@@ -347,6 +371,7 @@ object Answers {
         "play_pause" -> MediaAction.PlayPause
         "next" -> MediaAction.Next
         "previous" -> MediaAction.Previous
+        "song_picture" -> MediaAction.SongPicture
         "set_volume" -> o.number("percent")?.takeIf { it in 0..100 }?.let { MediaAction.SetVolume(it.toInt()) }
         "set_muted" -> o.flag("muted")?.let { MediaAction.SetMuted(it) }
         else -> null
@@ -370,6 +395,42 @@ object Answers {
                 )
             }.distinctBy { it.id },
         )
+    }
+
+    /** What the PC plays, or `null` when that has not changed. */
+    fun song(text: String): Answer<SongNow?> = read(text) { ok ->
+        if (ok is JsonNull) return@read null
+        val o = ok as JsonObject
+        SongNow(
+            // All 64 bits of it, as with the mixer.
+            rev = o.primitive("rev")!!.content.toULong().toLong(),
+            song = (o["song"] as? JsonObject)?.let {
+                Song(
+                    title = it.text("title")!!,
+                    artist = it.text("artist").orEmpty(),
+                    app = it.text("app").orEmpty(),
+                    playing = it.flag("playing") == true,
+                    positionMs = it.number("position_ms")?.coerceAtLeast(0),
+                    lengthMs = it.number("length_ms")?.takeIf { ms -> ms > 0 },
+                    speed = it.number("speed")?.toInt()?.coerceIn(0, 1000) ?: 100,
+                    next = it.flag("next") == true,
+                    previous = it.flag("previous") == true,
+                    picture = it.text("picture"),
+                )
+            },
+        )
+    }
+
+    /** A code for another device, and how it stands. */
+    fun invite(text: String): Answer<Invite> = read(text) {
+        val o = it as JsonObject
+        when (o.text("is")) {
+            "shown" -> Invite.Shown(o.text("code")!!, o.number("secs")!!)
+            "open" -> Invite.Open(o.number("secs")!!)
+            "asks" -> Invite.Asks(o.number("id")!!, o.text("name")!!, o.text("becomes"), o.number("secs")!!)
+            "added" -> Invite.Added(o.text("name")!!)
+            else -> Invite.Over(InviteStop.of(o.text("why")))
+        }
     }
 
     /** The PC's Start menu, or `null` when it is still the list named. */
@@ -416,6 +477,23 @@ object Answers {
     private fun picture(png: JsonElement?): ByteArray? = runCatching {
         Base64.getDecoder().decode((png as JsonPrimitive).contentOrNull!!)
     }.getOrNull()?.takeIf(::isIcon)
+
+    /** What a screen of the PC can be set to. One that makes no sense does not cost the others. */
+    fun screenSizes(text: String): Answer<PcSizes> = read(text) { ok ->
+        val o = ok as JsonObject
+        val list = (o.getValue("sizes") as JsonArray).mapNotNull { it as? JsonObject }.mapNotNull { one ->
+            val width = one.number("width")?.toInt() ?: return@mapNotNull null
+            val height = one.number("height")?.toInt() ?: return@mapNotNull null
+            ListedSize(PcSize(width, height), one.flag("saved") == true, one.flag("own") == true)
+                .takeIf { width in 1..16_384 && height in 1..16_384 }
+        }
+        val said = o.text("why")
+        PcSizes(
+            list.distinctBy { it.size }.take(PcSizes.MOST),
+            // A newer PC may have a reason this app does not know.
+            said?.let { ShapeNow.entries.firstOrNull { it.wire == said } ?: ShapeNow.Failed },
+        )
+    }
 
     fun stats(text: String): Answer<PcStats> = read(text) { statsOf(it as JsonObject) }
 
@@ -477,6 +555,8 @@ object Answers {
         smooth = o.flag("smooth") == true,
         middle = o.flag("middle") == true,
         p1440 = o.flag("p1440") == true,
+        matchShape = o.flag("match_shape"),
+        pcSize = o.flag("pc_size"),
         tvSettings = (o["tv_settings"] as? JsonObject)?.let { tv ->
             TvSettings(
                 // Something newer than this app knows is shown as left alone.
@@ -504,6 +584,10 @@ object Answers {
             mic.percent("volume")?.let { Mic(it, muted = mic.flag("muted") == true) }
         },
         apps = o.flag("apps") == true,
+        gamepad = o.flag("gamepad") == true,
+        adminWindows = o.flag("admin_windows") == true,
+        invite = o.flag("invite"),
+        song = o.flag("song") == true,
     )
 
     private fun JsonObject.percent(key: String) = number(key)?.coerceIn(0, 100)?.toInt()

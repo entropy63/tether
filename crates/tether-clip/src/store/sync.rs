@@ -177,7 +177,7 @@ impl Store {
                     .collect();
                 ChangeBody::Files { files }
             }
-            Body::Away { names, bytes, width, height, thumb } if names.is_empty() => ChangeBody::Image {
+            Body::Away { names, bytes, width, height, thumb, .. } if names.is_empty() => ChangeBody::Image {
                 hash: entry.hash,
                 len: bytes,
                 width,
@@ -457,14 +457,20 @@ impl Store {
                 entry.hash = content_hash(&content);
                 self.put_new(entry, &content)?;
             }
-            Arrived::Away { thumb } => self.put_away(entry, change.body, &thumb)?,
+            Arrived::Away { thumb, home } => self.put_away(entry, change.body, &thumb, home)?,
             Arrived::Nothing => {}
         }
         self.tidy(Some(now_ms));
         Ok(done)
     }
 
-    fn put_away(&mut self, mut entry: Entry, body: Option<ChangeBody>, thumb: &[u8]) -> io::Result<()> {
+    fn put_away(
+        &mut self,
+        mut entry: Entry,
+        body: Option<ChangeBody>,
+        thumb: &[u8],
+        home: Option<String>,
+    ) -> io::Result<()> {
         let (names, bytes, width, height) = match body {
             Some(ChangeBody::Files { files }) => {
                 entry.hash = format!("r{}", entry.id);
@@ -488,7 +494,7 @@ impl Store {
                 disk::write_new(&dir.join(&name), &sealed, self.durable)?;
                 written = Some(BlobRef { name, len: sealed.len() as u64 });
             }
-            entry.body = Body::Away { names, bytes, width, height, thumb: written.clone() };
+            entry.body = Body::Away { names, bytes, width, height, thumb: written.clone(), home };
             self.commit(vec![Record::Put(Box::new(entry))])
         })();
         if done.is_err() {

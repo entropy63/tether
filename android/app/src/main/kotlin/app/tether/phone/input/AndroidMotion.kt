@@ -14,6 +14,8 @@ class AirTools(val motion: Motion, val calls: Calls)
 /** The gyroscope, and which way is down. Told on the main thread. */
 class AndroidMotion(
     context: Context,
+    /** How often it reads, as `SensorManager.registerListener` has it. */
+    private val rate: Int = SensorManager.SENSOR_DELAY_GAME,
     /** How the screen is turned, as `Display.getRotation` has it. */
     private val rotation: () -> Int,
 ) : Motion, SensorEventListener {
@@ -34,7 +36,6 @@ class AndroidMotion(
         this.turned = turned
         gravity = null
         turn = rotation()
-        val rate = SensorManager.SENSOR_DELAY_GAME
         if (sensors.registerListener(this, down, rate) && sensors.registerListener(this, gyroscope, rate)) return true
         stop()
         return false

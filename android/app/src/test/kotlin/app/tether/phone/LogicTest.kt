@@ -51,6 +51,23 @@ val SampleState = PcState(
     phoneAudioPaused = false,
 )
 
+class AdminWindowsTest {
+    /** Said by a newer PC only, and remembered with the rest. */
+    @Test
+    fun only_a_pc_that_says_so_lets_administrator_windows_be_controlled() {
+        assertFalse(SampleState.adminWindows)
+        val old = SampleState.toJson().replace(""","admin_windows":false""", "")
+        assertFalse("admin_windows" in old)
+        assertEquals(SampleState, Answers.storedState(old))
+        val on = SampleState.copy(adminWindows = true)
+        assertEquals(on, Answers.storedState(on.toJson()))
+        for (odd in listOf("null", "1", "\"on\"", "{}")) {
+            val said = on.toJson().replace("\"admin_windows\":true", "\"admin_windows\":$odd")
+            assertEquals(odd, false, Answers.storedState(said)?.adminWindows)
+        }
+    }
+}
+
 class CommandTest {
     private val all = listOf(
         Command.Sleep to """{"do":"sleep"}""",
@@ -63,11 +80,13 @@ class CommandTest {
         Command.SetMuted(true) to """{"do":"set_muted","muted":true}""",
         Command.PlayPause to """{"do":"play_pause"}""",
         Command.NextTrack to """{"do":"next_track"}""",
+        Command.PreviousTrack to """{"do":"previous_track"}""",
         Command.SetOutput("""{0.0.0}."a\b""") to """{"do":"set_output","id":"{0.0.0}.\"a\\b"}""",
         Command.SetProjection(Projection.SecondOnly) to """{"do":"set_projection","mode":"second_only"}""",
         Command.SetLights(false) to """{"do":"set_lights","on":false}""",
         Command.SetScale(-1920, 0, 125) to """{"do":"set_scale","x":-1920,"y":0,"percent":125}""",
         Command.KeepScale to """{"do":"keep_scale"}""",
+        Command.KeepShape(false) to """{"do":"keep_shape","keep":false}""",
         Command.SetTvMode(true) to """{"do":"set_tv_mode","on":true}""",
         Command.SetTvSettings(TvSettings()) to
             """{"do":"set_tv_settings","screen":"second_only","lights":"off","sound":null}""",
@@ -343,7 +362,7 @@ class PairingTest {
 
     @Test
     fun a_declined_pairing_says_so() {
-        assertTrue(pairError(LinkCode.Declined).startsWith("The PC did not allow this phone"))
+        assertTrue(pairError(LinkCode.Declined).startsWith("This phone was not allowed"))
         assertEquals(LinkCode.Declined, LinkCode.of("declined"))
     }
 

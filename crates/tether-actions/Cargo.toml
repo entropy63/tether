@@ -1,0 +1,9 @@
+[package]
+name = "tether-actions"
+description = "The one list of what others may ask Tether to do: names, words, values and limits."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json = "1"

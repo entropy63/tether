@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use common::*;
 use tether_link::types::{MediaAction, PhoneMedia};
-use tether_link::Fingerprint;
+use tether_link::{Fingerprint, Handler};
 
 const PLAYING: PhoneMedia = PhoneMedia { volume: 40, muted: false, playing: true };
 
@@ -106,4 +106,21 @@ fn a_phone_that_closes_its_wait_is_gone_at_once() {
     // a read that is already waiting, so there it ends with the PC's last answer instead.
     let ended = phone.join().unwrap();
     assert!(cfg!(windows) || ended.is_err());
+}
+
+#[test]
+fn a_press_reaches_the_device_it_was_meant_for() {
+    let rig = rig_built(FakeMachine::default(), |o| o.media_linger = Duration::from_secs(30));
+    let (phone, tablet) = (me(&rig), Fingerprint([2; 32]));
+    let c = &rig.controller;
+    for device in [phone, tablet] {
+        c.media_report(device, PhoneMedia { playing: device == tablet, ..PLAYING });
+        c.media_wait(device, Duration::ZERO, &|| false);
+    }
+    assert_eq!(c.phone_sound().unwrap().phone, tablet, "the one that plays");
+    assert_eq!(c.phone_sound_of(phone).unwrap().phone, phone);
+    assert!(c.phone_media_do_for(phone, MediaAction::Next));
+    assert_eq!(c.media_wait(tablet, Duration::ZERO, &|| false), Some(vec![]));
+    assert_eq!(c.media_wait(phone, Duration::ZERO, &|| false), Some(vec![MediaAction::Next]));
+    assert_eq!(c.phone_sound_of(Fingerprint([9; 32])), None);
 }

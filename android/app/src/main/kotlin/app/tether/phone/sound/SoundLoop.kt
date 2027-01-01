@@ -22,6 +22,9 @@ interface SoundPort {
     fun supported(handle: Long): Answer<Boolean>
     fun report(handle: Long, media: PhoneMedia): Answer<Unit>
     fun wait(handle: Long, secs: Int): Answer<List<MediaAction>>
+
+    /** The picture of the song, once the PC has asked for it. */
+    fun picture(handle: Long, jpeg: ByteArray): Answer<Unit> = Answer.Ok(Unit)
     fun close(handle: Long)
 
     /** Shut a connection that a [wait] may be blocked on. */
@@ -45,11 +48,13 @@ class LinkSoundPort(private val link: Link) : SoundPort {
                         put("charging", media.charging)
                     }
                 }
+                media.song?.let { put("song", it.toJson()) }
             }.toString(),
         ),
     )
 
     override fun wait(handle: Long, secs: Int) = Answers.media(link.mediaWait(handle, secs))
+    override fun picture(handle: Long, jpeg: ByteArray) = Answers.done(link.phonePicture(handle, jpeg))
     override fun close(handle: Long) = link.close(handle)
     override fun cut(handle: Long) = link.cut(handle)
 }
@@ -71,6 +76,8 @@ class SoundLoop(
     private val soonMs: Long = SOON_MS,
     private val joinMs: Long = JOIN_MS,
     private val settleMs: Long = SETTLE_MS,
+    /** What plays, for a person who lets the PC show it. Listened to only while the PC is there. */
+    private val songs: SongDevice = NoSong,
 ) {
     private class Run {
         @Volatile var stopped = false
@@ -81,7 +88,24 @@ class SoundLoop(
         @Volatile var held: Long? = null
         val poked = Semaphore(0)
         val changed = Semaphore(0)
-        var told: PhoneMedia? = null
+        private var told: PhoneMedia? = null
+        private var toldAt = 0L
+        /** The PC has asked for the picture of the song. */
+        @Volatile var wanted = false
+
+        @Synchronized
+        fun tell(now: PhoneMedia) {
+            told = now
+            toldAt = System.nanoTime()
+        }
+
+        /** Whether the PC has to hear of it: it counts the time of a song by itself. */
+        @Synchronized
+        fun isNews(now: PhoneMedia): Boolean {
+            val old = told ?: return true
+            return old.copy(song = null) != now.copy(song = null) ||
+                isNews(old.song, (System.nanoTime() - toldAt) / 1_000_000, now.song)
+        }
     }
 
     private var run: Run? = null
@@ -129,6 +153,17 @@ class SoundLoop(
         run?.poked?.release()
     }
 
+    /** The person let the PC show the song, or no longer. */
+    @Synchronized
+    fun songChanged() {
+        run?.changed?.release()
+    }
+
+    private fun read(mine: Run): PhoneMedia {
+        songs.watch(mine) { mine.changed.release() }
+        return device.read().copy(song = songs.read())
+    }
+
     private fun waiting(mine: Run) {
         var handle: Long? = null
         var failures = 0
@@ -138,6 +173,7 @@ class SoundLoop(
             handle = null
             mine.held = null
             mine.able = false
+            songs.stopWatching(mine)
         }
 
         fun pause(code: LinkCode?) {
@@ -168,10 +204,10 @@ class SoundLoop(
                     pause(LinkCode.Unavailable)
                     null
                 } else {
-                    val now = device.read()
+                    val now = read(mine)
                     when (val said = port.report(opened, now)) {
                         is Answer.Ok -> {
-                            synchronized(mine) { mine.told = now }
+                            mine.tell(now)
                             mine.able = true
                             opened
                         }
@@ -211,7 +247,9 @@ class SoundLoop(
                         if (mine.stopped || !allowed()) break
                         // Nor is anything from a PC the phone is no longer paired with.
                         if (stamp() != mine.stamp) continue
-                        answer.value.take(MOST_ACTIONS).forEach(device::apply)
+                        answer.value.take(MOST_ACTIONS).forEach {
+                            if (it == MediaAction.SongPicture) mine.wanted = true else device.apply(it)
+                        }
                         if (answer.value.isNotEmpty()) mine.changed.release()
                         // A PC that answers at once with nothing is not asked in a loop.
                         if (answer.value.isEmpty() && System.nanoTime() - asked < soonMs * 1_000_000) {
@@ -242,20 +280,26 @@ class SoundLoop(
             handle = null
         }
 
-        fun tellIfNew() {
-            if (!mine.able || mine.stopped || !allowed() || stamp() != mine.stamp) return
-            val now = device.read()
-            if (synchronized(mine) { mine.told } == now) return
-            val to = target() ?: return
+        fun send(what: (Long) -> Answer<Unit>): Boolean {
+            val to = target() ?: return false
             // A connection that has sat idle may be dead: one more try on a new one.
             repeat(2) {
                 val on = handle ?: (port.open(to.identity, to.record) as? Answer.Ok)?.value?.handle
-                    ?.also { handle = it } ?: return
-                if (port.report(on, now) is Answer.Ok) {
-                    synchronized(mine) { mine.told = now }
-                    return
-                }
+                    ?.also { handle = it } ?: return false
+                if (what(on) is Answer.Ok) return true
                 close()
+            }
+            return false
+        }
+
+        fun tellIfNew() {
+            if (!mine.able || mine.stopped || !allowed() || stamp() != mine.stamp) return
+            val now = read(mine)
+            if (mine.isNews(now) && send { port.report(it, now) }) mine.tell(now)
+            if (mine.wanted) {
+                mine.wanted = false
+                // Of the song just told: the PC takes no other.
+                songs.picture()?.let { jpeg -> send { port.picture(it, jpeg) } }
             }
         }
 

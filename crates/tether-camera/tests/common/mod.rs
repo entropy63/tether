@@ -217,10 +217,10 @@ pub fn start(source: &IMFMediaSource, format: u32) -> Result<()> {
     }
 }
 
-/// Started with one of the four formats, and all it says about that taken away.
+/// Started with one of the formats, and all it says about that taken away.
 pub fn open(pipe: &str, format: u32) -> Open {
     ready();
-    let source = source(pipe, &owner()).unwrap();
+    let source = source(pipe, &owner(), Size::P2160).unwrap();
     start(&source, format).unwrap();
     assert_eq!(events(&source, 1), [MESourceStarted]);
     let new = event(&source, LONG).unwrap();

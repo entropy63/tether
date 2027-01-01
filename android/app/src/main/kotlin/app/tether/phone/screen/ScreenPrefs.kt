@@ -15,10 +15,10 @@ class ScreenPrefs(context: Context) {
         get() = prefs.getBoolean("touch", false)
         set(value) = prefs.edit().putBoolean("touch", value).apply()
 
-    /** In full screen the picture leaves no bars and is slid instead. */
-    var fill: Boolean
-        get() = prefs.getBoolean("fill", false)
-        set(value) = prefs.edit().putBoolean("fill", value).apply()
+    /** In full screen the PC's monitor takes the phone's shape. Was "fill" before, which is no wish for that. */
+    var match: Boolean
+        get() = prefs.getBoolean("match", false)
+        set(value) = prefs.edit().putBoolean("match", value).apply()
 
     /** Kept apart for networks that count bytes, so mobile data stays frugal. */
     fun quality(metered: Boolean): Quality {

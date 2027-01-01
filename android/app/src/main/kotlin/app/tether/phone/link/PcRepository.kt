@@ -4,15 +4,19 @@ import app.tether.phone.data.PcStore
 import java.io.IOException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -77,6 +81,8 @@ data class LinkUi(
     val outputBefore: String? = null,
     /** How many commands did not get through. One more, and what they were to set is not so. */
     val failures: Int = 0,
+    /** Wake was pressed away from home, and the other computer has not answered yet. */
+    val askingHelper: Boolean = false,
 )
 
 /** The sound output in use when the PC was last seen, and the one before it, by their ids. */
@@ -93,6 +99,8 @@ sealed interface OnceResult {
     data object NoAway : OnceResult
     /** Waking was asked for away from home. */
     data object NotHome : OnceResult
+    /** The other computer that is to wake the PC did not answer. */
+    data object NoHelper : OnceResult
     data object NoPermission : OnceResult
     data object Forgotten : OnceResult
     data object CannotDo : OnceResult
@@ -112,6 +120,7 @@ class PcRepository(
     private val clock: () -> Long,
     /** The state seen while the app is visible says the PC is looking for this phone. */
     private val onRing: (Long) -> Unit = {},
+    private val helper: Helper = NoHelper,
     private val localNetworkAllowed: () -> Boolean,
 ) {
     private val mutex = Mutex()
@@ -387,8 +396,24 @@ class PcRepository(
         scope.launch { run(command) }
     }
 
-    /** Send the magic packet, then look for the PC every 2 s for up to 90 s. */
+    private var helping: Deferred<Boolean>? = null
+
+    /**
+     * Ask the other computer to wake the PC. It is asked once: whoever comes while the
+     * question is out gets the same answer.
+     */
+    @Synchronized
+    private fun askHelper(within: Long): Deferred<Boolean> =
+        helping?.takeIf { it.isActive } ?: scope.async(io) { helper.wake(within) }.also { helping = it }
+
+    /**
+     * Send the magic packet, or away from home ask the other computer to, then look for
+     * the PC every 2 s for up to 90 s. If it stays silent after the packet, the other
+     * computer is asked after all, see [askLater].
+     */
     fun wake() {
+        // Only the last press counts, so that two never lead to two questions.
+        later?.cancel()
         scope.launch {
             val record = store.record() ?: return@launch
             if (!localNetworkAllowed() || !network.online()) {
@@ -396,18 +421,54 @@ class PcRepository(
                 return@launch
             }
             val sent = onIo { Answers.done(link.wake(record)) }
+            val known = onIo { helper.known() }
             if (sent is Answer.Error) {
-                _problems.tryEmit(sent.code)
-                return@launch
-            }
-            mutex.withLock {
-                if (handle == null && !forgotten) {
-                    wakingUntil = clock() + WAKE_FOR_MS
-                    publish(Phase.Waking)
+                if (!known) {
+                    _problems.tryEmit(sent.code)
+                    return@launch
                 }
+                if (_ui.getAndUpdate { it.copy(askingHelper = true) }.askingHelper) return@launch
             }
-            refresh()
+            try {
+                if (sent is Answer.Error && !askHelper(HELPER_MS).await()) {
+                    _problems.tryEmit(LinkCode.NoHelper)
+                    return@launch
+                }
+                mutex.withLock {
+                    // The other computer takes its time: the PC may have been removed meanwhile.
+                    if (handle == null && !forgotten && store.record() != null) {
+                        val until = clock() + WAKE_FOR_MS
+                        wakingUntil = until
+                        publish(Phase.Waking)
+                        later?.cancel()
+                        if (sent is Answer.Ok && known) later = scope.launch { askLater(until) }
+                    }
+                }
+                refresh()
+            } finally {
+                if (sent is Answer.Error) _ui.update { it.copy(askingHelper = false) }
+            }
         }
+    }
+
+    /** Waits to ask the other computer after a packet that may not have reached the PC. */
+    @Volatile private var later: Job? = null
+
+    /**
+     * Another Wi-Fi can have the same numbers as the one at home, and then the packet went
+     * out there. So when the PC is still silent a little later, the other computer is asked
+     * once. Nothing is said if it does not answer: at home, Tailscale may simply be off.
+     * [until] tells whether it is still the same waking.
+     */
+    private suspend fun askLater(until: Long) {
+        delay(HELPER_AFTER_MS)
+        fun waiting() = handle == null && wakingUntil == until
+        val asked = mutex.withLock {
+            if (!waiting() || !localNetworkAllowed() || !network.online()) return
+            askHelper(HELPER_MS)
+        }
+        if (!asked.await()) return
+        mutex.withLock { if (waiting()) wakingUntil = clock() + WAKE_FOR_MS }
     }
 
     /**
@@ -536,18 +597,25 @@ class PcRepository(
         }
     }
 
-    /** The widget's Wake: only the magic packet, no connection. */
+    /**
+     * The widget's Wake: only the magic packet or the question to the other computer, no
+     * connection to the PC. It is over in time for a broadcast.
+     */
     suspend fun wakeOnce(): OnceResult {
+        val start = clock()
         val record = store.record() ?: return OnceResult.NotPaired
         if (!localNetworkAllowed()) return OnceResult.NoPermission
         if (!network.online()) return OnceResult.NoNetwork
-        return when (val sent = onIo { Answers.done(link.wake(record)) }) {
-            is Answer.Ok -> {
-                store.saveStatus(Phase.Waking)
-                OnceResult.Done
+        val sent = onIo { Answers.done(link.wake(record)) }
+        if (sent is Answer.Error) {
+            if (!onIo { helper.known() }) {
+                return if (sent.code == LinkCode.NotHome) OnceResult.NotHome else OnceResult.Unreachable
             }
-            is Answer.Error -> if (sent.code == LinkCode.NotHome) OnceResult.NotHome else OnceResult.Unreachable
+            val left = ONCE_HELPER_MS - (clock() - start)
+            if (left <= 0 || withTimeoutOrNull(left) { askHelper(left).await() } != true) return OnceResult.NoHelper
         }
+        store.saveStatus(Phase.Waking)
+        return OnceResult.Done
     }
 
     companion object {
@@ -556,6 +624,12 @@ class PcRepository(
         val RETRY_STEPS_MS = longArrayOf(3_000, 5_000, 10_000, 20_000, 30_000, 60_000)
         const val WAKE_RETRY_MS = 2_000L
         const val WAKE_FOR_MS = 90_000L
+        /** For the other computer: to connect, and for its answer. */
+        const val HELPER_MS = WakeHelper.CONNECT_MS + WakeHelper.ANSWER_MS
+        /** How long the PC may stay silent after the packet before the other computer is asked. */
+        const val HELPER_AFTER_MS = 8_000L
+        /** For the other computer, from the widget, whose tap has to be over in 8 s. */
+        const val ONCE_HELPER_MS = 7_000L
         /** After these the core has dropped the session. */
         private val LOST = setOf(LinkCode.Unreachable, LinkCode.NotPaired, LinkCode.Protocol)
     }

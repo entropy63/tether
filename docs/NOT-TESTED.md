@@ -49,9 +49,84 @@ The phone's half is tested with a pretend PC and without its video decoder. Only
 
 - That it decodes 2560 x 1440 at 30 and 60 frames a second, without a growing delay. Any phone
   has the choice; one whose decoder cannot do it stays at "Connecting…".
-- Whether it looks sharper than 1080p, in the small picture, in Fit and in Fill.
+- Whether it looks sharper than 1080p, in the small picture and in full screen.
 - Whether home Wi-Fi and Tailscale carry 13.6 Mbit/s, and what it costs the phone's battery.
 - Screens wider than 16:9: at 1440 lines they are wider than 2560.
+
+## Match phone
+
+The monitor takes the phone's shape while its picture is in full screen, and everything Windows
+keeps for its screens is as before once the preview is closed. `shape-trial.exe` did that on one real
+second monitor of 2560 x 1440 at 170 Hz with an AMD card, for a few seconds each and without a phone:
+1920 x 1200 in the middle, and 2560 x 1194, which it added to the driver's list and took out again.
+The monitor kept its signal, both screens were as before in under half a second at the first try,
+and so was what Windows had saved. Everything else ran against pretend monitors, with real processes
+that were killed.
+
+`shape-trial.exe` says what it would do; it does it only when it is told which monitor and which
+part. Build it with `cargo build -p tether-control --example shape-trial`, and
+then run the program itself, `target\debug\examples\shape-trial.exe`, in an ordinary PowerShell
+window. Never start it through `cargo run` or from an agent's shell: whatever ends those ends the
+trial and its second process in the same moment, and nobody puts the monitor back. Still open:
+
+- The main monitor, at 240 Hz: that the driver takes the size for it too, and all of the below there.
+- Another AMD card or driver, on which adding or removing a size might change the screens by itself,
+  or make Windows save another layout. Tether puts both back if so.
+- What it looks like, as nobody watched: whether the monitor goes black for a moment, that the strips
+  above and below are black, and that nothing is stretched.
+- Which size the capture sees, and how sharp the picture is on the phone.
+- What becomes of windows and icons, and of a game in full screen. Icons are not put back.
+- That a signal Tether hands back with all its numbers (another rate, or another size of signal)
+  is taken. Windows was only asked whether it would.
+- That the display scale comes back, and which one Windows chooses for the phone's shape.
+- That HDR stays on, or is turned on again.
+- That a size set for a while, by a game or a remote desktop, is told apart from a saved one,
+  and what Windows goes back to when that program ends.
+- That it is back after sleep, after the monitor was unplugged, and after another person signed in.
+- "Forget phone shapes" with the real driver. The trial program took its size out by the same way.
+- That the uninstaller takes the added sizes away. It asks nothing and gives up after five
+  seconds; what is left then is deleted by hand in AMD Software, Display, Custom Resolutions.
+- On a phone: that it fills the glass beside the camera, how long the picture takes to come, and
+  that closing the preview in every way really ends the viewing.
+
+## PC resolution
+
+The phone chooses one of the sizes Windows lists for the screen it shows, for as long as the
+preview is open. `shape-trial.exe` gave the second monitor 1920 x 1080 for a few seconds, and both
+screens were as before at the first try. For the other sizes Windows was only asked whether it would
+accept them on the signal the screen has now; it said yes to all. The rest ran against pretend screens.
+
+Sizes above the screen's present signal are not offered. They would need another signal, and on a
+monitor that does not take it the way back would be on the black screen.
+
+`shape-trial.exe <monitor> --size 1920x1080` shows one listed size for 6 seconds and goes back. The
+rules above for starting it hold here too. Still open:
+
+- The main monitor, at 240 Hz.
+- What it looks like, as nobody watched: whether the monitor goes black for a moment, and how sharp it is.
+- Whether the display scale and HDR change with a size at all, and that they are back afterwards, also
+  a scale that was changed on the phone meanwhile.
+- A monitor that is switched off when the preview closes and is turned on later: Windows tells Tether
+  that the screens changed, and it then gets its scale and HDR back. Only the pretend screens did that.
+- A game or a remote desktop that sets a size while the note on the PC still stands: Tether leaves it.
+- With something in full screen on the PC when the preview closes, also a film or a presentation, the
+  size stays until that ends, and nothing says so, neither on the PC nor on the phone.
+- What another program's window, a game or a remote desktop does with the new size.
+- The bar on the PC, "Your phone or tablet set this screen to 1920 x 1080", at a real screen's edge, and with the
+  name of a real screen when there are two.
+- A laptop whose refresh rate changes by itself: the PC might say that the rate is not back though it is.
+- That Windows tells Tether at once when someone changes the screen, and the note goes away by itself.
+- On a phone: how long the picture is away after a choice, and that touches and the pointer land
+  where they should at the new size.
+- That the size is back about three seconds after the preview closes, the phone is locked, or the
+  connection is lost.
+- That the screen really is back before the PC sleeps, restarts or turns off, when the phone, a timer
+  or Claude asked Tether for that. Tether waits four seconds for it at most, and then the PC does what
+  was asked all the same. Sleep from Windows' own menu, from the power button or by itself does not
+  wait: then the screen goes back when the preview ends.
+- Which scale Windows shows when a screen that was switched off with a phone's size on it is back.
+  Windows keeps steps from the scale it recommends, so another number may stand there than the phone
+  chose. Tether cannot tell then whose it is: it stays, and the note on the PC says so.
 
 ## Clipboard sync
 
@@ -64,6 +139,27 @@ machine. The Windows test run drives the installed app with a pretend phone
 - Two clocks that really differ (tests fake this).
 - A full disk on real Windows.
 - Folders are not transferred, and only plain text crosses (no rich formatting).
+
+## Tether for Claude
+
+The built `tether.exe --mcp` was driven by a script that speaks MCP, against a pretend Tether with
+the real pipe and the real rules (`ci/mcp-run.js`). What that did not show:
+
+- Claude itself: that Claude Code and the desktop app take the lines from the settings, show the
+  tools, and hear of a switch without being started again.
+- That Claude's desktop app, installed from its own package, may open the pipe, and which file it
+  reads. Its official guide names `%APPDATA%\Claude\claude_desktop_config.json`; users report others.
+- That Claude Code really asks before each call for power, a new timer and the clipboard history. The
+  mark for that is the one in its documents. Whether the desktop app minds it is not written there.
+- The whole way with the real Tether: the switches in the real window, the Copy buttons there, and
+  every tool on a real PC. The tools are tested on a pretend PC with the real controller.
+- A real phone ringing, playing or getting a file because Claude asked for it. The PC cannot stop
+  a phone that already rings: it stops with Stop on the phone, or by itself after a minute.
+- Another Windows account, a second person signed in at the same time, and a PC on the network at
+  the pipe. Its rights were read back from Windows, and one who hides who they are is turned away.
+- Tether running as administrator while Claude does not, and the other way round.
+- A file on a drive of the network, or one that another program swaps for another file between
+  Tether's check and the phone fetching it.
 
 ## Phone audio (needs the real PC and phone)
 
@@ -172,6 +268,26 @@ whether its state really follows the sound is itself untested.
 - `ci/memory.ps1` names each process; run it on a real PC to see which helper is the
   extra one.
 
+## Adding a device from a phone
+
+The PC's half, the phone's half and both together were tested over loopback with two pretend
+phones, and a drawn code was read again by the app's own decoder. Only real devices show:
+
+- That the tablet's camera reads the code off the phone's screen: at arm's length, with the
+  phone dimmed, and with a display that flickers or is folded.
+- Android's own box for the fingerprint or PIN before the code, also with the PIN in place of
+  the finger, and that the page comes up after it.
+- That the page is black in screenshots, in recordings and in the recent apps list, and that the
+  screen stays on for the two minutes.
+- That the code ends when the phone is locked, when another app is opened and when the phone
+  loses the Wi-Fi. The PC notices a lost Wi-Fi only after up to 20 seconds.
+- A phone that is connected over Tailscale: the tile says that it works at home only, and the PC
+  refuses. The refusal is tested by itself, without a real connection over Tailscale. A
+  Tailscale subnet router at home makes a phone look like one at home: the PC cannot tell.
+- The Phones page of the installed app with a device that was added this way, and removing both.
+- A `phones.json` with `added_by` in it read by an installed older Tether. That it is ignored is
+  tested with the older fields only. An older Tether drops it when it writes the list again.
+
 ## Phone control (PC half)
 
 The rules are tested against a pretend PC, over the real encrypted link on one machine.
@@ -236,7 +352,7 @@ Only the real phone and PC show:
 - Whether three fingers are caught within 300 ms, and that Samsung leaves them to the app.
 - Android's edge gestures against the touch area, the handles of Arrange and full screen.
 - The vibration when a row is lifted and changes places, and what TalkBack says there.
-- How Fill slides, how sharp it is, the fading buttons, and a text field under the keyboard.
+- The fading buttons of the full screen, and a text field under the phone's keyboard.
 - The notification: that one Clear all, with sync idle, brings the second one at once; Hide on
   a locked phone; and over days, since One UI may treat a notice that comes back in its own way.
 - The folded notification (0.8.1): Samsung's colours and room around the three icons, whether they
@@ -307,3 +423,258 @@ The slide of the keyboard is played in the tests as Android's own calls. Only a 
 - The slide with live video above the touch area: no stutter and no black picture. Also Android's
   Back gesture stopped half way.
 - TalkBack: where it goes when the top bar and the button change places, and what it reads there.
+
+## Gamepad, the PC's side (PC 0.13.0)
+
+The link, who holds the controller and every way it is let go are tested with a pretend controller,
+and what is said to the driver against its public headers. The real driver was only asked whether it
+is there. `cargo run -p tether-control --example pad-probe -- --plug` plugs a real controller in for
+about 25 seconds and prints most of these numbers; close games first. Only the real PC shows:
+
+- That plugging in works without admin rights, how long it takes, and whether Windows plays its
+  sound for a new device. The first time on a PC Windows sets the controller up, which may take
+  longer than the five seconds Tether waits; the phone then says it failed, and a second try should
+  work.
+- How many of 125 reports a second the driver refuses, and how long one takes to reach a game.
+- The rumble, there and back.
+- That the controller is gone when Tether is ended from the Task Manager.
+- Locking the PC while a game shakes the controller, and unlocking it: that the phone is still, and
+  shakes again with the game's next word.
+- The settings page while Tether really runs as administrator.
+- Quitting Tether, or removing the phone, while the real controller is still being plugged in: that
+  no controller stays behind, and that the next phone gets one.
+- "The driver is off": nothing was switched off to see it. An old driver was not installed either.
+- The delay from thumb to game at home and away, and how often the link stalls.
+- That a game shows a pause when the controller goes, and not when a lost link comes back within
+  ten seconds.
+- Games whose anti-cheat refuses such a controller.
+
+## Gamepad, the phone's side (phone 0.10.0)
+
+The touches, the page and the thread behind it are tested without a phone, and from the finger to
+the numbers the PC reads with the real core and a pretend PC on one machine. Only a real phone, with
+a game on the real PC, shows:
+
+- Ten fingers, both thumbs and both forefingers for a whole game: no button stays down.
+- The delay from finger to game, and whether it holds over a long game with the PC's screen behind
+  the buttons.
+- Taps as short as a hand makes them, in a game at 60 pictures a second, also when Wi-Fi delivers
+  several messages at once.
+- Rumble in a game: how strong it is, and that it stops with the game, the page and a lost link.
+- Aim by turning in a game, lying either way round, and turning the phone over meanwhile. It begins
+  at 24 % of the stick, which may jump in a game with a small dead zone.
+- The PC's screen behind the buttons: that the controller is not slower with it, and that the picture
+  comes back after another app and after the Wi-Fi was gone.
+- Home swipe, notifications, a call and the lock while a button is held.
+- The camera hole on either side; the bars and the screen's direction after leaving; a tablet and
+  split screen.
+- TalkBack: every button by name, and leaving by a double tap.
+- That the screen goes off 10 minutes after the last touch.
+- Another phone wanting the controller, the driver missing, off and too old, and Tether started as
+  administrator, each with its sentence on the page.
+
+## Zoom of the small preview (phone 0.12.0)
+
+The fingers, the arithmetic, the label and what reaches the PC are tested, and the pictures show a
+drawing in place of the video. That Android only places and scales the video's surface, and neither
+makes it anew nor gives it other buffers, is read from its source for Android 12 and 16; the tests
+see that the view keeps its size. Only a real phone shows:
+
+- Real video while two fingers zoom and one moves: no black picture, no flicker, and no restart.
+- That the enlarged video stays inside the preview and never lies over the buttons or the touch
+  area, also during the slide of the keyboard. On Android 12 to 14, and later where the phone leaves
+  that switched off, its surface is not cut: it reaches further under the page, and only the hole in
+  the page keeps the rest out of sight.
+- That the video and the arrow move together, and whether an edge of the preview shows a thin line.
+- How it feels: whether 5 times is enough, whether 720p is still readable then, and whether the
+  view follows the pointer too early or too late at 12 % from the edge.
+- The label: whether it is in the way in the corner, and easy to hit.
+- What it costs in battery, and whether the phone still hands the enlarged video to its screen
+  without drawing it itself.
+- TalkBack: that it finds the label and says what it does. Its own gestures take two fingers, so
+  with it on the preview may not be pinched.
+
+## Administrator windows from the phone (PC 0.16.0, and the shield on the phone)
+
+The messages, the pipe, both checks of who is at its ends, the letting go when either side ends, the
+switch, and that Claude's tools reach none of it are tested, also between two real processes. In those
+tests the helper has ordinary rights and presses nothing. It was never started with administrator
+rights, so only a real try on Windows shows:
+
+- That the helper starts at all: whether Windows names Tether as its parent after "runas", as the
+  helper insists on. If not, the switch says that the helper could not start.
+- Mouse, wheel, keys, held keys, text and the touchpad's drag in Task Manager, the registry editor
+  and an administrator's terminal. "Full screen, Touch" there: Microsoft says that `SendInput` reaches
+  programs of the same or a lower level, and does not say it about synthetic touch.
+- That a finger lands where it should on a second screen and with another scale.
+- That ordinary windows, the Start menu, the on-screen keyboard and games go on as before with the
+  switch on.
+- That the sentence "Windows doesn't allow this on administrator windows" is gone with the switch on,
+  is there without it, and still shows for Windows' own question and the lock screen.
+- Windows' question on a PC that asks: yes, no, and leaving it open while the switch is turned off.
+- A PC whose person is no administrator, and one with "Administrator protection": there the helper
+  runs as somebody else and is turned away; the switch then says that it could not start.
+- After a restart of the PC: that it is on again without a question where Windows never asks, and
+  "Off since the restart" where it does.
+- Ending Tether, the helper or both in Task Manager while a button and a key are held.
+- An update of Tether while the switch is on: that the installer is not stopped by the helper's
+  `tether.exe`, which it may not end itself but which ends with Tether.
+- Whether an antivirus or a game's anti-cheat minds the helper.
+- The delay for a hand. Measured is the way to a helper with ordinary rights and back.
+- On the phone: whether the shield is easy to see, and TalkBack on it.
+
+## The processor's temperature (PC, after 0.16.0)
+
+The numbers behind the temperature, the pipe and both checks of who is at its ends, the switch, when
+the reader starts and ends, the order of the installing, and that no phone and none of Claude's tools
+reach any of it are tested, with a pretend driver, a pretend installer and pretend servers. The reader
+had ordinary rights in those tests. The real driver was never loaded, opened, installed or removed by
+them, and nothing was downloaded. Only a real try on Windows shows:
+
+- That the reader starts with administrator rights and takes the driver's library, that the driver takes
+  the module that Tether brings, and that the temperature is the one other monitors show (Tctl/Tdie).
+- The offsets of the first Ryzens and Threadrippers (1600X, 1700X, 1800X, 2700X, 19xx, 29xx). They are
+  from public sources; none of these processors was tried.
+- Another monitor, such as LibreHardwareMonitor or HWiNFO, at the same time: that both go on giving
+  sound values.
+- That the reader is gone from Task Manager about half a minute after Stats is closed on the phone, and
+  comes back within a few seconds.
+- A PC where Windows asks: yes, no, and that it does not ask again until the switch is pressed.
+- The real cost of one reading, and whether sleep and waking the PC leave the driver usable.
+- The whole installing on a PC without PawnIO: the download from GitHub, Windows' question, that the
+  installer runs from the folder nobody can write to, its exit code, and that the driver is found then.
+- "A half-removed copy is in the way" with a real half-removed copy.
+- That the driver is there again after a restart of the PC.
+- Whether an antivirus or a game's anti-cheat minds the driver, the reader or the download.
+- That `Third-party-notices.txt` lies beside `tether.exe` after an installation, and goes with it.
+
+## Wake through another computer (phone, after 0.12.0)
+
+The phone's half talks to a pretend laptop on this machine. The exact bytes it sends were given once to
+the server code of "Tether Wake", which took them, and its answers are what the tests read. No real
+laptop, Tailscale or phone was used. Only those show:
+
+- A press on mobile data with Tailscale on: that the laptop is reached and the PC wakes, from the app
+  and from both kinds of widget, also with Tether closed.
+- That Android gives Tailscale as the network in use, with its 100.x address, also when Tailscale is set
+  to leave the rest of the phone's traffic alone. Tether sends nothing to the laptop without that.
+- The laptop's Tailscale name in place of its address (Tailscale's own names have to be on).
+- Another Wi-Fi than the home one, and one that uses the same numbers as home (192.168.1.x is common).
+  The phone takes that one for home and sends the packet there. In the app the laptop is then asked
+  after all, 8 s later, if the PC is still silent. The widget does not do that, because its time is too
+  short: there it says "Wake sent" and the PC stays asleep. Open the app and press Wake instead.
+- Android 17's local network permission. By Android's source, Tailscale's addresses count as local even
+  through a VPN, so without the permission nothing would get through. Tether asks for it first, as it
+  does for the PC; how a real phone behaves was not seen.
+- Tailscale waking up slowly after the phone slept: the widget waits 7 s in all, the app up to 10 s.
+- TalkBack reading what came of Save.
+
+## The sharing bar and the preview on a tablet (after PC 0.15.0 and phone 0.12.0)
+
+The bar ran several hundred times with real windows on a Windows desktop nobody sees
+(`cargo run -p tether --example bar-stress`), with a pretend capture. The decoder's second chances
+run against pretend decoders, and the tablet's pages at 1752 x 2800 in both directions without a
+real video surface. Only the real PC and tablet show:
+
+- Which of it the tablet's fault was. After a try: `adb logcat -s TetherScreen` names the decoder, the
+  size, the error, and how long the first picture took. The PC's log has one line when a viewing begins
+  and one when it ends, with the place of the device in the list, the size, the number of pictures and
+  why it ended.
+- That the tablet's decoder starts and draws at 540, 720, 1080 and 1440 lines, small and in full screen.
+- Whether a decoder holds pictures back until more come: on a still PC screen few do. After 8 seconds
+  without one the app starts over by itself.
+- Android's own decoder in software at 1440 lines and 60 pictures a second: it may be too slow for that.
+- The words "The PC sends its screen, but it can't be shown here" on a device where it is so.
+- The tablet lying down: the picture above, the touch area and the rows side by side below it. How that
+  feels, also with the keyboard up, in split screen, in DeX, and with a keyboard cover.
+- Full screen on a tablet held upright: Android does not let an app turn a large screen, so the picture
+  has black above and below it.
+- The bar on another virtual desktop of Windows: Tether counts it as visible there. Pictures go on.
+
+## The new Stats page (phone, tablet, and the page "Stats" on the PC)
+
+The history, the limits for hot, every layout and both pages ran against pretend PCs and a clock of the
+tests' own. The page on the PC ran in Chromium, not in Tether's own window. Only real devices show:
+
+- The settings window itself: open Stats, minimize it, wait, bring it back. The lines must have a gap for
+  that time, and "Live" must come back within about a second. The same after Win+D and after a lock.
+  Windows does not tell Tether when another window merely covers it: the readings go on then.
+- That the page and a phone watch at the same time, both "Live": they share one reading.
+- With the processor's temperature on: that the reader starts when the page is opened, and is gone from
+  Task Manager about half a minute after the page is left or the window is minimized. With it off:
+  "Temperature not available", and nothing starts.
+- What the page costs on the PC, with an old graphics card too, and what an hour of Stats costs the phone's
+  battery. Nothing moves between two readings.
+- Real pace: over Tailscale a reading can take longer than on the home network. Up to 5 seconds between
+  two are joined, more is a gap.
+- "Hot" (processor from 85, graphics from 83) and "Very hot" (95 and 92) with a real load: whether it
+  comes too often on this PC.
+- The tablet in split screen and while it is turned: the minute has to stay, the columns change.
+- TalkBack on the phone and Narrator on the PC reading a card: its name, the percentage, and for the graph
+  only the most of the last minute.
+
+## The song that plays, with its picture (after PC 0.16.0 and phone 0.12.0)
+
+Both ways ran on the real link with pretend players on the PC and on the phone. Windows' own picture
+decoder was tried with made pictures, the phone's row and its service only in Android's test copies.
+No real player was listened to, played or paused. To see what this PC would tell a phone, without
+touching anything: `cargo run -p tether-control --example song-probe -- 30`. It writes the names to
+that window only. Only a real PC and phone show:
+
+- Which players tell Windows what they play, whether their pictures come through, and how soon after a
+  change. Some send the title first and the picture a moment later.
+- Whether each player's place in the song is right: a few say where they are only now and then. A jump
+  of more than 1.5 seconds is told, a smaller one is not.
+- A browser with several tabs: Tether shows the one that Windows calls the current one, the same that
+  the media keys go to.
+- That Android lets Tether read the song after "Notification access" is given, on a phone where Tether
+  did not come from a store: Android 13 and later may first say "Restricted setting".
+- That it goes on after the service has let go of Android at once, after a restart of the phone and
+  after an update of Tether. By Android's source the permission is enough. If it is not, the song stays
+  away from the PC, and nothing else changes.
+- That Android calls Tether when the permission is taken away while a song plays. If it did not, the PC
+  would forget the song at the next change of the sound.
+- What Android's page says of Tether: every kind of notification should be off there and not to be
+  turned on.
+- Phone players that hand over only the address of a picture, not the picture: then the PC shows none.
+- How the small window looks and feels over a real picture, and TalkBack and Narrator reading the time.
+- How much battery it takes on the phone while the PC is on: per change of the song one small picture is
+  made (some 10 ms), and nothing in between.
+
+## Edit Home (phone, after 0.12.0)
+
+Moving, resizing, removing and putting back ran under a pretend finger, a pretend keyboard and the actions
+a screen reader calls, at the sizes of a phone and a tablet. Only a real device shows:
+
+- How dragging feels: holding a box, the short buzz when it is lifted and at every new place, the page moving
+  along at its upper and lower edge, and whether it stays smooth on the phone and on the tablet.
+- Holding a box's title or empty part on Home: that it is found, and that nobody opens Edit Home by accident
+  while scrolling or while resting a finger.
+- The red minus at the left edge of the screen, beside Android's own back gesture.
+- TalkBack: reading a box, its actions (move up, move down, make small or wide, remove), and where it goes on
+  after a box was removed.
+- A real keyboard: Tab from box to box, the arrows and Delete.
+- Turning the device, split screen and DeX while editing: below 640 dp Home is one column, from there two, each
+  with an arrangement of its own.
+
+## The phone as the PC's camera (draft)
+
+Only the messages between PC and phone are there (`docs/camera.md`). They were tried over real
+sockets on one machine, with a pretend phone and a pretend PC. What that did not show:
+
+- Any real camera, encoder or decoder: the pictures of the tests are made-up bytes.
+- Real Wi-Fi: how many pictures arrive, the delay, and a change of network in the middle.
+- The four functions for the phone app through Android's own boundary (JNI). Their Rust half is
+  tested; what is in `crates/tether-jni/src/lib.rs` is not, until the Kotlin side calls it.
+- That a phone over Tailscale is refused: the decision is a unit test, no such connection was made.
+- Two real devices, one of which is switched on last.
+
+## The camera on the PC's pages (Settings, Phones, Camera; the popup near the clock)
+
+Only in a browser with the app part faked (`app/ui-test/camera.js`). What that did not show:
+
+- The real app behind it, Windows' question, and a real picture: how late it is, and how moving and
+  zooming feel when the phone answers over Wi-Fi.
+- The popup as a real window: its height when the camera's view opens and closes, and that the
+  preview goes on after the window has slept.
+- Windows' own text size and its high contrast, a real screen reader, touch.

@@ -1,12 +1,15 @@
 //! Icon near the clock and its menu.
 
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, Wry};
+use tether_core::menu::{find_entries, plain, sound_title, to_ring};
 use tether_core::{AudioEvent, Status, StatusKind};
 use tether_link::types::MediaAction;
+use tether_link::Fingerprint;
 use tether_win::Rect;
 
 use crate::{commands, phones, popup, window, App};
@@ -22,6 +25,11 @@ pub struct TrayItems {
     reconnect: MenuItem<Wry>,
     sync: CheckMenuItem<Wry>,
     find: MenuItem<Wry>,
+    /// In place of `find` while several devices are paired and one is connected.
+    find_menu: Submenu<Wry>,
+    find_sub: AtomicBool,
+    /// What `find_menu` was last made of.
+    find_list: Mutex<Vec<(String, String)>>,
     menu: Menu<Wry>,
     sound: Submenu<Wry>,
     sound_mute: MenuItem<Wry>,
@@ -30,6 +38,8 @@ pub struct TrayItems {
     sound_shown: AtomicBool,
 }
 
+/// Where "Find my phone" is: after "Clipboard sync".
+const FIND_AT: usize = 4;
 /// Where "Phone sound" goes: after "Find my phone".
 const SOUND_AT: usize = 5;
 
@@ -39,6 +49,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     let reconnect = MenuItem::with_id(app, "reconnect", "Reconnect phone audio", false, None::<&str>)?;
     let sync = CheckMenuItem::with_id(app, "sync", "Clipboard sync", true, true, None::<&str>)?;
     let find = MenuItem::with_id(app, "find", FIND_NONE, false, None::<&str>)?;
+    let find_menu = Submenu::new(app, FIND, true)?;
     let settings = MenuItem::with_id(app, "settings", "Settings", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
     let line1 = PredefinedMenuItem::separator(app)?;
@@ -81,22 +92,39 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
                     commands::push_state(app);
                 }
             }
-            "find" => phones::find(app),
             "sound-play" => phones::sound_from_tray(app, Some(MediaAction::PlayPause)),
             "sound-next" => phones::sound_from_tray(app, Some(MediaAction::Next)),
             "sound-previous" => phones::sound_from_tray(app, Some(MediaAction::Previous)),
             "sound-mute" => phones::sound_from_tray(app, None),
             "settings" => window::open(app),
             "quit" => app.exit(0),
-            _ => {}
+            id => match to_ring(id).map(|one| one.map(Fingerprint::from_hex)) {
+                Some(None) => phones::find(app, None),
+                Some(Some(Some(one))) => phones::find(app, Some(one)),
+                // Not an id: that must not ring all of them.
+                Some(Some(None)) | None => {}
+            },
         }
     });
     if let Some(icon) = app.default_window_icon() {
         tray = tray.icon(icon.clone());
     }
     tray.build(app)?;
-    let sound_shown = AtomicBool::new(false);
-    app.manage(TrayItems { status, pause, reconnect, sync, find, menu, sound, sound_mute, sound_keys, sound_shown });
+    app.manage(TrayItems {
+        status,
+        pause,
+        reconnect,
+        sync,
+        find,
+        find_menu,
+        find_sub: AtomicBool::new(false),
+        find_list: Mutex::default(),
+        menu,
+        sound,
+        sound_mute,
+        sound_keys,
+        sound_shown: AtomicBool::new(false),
+    });
     Ok(())
 }
 
@@ -114,17 +142,40 @@ fn clicked(app: &AppHandle, event: TrayIconEvent) {
     }
 }
 
-/// Offer "Find my phone" only while a phone is connected.
-pub fn set_find(app: &AppHandle, connected: bool) {
-    if let Some(items) = app.try_state::<TrayItems>() {
-        let _ = items.find.set_text(if connected { FIND } else { FIND_NONE });
-        let _ = items.find.set_enabled(connected);
+/// Offer "Find my phone" only while a phone is connected; with `several` paired it lists
+/// the connected ones, as id and name.
+pub fn set_find(app: &AppHandle, connected: &[(String, String)], several: bool) {
+    let Some(items) = app.try_state::<TrayItems>() else { return };
+    let any = !connected.is_empty();
+    let _ = items.find.set_text(if any { FIND } else { FIND_NONE });
+    let _ = items.find.set_enabled(any);
+    let list = several && any;
+    if list {
+        let mut last = items.find_list.lock().unwrap_or_else(|p| p.into_inner());
+        if *last != connected {
+            while let Ok(Some(_)) = items.find_menu.remove_at(0) {}
+            for (id, text) in find_entries(connected) {
+                let _ = MenuItem::with_id(app, id, text, true, None::<&str>).and_then(|i| items.find_menu.append(&i));
+            }
+            *last = connected.to_vec();
+        }
+    }
+    if items.find_sub.swap(list, Ordering::SeqCst) != list {
+        let menu = &items.menu;
+        let done = if list {
+            menu.remove(&items.find).and_then(|()| menu.insert(&items.find_menu, FIND_AT))
+        } else {
+            menu.remove(&items.find_menu).and_then(|()| menu.insert(&items.find, FIND_AT))
+        };
+        if done.is_err() {
+            items.find_sub.store(!list, Ordering::SeqCst);
+        }
     }
 }
 
 /// The "Phone sound" menu: `None` takes it away; otherwise whether the phone is
-/// there to take a press, and whether it is muted.
-pub fn set_sound(app: &AppHandle, phone: Option<(bool, bool)>) {
+/// there to take a press, and whether it is muted. `name` where there are several.
+pub fn set_sound(app: &AppHandle, name: Option<&str>, phone: Option<(bool, bool)>) {
     let Some(items) = app.try_state::<TrayItems>() else { return };
     let shown = phone.is_some();
     if items.sound_shown.swap(shown, Ordering::SeqCst) != shown {
@@ -134,7 +185,7 @@ pub fn set_sound(app: &AppHandle, phone: Option<(bool, bool)>) {
         }
     }
     if let Some((connected, muted)) = phone {
-        let _ = items.sound.set_text(if connected { "Phone sound" } else { "Phone sound (not connected)" });
+        let _ = items.sound.set_text(sound_title(name, connected));
         let _ = items.sound_mute.set_text(if muted { "Unmute" } else { "Mute" });
         for item in items.sound_keys.iter().chain([&items.sound_mute]) {
             let _ = item.set_enabled(connected);
@@ -146,8 +197,7 @@ pub fn set_sound(app: &AppHandle, phone: Option<(bool, bool)>) {
 fn line(status: &Status, phone: Option<&str>) -> String {
     let what = status.text_short();
     match phone {
-        // "&" would be read as a keyboard shortcut marker in a Windows menu.
-        Some(name) => format!("{}: {what}", name.replace('&', "&&")),
+        Some(name) => format!("{}: {what}", plain(name)),
         None => what,
     }
 }

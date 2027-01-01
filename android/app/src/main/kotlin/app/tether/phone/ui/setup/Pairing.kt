@@ -26,7 +26,7 @@ sealed interface PairState {
         override fun toString() = "Confirm"
     }
 
-    /** Sent; someone has to press Allow on the PC. */
+    /** Sent; someone has to press Allow, on the PC or on the phone that shows the code. */
     data class Waiting(val pcName: String) : PairState
 
     /** Stopped. [problem] is false when it was the person's own choice. */
@@ -82,9 +82,9 @@ fun shouldOffer(code: String, state: PairState, refused: String?): Boolean =
 
 fun pairError(code: LinkCode): String = when (code) {
     LinkCode.Declined ->
-        "The PC did not allow this phone, or nobody pressed Allow in time. Show a new code on the PC and try again."
-    LinkCode.CodeExpired -> "That code has expired. Show a new one on the PC and scan it."
-    LinkCode.BadCode -> "That code did not work. Show a new one on the PC and scan it."
+        "This phone was not allowed, or nobody pressed Allow in time. Show a new code and try again."
+    LinkCode.CodeExpired -> "That code has expired. Show a new one and scan it."
+    LinkCode.BadCode -> "That code did not work. Show a new one and scan it."
     LinkCode.Unreachable ->
         "Cannot reach the PC. Are the phone and PC on the same Wi-Fi? Check that the firewall on the PC allows Tether."
     LinkCode.WrongPc -> "Another device answered, not the PC that showed this code. Check the Wi-Fi and try again."
@@ -147,7 +147,7 @@ class PairingController(
                 attempt++
                 abandon()
                 _state.value = PairState.Failed(
-                    "Cancelled. If the PC still asks, answer no there.", problem = false,
+                    "Cancelled. If the PC or the other phone still asks, answer no there.", problem = false,
                 )
             }
             else -> Unit

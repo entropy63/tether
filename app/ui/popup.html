@@ -9,6 +9,7 @@
 <link rel="stylesheet" href="black.css">
 <link rel="stylesheet" href="popup.css">
 <link rel="stylesheet" href="tray.css">
+<link rel="stylesheet" href="camera.css">
 </head>
 <body class="popup">
 <svg class="sprite" aria-hidden="true">
@@ -28,6 +29,7 @@
   <symbol id="i-sync" viewBox="0 0 24 24"><path d="M4 12a8 8 0 0 1 14-5.3M20 12a8 8 0 0 1-14 5.3"/><path d="M18.5 3v4h-4M5.5 21v-4h4"/></symbol>
   <symbol id="i-syncoff" viewBox="0 0 24 24"><path d="M4 12a8 8 0 0 1 14-5.3M20 12a8 8 0 0 1-14 5.3"/><path d="M18.5 3v4h-4M5.5 21v-4h4M4 4l16 16"/></symbol>
   <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="M6 9.5l6 6 6-6"/></symbol>
   <symbol id="i-gear" viewBox="0 0 24 24"><path d="M9.17 5.16 10.27 4.8 10.67 2.09h2.66l.4 2.71 1.1.36 1.04.53 2.2-1.64 1.88 1.88-1.64 2.2.53 1.04.36 1.1 2.71.4v2.66l-2.71.4-.36 1.1-.53 1.04 1.64 2.2-1.88 1.88-2.2-1.64-1.04.53-1.1.36-.4 2.71h-2.66l-.4-2.71-1.1-.36-1.04-.53-2.2 1.64-1.88-1.88 1.64-2.2-.53-1.04-.36-1.1-2.71-.4v-2.66l2.71-.4.36-1.1.53-1.04-1.64-2.2 1.88-1.88 2.2 1.64Z"/><circle cx="12" cy="12" r="3"/></symbol>
   <symbol id="i-phone" viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="2.5"/><path d="M10.5 18h3"/></symbol>
   <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5l11 6.5-11 6.5z"/></symbol>
@@ -91,12 +93,28 @@
   <header>
     <span class="badge" id="t-badge"><svg width="20" height="20"><use href="#i-phone"/></svg></span>
     <div class="who">
-      <h1 id="t-name"></h1>
+      <div class="nm"><h1 id="t-name"></h1><button type="button" class="pick" id="t-pick" aria-label="Choose the device" aria-expanded="false" aria-controls="t-devices" hidden><svg width="16" height="16"><use href="#i-down"/></svg></button></div>
       <p class="st"><span class="dot" id="t-dot"></span><span id="t-state" role="status"></span></p>
     </div>
     <button type="button" class="round" id="t-settings" aria-label="Settings" title="Settings"><svg class="gear" width="19" height="19"><use href="#i-gear"/></svg></button>
   </header>
-  <div class="card media" role="group" aria-label="Phone media">
+  <div class="card devs" id="t-devices" role="group" aria-label="Devices" hidden>
+    <p id="t-devices-title" hidden></p>
+    <div id="t-devices-rows"></div>
+    <button type="button" class="link" id="t-devices-cancel" hidden>Cancel</button>
+  </div>
+  <p class="why" id="t-playing" hidden><span id="t-playing-text" role="status"></span> <button type="button" class="link" id="t-playing-show">Show</button></p>
+  <div class="card" id="t-cam" hidden></div>
+  <div class="card media" id="t-media" role="group" aria-label="Phone media">
+    <img class="art" id="t-art" alt="" hidden>
+    <div class="song" id="t-song" hidden>
+      <p class="title" id="t-title" dir="auto"></p>
+      <p class="by" id="t-by" dir="auto"></p>
+      <div class="time" id="t-time" role="img">
+        <div class="bar"><i id="t-bar"></i></div>
+        <p><span id="t-at"></span><span id="t-length"></span></p>
+      </div>
+    </div>
     <div class="keys">
       <button type="button" class="round" id="t-prev" aria-label="Previous"><svg width="20" height="20"><use href="#i-prev"/></svg></button>
       <button type="button" class="round play" id="t-play" aria-label="Play"><svg width="22" height="22"><use id="t-play-icon" href="#i-play"/></svg></button>
@@ -121,7 +139,7 @@
     </div>
   </div>
   <div class="pair">
-    <button type="button" class="tile" id="t-ring"><svg width="20" height="20"><use href="#i-ring"/></svg>Ring my phone</button>
+    <button type="button" class="tile" id="t-ring"><svg width="20" height="20"><use href="#i-ring"/></svg><span id="t-ring-text">Ring my phone</span></button>
     <button type="button" class="tile" id="t-send"><svg width="20" height="20"><use href="#i-send"/></svg>Send a file</button>
   </div>
   <div class="card file" id="t-file" hidden>
@@ -133,5 +151,6 @@
 </section>
 <script src="popup.js"></script>
 <script src="tray.js"></script>
+<script src="camera.js"></script>
 </body>
 </html>

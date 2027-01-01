@@ -94,7 +94,8 @@ fun widgetMessage(button: WidgetButton, result: OnceResult, pc: String): String?
     OnceResult.NotPaired -> "Open Tether to pair"
     OnceResult.NoNetwork -> "No network"
     OnceResult.NoAway -> "Not on your home Wi-Fi, and no away address for $pc"
-    OnceResult.NotHome -> "Wake only works on your home Wi-Fi"
+    OnceResult.NotHome -> "Wake only works on your home Wi-Fi. Settings can add another computer for it."
+    OnceResult.NoHelper -> "Your other computer can't be reached. Is Tailscale on?"
     OnceResult.NoPermission -> "Open Tether to allow local network access"
     OnceResult.Forgotten -> "$pc no longer knows this phone"
     OnceResult.CannotDo -> "$pc can't do that"
@@ -108,6 +109,7 @@ fun widgetNote(button: WidgetButton, result: OnceResult): String? = when (result
     OnceResult.NoNetwork -> "No network"
     OnceResult.NoAway -> "Not at home"
     OnceResult.NotHome -> "Wake: home only"
+    OnceResult.NoHelper -> "Other PC: no answer"
     OnceResult.NoPermission -> "Open Tether"
     OnceResult.Forgotten -> "Pair again"
     OnceResult.CannotDo -> "PC can't do that"
@@ -118,6 +120,6 @@ fun widgetNote(button: WidgetButton, result: OnceResult): String? = when (result
 fun smallNote(button: WidgetButton, result: OnceResult): String? = when (result) {
     OnceResult.NotPaired -> "Pair first"
     OnceResult.CannotDo -> "Can't do that"
-    OnceResult.Unreachable -> "No answer"
+    OnceResult.Unreachable, OnceResult.NoHelper -> "No answer"
     else -> widgetNote(button, result)
 }

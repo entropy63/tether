@@ -1,0 +1,103 @@
+/* The camera: its group on the Phones page, and its line and view in the popup. Tokens from style.css. */
+.bar{width:1px;height:22px;background:var(--line);flex:none}
+/* One out of several, as .pick in style.css (that name is another thing in the popup). */
+.cam-pick{display:flex;flex-wrap:wrap}
+.cam-pick .bt{position:relative;display:grid;place-items:center}
+.cam-pick input{position:absolute;inset:0;opacity:0}
+.cam-pick .bt:has(:checked){background:var(--sel);color:var(--seltx);box-shadow:inset 0 0 0 1.5px var(--acc)}
+.cam-pick .bt:has(:focus-visible){outline:2px solid var(--acc);outline-offset:2px}
+@media (forced-colors:active){
+  .cam-pick .bt:has(:checked){outline:3px solid Highlight;outline-offset:-3px}
+  .cam-pick .bt:has(:checked:focus-visible){outline:6px double Highlight;outline-offset:-2px}
+}
+
+/* Settings */
+#cam .cam-pick{gap:6px}
+#cam .cam-pick .bt{padding:8px 11px}
+#cam .cam-lens .r{flex:0 1 auto;flex-wrap:wrap;justify-content:flex-end;gap:8px 11px}
+#cam .cam-lens .bar{margin:0 1px}
+#cam .cam-quality{flex-wrap:wrap;row-gap:10px}
+#cam .cam-quality>span,#cam .cam-quality>.say{flex:1 1 100%;margin:0}
+#cam .set>.fr,#cam-devices .fr{min-width:0}
+#cam .fr>span,#cam .fr>label{min-width:0;overflow-wrap:anywhere}
+#cam .fr small{text-wrap:pretty}
+#cam-devices,#cam-one{border-top:1px solid var(--line)}
+/* The whole row is the target. */
+#cam-devices .fr{position:relative;min-height:60px}
+#cam-devices label{display:flex;gap:14px;align-items:center}
+#cam-devices label::after{content:"";position:absolute;inset:0}
+#cam-devices label>span{min-width:0}
+#cam-devices .r{position:relative}
+#cam-devices input{appearance:none;width:20px;height:20px;border-radius:50%;border:2px solid var(--mu);flex:none}
+#cam-devices input:checked{border:6px solid var(--acc)}
+#cam .fr small.st{display:flex}
+@media (forced-colors:active){#cam-devices input:checked{border-color:Highlight}}
+#cam-remove:disabled{opacity:.42}
+
+/* The popup: its line */
+.cam-line{display:flex;width:100%;gap:12px;align-items:center;padding:9px 14px 9px 12px;border-radius:14px;text-align:left;font-size:13.5px;font-weight:600}
+.cam-line:hover{background:var(--raise)}
+.cam-line>svg{color:var(--mu)}
+.cam-badge{width:34px;height:34px;border-radius:10px;display:grid;place-items:center;flex:none;background:var(--sel);color:var(--seltx)}
+.cam-text{flex:1;min-width:0}
+.cam-text small{font-weight:450;overflow-wrap:anywhere}
+
+/* and its view */
+.cam-view .who .st{align-items:center;font-size:12px}
+.cam-view .who .st>span:not(.dot){min-width:0;overflow-wrap:anywhere}
+.cam-view .who bdi{font-weight:600}
+.cam-view .banner{margin:0;font-size:12.5px;line-height:1.4}
+.cam-devs{padding:6px}
+.cam-devs button{display:block;width:100%;padding:7px 10px;border-radius:9px;text-align:left;font-size:13.5px;font-weight:600;overflow-wrap:anywhere}
+.cam-devs button:hover{background:var(--raise)}
+.cam-devs small{display:block;margin-top:1px;font-size:12px;font-weight:450;color:var(--mu)}
+.cam-devs button[aria-pressed="true"]{background:var(--sel);color:var(--seltx)}
+.cam-devs button[aria-pressed="true"] small{color:inherit}
+
+/* What is on the picture is white on the dark window's colour in every theme, as on a song's. */
+.cam-picture{position:relative;flex:none;aspect-ratio:16/9;border-radius:14px;background:#0e1428;color:#fff}
+.cam-picture canvas{display:block;width:100%;height:100%;border-radius:inherit}
+.cam-picture.can{cursor:grab;touch-action:none}
+.cam-picture.held{cursor:grabbing}
+.cam-words{position:absolute;left:9px;bottom:9px;max-width:calc(100% - 18px);display:flex;gap:6px;align-items:center;padding:5px 11px;border-radius:14px;background:#0e1428e0;font-size:12px;font-weight:600;pointer-events:none}
+.cam-picture.can .cam-words{max-width:calc(100% - 84px)}
+.cam-words .cam-say{display:flex}
+.cam-words.keys{flex-wrap:wrap;gap:4px 9px;padding:5px 9px;border-radius:10px}
+.cam-caps{display:flex;flex-wrap:wrap;gap:4px 9px}
+.cam-caps>span{display:flex;gap:3px;align-items:center}
+/* The same dark keys in every theme. */
+.cam-caps .key{padding:1px 4px;font-size:11px;background:#1d2547;border-color:#4a568c;color:#fff}
+.cam-words.faded{opacity:0;transition:opacity .4s}
+@media (prefers-reduced-motion:reduce){.cam-words.faded{transition:none}}
+.cam-map{position:absolute;right:9px;bottom:9px;width:58px;height:33px;stroke:#fff;stroke-width:6;fill:#0e1428b8;pointer-events:none}
+.cam-map.upright{width:26px;height:44px}
+.cam-map .now{fill:#fff;stroke:none}
+#cv-middle{position:absolute;right:9px;top:9px;min-height:32px;padding:6px 8px;font-size:12px;background:#0e1428e0;color:#fff}
+#cv-middle:hover{background:#1d2547}
+#cv-middle:focus-visible{outline-color:#fff}
+
+.cam-view .volume{margin:0 4px;flex:none}
+.cam-view .volume .pct{width:38px;color:var(--tx);font-weight:650}
+.cam-view .round[aria-disabled="true"]{opacity:.42}
+.cam-view .round[aria-disabled="true"]:hover{background:none}
+.cam-choices{display:flex;flex-direction:column;gap:11px;padding:10px 14px 12px}
+.cam-choices p{font-size:12px;font-weight:650;color:var(--mu)}
+.cam-choices small{display:block;margin-top:8px;font-size:12px;line-height:1.35;color:var(--tx)}
+.cam-choices small:empty{display:none}
+/* One row over the whole width; with larger text they go on below. */
+.cam-row{display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin-top:6px}
+.cam-row .bar{height:20px;margin:0 3px}
+.cam-row .cam-pick{flex:1 1 auto;gap:4px}
+.cam-row .bt{flex:1 1 auto;min-height:32px;padding:6px 5px;font-size:12px}
+.cam-view .card>.fr{border-top:1px solid var(--line)}
+.cam-view .fr>span{min-width:0}
+.cam-view .cam-bad{color:var(--bad)}
+
+/* Large text: less beside each other, and the words lie over the rest until they fade. */
+#t-cam,.cam-picture{container-type:inline-size}
+@container (max-width:220px){
+  .cam-badge,.cam-map{display:none}
+  .cam-picture.can .cam-words{max-width:calc(100% - 18px)}
+  .cam-words{z-index:1;padding:5px 9px;background:#0e1428}
+  .cam-words.keys{max-width:calc(100% - 18px)}
+}

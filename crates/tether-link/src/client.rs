@@ -1,9 +1,10 @@
 //! The phone side of the link.
 
-use crate::screen::{self, Packet, ScreenAsk, ScreenInfo, ScreenNo};
+use crate::camera::{CameraNo, CameraReady, CameraStream, NoCamera};
+use crate::screen::{self, Packet, ScreenAsk, ScreenInfo, ScreenNo, ScreenSizes, MAX_SIZES};
 use std::io::{self, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4, TcpStream, ToSocketAddrs};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rustls::pki_types::ServerName;
 use rustls::{ClientConnection, StreamOwned};
@@ -11,12 +12,16 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::identity::{Fingerprint, Identity};
+use crate::pad::{PadFrame, PadReply, PadState, Parts, LEAVE, MOST_UNANSWERED, SILENCE};
 use crate::pairing::PairCode;
+use crate::server::Woken;
+use crate::song::{self, Picture, Pieces, Song, SongNow, PICTURE_PART};
 use crate::store::{clean_name, clean_text};
 use crate::timed::Timed;
 use crate::types::{
-    is_app_id, AppIcon, AppList, Battery, Blocked, Envelope, InputEvent, MediaAction, Mixer, PcInfo, PhoneMedia,
-    Refusal, Request, Response, State, Stats, WakeTarget, MAX_APP_ID, MAX_AWAY, MAX_MIXER_APPS,
+    is_app_id, AppIcon, AppList, Battery, Blocked, Envelope, InputEvent, InviteNo, InviteNow, MediaAction, Mixer,
+    PadAsk, PadNo, PcInfo, PhoneMedia, Refusal, Request, Response, State, Stats, WakeTarget, MAX_APP_ID, MAX_AWAY,
+    MAX_INVITE_WAIT_SECS, MAX_MIXER_APPS,
 };
 use crate::{discovery, frame, tls, Command, DISCOVERY_PORT, PROTOCOL};
 
@@ -33,6 +38,9 @@ impl Closer {
 const CONNECT_TIMEOUT: Duration = Duration::from_millis(1500);
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 const REPLY_TIMEOUT: Duration = Duration::from_secs(8);
+/// Longer for a monitor that takes the phone's shape or another size first: the graphics
+/// card's driver is slow to learn a new one.
+const SHAPE_TIMEOUT: Duration = Duration::from_secs(25);
 /// Pairing waits for a person at the PC, who has a minute.
 const PAIR_TIMEOUT: Duration = Duration::from_secs(75);
 const DISCOVERY_WAIT: Duration = Duration::from_millis(1500);
@@ -174,6 +182,162 @@ impl ScreenStream {
     /// Ends the stream from another thread.
     pub fn closer(&self) -> Option<Closer> {
         self.tls.sock.sock.try_clone().ok().map(Closer)
+    }
+}
+
+/// This phone as the PC's controller, once [`Session::pad`] has started it. Nothing here
+/// waits for the PC.
+pub struct PadStream {
+    tls: StreamOwned<ClientConnection, Timed>,
+    /// Of the last frame sent.
+    count: u32,
+    unanswered: u8,
+    /// When each of the unanswered frames went, by its count.
+    sent_at: [Instant; MOST_UNANSWERED as usize],
+    parts: Parts<{ PadReply::SIZE }>,
+    /// The newest answer.
+    last: PadReply,
+    delay: Duration,
+    left: bool,
+}
+
+/// What [`PadStream::send`] did, with the newest answer there is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PadSent {
+    /// `false`: too many are unanswered, so this one was not sent.
+    pub sent: bool,
+    pub large: u8,
+    pub small: u8,
+    /// As in [`PadReply`].
+    pub flags: u8,
+    pub unanswered: u8,
+    /// From sending the frame that was answered last to reading its answer, which happens
+    /// only when the next one is sent.
+    pub delay_us: u32,
+}
+
+impl PadStream {
+    fn new(tls: StreamOwned<ClientConnection, Timed>) -> io::Result<Self> {
+        tls.sock.sock.set_nodelay(true)?;
+        tls.sock.sock.set_nonblocking(true)?;
+        Ok(Self {
+            tls,
+            count: 0,
+            unanswered: 0,
+            sent_at: [Instant::now(); MOST_UNANSWERED as usize],
+            parts: Parts::new(),
+            last: PadReply::default(),
+            delay: Duration::ZERO,
+            left: false,
+        })
+    }
+
+    /// Send the whole controller. With [`MOST_UNANSWERED`] messages unanswered it sends
+    /// nothing and says so.
+    pub fn send(&mut self, state: &PadState) -> Result<PadSent, LinkError> {
+        self.answers()?;
+        let sent = self.unanswered < MOST_UNANSWERED;
+        if sent {
+            let count = self.count.wrapping_add(1);
+            self.write(&PadFrame { count, state: *state }.to_bytes())?;
+            self.count = count;
+            self.sent_at[count as usize % self.sent_at.len()] = Instant::now();
+            self.unanswered += 1;
+            self.left |= state.buttons & LEAVE != 0;
+        } else {
+            self.flush()?;
+        }
+        Ok(PadSent {
+            sent,
+            large: self.last.large,
+            small: self.last.small,
+            flags: self.last.flags,
+            unanswered: self.unanswered,
+            delay_us: self.delay.as_micros().try_into().unwrap_or(u32::MAX),
+        })
+    }
+
+    /// Take in the answers that have arrived; how many are still to come.
+    pub fn answers(&mut self) -> Result<u8, LinkError> {
+        let now = Instant::now();
+        loop {
+            // Also what came together with the answer to the request.
+            while let Some(bytes) = self.parts.next(&mut self.tls.conn.reader()).map_err(|_| LinkError::Unreachable)? {
+                let reply = PadReply::from_bytes(&bytes);
+                if self.unanswered == 0 || reply.count != self.oldest() {
+                    return Err(LinkError::Protocol);
+                }
+                self.delay = now.saturating_duration_since(self.sent_at[reply.count as usize % self.sent_at.len()]);
+                self.unanswered -= 1;
+                self.last = reply;
+            }
+            match self.tls.conn.read_tls(&mut self.tls.sock.sock) {
+                Ok(0) => return Err(LinkError::Unreachable),
+                Ok(_) => {
+                    self.tls.conn.process_new_packets().map_err(|_| LinkError::Protocol)?;
+                }
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                Err(_) => return Err(LinkError::Unreachable),
+            }
+        }
+        // The network may be gone without a word.
+        let waiting = self.sent_at[self.oldest() as usize % self.sent_at.len()];
+        if self.unanswered > 0 && now.saturating_duration_since(waiting) >= SILENCE {
+            return Err(LinkError::Unreachable);
+        }
+        Ok(self.unanswered)
+    }
+
+    /// The count of the frame whose answer comes next.
+    fn oldest(&self) -> u32 {
+        self.count.wrapping_sub(u32::from(self.unanswered)).wrapping_add(1)
+    }
+
+    fn write(&mut self, bytes: &[u8]) -> Result<(), LinkError> {
+        self.tls.conn.writer().write_all(bytes).map_err(|_| LinkError::Unreachable)?;
+        self.flush()
+    }
+
+    /// What the socket does not take now goes with the next frame.
+    fn flush(&mut self) -> Result<(), LinkError> {
+        while self.tls.conn.wants_write() {
+            match self.tls.conn.write_tls(&mut self.tls.sock.sock) {
+                Ok(_) => {}
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                Err(_) => return Err(LinkError::Unreachable),
+            }
+        }
+        Ok(())
+    }
+
+    /// The last word was "the page is closed".
+    pub fn left(&self) -> bool {
+        self.left
+    }
+
+    /// For tests of what the PC takes: any bytes, however they are cut.
+    #[doc(hidden)]
+    pub fn send_raw(&mut self, bytes: &[u8]) -> Result<(), LinkError> {
+        self.write(bytes)
+    }
+}
+
+/// How long a closed page waits for the PC to have heard so.
+const GOODBYE: Duration = Duration::from_millis(300);
+
+impl Drop for PadStream {
+    fn drop(&mut self) {
+        if !self.left {
+            return;
+        }
+        // Closing a socket with unread answers in it makes the other side forget what it has
+        // not read yet, which would be "the page is closed". So the rest is read first.
+        let _ = self.flush();
+        if self.tls.sock.sock.set_nonblocking(false).is_ok() {
+            self.tls.sock.leave(GOODBYE);
+        }
     }
 }
 
@@ -337,6 +501,42 @@ impl Session {
         }
     }
 
+    /// A code to add another device with, and for how many seconds it works. It ends with
+    /// this session. Only to a PC whose [`State::invite`] is `Some(true)`.
+    pub fn invite(&mut self) -> Result<Result<(PairCode, u64), InviteNo>, LinkError> {
+        match self.request(Request::Invite)? {
+            Response::Invite { code, secs } => Ok(Ok((PairCode::parse(&code).ok_or(LinkError::Protocol)?, secs))),
+            Response::NoInvite { why } => Ok(Err(why)),
+            _ => Err(LinkError::Protocol),
+        }
+    }
+
+    /// How that code stands, as soon as a device has shown it or it is over, or after `secs`.
+    pub fn invite_wait(&mut self, secs: u32) -> Result<InviteNow, LinkError> {
+        let secs = secs.min(MAX_INVITE_WAIT_SECS);
+        self.invite_now(Request::InviteWait { secs }, Duration::from_secs(u64::from(secs)))
+    }
+
+    /// Let the device of question `id` in, or not.
+    pub fn invite_answer(&mut self, id: u64, allow: bool) -> Result<InviteNow, LinkError> {
+        self.invite_now(Request::InviteAnswer { id, allow }, Duration::ZERO)
+    }
+
+    fn invite_now(&mut self, request: Request, wait: Duration) -> Result<InviteNow, LinkError> {
+        // What a device calls itself went through the PC, and is made fit to show here too.
+        let fit = |now| match now {
+            InviteNow::Asks { id, name, becomes, secs } => {
+                InviteNow::Asks { id, name: clean_name(&name), becomes: becomes.map(|b| clean_name(&b)), secs }
+            }
+            InviteNow::Added { name } => InviteNow::Added { name: clean_name(&name) },
+            now => now,
+        };
+        match self.request_within(request, REPLY_TIMEOUT + wait)? {
+            Response::InviteNow { now } => Ok(fit(now)),
+            _ => Err(LinkError::Protocol),
+        }
+    }
+
     pub fn input(&mut self, events: Vec<InputEvent>) -> Result<Option<Blocked>, LinkError> {
         match self.request(Request::Input { events })? {
             Response::Input { blocked } => Ok(blocked),
@@ -354,7 +554,7 @@ impl Session {
     /// Wait up to `secs` seconds for the PC to call this phone.
     pub fn wait(&mut self, secs: u32, seen: u64) -> Result<Option<u64>, LinkError> {
         let limit = REPLY_TIMEOUT + Duration::from_secs(u64::from(secs));
-        match self.request_within(Request::Wait { secs, seen, paused: None }, limit)? {
+        match self.request_within(Request::Wait { secs, seen, paused: None, camera: None }, limit)? {
             Response::Wait { ring, .. } => Ok(ring),
             _ => Err(LinkError::Protocol),
         }
@@ -370,8 +570,51 @@ impl Session {
         paused: bool,
     ) -> Result<(Option<u64>, Option<bool>), LinkError> {
         let limit = REPLY_TIMEOUT + Duration::from_secs(u64::from(secs));
-        match self.request_within(Request::Wait { secs, seen, paused: Some(paused) }, limit)? {
-            Response::Wait { ring, paused } => Ok((ring, paused)),
+        match self.request_within(Request::Wait { secs, seen, paused: Some(paused), camera: None }, limit)? {
+            Response::Wait { ring, paused, .. } => Ok((ring, paused)),
+            _ => Err(LinkError::Protocol),
+        }
+    }
+
+    /// Wait up to `secs` seconds for everything the PC calls a phone for. `paused` as in
+    /// [`Session::wait_watching`]; `camera` only when its state has a `camera`, and then the
+    /// answer tells a call other than the one that was `seen`, or its end.
+    pub fn wait_all(
+        &mut self,
+        secs: u32,
+        seen: u64,
+        paused: Option<bool>,
+        camera: Option<CameraReady>,
+    ) -> Result<Woken, LinkError> {
+        let limit = REPLY_TIMEOUT + Duration::from_secs(u64::from(secs));
+        match self.request_within(Request::Wait { secs, seen, paused, camera }, limit)? {
+            Response::Wait { ring, paused, camera } => Ok(Woken { ring, paused, camera: camera.map(|c| c.fit()) }),
+            _ => Err(LinkError::Protocol),
+        }
+    }
+
+    /// Be the PC's camera for call `call`. This session then carries the video and nothing
+    /// else.
+    pub fn camera(mut self, call: u64) -> Result<Result<CameraStream, NoCamera>, LinkError> {
+        match self.request(Request::Camera { call })? {
+            Response::Camera { info } if info.is_valid() => Ok(Ok(CameraStream::new(self.tls, info))),
+            Response::NoCamera { why } => Ok(Err(why)),
+            _ => Err(LinkError::Protocol),
+        }
+    }
+
+    /// The person chose the front or the back camera on the phone. How it is then.
+    pub fn camera_side(&mut self, front: bool) -> Result<State, LinkError> {
+        match self.request(Request::CameraSide { front })? {
+            Response::State { state } => Ok(state),
+            _ => Err(LinkError::Protocol),
+        }
+    }
+
+    /// There is no video for call `call`.
+    pub fn camera_no(&mut self, call: u64, why: CameraNo) -> Result<(), LinkError> {
+        match self.request(Request::CameraNo { call, why })? {
+            Response::Noted => Ok(()),
             _ => Err(LinkError::Protocol),
         }
     }
@@ -385,9 +628,61 @@ impl Session {
     /// As [`Self::media_report`], with the battery: also send this when only the
     /// battery changed.
     pub fn report(&mut self, media: PhoneMedia, battery: Option<Battery>) -> Result<(), LinkError> {
-        match self.request(Request::MediaReport { media, battery })? {
+        self.report_song(media, battery, None)
+    }
+
+    /// As [`Self::report`], with what plays: also send this when only the song changed.
+    pub fn report_song(
+        &mut self,
+        media: PhoneMedia,
+        battery: Option<Battery>,
+        song: Option<Song>,
+    ) -> Result<(), LinkError> {
+        match self.request(Request::MediaReport { media, battery, song: song.and_then(Song::clean) })? {
             Response::Media { .. } => Ok(()),
             _ => Err(LinkError::Protocol),
+        }
+    }
+
+    /// Give the PC the picture of the song it was told. Only when it has asked for it
+    /// ([`MediaAction::SongPicture`]).
+    pub fn phone_picture(&mut self, picture: &Picture) -> Result<(), LinkError> {
+        let mut from = 0;
+        while let Some(part) = picture.part(from) {
+            from += PICTURE_PART as u32;
+            match self.request(Request::PhonePicture { part })? {
+                Response::Media { .. } => {}
+                _ => return Err(LinkError::Protocol),
+            }
+        }
+        Ok(())
+    }
+
+    /// What the PC plays, once that is not what `seen` stands for (0: now). `None` after
+    /// `secs` seconds without a change. Only when its state says `song`. The text is made
+    /// fit to show.
+    pub fn song_wait(&mut self, secs: u32, seen: u64) -> Result<Option<SongNow>, LinkError> {
+        let limit = REPLY_TIMEOUT + Duration::from_secs(u64::from(secs));
+        match self.request_within(Request::SongWait { secs, seen }, limit)? {
+            Response::Song { now } => Ok(now.map(|now| SongNow { song: now.song.and_then(Song::clean), ..now })),
+            _ => Err(LinkError::Protocol),
+        }
+    }
+
+    /// The picture of that song; `None` when the PC has it no more.
+    pub fn song_picture(&mut self, id: &str) -> Result<Option<Picture>, LinkError> {
+        let (mut parts, mut from) = (song::Parts::default(), 0);
+        loop {
+            let part = match self.request(Request::SongPicture { id: id.into(), from })? {
+                Response::SongPicture { part } => part,
+                _ => return Err(LinkError::Protocol),
+            };
+            let Some(part) = part.filter(|p| p.id == id && p.from == from) else { return Ok(None) };
+            match parts.add(&part) {
+                Pieces::More(next) => from = next,
+                Pieces::Whole(picture) => return Ok(Some(picture)),
+                Pieces::Bad => return Ok(None),
+            }
         }
     }
 
@@ -449,12 +744,35 @@ impl Session {
         }
     }
 
+    /// The sizes one of the PC's screens can be given, the biggest first. Only when its state
+    /// says `pc_size`.
+    pub fn screen_sizes(&mut self, screen: Option<u32>) -> Result<ScreenSizes, LinkError> {
+        match self.request(Request::ScreenSizes { screen })? {
+            Response::ScreenSizes { mut list } => {
+                list.sizes.truncate(MAX_SIZES);
+                Ok(list)
+            }
+            _ => Err(LinkError::Protocol),
+        }
+    }
+
     /// Watch the PC's screen. This session then carries the video and nothing else.
     /// Only when its state says the screen may be watched.
     pub fn watch(mut self, ask: ScreenAsk) -> Result<Result<ScreenStream, ScreenNo>, LinkError> {
-        match self.request(Request::Screen { ask })? {
+        let limit = if ask.shape.is_some() || ask.size.is_some() { SHAPE_TIMEOUT } else { REPLY_TIMEOUT };
+        match self.request_within(Request::Screen { ask }, limit)? {
             Response::Screen { info } => Ok(Ok(ScreenStream { tls: self.tls, info })),
             Response::NoScreen { why } => Ok(Err(why)),
+            _ => Err(LinkError::Protocol),
+        }
+    }
+
+    /// Be the controller for the PC's games. This session then carries that and nothing
+    /// else. Only when its state says `gamepad`.
+    pub fn pad(mut self, ask: PadAsk) -> Result<Result<PadStream, PadNo>, LinkError> {
+        match self.request(Request::Pad { ask })? {
+            Response::Pad => PadStream::new(self.tls).map(Ok).map_err(|_| LinkError::Unreachable),
+            Response::NoPad { why } => Ok(Err(why)),
             _ => Err(LinkError::Protocol),
         }
     }

@@ -7,12 +7,36 @@
 //! every command to `<folder>/commands.log` and every report of the phone's sound to
 //! `<folder>/media.log`. It asks each phone's media to do three things, once.
 //!
+//! It plays one of two made-up songs with a picture each; Next, Previous and Play do what they
+//! say. Of the phone's own song it writes to `<folder>/songs.log` only how long its words are,
+//! and it asks for each picture once.
+//!
 //! It lists made-up apps with made-up icons. Three of them cannot be opened: "Locked App"
 //! answers as a locked PC, "Removed App" as one that is gone, "Broken App" as Windows
 //! saying no. "Plain App" has no icon.
 //!
 //! Its two screens show bands of colour that move up, in every size the phone may ask for.
 //! The mouse and the keyboard are taken and do nothing.
+//!
+//! Its gamepad shakes the phone while A is held, harder the further the right trigger is
+//! pulled. Whenever other buttons are held it writes the whole pad to `<folder>/pad.log`.
+//! While there is a file `<folder>/locked` it says that the PC is locked, and with a reason such
+//! as `no_driver` in `<folder>/pad-no` it refuses.
+//!
+//! It can want the phone's camera (`docs/camera.md`) and is steered with files in the folder:
+//! while there is `camera-call` an app holds the camera, with pictures of 720 lines or of as
+//! many as the file says; while there is `camera-off` the switch on the PC is off, and with
+//! `camera-none` this PC has no such thing. These are done once, and vanish: `camera-key` asks
+//! for a picture that stands on its own, `camera-flip` for the other side, `camera-lens` for
+//! the lens with the id in the file, `camera-quality` for so many lines from the lens in use,
+//! `camera-view` for its zoom and place ("250 -1000 0"), and `camera-auto` lets the phone
+//! change the lens by itself, or no more if there is a 0 in it.
+//! What comes is written to `<folder>/camera.log`, a line each: `open <call> <lens> <lines>`,
+//! `look <turn> <front> <warm>`, `picture <key> <bytes>`, `end <why>`, `closed`, and
+//! `no <call> <why>`.
+//!
+//! A paired phone can add another device. Only one code is open at a time, so while there is a
+//! file `<folder>/no-code` it shows none of its own.
 
 use std::io::Write;
 use std::net::Ipv4Addr;
@@ -21,24 +45,81 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use tether_link::screen::{self, Packet, Screen, ScreenAsk, ScreenInfo, ScreenNo, ScreenSource};
-use tether_link::server::{Handler, Server, ServerOptions};
+use tether_link::camera::{CameraInfo, CameraNo, CameraSink, NoCamera};
+use tether_link::pad::{PadReply, PadSeat, PadState, LOCKED};
+use tether_link::screen::{
+    self, ListedSize, Packet, Screen, ScreenAsk, ScreenInfo, ScreenNo, ScreenSizes, ScreenSource, ShapeNow,
+};
+use tether_link::server::{Handler, Paired, Server, ServerOptions, WaitAsk, Woken};
+use tether_link::song::{Picture, Song, SongNow};
 use tether_link::types::AudioOutput;
 use tether_link::types::{
-    AppEntry, AppIcon, AppList, Blocked, DiskStats, GpuStats, InputEvent, MediaAction, Mic, Mixer, MixerApp,
-    PhoneMedia, Stats, TvSettings, TvSound, Usage,
+    AppEntry, AppIcon, AppList, Blocked, DiskStats, GpuStats, InputEvent, MediaAction, Mic, Mixer, MixerApp, PadAsk,
+    PadNo, PhoneMedia, Stats, TvSettings, TvSound, Usage,
 };
 use tether_link::Fingerprint;
 use tether_link::{Command, CommandError, Identity, PhoneStore, Projection, State, WakeTarget};
 
 #[path = "fake-pc-screen/bands.rs"]
 mod bands;
+// The tests use more of it.
+#[allow(dead_code)]
+#[path = "fake-pc-camera/camera.rs"]
+mod camera;
 
 struct Fake {
+    address: Ipv4Addr,
     state: Mutex<State>,
     log: PathBuf,
     asked: AtomicBool,
     mixer: Mutex<Mixer>,
+    music: Mutex<Music>,
+    /// The phone's picture is wanted.
+    picture: AtomicBool,
+    camera: Arc<camera::Camera>,
+}
+
+/// What the pretend PC plays.
+struct Music {
+    rev: u64,
+    second: bool,
+    playing: bool,
+    /// Where it was, and when.
+    at: (u64, Instant),
+}
+
+const COVERS: [&[u8]; 2] = [include_bytes!("fake-pc-song/ferry.jpg"), include_bytes!("fake-pc-song/hills.jpg")];
+
+impl Music {
+    fn picture(&self) -> Option<Picture> {
+        Picture::new(COVERS[usize::from(self.second)])
+    }
+    fn position(&self) -> u64 {
+        self.at.0 + if self.playing { self.at.1.elapsed().as_millis() as u64 } else { 0 }
+    }
+    fn song(&self) -> Song {
+        let (title, artist, app, length) = if self.second {
+            ("Clay Hills", "Orla and the Lanterns", "Browser", 242_000)
+        } else {
+            ("Evening Ferry", "The Paper Boats", "Music", 228_000)
+        };
+        Song {
+            title: title.into(),
+            artist: artist.into(),
+            app: app.into(),
+            playing: self.playing,
+            position_ms: Some(self.position() % length),
+            length_ms: Some(length),
+            speed: 100,
+            next: true,
+            previous: true,
+            picture: self.picture().map(|p| p.id().into()),
+        }
+    }
+    fn change(&mut self, playing: bool, second: bool) {
+        let at = if second == self.second { self.position() } else { 0 };
+        *self = Music { rev: self.rev + 1, second, playing, at: (at, Instant::now()) };
+    }
 }
 
 /// Two apps to show in the mixer. The list's number is past what Java's `long` counts
@@ -141,7 +222,51 @@ impl ScreenSource for Bands {
     }
 }
 
+/// A controller no game sees.
+struct Pretend {
+    log: PathBuf,
+    last: PadState,
+}
+
+impl Pretend {
+    fn note(&self, what: std::fmt::Arguments) {
+        if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(&self.log) {
+            let _ = writeln!(file, "{what}");
+        }
+    }
+}
+
+impl PadSeat for Pretend {
+    fn set(&mut self, state: &PadState) -> Result<PadReply, PadNo> {
+        const A: u16 = 0x1000;
+        if state.buttons != self.last.buttons {
+            self.note(format_args!("{state:?}"));
+        }
+        self.last = *state;
+        let large = if state.buttons & A == 0 { 0 } else { 80 + state.rt / 2 };
+        let flags = if self.log.with_file_name("locked").exists() { LOCKED } else { 0 };
+        Ok(PadReply { large, small: large / 2, flags, ..PadReply::default() })
+    }
+
+    fn quiet(&mut self) -> Result<bool, PadNo> {
+        self.last = PadState::default();
+        self.note(format_args!("silent"));
+        Ok(true)
+    }
+
+    fn leave(self: Box<Self>) {
+        self.note(format_args!("left"));
+    }
+}
+
 impl Fake {
+    fn note_song(&self, what: std::fmt::Arguments) {
+        let file = std::fs::OpenOptions::new().create(true).append(true).open(self.log.with_file_name("songs.log"));
+        if let Ok(mut file) = file {
+            let _ = writeln!(file, "{what}");
+        }
+    }
+
     fn change_app(&self, id: &str, change: impl FnOnce(&mut MixerApp)) -> Result<(), CommandError> {
         let mut mixer = self.mixer.lock().unwrap();
         change(mixer.apps.iter_mut().find(|a| a.id == id).ok_or(CommandError::Invalid)?);
@@ -180,7 +305,33 @@ impl Handler for Fake {
     }
 
     fn state(&self) -> State {
-        self.state.lock().unwrap().clone()
+        let camera = self.camera.state().filter(|_| !self.log.with_file_name("camera-none").exists());
+        State { camera, ..self.state.lock().unwrap().clone() }
+    }
+
+    /// It calls a phone for its camera and for nothing else.
+    fn wait_all(&self, phone: Fingerprint, ask: &WaitAsk, timeout: Duration, gone: &dyn Fn() -> bool) -> Option<Woken> {
+        ask.camera.as_ref().map(|_| self.camera.wait(phone, ask, timeout, gone))
+    }
+
+    fn camera(&self, phone: Fingerprint, call: u64) -> Result<(CameraInfo, Box<dyn CameraSink>), NoCamera> {
+        self.camera.open(phone, call)
+    }
+
+    fn camera_front(&self, phone: Fingerprint) -> Option<bool> {
+        self.camera.front(phone)
+    }
+
+    fn camera_side(&self, phone: Fingerprint, front: bool) {
+        self.camera.side(phone, front);
+    }
+
+    fn camera_chosen(&self, phone: Fingerprint) -> Option<Fingerprint> {
+        self.camera.chosen_for(phone)
+    }
+
+    fn camera_no(&self, _phone: Fingerprint, call: u64, why: CameraNo) {
+        self.camera.no(call, why);
     }
 
     fn input(
@@ -202,8 +353,23 @@ impl Handler for Fake {
             width: height * 16 / 9,
             height,
             fps: ask.fps,
+            shape: ask.size.map(|_| ShapeNow::Matched),
+            trial_left: None,
         };
         Ok(Box::new(Bands { info, on_the_way: 0, n: 0, next: Instant::now() }))
+    }
+
+    fn screen_sizes(&self, _phone: Fingerprint, _screen: Option<u32>) -> Option<ScreenSizes> {
+        let size = |width, height| ListedSize { width, height, rate: 60, saved: width == 2560, own: width == 2560 };
+        let sizes = vec![size(2560, 1440), size(1920, 1200), size(1920, 1080), size(1280, 720)];
+        Some(ScreenSizes { sizes, why: None })
+    }
+
+    fn pad(&self, _: Fingerprint, _: u64, _: &PadAsk, _: Paired) -> Result<Box<dyn PadSeat>, PadNo> {
+        if let Ok(why) = std::fs::read_to_string(self.log.with_file_name("pad-no")) {
+            return Err(serde_json::from_value(why.trim().into()).unwrap_or(PadNo::Failed));
+        }
+        Ok(Box::new(Pretend { log: self.log.with_file_name("pad.log"), last: PadState::default() }))
     }
 
     fn run(&self, command: &Command) -> Result<(), CommandError> {
@@ -255,9 +421,57 @@ impl Handler for Fake {
                     _ => {}
                 }
             }
+            Command::PlayPause | Command::NextTrack | Command::PreviousTrack => {
+                let mut music = self.music.lock().unwrap();
+                let (playing, second) = (music.playing, music.second);
+                match command {
+                    Command::PlayPause => music.change(!playing, second),
+                    _ => music.change(playing, !second),
+                }
+            }
             _ => {}
         }
         Ok(())
+    }
+
+    fn song_wait(
+        &self,
+        _phone: Fingerprint,
+        seen: u64,
+        timeout: Duration,
+        gone: &dyn Fn() -> bool,
+    ) -> Option<Option<SongNow>> {
+        let end = Instant::now() + timeout;
+        loop {
+            let music = self.music.lock().unwrap();
+            if music.rev != seen {
+                return Some(Some(SongNow { rev: music.rev, song: Some(music.song()) }));
+            }
+            drop(music);
+            if gone() || Instant::now() >= end {
+                return Some(None);
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    fn song_picture(&self, _phone: Fingerprint, id: &str) -> Option<Picture> {
+        self.music.lock().unwrap().picture().filter(|p| p.id() == id)
+    }
+
+    fn phone_song(&self, _phone: Fingerprint, song: Option<Song>) {
+        match song {
+            Some(s) => {
+                let (title, artist) = (s.title.chars().count(), s.artist.chars().count());
+                self.note_song(format_args!("song {title} {artist} {} {}", s.playing, s.picture.is_some()));
+                self.picture.store(s.picture.is_some(), Ordering::SeqCst);
+            }
+            None => self.note_song(format_args!("none")),
+        }
+    }
+
+    fn phone_picture(&self, _phone: Fingerprint, picture: Picture) {
+        self.note_song(format_args!("picture {}", picture.jpeg().len()));
     }
 
     fn mixer_wait(
@@ -303,6 +517,9 @@ impl Handler for Fake {
         if self.asked.swap(true, Ordering::SeqCst) {
             let end = std::time::Instant::now() + timeout;
             while std::time::Instant::now() < end {
+                if self.picture.swap(false, Ordering::SeqCst) {
+                    return Some(vec![MediaAction::SongPicture]);
+                }
                 if gone() {
                     let file = std::fs::OpenOptions::new().append(true).open(self.log.with_file_name("media.log"));
                     if let Ok(mut file) = file {
@@ -323,6 +540,12 @@ impl Handler for Fake {
 
     fn approve_pairing(&self, _name: &str) -> bool {
         true
+    }
+    fn may_invite(&self) -> bool {
+        true
+    }
+    fn invite_addresses(&self) -> Vec<Ipv4Addr> {
+        vec![self.address]
     }
     fn pc_name(&self) -> String {
         "Test-PC".into()
@@ -374,18 +597,47 @@ fn main() {
         }],
         mic: Some(Mic { volume: 70, muted: false }),
         apps: true,
+        match_shape: None,
+        pc_size: Some(true),
+        gamepad: true,
+        admin_windows: std::env::args().any(|a| a == "--admin"),
+        // The server fills this in.
+        invite: None,
+        song: true,
+        // As the files in the folder say.
+        camera: None,
+        // The server fills these in.
+        camera_chosen: None,
+        camera_front: None,
     };
+    let log = folder.join("camera.log");
+    let camera = camera::Camera::new(move |line| {
+        if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(&log) {
+            let _ = writeln!(file, "{line}");
+        }
+    });
+    let (steered, mut files) = (camera.clone(), camera::Files::new(&folder));
+    std::thread::spawn(move || loop {
+        files.look(&steered);
+        std::thread::sleep(Duration::from_millis(50));
+    });
     let handler = Arc::new(Fake {
+        address,
         state: Mutex::new(state),
         log: folder.join("commands.log"),
         asked: AtomicBool::new(false),
         mixer: Mutex::new(apps()),
+        music: Mutex::new(Music { rev: u64::MAX / 2 + 5, second: false, playing: true, at: (84_000, Instant::now()) }),
+        picture: AtomicBool::new(false),
+        camera,
     });
     let store = Arc::new(Mutex::new(PhoneStore::load(folder.join("phones.json"))));
     let identity = Identity::generate().expect("identity");
     let server = Server::start(ServerOptions::default(), &identity, store, handler).expect("server");
     loop {
-        if server.pairing_remaining().is_none() {
+        if folder.join("no-code").exists() {
+            server.close_pairing();
+        } else if server.pairing_remaining().is_none() {
             let code = server.open_pairing(vec![address]).expect("code");
             std::fs::write(folder.join("qr.txt"), code.to_text()).expect("qr.txt");
         }

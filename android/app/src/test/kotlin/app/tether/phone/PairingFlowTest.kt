@@ -62,7 +62,7 @@ class PairingFlowTest {
         compose.onNodeWithText("Pair with Office-PC?").assertExists()
         assertEquals(emptyList<String>(), sent)
         compose.onNodeWithTag("confirm").performClick()
-        compose.onNodeWithText("Now press Allow on the PC.").assertExists()
+        compose.onNodeWithText("Now press Allow where the code is shown.").assertExists()
         compose.onNodeWithText("Office-PC").assertExists()
         assertEquals(listOf(code), sent)
         answer.complete(Answer.Ok(Unit))
@@ -104,6 +104,6 @@ class PairingFlowTest {
         compose.onNodeWithTag("confirm").performClick()
         answer.complete(Answer.Error(LinkCode.Declined))
         compose.waitForIdle()
-        compose.onNodeWithText("The PC did not allow this phone", substring = true).assertExists()
+        compose.onNodeWithText("This phone was not allowed", substring = true).assertExists()
     }
 }

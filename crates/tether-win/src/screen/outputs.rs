@@ -8,8 +8,8 @@ use windows::Win32::Devices::Display::{
     DISPLAYCONFIG_SOURCE_DEVICE_NAME, DISPLAYCONFIG_TARGET_DEVICE_NAME, QDC_ONLY_ACTIVE_PATHS,
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_MODE_ROTATION;
-use windows::Win32::Graphics::Gdi::HMONITOR;
 use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIAdapter1, IDXGIFactory1, IDXGIOutput1};
+use windows::Win32::Graphics::Gdi::HMONITOR;
 
 pub(super) struct Output {
     pub adapter: IDXGIAdapter1,
@@ -47,8 +47,14 @@ fn monitor_names() -> Vec<(String, String)> {
         }
         let mut path = vec![DISPLAYCONFIG_PATH_INFO::default(); paths as usize];
         let mut mode = vec![DISPLAYCONFIG_MODE_INFO::default(); modes as usize];
-        let got =
-            QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &mut paths, path.as_mut_ptr(), &mut modes, mode.as_mut_ptr(), None);
+        let got = QueryDisplayConfig(
+            QDC_ONLY_ACTIVE_PATHS,
+            &mut paths,
+            path.as_mut_ptr(),
+            &mut modes,
+            mode.as_mut_ptr(),
+            None,
+        );
         if got.0 != 0 {
             return names;
         }
@@ -71,7 +77,8 @@ fn monitor_names() -> Vec<(String, String)> {
                 },
                 ..Default::default()
             };
-            if DisplayConfigGetDeviceInfo(&mut source.header) == 0 && DisplayConfigGetDeviceInfo(&mut target.header) == 0
+            if DisplayConfigGetDeviceInfo(&mut source.header) == 0
+                && DisplayConfigGetDeviceInfo(&mut target.header) == 0
             {
                 names.push((text(&source.viewGdiDeviceName), text(&target.monitorFriendlyDeviceName)));
             }

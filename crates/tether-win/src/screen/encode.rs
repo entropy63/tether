@@ -205,9 +205,9 @@ impl Encoder {
         }
         // SAFETY: Windows' own H.264 encoder.
         let own = unsafe { CoCreateInstance::<_, IMFTransform>(&CMSH264EncoderMFT, None, CLSCTX_INPROC_SERVER) };
-        let set_up = own.map_err(|e| ("CoCreateInstance", e)).and_then(|t| {
-            Self::set_up(t, "Windows H.264".into(), false, device, context, width, height, fps, bitrate)
-        });
+        let set_up = own
+            .map_err(|e| ("CoCreateInstance", e))
+            .and_then(|t| Self::set_up(t, "Windows H.264".into(), false, device, context, width, height, fps, bitrate));
         match set_up {
             Ok(e) => Ok(e),
             Err((call, e)) => {
@@ -510,4 +510,138 @@ impl Encoder {
 /// Whether an Annex B picture starts with the stream's settings (SPS, type 7).
 fn has_header(data: &[u8]) -> bool {
     data.windows(4).take(64).any(|w| w[..3] == [0, 0, 1] && w[3] & 0x1f == 7)
+}
+
+#[cfg(test)]
+mod tests {
+    use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP};
+    use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_NV12, DXGI_SAMPLE_DESC};
+
+    use super::*;
+
+    /// The size an H.264 stream says its pictures have, from its settings (SPS).
+    fn told_size(data: &[u8]) -> Option<(u32, u32)> {
+        let at = data.windows(4).position(|w| w[..3] == [0, 0, 1] && w[3] & 0x1f == 7)? + 4;
+        let mut bytes: Vec<u8> = Vec::new();
+        for &b in data[at..].iter().take(64) {
+            // A 3 after two zeros is only there to tell them from a start.
+            if !(b == 3 && bytes.ends_with(&[0, 0])) {
+                bytes.push(b);
+            }
+        }
+        let profile = bytes[0];
+        let mut next = 24;
+        let mut bit = || {
+            next += 1;
+            u32::from(bytes[(next - 1) / 8] >> (7 - (next - 1) % 8) & 1)
+        };
+        let mut number = |bits: Option<u32>| {
+            let zeros = bits.unwrap_or_else(|| (0..).take_while(|_| bit() == 0).count() as u32);
+            let rest = (0..zeros).fold(0, |n, _| n << 1 | bit());
+            if bits.is_some() {
+                rest
+            } else {
+                (1 << zeros) - 1 + rest
+            }
+        };
+        assert!([66, 77].contains(&profile), "profile {profile}: this reads only the plain ones");
+        number(None);
+        number(None);
+        match number(None) {
+            0 => _ = number(None),
+            1 => return None,
+            _ => {}
+        }
+        number(None);
+        number(Some(1));
+        let (across, down, whole) = (number(None) + 1, number(None) + 1, number(Some(1)));
+        if whole == 0 {
+            number(Some(1));
+        }
+        number(Some(1));
+        let cut = if number(Some(1)) == 1 { [0; 4].map(|_| number(None)) } else { [0; 4] };
+        let down = down * 16 * (2 - whole);
+        Some((across * 16 - 2 * (cut[0] + cut[1]), down - 2 * (2 - whole) * (cut[2] + cut[3])))
+    }
+
+    /// The shape of a wide phone, which no monitor has: no encoder may refuse it, or give
+    /// it back in another size. Nothing of the screen is looked at.
+    #[test]
+    fn pictures_in_a_phones_shape_are_encoded_in_their_own_size() {
+        const SIZE: (u32, u32) = (2314, 1080);
+        // SAFETY: as in the app: complete descriptions, and results that are checked.
+        unsafe {
+            if MFStartup(MF_VERSION, MFSTARTUP_LITE).is_err() {
+                println!("not tried: no Media Foundation here");
+                return;
+            }
+            let mut tried = 0;
+            for which in [Which::Card, Which::Windows] {
+                let (mut device, mut context) = (None, None);
+                // Without a graphics card, Windows can play one.
+                let video = D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT;
+                for (driver, flags) in
+                    [(D3D_DRIVER_TYPE_HARDWARE, video), (D3D_DRIVER_TYPE_WARP, D3D11_CREATE_DEVICE_BGRA_SUPPORT)]
+                {
+                    let made = D3D11CreateDevice(
+                        None,
+                        driver,
+                        Default::default(),
+                        flags,
+                        None,
+                        D3D11_SDK_VERSION,
+                        Some(&mut device),
+                        None,
+                        Some(&mut context),
+                    );
+                    if made.is_ok() {
+                        break;
+                    }
+                }
+                let (Some(device), Some(context)) = (device, context) else { continue };
+                if let Ok(threads) = device.cast::<windows::Win32::Graphics::Direct3D10::ID3D10Multithread>() {
+                    let _ = threads.SetMultithreadProtected(true);
+                }
+                let mut refused = Vec::new();
+                let made = Encoder::new(which, &device, &context, SIZE.0, SIZE.1, 60, 20_000_000, &mut refused);
+                let Ok(mut encoder) = made else {
+                    println!("not tried: {refused:?}");
+                    continue;
+                };
+                let desc = D3D11_TEXTURE2D_DESC {
+                    Width: SIZE.0,
+                    Height: SIZE.1,
+                    MipLevels: 1,
+                    ArraySize: 1,
+                    Format: DXGI_FORMAT_NV12,
+                    SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                    Usage: D3D11_USAGE_DEFAULT,
+                    BindFlags: D3D11_BIND_RENDER_TARGET.0 as u32,
+                    ..Default::default()
+                };
+                let grey = vec![100u8; (SIZE.0 * SIZE.1 * 3 / 2) as usize];
+                let data =
+                    D3D11_SUBRESOURCE_DATA { pSysMem: grey.as_ptr().cast(), SysMemPitch: SIZE.0, SysMemSlicePitch: 0 };
+                let mut picture = None;
+                device.CreateTexture2D(&desc, Some(&data), Some(&mut picture)).unwrap();
+                let picture = picture.unwrap();
+                let mut first = None;
+                for i in 0..60 {
+                    let mut units = encoder.encode(&picture, i * 166_667, 166_667, i == 0).unwrap();
+                    std::thread::sleep(Duration::from_millis(5));
+                    units.extend(encoder.ready().unwrap());
+                    if let Some(unit) = units.into_iter().next() {
+                        first = Some(unit);
+                        break;
+                    }
+                }
+                let first = first.unwrap_or_else(|| panic!("{} gave nothing", encoder.name));
+                assert!(first.key, "{}", encoder.name);
+                assert_eq!(told_size(&first.data), Some(SIZE), "{}", encoder.name);
+                println!("{}: {SIZE:?}", encoder.name);
+                tried += 1;
+            }
+            println!("{tried} encoders tried");
+        }
+    }
 }

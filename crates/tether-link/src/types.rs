@@ -4,6 +4,9 @@
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 
+use crate::camera::{CameraCall, CameraChosen, CameraInfo, CameraNo, CameraReady, NoCamera};
+use crate::song::{PicturePart, Song, SongNow};
+
 /// The fixed list of things the phone can make the PC do.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "do", rename_all = "snake_case")]
@@ -27,6 +30,8 @@ pub enum Command {
     },
     PlayPause,
     NextTrack,
+    /// Only to a PC whose [`State::song`] is true.
+    PreviousTrack,
     /// `id` must be one of the outputs the PC listed; anything else is refused.
     SetOutput {
         id: String,
@@ -46,6 +51,11 @@ pub enum Command {
     },
     /// The scale just set is good.
     KeepScale,
+    /// The monitor looks right in the phone's shape, or it does not and goes back at once.
+    /// Only after [`crate::screen::ShapeNow::Trial`].
+    KeepShape {
+        keep: bool,
+    },
     SetTvMode {
         on: bool,
     },
@@ -399,6 +409,8 @@ pub enum MediaAction {
     SetMuted {
         muted: bool,
     },
+    /// The PC would like the picture of the song it was told last ([`Request::PhonePicture`]).
+    SongPicture,
     /// From a newer PC. The phone's [`Session`](crate::Session) leaves it out.
     #[serde(other)]
     Unknown,
@@ -765,6 +777,40 @@ pub struct State {
     /// The phone may list and open the PC's apps ([`Request::Apps`]): the PC can, and
     /// phones may use its mouse and keyboard.
     pub apps: bool,
+    /// Whether the monitor may take the phone's shape while the phone watches it in full
+    /// screen ([`crate::screen::ScreenAsk::shape`]): `None` when it cannot, as from an
+    /// older PC, `Some(false)` while the switch on the PC is off.
+    pub match_shape: Option<bool>,
+    /// Whether the phone may give the PC's screen another size while it watches it
+    /// ([`Request::ScreenSizes`], [`crate::screen::ScreenAsk::size`]): as `match_shape`, and
+    /// with the same switch, but on any graphics card.
+    pub pc_size: Option<bool>,
+    /// The phone may be a controller for the PC's games ([`Request::Pad`]): the PC knows
+    /// how, and phones may use its mouse and keyboard. Says nothing about the driver.
+    pub gamepad: bool,
+    /// The phone's mouse, keyboard and touches reach windows with administrator rights too:
+    /// a switch on the PC. `false` from an older PC.
+    pub admin_windows: bool,
+    /// Whether this phone may ask for a code to add another device ([`Request::Invite`]):
+    /// `None` when the PC cannot, as an older one, `Some(false)` while the phone is not on the
+    /// home network.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub invite: Option<bool>,
+    /// The PC tells the song it plays ([`Request::SongWait`]) and knows
+    /// [`Command::PreviousTrack`]. `false` from an older PC.
+    pub song: bool,
+    /// Whether the phone may be this PC's camera ([`Request::Camera`]): `None` when the PC
+    /// cannot, as an older one, `Some(false)` while the switch on the PC is off.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub camera: Option<bool>,
+    /// Which device is the camera. Only for a phone that has spoken of its camera in its wait,
+    /// and only while one is chosen.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub camera_chosen: Option<CameraChosen>,
+    /// Whether this phone, as the camera, would use its front one. As above, and only once it
+    /// has told of its lenses.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub camera_front: Option<bool>,
 }
 
 /// How to wake the PC: read by the PC itself and stored on the phone.
@@ -800,6 +846,111 @@ pub enum CommandError {
     /// Windows said no.
     Failed,
 }
+
+/// What the phone asks of [`Request::Pad`]: nothing yet.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct PadAsk {}
+
+/// Why the phone cannot be the controller.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum PadNo {
+    /// ViGEmBus is not installed on the PC.
+    NoDriver,
+    /// It is installed and not running.
+    DriverOff,
+    DriverOld,
+    /// Another phone is the controller.
+    Taken,
+    /// Phones may not use the mouse and keyboard.
+    NotAllowed,
+    Failed,
+    /// From a newer PC.
+    #[serde(other)]
+    Unknown,
+}
+
+/// Why a phone gets no code to add another device with.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum InviteNo {
+    /// The PC shows a code or a question itself, or another phone has one.
+    Busy,
+    /// The PC has as many devices as it can keep.
+    Full,
+    /// The phone is not on the home network.
+    Away,
+    /// This phone has had many codes lately.
+    TooOften,
+    /// The PC cannot do it, or is on no home network.
+    Unavailable,
+    /// From a newer PC.
+    #[serde(other)]
+    Unknown,
+}
+
+/// Why nothing came of a code that a phone was given.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum InviteEnd {
+    Expired,
+    /// The person said no.
+    Declined,
+    /// Nobody answered in time.
+    NoAnswer,
+    /// The new device went away before the answer.
+    Left,
+    /// The PC shows a code of its own now, or this phone asked for another one.
+    Replaced,
+    Full,
+    Failed,
+    /// From a newer PC.
+    #[serde(other)]
+    Unknown,
+}
+
+/// How the code of a phone stands.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
+#[serde(tag = "is", rename_all = "snake_case")]
+pub enum InviteNow {
+    /// No device has shown it yet.
+    Open {
+        secs: u64,
+    },
+    /// A device has shown it, and waits for [`Request::InviteAnswer`].
+    Asks {
+        id: u64,
+        name: String,
+        /// The name it gets on the PC, where another device has `name`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        becomes: Option<String>,
+        secs: u64,
+    },
+    /// The new device is paired, under this name.
+    Added {
+        name: String,
+    },
+    Over {
+        why: InviteEnd,
+    },
+}
+
+/// Never print what a device is called.
+impl std::fmt::Debug for InviteNow {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            InviteNow::Open { .. } => f.write_str("Open"),
+            InviteNow::Asks { id, .. } => write!(f, "Asks {id}"),
+            InviteNow::Added { .. } => f.write_str("Added"),
+            InviteNow::Over { why } => write!(f, "Over {why:?}"),
+        }
+    }
+}
+
+/// Longest a phone may ask the PC to hold a [`Request::InviteWait`], in seconds: short, so
+/// that a phone that lost its network soon loses its code as well.
+pub const MAX_INVITE_WAIT_SECS: u32 = 10;
 
 /// Why the PC refused a request.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -842,6 +993,12 @@ pub enum Request {
     Screen {
         ask: crate::screen::ScreenAsk,
     },
+    /// Be the controller for the PC's games. The connection that asks carries only that
+    /// from then on (see [`crate::pad`]). Only to a PC whose [`State::gamepad`] is true.
+    Pad {
+        #[serde(default)]
+        ask: PadAsk,
+    },
     /// Mouse and keyboard.
     Input {
         events: Vec<InputEvent>,
@@ -858,6 +1015,24 @@ pub enum Request {
         /// is true.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         paused: Option<bool>,
+        /// The PC also answers when it wants this phone's camera, and when it wants it no
+        /// more. Only to a PC whose [`State::camera`] is there. See `docs/camera.md`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        camera: Option<CameraReady>,
+    },
+    /// Be the PC's camera, in answer to its call. The connection that asks carries only the
+    /// video from then on (see [`crate::camera`]).
+    Camera {
+        call: u64,
+    },
+    /// The person chose the front or the back camera on the phone. Answered with the state.
+    CameraSide {
+        front: bool,
+    },
+    /// There is no video for that call.
+    CameraNo {
+        call: u64,
+        why: CameraNo,
     },
     /// The phone's media sound changed. See `docs/phone-sound.md`.
     MediaReport {
@@ -866,6 +1041,14 @@ pub enum Request {
         /// PC does not look at it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         battery: Option<Battery>,
+        /// What plays, if the person lets the phone tell: with every report too, also when
+        /// something else changed. An older PC does not look at it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        song: Option<Song>,
+    },
+    /// A piece of the picture of that song. Only after [`MediaAction::SongPicture`].
+    PhonePicture {
+        part: PicturePart,
     },
     /// Answered when the PC has something for the phone's media to do, or after
     /// `secs` seconds.
@@ -877,6 +1060,18 @@ pub enum Request {
         secs: u32,
         seen: u64,
     },
+    /// Answered when the PC plays something other than what `seen` stands for (0: now), or
+    /// after `secs`. Only to a PC whose [`State::song`] is true, and only while a person
+    /// looks at it. See `docs/song.md`.
+    SongWait {
+        secs: u32,
+        seen: u64,
+    },
+    /// The piece that begins at `from` of the picture `id` of that song.
+    SongPicture {
+        id: String,
+        from: u32,
+    },
     /// The apps of the PC's Start menu. Answered at once. See `docs/phone-apps.md`.
     Apps {
         /// The list the phone has, 0 for none.
@@ -885,6 +1080,27 @@ pub enum Request {
     /// Their pictures, at most [`MAX_ICONS`] at once.
     AppIcons {
         ids: Vec<String>,
+    },
+    /// The sizes one of the PC's screens can be given. Only to a PC whose
+    /// [`State::pc_size`] is true, and only when a person wants to see them.
+    ScreenSizes {
+        /// As in [`crate::screen::ScreenAsk::screen`].
+        #[serde(default)]
+        screen: Option<u32>,
+    },
+    /// A pairing code for another device, to be shown on this phone. It lasts as long as this
+    /// connection and no longer than any other code. Only to a PC whose [`State::invite`] is
+    /// `Some(true)`.
+    Invite,
+    /// Answered when a device has shown the code or it is over, or after `secs` seconds.
+    InviteWait {
+        secs: u32,
+    },
+    /// The answer to the question `id` of [`InviteNow::Asks`], over the connection that asked
+    /// for the code. Answered when the device is paired, or is not.
+    InviteAnswer {
+        id: u64,
+        allow: bool,
     },
 }
 
@@ -899,13 +1115,24 @@ impl std::fmt::Debug for Request {
             Request::Sync { .. } => f.write_str("Sync"),
             Request::Input { .. } => f.write_str("Input"),
             Request::Screen { .. } => f.write_str("Screen"),
+            Request::Pad { .. } => f.write_str("Pad"),
             Request::Stats => f.write_str("Stats"),
             Request::Wait { .. } => f.write_str("Wait"),
+            Request::Camera { .. } => f.write_str("Camera"),
+            Request::CameraSide { .. } => f.write_str("CameraSide"),
+            Request::CameraNo { why, .. } => write!(f, "CameraNo {why:?}"),
             Request::MediaReport { .. } => f.write_str("MediaReport"),
             Request::MediaWait { .. } => f.write_str("MediaWait"),
             Request::MixerWait { .. } => f.write_str("MixerWait"),
+            Request::PhonePicture { .. } => f.write_str("PhonePicture"),
+            Request::SongWait { .. } => f.write_str("SongWait"),
+            Request::SongPicture { .. } => f.write_str("SongPicture"),
             Request::Apps { .. } => f.write_str("Apps"),
             Request::AppIcons { .. } => f.write_str("AppIcons"),
+            Request::ScreenSizes { .. } => f.write_str("ScreenSizes"),
+            Request::Invite => f.write_str("Invite"),
+            Request::InviteWait { .. } => f.write_str("InviteWait"),
+            Request::InviteAnswer { .. } => f.write_str("InviteAnswer"),
         }
     }
 }
@@ -919,6 +1146,11 @@ pub enum Response {
     },
     NoScreen {
         why: crate::screen::ScreenNo,
+    },
+    /// The phone is the controller now.
+    Pad,
+    NoPad {
+        why: PadNo,
     },
     Info {
         info: PcInfo,
@@ -944,12 +1176,32 @@ pub enum Response {
         /// audio is set up).
         #[serde(default)]
         paused: Option<bool>,
+        /// In answer to a `Wait` with `camera`, when that is not the call it knew.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        camera: Option<CameraCall>,
     },
+    /// The video may come.
+    Camera {
+        info: CameraInfo,
+    },
+    NoCamera {
+        why: NoCamera,
+    },
+    /// In answer to [`Request::CameraNo`].
+    Noted,
     Media {
         actions: Vec<MediaAction>,
     },
     Mixer {
         mixer: Option<Mixer>,
+    },
+    Song {
+        /// `None`: still what the phone has.
+        now: Option<SongNow>,
+    },
+    SongPicture {
+        /// `None`: the PC has no such picture any more.
+        part: Option<PicturePart>,
     },
     Apps {
         /// `None`: still the list the phone has.
@@ -959,6 +1211,20 @@ pub enum Response {
         /// In the order asked, as many as fit: ask again for the rest.
         icons: Vec<AppIcon>,
     },
+    ScreenSizes {
+        list: crate::screen::ScreenSizes,
+    },
+    /// The text of the QR code, which holds a secret, and how long it works.
+    Invite {
+        code: String,
+        secs: u64,
+    },
+    NoInvite {
+        why: InviteNo,
+    },
+    InviteNow {
+        now: InviteNow,
+    },
 }
 
 /// Never print what is being synced.
@@ -967,6 +1233,8 @@ impl std::fmt::Debug for Response {
         match self {
             Response::Screen { .. } => f.write_str("Screen"),
             Response::NoScreen { why } => write!(f, "NoScreen {why:?}"),
+            Response::Pad => f.write_str("Pad"),
+            Response::NoPad { why } => write!(f, "NoPad {why:?}"),
             Response::Info { info } => write!(f, "Info {info:?}"),
             Response::State { state } => write!(f, "State {state:?}"),
             Response::Refused { why } => write!(f, "Refused {why:?}"),
@@ -974,10 +1242,19 @@ impl std::fmt::Debug for Response {
             Response::Input { blocked } => write!(f, "Input {blocked:?}"),
             Response::Stats { .. } => f.write_str("Stats"),
             Response::Wait { ring, .. } => write!(f, "Wait {ring:?}"),
+            Response::Camera { .. } => f.write_str("Camera"),
+            Response::NoCamera { why } => write!(f, "NoCamera {why:?}"),
+            Response::Noted => f.write_str("Noted"),
             Response::Media { actions } => write!(f, "Media {actions:?}"),
             Response::Mixer { .. } => f.write_str("Mixer"),
+            Response::Song { .. } => f.write_str("Song"),
+            Response::SongPicture { .. } => f.write_str("SongPicture"),
             Response::Apps { .. } => f.write_str("Apps"),
             Response::AppIcons { .. } => f.write_str("AppIcons"),
+            Response::ScreenSizes { .. } => f.write_str("ScreenSizes"),
+            Response::Invite { .. } => f.write_str("Invite"),
+            Response::NoInvite { why } => write!(f, "NoInvite {why:?}"),
+            Response::InviteNow { now } => write!(f, "InviteNow {now:?}"),
         }
     }
 }

@@ -24,6 +24,8 @@ use super::outputs::Output;
 
 /// Pictures the encoder may still be reading while the next one is made.
 const RING: usize = 4;
+/// The duplication's time to hand out its first picture. It does so at once where it works.
+const FIRST: Duration = Duration::from_millis(250);
 
 /// The way the screen is looked at.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -89,6 +91,9 @@ pub(super) struct Capture {
     pub context: ID3D11DeviceContext,
     source: Source,
     pub method: Method,
+    /// The size of the pictures given.
+    pub width: u32,
+    pub height: u32,
     started: Instant,
     /// The screen as last seen.
     last: ID3D11Texture2D,
@@ -131,9 +136,63 @@ pub(super) fn texture(
     made.ok_or_else(missing)
 }
 
+/// The pictures keep the screen's shape and are never larger than it.
+fn size((width, height): (u32, u32), wanted: u16) -> (u32, u32) {
+    // For a screen on its side, the number asked for is its shorter side.
+    let short = width.min(height).max(1);
+    let to = u32::from(wanted).min(short);
+    let scale = |side: u32| (u64::from(side) * u64::from(to) / u64::from(short)) as u32 & !1;
+    (scale(width).max(2), scale(height).max(2))
+}
+
+/// The two sides as the person sees them, or back from that.
+fn turned((width, height): (u32, u32), rotation: DXGI_MODE_ROTATION) -> (u32, u32) {
+    match rotation {
+        DXGI_MODE_ROTATION_ROTATE90 | DXGI_MODE_ROTATION_ROTATE270 => (height, width),
+        _ => (width, height),
+    }
+}
+
+fn size_of_texture(texture: &ID3D11Texture2D) -> (u32, u32) {
+    let mut desc = D3D11_TEXTURE2D_DESC::default();
+    // SAFETY: fills a description.
+    unsafe { texture.GetDesc(&mut desc) };
+    (desc.Width, desc.Height)
+}
+
+/// A copy of the screen that can be drawn from.
+fn copy_of_screen(device: &ID3D11Device, (width, height): (u32, u32)) -> Result<ID3D11Texture2D> {
+    let bind = (D3D11_BIND_RENDER_TARGET.0 | D3D11_BIND_SHADER_RESOURCE.0) as u32;
+    texture(device, width, height, DXGI_FORMAT_B8G8R8A8_UNORM, bind)
+}
+
+/// The duplication's first picture, for its size: what Windows calls the mode can be the
+/// monitor's signal, of which the desktop may be only a part.
+///
+/// # Safety
+/// The duplication and the context belong to the device.
+unsafe fn first_picture(
+    duplication: &IDXGIOutputDuplication,
+    device: &ID3D11Device,
+    context: &ID3D11DeviceContext,
+) -> Option<ID3D11Texture2D> {
+    unsafe {
+        let mut info = DXGI_OUTDUPL_FRAME_INFO::default();
+        let mut resource: Option<IDXGIResource> = None;
+        duplication.AcquireNextFrame(FIRST.as_millis() as u32, &mut info, &mut resource).ok()?;
+        let copy = resource.and_then(|r| r.cast::<ID3D11Texture2D>().ok()).and_then(|picture| {
+            let copy = copy_of_screen(device, size_of_texture(&picture)).ok()?;
+            context.CopyResource(&copy, &picture);
+            Some(copy)
+        });
+        let _ = duplication.ReleaseFrame();
+        copy
+    }
+}
+
 impl Capture {
-    /// `width` and `height`: the size of the pictures wanted.
-    pub fn new(method: Method, screen: &Output, width: u32, height: u32, fps: u32) -> Result<Self> {
+    /// `height`: of the pictures wanted, at most.
+    pub fn new(method: Method, screen: &Output, height: u16, fps: u32) -> Result<Self> {
         // SAFETY: COM calls with complete descriptions; every out-pointer is checked.
         unsafe {
             let (mut device, mut context) = (None, None);
@@ -152,32 +211,37 @@ impl Capture {
             let context: ID3D11DeviceContext = context.ok_or_else(missing)?;
             // The encoder uses the device from its own threads.
             let _ = device.cast::<ID3D10Multithread>()?.SetMultithreadProtected(true);
+            let started = Instant::now();
             // Unturned, as the duplication gives it; the other two see it as the
             // person does.
-            let (source, sw, sh, rotation) = match method {
+            let mut first = None;
+            let desktop = (screen.width, screen.height);
+            let (source, seen_size, rotation) = match method {
                 Method::Duplication => {
                     let duplication = screen.output.DuplicateOutput(&device)?;
-                    let desc = duplication.GetDesc();
-                    let (w, h) = (desc.ModeDesc.Width, desc.ModeDesc.Height);
-                    (Source::Duplication(duplication), w, h, screen.rotation)
+                    first = first_picture(&duplication, &device, &context);
+                    let size = first.as_ref().map_or(turned(desktop, screen.rotation), size_of_texture);
+                    (Source::Duplication(duplication), size, screen.rotation)
                 }
                 Method::Gdi => {
                     let gdi = Gdi::new(screen)?;
-                    (Source::Gdi(gdi), screen.width, screen.height, DXGI_MODE_ROTATION_IDENTITY)
+                    (Source::Gdi(gdi), desktop, DXGI_MODE_ROTATION_IDENTITY)
                 }
                 Method::Graphics => {
                     let graphics = Graphics::new(&device, screen)?;
-                    let (w, h) = graphics.size();
-                    (Source::Graphics(graphics), w, h, DXGI_MODE_ROTATION_IDENTITY)
+                    let size = graphics.size();
+                    (Source::Graphics(graphics), size, DXGI_MODE_ROTATION_IDENTITY)
                 }
             };
-            let last = texture(
-                &device,
-                sw,
-                sh,
-                DXGI_FORMAT_B8G8R8A8_UNORM,
-                (D3D11_BIND_RENDER_TARGET.0 | D3D11_BIND_SHADER_RESOURCE.0) as u32,
-            )?;
+            let mut seen = Seen::default();
+            let empty = first.is_none();
+            if !empty {
+                (seen.tries, seen.frames, seen.new_images) = (1, 1, 1);
+                seen.first = Some(started.elapsed());
+            }
+            let last = first.map_or_else(|| copy_of_screen(&device, seen_size), Ok)?;
+            let (sw, sh) = seen_size;
+            let (width, height) = size(turned(seen_size, rotation), height);
 
             let video_device: ID3D11VideoDevice = device.cast()?;
             let video: ID3D11VideoContext = context.cast()?;
@@ -223,13 +287,10 @@ impl Capture {
             video_device.CreateVideoProcessorInputView(&last, &enumerator, &in_desc, Some(&mut input))?;
             let mut out = Vec::with_capacity(RING);
             for _ in 0..RING {
-                let picture =
-                    texture(&device, width, height, DXGI_FORMAT_NV12, D3D11_BIND_RENDER_TARGET.0 as u32)?;
+                let picture = texture(&device, width, height, DXGI_FORMAT_NV12, D3D11_BIND_RENDER_TARGET.0 as u32)?;
                 let out_desc = D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC {
                     ViewDimension: D3D11_VPOV_DIMENSION_TEXTURE2D,
-                    Anonymous: D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC_0 {
-                        Texture2D: D3D11_TEX2D_VPOV { MipSlice: 0 },
-                    },
+                    Anonymous: D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC_0 { Texture2D: D3D11_TEX2D_VPOV { MipSlice: 0 } },
                 };
                 let mut view = None;
                 video_device.CreateVideoProcessorOutputView(&picture, &enumerator, &out_desc, Some(&mut view))?;
@@ -240,15 +301,17 @@ impl Capture {
                 context,
                 source,
                 method,
-                started: Instant::now(),
+                width,
+                height,
+                started,
                 last,
                 video,
                 processor,
                 input: input.ok_or_else(missing)?,
                 out,
                 next: 0,
-                empty: true,
-                seen: Seen::default(),
+                empty,
+                seen,
             })
         }
     }
@@ -386,12 +449,43 @@ unsafe fn duplicated(
         // Zero: only the pointer moved.
         let changed = info.LastPresentTime != 0 || empty;
         let copied = match resource {
-            Some(r) if changed => r.cast::<ID3D11Texture2D>().map(|t| context.CopyResource(last, &t)),
+            Some(r) if changed => r.cast::<ID3D11Texture2D>().and_then(|t| {
+                // Another size: the screen changed, start over.
+                if size_of_texture(&t) != size_of_texture(last) {
+                    return Err(missing());
+                }
+                context.CopyResource(last, &t);
+                Ok(())
+            }),
             _ => Ok(()),
         };
         let released = duplication.ReleaseFrame();
         seen.note("ReleaseFrame", released)?;
         seen.note("frame as texture", copied)?;
         Ok(Some(changed))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_picture_decides_the_size() {
+        assert_eq!(size((2560, 1440), 1080), (1920, 1080));
+        // A monitor that has a phone's shape.
+        assert_eq!(size((2560, 1194), 1080), (2314, 1080));
+        assert_eq!(size((2560, 1194), 1440), (2560, 1194), "never larger than the screen");
+        // On its side, the number is the shorter side.
+        assert_eq!(size((1440, 2560), 720), (720, 1280));
+        assert_eq!(size((0, 0), 720), (2, 2));
+    }
+
+    #[test]
+    fn a_turned_screen_is_seen_as_the_person_sees_it() {
+        let seen = (2560, 1440);
+        assert_eq!(turned(seen, DXGI_MODE_ROTATION_IDENTITY), seen);
+        assert_eq!(turned(seen, DXGI_MODE_ROTATION_ROTATE90), (1440, 2560));
+        assert_eq!(turned(turned(seen, DXGI_MODE_ROTATION_ROTATE270), DXGI_MODE_ROTATION_ROTATE270), seen);
     }
 }

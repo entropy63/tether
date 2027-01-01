@@ -2,15 +2,19 @@
 
 #![allow(dead_code)]
 
-use std::path::PathBuf;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::Value;
 use tether_clip::{Capture, Content, Device, Item, KeyProtector, Limits, Store, Tab};
-use tether_link::LinkError;
-use tether_sync::{Channel, Effects, Hub, Library, Outcome, Replica, SyncError};
+use tether_link::{Fingerprint, LinkError};
+use tether_sync::{Channel, Effects, Hub, Library, News, Outcome, Progress, Replica, SyncError};
+
+pub const PHONE: Fingerprint = Fingerprint([1; 32]);
+pub const TABLET: Fingerprint = Fingerprint([2; 32]);
 
 pub const START: u64 = 1_800_000_000_000;
 pub const DAY: u64 = 86_400_000;
@@ -61,6 +65,7 @@ pub struct Phone {
 
 /// Messages handed straight to the PC, with the connection breaking when told to.
 pub struct Direct {
+    pub who: Fingerprint,
     pub hub: Arc<Hub<PcLibrary>>,
     pub effects: Arc<Mutex<Vec<Effects>>>,
     pub time: Time,
@@ -80,7 +85,7 @@ impl Channel for Direct {
         // What really goes over the link must fit one frame.
         assert!(serde_json::to_vec(&body).unwrap().len() < tether_link::frame::MAX_FRAME - 1024);
         let time = self.time.clone();
-        let (reply, effects) = self.hub.handle(body, move || time.now());
+        let (reply, effects) = self.hub.handle(self.who, body, move || time.now());
         assert!(serde_json::to_vec(&reply).unwrap().len() < tether_link::frame::MAX_FRAME - 1024);
         self.effects.lock().unwrap().push(effects);
         self.calls += 1;
@@ -192,7 +197,12 @@ impl Rig {
     }
 
     pub fn channel(&self) -> Direct {
+        self.channel_of(PHONE)
+    }
+
+    pub fn channel_of(&self, who: Fingerprint) -> Direct {
         Direct {
+            who,
             hub: self.pc.hub.clone(),
             effects: self.pc.effects.clone(),
             time: self.time.clone(),
@@ -217,4 +227,40 @@ impl Rig {
     pub fn assert_same(&self) {
         assert_eq!(picture_of(&self.pc()), picture_of(&self.phone.store));
     }
+}
+
+pub fn bytes(len: usize, seed: u8) -> Vec<u8> {
+    (0..len).map(|i| (i as u8).wrapping_mul(31).wrapping_add((i >> 11) as u8).wrapping_add(seed)).collect()
+}
+
+pub fn write(dir: &Path, name: &str, data: &[u8]) -> PathBuf {
+    fs::create_dir_all(dir).unwrap();
+    let path = dir.join(name);
+    fs::write(&path, data).unwrap();
+    path
+}
+
+pub fn leftovers(dir: &Path) -> Vec<String> {
+    let Ok(entries) = fs::read_dir(dir) else { return Vec::new() };
+    entries.map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).filter(|n| n.ends_with(".part")).collect()
+}
+
+pub fn upload(rig: &mut Rig, link: &mut dyn Channel, id: &str) -> Result<Progress, SyncError> {
+    let time = rig.time.clone();
+    let clock = move || time.now();
+    rig.phone.replica.upload_step(&rig.phone.store, link, id, &clock)
+}
+
+pub fn download(rig: &mut Rig, link: &mut dyn Channel, id: &str, folder: &Path) -> Result<Progress, SyncError> {
+    let time = rig.time.clone();
+    let clock = move || time.now();
+    rig.phone.replica.download_step(&mut rig.phone.store, link, id, folder, &clock)
+}
+
+pub fn wait(rig: &mut Rig, link: &mut dyn Channel, takes_files: bool) -> News {
+    let time = rig.time.clone();
+    let clock = move || time.now();
+    let waiter = rig.phone.replica.waiter();
+    let waiter = if takes_files { waiter.taking_files() } else { waiter };
+    waiter.wait(link, 0, &clock).unwrap()
 }

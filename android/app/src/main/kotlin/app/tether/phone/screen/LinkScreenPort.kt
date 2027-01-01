@@ -16,17 +16,37 @@ class LinkScreenPort(
     private val network: Network,
     private val localNetworkAllowed: () -> Boolean,
 ) : ScreenPort {
-    override fun open(ask: String): ScreenOpened {
+    /** `null`: there is no way to the PC now. */
+    private fun connect(): Answer<Long>? {
         val record = store.record()
         val identity = store.identity()
         if (record == null || identity == null || store.forgotten ||
             !localNetworkAllowed() || !network.online()
         ) {
-            return ScreenOpened.No(ScreenPhase.Lost)
+            return null
         }
-        val handle = when (val opened = Answers.open(link.open(identity, record))) {
-            is Answer.Ok -> opened.value.handle
-            is Answer.Error -> return ScreenOpened.No(screenRefusal(opened))
+        return when (val opened = Answers.open(link.open(identity, record))) {
+            is Answer.Ok -> Answer.Ok(opened.value.handle)
+            is Answer.Error -> opened
+        }
+    }
+
+    /** What [screen] can be set to, `null` for the main one. Blocks, on a connection of its own. */
+    fun sizes(screen: Int?): PcSizes {
+        val handle = (connect() as? Answer.Ok)?.value ?: return PcSizes(why = ShapeNow.Failed)
+        val answer = try {
+            Answers.screenSizes(link.screenSizes(handle, screen ?: -1))
+        } finally {
+            link.close(handle)
+        }
+        return (answer as? Answer.Ok)?.value ?: PcSizes(why = ShapeNow.Failed)
+    }
+
+    override fun open(ask: String): ScreenOpened {
+        val handle = when (val connected = connect()) {
+            null -> return ScreenOpened.No(ScreenPhase.Lost)
+            is Answer.Ok -> connected.value
+            is Answer.Error -> return ScreenOpened.No(screenRefusal(connected))
         }
         val answer = runCatching { Json.parseToJsonElement(link.screenStart(handle, ask)).jsonObject }.getOrNull()
         val info = (answer?.get("ok") as? JsonObject)?.let(ScreenInfo::parse)

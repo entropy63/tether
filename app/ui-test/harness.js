@@ -9,7 +9,7 @@ const UI = path.join(__dirname, "..", "ui");
 const CSP = require("../tauri.conf.json").app.security.csp;
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".woff2": "font/woff2" };
 const SIZES = { "popup.html": { width: 400, height: 600 }, "index.html": { width: 780, height: 500 },
-  "screenbar.html": { width: 340, height: 48 } };
+  "screenbar.html": { width: 400, height: 48 } };
 const READY = { "popup.html": "popup_ready", "index.html": "window_ready" };
 
 // The scheme "black" is Dark as src/theme.rs opens a window in it.
@@ -41,6 +41,7 @@ async function open(browser, file, { config = {}, scheme = "dark", viewport, sca
   if (black) await page.addInitScript(() => { window.startBlack = true; });
   await page.addInitScript({ path: path.join(__dirname, "mock.js") });
   await page.addInitScript({ path: path.join(__dirname, "phones-mock.js") });
+  await page.addInitScript({ path: path.join(__dirname, "camera-mock.js") });
   await page.goto("http://tether.test/" + file);
   if (READY[file]) await page.waitForFunction((c) => window.__mock.named(c).length > 0, READY[file]);
   await page.evaluate(() => document.fonts.ready);

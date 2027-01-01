@@ -1,8 +1,9 @@
 //! Readings of the PC, made only when asked. While someone keeps asking, the last
 //! reading is kept so that the next one needs no wait; nothing runs in between.
 //!
-//! There is no processor temperature: Windows has no source for it that a program
-//! without administrator rights can rely on.
+//! There is no processor temperature here: Windows has no source for it that a program
+//! without administrator rights can rely on. Where the person has turned it on, it comes from
+//! [`crate::heat`] and is put with these.
 
 use std::ffi::c_void;
 use std::fmt::Write as _;

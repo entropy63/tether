@@ -72,6 +72,44 @@ fn power_happens_only_after_the_answer_is_out() {
     assert_eq!(rig.pc.done(), ["shut down", "lock"]);
 }
 
+/// What a screen has only while a phone watches is not to last until the PC wakes.
+#[test]
+fn the_screens_go_back_before_the_pc_sleeps_or_is_turned_off() {
+    let mut rig = rig();
+    let pc = rig.pc.clone();
+    *rig.app.before_power.lock().unwrap() = Some(Box::new(move || pc.pc().done.push("screens back".into())));
+    for (command, does) in [(Command::Sleep, "sleep"), (Command::Restart, "restart"), (Command::ShutDown, "shut down")]
+    {
+        rig.session.run(command).unwrap();
+        wait_until(|| rig.pc.done().len() == 2);
+        assert_eq!(std::mem::take(&mut rig.pc.pc().done), ["screens back", does]);
+    }
+    for (then, does) in [(TimerAction::Sleep, "sleep"), (TimerAction::ShutDown, "shut down")] {
+        rig.session.run(Command::StartTimer { minutes: 1, then }).unwrap();
+        rig.pass(61);
+        wait_until(|| rig.pc.done().len() == 2);
+        assert_eq!(std::mem::take(&mut rig.pc.pc().done), ["screens back", does]);
+    }
+    rig.session.run(Command::Lock).unwrap();
+    assert_eq!(rig.pc.done(), ["lock"], "a locked PC goes on showing its screens");
+}
+
+/// Whatever is wrong with the screens, whoever asked for sleep gets it.
+#[test]
+fn a_pc_whose_screens_do_not_go_back_sleeps_all_the_same() {
+    for breaks in [false, true] {
+        let mut rig = rig_built(FakeMachine::default(), |o| o.power_wait = Duration::from_millis(300));
+        let (hold, held) = std::sync::mpsc::channel::<()>();
+        *rig.app.before_power.lock().unwrap() = Some(Box::new(move || {
+            assert!(!breaks, "on purpose");
+            let _ = held.recv();
+        }));
+        rig.session.run(Command::Sleep).unwrap();
+        wait_until(|| rig.pc.done() == ["sleep"]);
+        drop(hold);
+    }
+}
+
 #[test]
 fn a_phone_the_person_does_not_allow_stays_out() {
     let rig = rig();
@@ -241,4 +279,86 @@ fn phone_audio_can_be_paused_when_a_phone_is_chosen() {
     *rig.app.paused.lock().unwrap() = Some(false);
     let state = rig.session.run(Command::SetPhoneAudioPaused { paused: true }).unwrap();
     assert_eq!(state.phone_audio_paused, Some(true));
+}
+
+#[test]
+fn a_timer_is_cancelled_by_its_number_only_while_it_is_the_one_that_runs() {
+    let rig = rig();
+    let first = rig.controller.start_timer(30, TimerAction::ShutDown).unwrap();
+    let handler: &dyn tether_link::Handler = rig.controller.as_ref();
+    handler.run(&Command::StartTimer { minutes: 20, then: TimerAction::Sleep }).unwrap();
+    assert!(!rig.controller.cancel_timer_of(first), "another one took its place");
+    assert_eq!(handler.state().timer.unwrap().total_secs, 1200);
+    let mine = rig.controller.start_timer(5, TimerAction::Sleep).unwrap();
+    assert!(rig.controller.cancel_timer_of(mine));
+    assert_eq!(handler.state().timer, None);
+    assert!(!rig.controller.cancel_timer_of(mine), "it is gone already");
+}
+
+#[test]
+fn a_timer_is_told_by_its_number_and_every_change_of_it_is_told() {
+    let rig = rig();
+    let handler: &dyn tether_link::Handler = rig.controller.as_ref();
+    let told = || rig.app.timers.load(Ordering::SeqCst);
+    let first = rig.controller.start_timer(30, TimerAction::ShutDown).unwrap();
+    let ends = *rig.now.lock().unwrap() + Duration::from_secs(1800);
+    assert_eq!(rig.controller.timer_of(first), Some((TimerAction::ShutDown, ends)));
+    assert_eq!(told(), 1);
+    rig.pass(100);
+    assert_eq!(rig.controller.timer_of(first), Some((TimerAction::ShutDown, ends)), "the same time later on");
+
+    handler.run(&Command::StartTimer { minutes: 20, then: TimerAction::Sleep }).unwrap();
+    assert_eq!((rig.controller.timer_of(first), told()), (None, 2), "another one took its place");
+    handler.run(&Command::CancelTimer).unwrap();
+    assert_eq!(told(), 3);
+    let mine = rig.controller.start_timer(5, TimerAction::Sleep).unwrap();
+    assert!(rig.controller.cancel_timer_of(mine));
+    assert_eq!((rig.controller.timer_of(mine), told()), (None, 5));
+
+    for (minutes, late) in [(1, 0), (10, 8 * 3600)] {
+        let before = told();
+        let mine = rig.controller.start_timer(minutes, TimerAction::Sleep).unwrap();
+        rig.pass(u64::from(minutes) * 60 + late);
+        wait_until(|| told() == before + 2);
+        assert_eq!(rig.controller.timer_of(mine), None, "it ran, or was slept through");
+    }
+}
+
+#[test]
+fn removing_a_device_stops_only_the_timer_it_set() {
+    let mut rig = rig();
+    let phone = rig.phone.fingerprint();
+    let tablet = Identity::generate().unwrap().fingerprint();
+    let controller = rig.controller.clone();
+    let handler: &dyn tether_link::Handler = controller.as_ref();
+    rig.session.run(Command::StartTimer { minutes: 30, then: TimerAction::Sleep }).unwrap();
+    handler.phone_removed(tablet);
+    assert!(handler.state().timer.is_some(), "the phone set it, the tablet went");
+    rig.server.remove_phone(phone).unwrap();
+    assert_eq!(handler.state().timer, None);
+
+    // One that Claude set stays whoever goes.
+    let claudes = rig.controller.start_timer(30, TimerAction::Sleep).unwrap();
+    handler.phone_removed(phone);
+    assert!(rig.controller.cancel_timer_of(claudes));
+
+    // The phone's was replaced by the tablet's: it is the tablet's now.
+    let start = Command::StartTimer { minutes: 5, then: TimerAction::ShutDown };
+    handler.run_for(phone, &start).unwrap();
+    handler.run_for(tablet, &start).unwrap();
+    handler.phone_removed(phone);
+    assert!(handler.state().timer.is_some());
+}
+
+#[test]
+fn the_app_is_told_when_a_removed_device_takes_its_timer_along() {
+    let mut rig = rig();
+    let phone = rig.phone.fingerprint();
+    rig.session.run(Command::StartTimer { minutes: 30, then: TimerAction::Sleep }).unwrap();
+    let told = || rig.app.timers.load(Ordering::SeqCst);
+    let before = told();
+    rig.controller.forget_phone(phone);
+    assert_eq!(told(), before + 1);
+    rig.controller.forget_phone(phone);
+    assert_eq!(told(), before + 1, "nothing changed this time");
 }

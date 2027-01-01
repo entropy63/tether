@@ -23,11 +23,21 @@ interface Link {
     fun mediaReport(handle: Long, media: String): String
     fun mediaWait(handle: Long, secs: Int): String
     fun mixerWait(handle: Long, secs: Int, seen: Long): String
+    fun songWait(handle: Long, secs: Int, seen: Long): String = """{"error":"protocol"}"""
+    fun songPicture(handle: Long, id: String): ByteArray = ByteArray(0)
+    fun phonePicture(handle: Long, jpeg: ByteArray): String = """{"error":"protocol"}"""
+    fun invite(handle: Long): String = """{"error":"protocol"}"""
+    fun inviteWait(handle: Long, secs: Int): String = """{"error":"protocol"}"""
+    fun inviteAnswer(handle: Long, id: Long, allow: Boolean): String = """{"error":"protocol"}"""
     fun apps(handle: Long, seen: Long): String
     fun appIcons(handle: Long, ids: String): String
     fun screenStart(handle: Long, ask: String): String = """{"error":"protocol"}"""
     fun screenNext(handle: Long): ByteArray = ByteArray(0)
+    /** [screen] below 0 is the PC's main one. */
+    fun screenSizes(handle: Long, screen: Int): String = """{"error":"protocol"}"""
     fun screenKey(handle: Long) {}
+    fun padStart(handle: Long, ask: String): String = """{"error":"protocol"}"""
+    fun padSend(handle: Long, keys: Int, sticks: Long): Long = -1
     fun close(handle: Long)
     /** [close], even while another thread waits on this connection. */
     fun cut(handle: Long)
@@ -50,11 +60,20 @@ class NativeLink : Link {
     override fun mediaReport(handle: Long, media: String) = Native.mediaReport(handle, media)
     override fun mediaWait(handle: Long, secs: Int) = Native.mediaWait(handle, secs)
     override fun mixerWait(handle: Long, secs: Int, seen: Long) = Native.mixerWait(handle, secs, seen)
+    override fun songWait(handle: Long, secs: Int, seen: Long) = Native.songWait(handle, secs, seen)
+    override fun songPicture(handle: Long, id: String) = Native.songPicture(handle, id) ?: ByteArray(0)
+    override fun phonePicture(handle: Long, jpeg: ByteArray) = Native.phonePicture(handle, jpeg)
+    override fun invite(handle: Long) = Native.invite(handle)
+    override fun inviteWait(handle: Long, secs: Int) = Native.inviteWait(handle, secs)
+    override fun inviteAnswer(handle: Long, id: Long, allow: Boolean) = Native.inviteAnswer(handle, id, allow)
     override fun apps(handle: Long, seen: Long) = Native.apps(handle, seen)
     override fun appIcons(handle: Long, ids: String) = Native.appIcons(handle, ids)
     override fun screenStart(handle: Long, ask: String) = Native.screenStart(handle, ask)
     override fun screenNext(handle: Long) = Native.screenNext(handle) ?: ByteArray(0)
+    override fun screenSizes(handle: Long, screen: Int) = Native.screenSizes(handle, screen)
     override fun screenKey(handle: Long) = Native.screenKey(handle)
+    override fun padStart(handle: Long, ask: String) = Native.padStart(handle, ask)
+    override fun padSend(handle: Long, keys: Int, sticks: Long) = Native.padSend(handle, keys, sticks)
     override fun close(handle: Long) = Native.close(handle)
     override fun cut(handle: Long) = Native.cut(handle)
     override fun wake(record: String) = Native.wake(record)
