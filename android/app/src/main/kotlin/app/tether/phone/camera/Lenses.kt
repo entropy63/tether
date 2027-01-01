@@ -46,16 +46,21 @@ data class Lens(
     val behind: String? = null,
     /** How the sensor sits in the device, in degrees. */
     val sensor: Int = 90,
+    /** Its whole pictures, when it zooms only into the middle and Tether cuts out the part: see [wholesOf]. */
+    val wholes: List<Pair<VideoSize, Double>> = emptyList(),
     /** How far it can be zoomed without another lens taking its place, as in [CameraView]. */
     val most: Int = ZOOM_UNIT,
     /** Less than all of one picture only with [LensKind.Auto]. */
     val least: Int = ZOOM_UNIT,
-    /** Zoomed in, it can also send a part that is not in the middle. */
+    /** Zoomed in, the camera itself can also send a part that is not in the middle. */
     val moves: Boolean = false,
 ) {
     /** What it can do of [view]: the PC may have meant the lens in whose place this one is. */
     fun within(view: CameraView) =
-        CameraView(view.zoom.coerceIn(least, most), if (moves) view.x else 0, if (moves) view.y else 0)
+        CameraView(view.zoom.coerceIn(least, most), if (movable) view.x else 0, if (movable) view.y else 0)
+
+    /** The camera moves the part itself, or Tether does it. */
+    val movable get() = moves || wholes.isNotEmpty()
 
     /** The largest that is no larger than [size], or the smallest there is. */
     fun fit(size: VideoSize): VideoSize =
@@ -84,7 +89,7 @@ data class Lenses(val all: List<Lens>) {
             put("zoom", (lens.zoom * ZOOM_UNIT).roundToInt())
             if (lens.kind == LensKind.Auto) put("least", lens.least)
             put("most", lens.most)
-            if (lens.moves) put("moves", true)
+            if (lens.movable) put("moves", true)
             putJsonArray("sizes") { lens.sizes.forEach { add(it.height) } }
         }
     }.toString()
@@ -160,6 +165,7 @@ fun lensesOf(listed: List<CameraFacts>, encodes: (VideoSize) -> Boolean): Lenses
             camera = open,
             behind = behind,
             sensor = camera.orientation,
+            wholes = if (most(camera) > ZOOM_UNIT) wholesOf(camera) else emptyList(),
             most = most(camera),
             moves = camera.offCentre && most(camera) > ZOOM_UNIT,
         )
@@ -177,7 +183,7 @@ fun lensesOf(listed: List<CameraFacts>, encodes: (VideoSize) -> Boolean): Lenses
         val id = "${camera.id}+"
         if (id.length > 16) return
         found += main.copy(
-            id = id, kind = LensKind.Auto, moves = false,
+            id = id, kind = LensKind.Auto, moves = false, wholes = emptyList(),
             least = ceil(across.start * ZOOM_UNIT - 0.01f).toInt().coerceIn(20, ZOOM_UNIT),
             most = floor(across.endInclusive * ZOOM_UNIT + 0.01f).toInt().coerceIn(ZOOM_UNIT, 3000),
         )

@@ -147,6 +147,28 @@ class ClipScreenTest {
     }
 
     @Test
+    fun a_file_in_a_folder_that_is_away_is_not_called_deleted() {
+        clipboard.set(ClipTab.History, listOf(clip("film", "film.mkv", ClipKind.Video, folder = "SD card/Films")))
+        clipboard.opening = Opening.Unreachable
+        show()
+        tap("film")
+        compose.onNodeWithText("This file was moved or deleted").assertDoesNotExist()
+        compose.onNodeWithText("This file's folder cannot be reached").assertExists()
+        compose.onNodeWithText("It is in SD card/Films. Transfer it from the PC again?").assertExists()
+        click("Transfer again")
+        assertEquals(listOf("open film", "transfer film"), clipboard.calls)
+    }
+
+    @Test
+    fun the_messages_name_the_folder_the_file_is_in() {
+        clipboard.set(ClipTab.History, listOf(clip("film", "film.mkv", ClipKind.Video, folder = "SD card/Films")))
+        clipboard.opening = Opening.NoApp
+        show()
+        tap("film")
+        assertEquals("No app here opens it. It is in SD card/Films.", ShadowToast.getTextOfLatestToast())
+    }
+
+    @Test
     fun show_in_folder_is_offered_for_one_transferred_file_only() {
         show()
         hold("link")

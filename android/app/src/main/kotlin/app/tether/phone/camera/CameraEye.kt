@@ -46,7 +46,7 @@ fun bestRange(ranges: List<Range<Int>>, fps: Int): Range<Int>? =
     ranges.filter { it.upper == fps }.minByOrNull { it.lower }
         ?: ranges.minWithOrNull(compareBy({ abs(it.upper - fps) }, { it.lower }))
 
-class CameraEye(context: Context, private val handler: Handler, private val events: Eye.Events) : Eye {
+class CameraEye(context: Context, private val handler: Handler, private val events: Eye.Events) : SwitchEye {
     private val manager = context.getSystemService(CameraManager::class.java)
     /** Counts up with every [open] and [close]: news of an earlier camera is thrown away. */
     private var turn = 0
@@ -58,6 +58,11 @@ class CameraEye(context: Context, private val handler: Handler, private val even
     private var lens: Lens? = null
     /** The pixels of the sensor behind [lens]. */
     private var sensor: Rect? = null
+    /** Another session on the camera that is open, for this surface. */
+    private var again: ((Surface) -> Unit)? = null
+    /** Counts the sessions: only the last one that was asked for has a say. */
+    private var round = 0
+    private var switched: (() -> Unit)? = null
 
     // Asked for before the service that holds the camera is started.
     @SuppressLint("MissingPermission")
@@ -70,6 +75,7 @@ class CameraEye(context: Context, private val handler: Handler, private val even
             manager.openCamera(lens.camera, handler::post, object : CameraDevice.StateCallback() {
                 override fun onOpened(camera: CameraDevice) {
                     if (mine != turn) return camera.close()
+                    again = { start(camera, lens, fps, it, mine) }
                     device = camera
                     events.opened()
                     trying(mine) { start(camera, lens, fps, target, mine) }
@@ -128,15 +134,17 @@ class CameraEye(context: Context, private val handler: Handler, private val even
         }
         request = asked
         aim(asked)
+        val now = ++round
         val told = object : CameraCaptureSession.StateCallback() {
             override fun onConfigured(made: CameraCaptureSession) {
-                if (mine != turn) return
+                if (mine != turn || now != round) return
                 session = made
+                switched?.also { switched = null }?.invoke()
                 trying(mine, ::ask)
             }
 
             override fun onConfigureFailed(made: CameraCaptureSession) {
-                if (mine == turn) events.failed("SESSION_REFUSED")
+                if (mine == turn && now == round) events.failed("SESSION_REFUSED")
             }
         }
         camera.createCaptureSession(
@@ -173,6 +181,15 @@ class CameraEye(context: Context, private val handler: Handler, private val even
         }
     }
 
+    /** Android ends the session before, and with it the drawing on its surface, before the new one is ready. */
+    override fun switch(target: Surface, view: CameraView, done: () -> Unit) {
+        val again = again ?: return
+        this.view = view
+        session = null
+        switched = done
+        trying(turn) { again(target) }
+    }
+
     private fun ask() {
         session?.setRepeatingRequest((request ?: return).build(), null, null)
     }
@@ -200,6 +217,8 @@ class CameraEye(context: Context, private val handler: Handler, private val even
         runCatching { session?.close() }
         session = null
         request = null
+        again = null
+        switched = null
         lens = null
         runCatching { device?.close() }
         device = null

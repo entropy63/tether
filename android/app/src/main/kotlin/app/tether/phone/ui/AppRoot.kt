@@ -63,6 +63,7 @@ import app.tether.phone.ui.settings.helperSaid
 import app.tether.phone.ui.settings.SettingsActions
 import app.tether.phone.ui.settings.SettingsScreen
 import app.tether.phone.ui.settings.rememberCameraSettings
+import app.tether.phone.ui.settings.rememberSaveFolder
 import app.tether.phone.ui.settings.SettingsUi
 import app.tether.phone.ui.settings.addDevice
 import app.tether.phone.ui.setup.InvitePage
@@ -304,6 +305,7 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
                 }
                 fun setStopped(stopped: Boolean) = app.setStopped(stopped, clipboard)
                 val cameraSettings = rememberCameraSettings(app.camera, prefs, link)
+                val saveFolder = rememberSaveFolder(clipboard, prefs.saveIn, shown = screen == Screen.Settings)
                 var tileSaid by remember { mutableStateOf<String?>(null) }
 
                 WithBottomBar(
@@ -359,6 +361,7 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
                                 tileSaid = tileSaid,
                                 addDevice = addDevice(link, screenLock),
                                 wideSound = home.isWide(HomeBox.Sound),
+                                saveFolder = saveFolder.ui,
                                 camera = cameraSettings.ui,
                             ),
                             SettingsActions(
@@ -395,6 +398,7 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
                                     app.settings.setTellDownloads(on)
                                     clipboard.tellDownloadsChanged()
                                 },
+                                saveFolder = saveFolder.actions,
                                 camera = cameraSettings.actions,
                                 dots = { on -> unlessOff("Show passwords", on, app.settings::setDots) },
                                 lockHistory = { on -> unlessOff("Turn off the lock", on, app.settings::setLockHistory) },

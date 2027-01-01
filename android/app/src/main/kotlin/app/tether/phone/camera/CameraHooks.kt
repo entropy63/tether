@@ -265,6 +265,13 @@ class CameraHooks(
         // None at all is more likely a camera service that is just starting.
         .also { if (it.all.isNotEmpty()) found = it }
 
+    /** Its picture could not be cut: the PC must not offer to move what does not move. */
+    private fun middleOnly(lens: Lens, error: String) {
+        record.add(seen, 0, "middle only", error)
+        found = found?.run { copy(all = all.map { if (it.id == lens.id) it.copy(wholes = emptyList()) else it }) }
+        app.pcWait.restart()
+    }
+
     override fun pressed() = memory.press
 
     override fun told(press: Long) {
@@ -304,7 +311,9 @@ class CameraHooks(
                 LinkCameraPort(app.link, app.store) { hasLocalNetwork(app) },
                 CameraDesk(hooks::lenses, { hooks.prefs().cameraLocked == CameraLocked.Ask }, hooks.memory()),
                 hooks.record,
-                eye = { handler, events -> CameraEye(app, handler, events) },
+                eye = { handler, events ->
+                    CuttingEye(handler, events, { CameraEye(app, handler, it) }, { GlCutter(handler, it) }, hooks::middleOnly)
+                },
                 encoder = { handler, events -> VideoEncoder(handler, events) },
                 body = { handler, events -> AndroidBody(app, handler, events, hooks::prefs) },
                 show = hooks::show,

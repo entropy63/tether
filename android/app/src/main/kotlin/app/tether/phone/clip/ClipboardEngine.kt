@@ -95,9 +95,10 @@ class ClipboardEngine(
     private val folder = File(app.noBackupFilesDir, "clip")
     private val store = ClipStore(folder, box, native ?: DialledClipNative(link)) { app.settings.prefs.value.sync }
     private val files = CopiedFiles(File(folder, "files"))
-    /** Where transfers arrive before they move to Download/Tether. */
+    /** Where transfers arrive before they move to the chosen folder. */
     private val incoming = File(folder, "incoming")
-    private val public = PublicFiles(app, File(folder, "moved.json"))
+    private val folders = SaveFolders(app)
+    private val public = PublicFiles(app, File(folder, "moved.json"), folders)
     private val pairedFile = File(folder, "pairing")
     private val intake = Intake(app, store, files)
     private val writer = ClipWriter(app)
@@ -116,6 +117,8 @@ class ClipboardEngine(
     private val writing = Mutex()
     // Two locks: the sync thread asks for the pairing while a big file may be moving.
     private val movingFiles = Any()
+    /** From taking a folder's permission until the setting names it. */
+    private val choosing = Any()
     private val pairingLock = Any()
 
     private val _revision = MutableStateFlow(0L)
@@ -240,7 +243,14 @@ class ClipboardEngine(
     private fun bump() = _revision.update { it + 1 }
 
     override suspend fun list(tab: ClipTab, query: String, limit: Int) =
-        history(ClipPage(emptyList(), 0)) { store.list(tab, query, limit) }
+        history(ClipPage(emptyList(), 0)) {
+            val page = store.list(tab, query, limit)
+            if (page.items.none { it.transferred }) return@history page
+            val places = public.places()
+            page.copy(items = page.items.map { item ->
+                places[item.id]?.takeIf { item.transferred }?.let { item.copy(folder = it.joinToString(" and ")) } ?: item
+            })
+        }
 
     override suspend fun content(id: String): ClipContent? = history(null) {
         when (val content = store.content(id)) {
@@ -287,13 +297,15 @@ class ClipboardEngine(
         return MimeTypeMap.getSingleton().getMimeTypeFromExtension(ending) ?: "application/octet-stream"
     }
 
-    /** Where a file of the history is now: in Downloads, or still with the app. */
-    private fun present(path: String): Boolean {
-        val moved = public.lookUp(path)
-        if (moved != null && public.readable(moved.uri)) return true
+    /** Where a file of the history is now: in the folder it was saved in, or still with the app. */
+    private fun whereabouts(path: String): Whereabouts {
+        val moved = public.lookUp(path)?.let(public::whereabouts)
+        if (moved == Whereabouts.Here) return moved
         val file = File(path)
-        return (files.holds(path) || downloaded(file)) && file.isFile
+        return if ((files.holds(path) || downloaded(file)) && file.isFile) Whereabouts.Here else moved ?: Whereabouts.Gone
     }
+
+    private fun present(path: String) = whereabouts(path) == Whereabouts.Here
 
     /** An address for one file of an item, and its type; `null` if the file is gone. */
     private fun located(id: String, path: String): Pair<Uri, String>? {
@@ -306,10 +318,12 @@ class ClipboardEngine(
 
     override suspend fun open(id: String, folder: Boolean): Opening = history(Opening.Failed) {
         val content = store.content(id) as? ClipContent.Files ?: return@history Opening.Failed
-        if (!content.paths.all(::present)) return@history Opening.Missing
+        val places = content.paths.map(::whereabouts)
+        if (Whereabouts.Gone in places) return@history Opening.Missing
+        if (Whereabouts.Unreachable in places) return@history Opening.Unreachable
         // Several files have no one app: their folder is the way to them.
         val one = content.paths.singleOrNull()?.takeUnless { folder }
-        if (one == null) return@history showFolder()
+        if (one == null) return@history showFolder(content.paths.firstNotNullOfOrNull(public::lookUp))
         val (uri, type) = located(id, one) ?: return@history Opening.Failed
         when {
             type == APK_TYPE -> Opening.Installer
@@ -318,7 +332,34 @@ class ClipboardEngine(
         }
     }
 
-    private fun showFolder() = if (folderIntents().any(app::tryStart)) Opening.Folder else Opening.Failed
+    private fun showFolder(moved: Moved?) =
+        if (folderIntents(moved).any(app::tryStart)) Opening.Folder else Opening.Failed
+
+    // Where files from the PC are saved.
+
+    override suspend fun saveIn(where: SaveIn) = withContext(Dispatchers.IO) {
+        synchronized(choosing) { app.settings.setSaveIn(where) }
+        releaseFolders()
+    }
+
+    override suspend fun saveIn(tree: Uri): Boolean = withContext(Dispatchers.IO) {
+        val taken = synchronized(choosing) {
+            folders.take(tree, app.settings.prefs.value.saveIn)?.also(app.settings::setSaveIn)
+        }
+        releaseFolders()
+        taken != null
+    }
+
+    override suspend fun folderReachable() = withContext(Dispatchers.IO) { folders.reachable(app.settings.prefs.value.saveIn) }
+
+    /** Permissions for folders that are neither chosen nor hold a file of the history. */
+    private fun releaseFolders() {
+        if (folders.held().all { it.toString() == (app.settings.prefs.value.saveIn as? SaveIn.Folder)?.tree }) return
+        // Not while a file is being written into one of them.
+        io.launch {
+            synchronized(movingFiles) { synchronized(choosing) { public.releaseFolders(app.settings.prefs.value.saveIn) } }
+        }
+    }
 
     private fun writeClipboard(clip: ClipData): Boolean {
         // In the background the system refuses our own listener too, and logs that.
@@ -351,8 +392,8 @@ class ClipboardEngine(
             val gone = !item.away && !item.fromPhone &&
                 (store.content(id) as? ClipContent.Files)?.paths?.all(::present) == false
             if (!item.away && !gone) {
-                // It is here already; the move to Downloads may have failed.
-                finishDownload(id)
+                // It is here already; the move to its folder may have failed.
+                finishDownload(id).refused?.let(::sayRefused)
                 return@launch
             }
             if (gone) store.fetchAgain(id)
@@ -374,26 +415,39 @@ class ClipboardEngine(
         if (!loop.running()) io.launch { if (store.ensureOpen()) store.cancelDownload(id, File(incoming, id)) }
     }
 
-    private fun finishDownload(id: String) = synchronized(movingFiles) {
+    /** What became of the files of an item: the folder they are in, `null` if one could not be saved. */
+    private class Finished(val folder: String?, val refused: String?)
+
+    private fun finishDownload(id: String): Finished = synchronized(movingFiles) {
+        val chosen = app.settings.prefs.value.saveIn
+        var refused: String? = null
         // A full phone can throw here as well as answer no.
-        val moved = runCatching {
+        val saved = runCatching {
             val content = store.content(id)
             content !is ClipContent.Files ||
                 content.paths.filter { downloaded(File(it)) && File(it).isFile }
                     .map { path ->
-                        // Fetched again along with others: one still in Downloads is not doubled.
+                        // Fetched again along with others: one still in its folder is not doubled.
                         if (public.lookUp(path)?.let { public.readable(it.uri) } == true) {
                             File(path).delete()
                             true
                         } else {
-                            public.toDownloads(File(path))
+                            val one = public.save(File(path), chosen)
+                            if (one?.instead == true) refused = chosen.name
+                            one != null
                         }
                     }
                     .all { it }
         }.getOrDefault(false)
-        _transfers.update { if (moved) it - id else it + (id to Transfer(0, 0, failed = true)) }
+        _transfers.update { if (saved) it - id else it + (id to Transfer(0, 0, failed = true)) }
         bump()
+        val folder = if (refused != null) TRANSFER_FOLDER else public.places()[id]?.joinToString(" and ") ?: chosen.name
+        Finished(folder.takeIf { saved }, refused)
     }
+
+    /** For a file the person fetched, of which there is no notice. */
+    private fun sayRefused(folder: String) =
+        say(app.getString(R.string.file_saved, TRANSFER_FOLDER) + ". " + app.getString(R.string.file_refused, folder))
 
     private var movesResumed = false
 
@@ -402,6 +456,7 @@ class ClipboardEngine(
         if (movesResumed) return
         movesResumed = true
         io.launch {
+            synchronized(movingFiles) { public.dropUnfinished() }
             if (!store.ensureOpen()) return@launch
             incoming.listFiles().orEmpty()
                 .filter { folder -> folder.walk().any { it.isFile } }
@@ -818,6 +873,7 @@ class ClipboardEngine(
         writer.keepOnly { store.item(it) != null }
         val used = store.usedPaths() ?: return
         public.prune(used)
+        releaseFolders()
         files.sweep(used)
         // A half-received file waits a day for its transfer to go on.
         CopiedFiles(incoming).sweep(used, settle = 24 * 60 * 60_000L)
@@ -921,8 +977,9 @@ class ClipboardEngine(
         // Off the sync thread: moving a big file takes a while.
         override fun downloaded(id: String) {
             io.launch {
-                finishDownload(id)
-                if (arriving.remove(id) != null) notices.received(id, saved = id !in _transfers.value)
+                val done = finishDownload(id)
+                if (arriving.remove(id) != null) notices.received(id, done.folder, done.refused)
+                else done.refused?.let(::sayRefused)
             }
         }
     }

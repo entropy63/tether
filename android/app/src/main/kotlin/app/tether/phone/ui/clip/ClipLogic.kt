@@ -5,7 +5,6 @@ import app.tether.phone.clip.ClipItem
 import app.tether.phone.clip.ClipKind
 import app.tether.phone.clip.ClipTab
 import app.tether.phone.clip.SyncStatus
-import app.tether.phone.clip.TRANSFER_FOLDER
 import app.tether.phone.clip.transferred
 import java.time.Instant
 import java.time.ZoneId
@@ -102,7 +101,7 @@ fun rowText(
             item.width > 0 && item.height > 0 -> add("${item.width} × ${item.height}")
         }
     }
-    val place = if (item.transferred) listOf("in $TRANSFER_FOLDER") else emptyList()
+    val place = if (item.transferred) listOfNotNull(item.folder?.let { "in $it" }) else emptyList()
     val meta = (listOf(source, ago(item.copied, now, zone, locale)) + size + place).joinToString(" · ")
     val tag = if (!item.private) null else if (item.kind == ClipKind.Text) "Password" else "Private"
     // A saved text with a name is known by its name; the text itself goes below.

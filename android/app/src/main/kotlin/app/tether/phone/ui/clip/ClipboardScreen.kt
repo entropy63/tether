@@ -126,6 +126,8 @@ fun ClipboardScreen(
     var deleting by remember { mutableStateOf(false) }
     /** A transferred file that turned out to be gone. */
     var missing by remember { mutableStateOf<String?>(null) }
+    /** ...or is in a folder that cannot be reached: its name. */
+    var unreachable by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
     var adding by rememberSaveable { mutableStateOf(false) }
     val list = rememberLazyListState()
@@ -198,28 +200,37 @@ fun ClipboardScreen(
     }
 
     fun open(id: String, folder: Boolean = false) {
+        val place = items.firstOrNull { it.id == id }?.folder ?: TRANSFER_FOLDER
         scope.launch {
             when (val result = clipboard.open(id, folder)) {
                 Opening.Opened, Opening.Folder -> {}
                 Opening.NoApp, Opening.Installer -> {
                     // Said while Tether is still in front: the folder comes over it.
                     val why = if (result == Opening.NoApp) {
-                        "No app here opens it. It is in $TRANSFER_FOLDER."
+                        "No app here opens it. It is in $place."
                     } else {
-                        "Tap it in $TRANSFER_FOLDER to install it."
+                        "Tap it in $place to install it."
                     }
                     Toast.makeText(context, why, Toast.LENGTH_LONG).show()
                     if (clipboard.open(id, folder = true) != Opening.Folder) tell(why)
                 }
+                Opening.Unreachable ->
+                    if (canTransfer(status)) {
+                        unreachable = place
+                        missing = id
+                    } else {
+                        tell("$place cannot be reached now, so this file cannot be opened.")
+                    }
                 Opening.Missing ->
                     if (canTransfer(status)) {
+                        unreachable = null
                         missing = id
                     } else {
                         tell("The file was moved or deleted. It can be transferred again with the PC there.")
                     }
                 Opening.Failed -> tell(
-                    if (folder) "No file manager opened. The file is in $TRANSFER_FOLDER."
-                    else "Could not show it. It is in $TRANSFER_FOLDER.",
+                    if (folder) "No file manager opened. The file is in $place."
+                    else "Could not show it. It is in $place.",
                 )
             }
         }
@@ -427,8 +438,9 @@ fun ClipboardScreen(
     missing?.let { id ->
         ConfirmSheet(
             R.drawable.ic_file,
-            "This file was moved or deleted",
-            "It is no longer where Tether put it. Transfer it from the PC again?",
+            if (unreachable == null) "This file was moved or deleted" else "This file's folder cannot be reached",
+            if (unreachable == null) "It is no longer where Tether put it. Transfer it from the PC again?"
+            else "It is in $unreachable. Transfer it from the PC again?",
             "Transfer again",
             onCancel = { missing = null },
             onConfirm = {

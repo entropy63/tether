@@ -1,7 +1,18 @@
 package app.tether.phone
 
+import android.graphics.SurfaceTexture
+import android.os.HandlerThread
+import android.view.Surface
+import app.tether.phone.camera.CameraDesk
+import app.tether.phone.camera.CameraFacts
 import app.tether.phone.camera.CameraLine
+import app.tether.phone.camera.CameraMemory
+import app.tether.phone.camera.CameraRecord
+import app.tether.phone.camera.CameraRunner
+import app.tether.phone.camera.CuttingEye
 import app.tether.phone.camera.LinkCameraPort
+import app.tether.phone.camera.VideoSize
+import app.tether.phone.camera.lensesOf
 import app.tether.phone.data.PcStore
 import app.tether.phone.link.Answer
 import app.tether.phone.link.Answers
@@ -46,8 +57,8 @@ class CameraNativeTest {
         }
         fun take(name: String) = File(pc, name).delete()
         fun session() = (Answers.open(link.open(store.identity()!!, store.record()!!)) as Answer.Ok).value.handle
-        fun waitAll(handle: Long, secs: Int, on: Int, seen: Long) =
-            (CameraAnswers.wokenAll(link.waitAll(handle, secs, 0, -1, -1, on, seen, LENSES)) as Answer.Ok).value.camera
+        fun waitAll(handle: Long, secs: Int, on: Int, seen: Long, lenses: String = LENSES) =
+            (CameraAnswers.wokenAll(link.waitAll(handle, secs, 0, -1, -1, on, seen, lenses)) as Answer.Ok).value.camera
     }
 
     private fun pretend(before: (File) -> Unit = {}, test: Pretend.() -> Unit) {
@@ -141,6 +152,87 @@ class CameraNativeTest {
         // The PC lets go: "s", and after that it is over.
         until("the end") { line.swap(4, ByteArray(0), 0) == null }
         until("the PC heard it") { log().last() == "closed" }
+        link.close(waiting)
+    }
+
+    /**
+     * A phone whose camera zooms only into the middle, as the owner's: the person drags on the PC, and everything
+     * here but the camera, the encoder and OpenGL is the real thing.
+     */
+    @Test
+    fun dragged_on_the_pc_with_a_camera_that_cannot_move() = pretend {
+        val lenses = lensesOf(
+            listOf(
+                CameraFacts(
+                    "1", CameraFacts.Facing.Front, true, 25f, 36f, 24f, 270,
+                    listOf(720, 1080, 2160).map { VideoSize(it / 9 * 16, it) to 30.0 }, mostCrop = 8f, offCentre = false,
+                ),
+            ),
+        ) { true }
+        val waiting = session()
+        put("camera-call")
+        val call = waitAll(waiting, 20, on = 1, seen = 0, lenses.toJson())!!
+
+        val thread = HandlerThread("test-camera").apply { start() }
+        val toEncoder = Surface(SurfaceTexture(0))
+        val encoder = FakeEncoder(toEncoder)
+        lateinit var camera: FakeSwitchEye
+        lateinit var cutter: FakeCutter
+        val memory = object : CameraMemory {
+            override var stopped = 0L
+        }
+        val runner = CameraRunner(
+            port, CameraDesk({ lenses }, { false }, memory), CameraRecord(File(pc, "record.txt")),
+            eye = { handler, events ->
+                CuttingEye(
+                    handler, events, { FakeSwitchEye(it).also { made -> camera = made } },
+                    { FakeCutter(it, Surface(SurfaceTexture(0))).also { made -> cutter = made } },
+                    { lens, error -> error("${lens.id}: $error") },
+                )
+            },
+            encoder = { _, events -> encoder.also { it.events = events } },
+            body = { _, events -> FakeBody().also { it.events = events } },
+            show = {}, forget = {}, looper = thread.looper, clock = { System.nanoTime() / 1_000_000 },
+        )
+        val hand = android.os.Handler(thread.looper)
+        var giving = true
+        val pictures = thread {
+            while (giving) {
+                hand.post { if (encoder.running) encoder.give(key = true) }
+                Thread.sleep(20)
+            }
+        }
+        fun drag(zoom: Int, x: Int, y: Int) {
+            write("camera-view", "$zoom $x $y")
+            until("the PC has read it") { !File(pc, "camera-view").exists() }
+        }
+        try {
+            runner.started()
+            runner.called(call)
+            until("video") { log().any { it.startsWith("picture") } }
+            drag(300, 0, 0)
+            until("zoomed by the camera") { camera.did.last() == FakeSwitchEye.Did.Look(CameraView(300)) }
+            drag(300, 100, -50)
+            until("the first move") { runCatching { cutter.views.isNotEmpty() }.getOrDefault(false) }
+            hand.post { cutter.events.ready(cutter.whole) }
+            until("the whole picture") { camera.target === cutter.whole }
+            hand.post { cutter.events.drew() }
+            val did = camera.did.size
+            for (x in 200..1000 step 100) drag(300, x, -x)
+            until("the corner") { cutter.views.last() == CameraView(300, 1000, -1000) }
+            assertTrue("on the way there too: ${cutter.views}", cutter.views.size > 3)
+            assertEquals("nothing was asked of the camera", did, camera.did.size)
+            assertEquals("one connection, no other size", 1, log().count { it.startsWith("open") })
+            assertEquals(1, encoder.started.size)
+
+            runner.stopPressed()
+            until("the end") { log().last() == "closed" }
+            until("all given back") { cutter.stopped && camera.target == null && !encoder.running }
+        } finally {
+            giving = false
+            pictures.join()
+            runner.off()
+        }
         link.close(waiting)
     }
 

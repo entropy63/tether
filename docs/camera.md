@@ -147,7 +147,7 @@ name of the one that is.
 | `kind` | `main`, `wide`, `tele`, `front`, `auto`, `other` |
 | `zoom` | against the main one, in **hundredths**, as every zoom here: 60, 100, 300, 1000 |
 | `most` | how far this lens can be zoomed by itself, **without going over to another one**: 800 at most, 100 or missing for not at all |
-| `moves` | zoomed in, it can also send a part that is not in the middle (Android: free form cropping). Missing: no |
+| `moves` | zoomed in, it can also send a part that is not in the middle: the camera by itself, or Tether cuts it out, see "Moving on a camera that cannot". Missing: no |
 | `least` | only for `auto` |
 | `sizes` | the **heights** of the 16:9 pictures that lens and H.264 encoder can really do 30 times a second. The width is height / 9 * 16. Those the PC offers are 360, 540, 720, 1080, 1440 and 2160; others may be told |
 
@@ -185,6 +185,36 @@ change counts.
 - They belong to the lens and are forgotten when the app lets go of the camera. They stay when the
   connection is dialled anew.
 - "Switch lens by itself" on the PC means: this side's `auto` is used. A lens chosen on the PC is then a zoom.
+
+**Moving on a camera that cannot.** Many phones zoom only into the middle (Android: `CENTER_ONLY`), the Galaxy
+S23 Ultra and Tab S8+ with every lens. There the app cuts the part out itself: the camera gives its whole picture,
+and OpenGL draws the part, in the size asked for, for the encoder. The PC sees no difference.
+
+- **Which lenses tell `moves`**: one that is free in Android (`FREEFORM`) does it by itself. One that is not tells
+  it too if it can be zoomed and gives a 16:9 picture of 1080 lines or more at 30 a second. `most` stays. `auto`
+  never moves.
+- It is cut from the largest picture up to 4K that the camera gives at the rate in use. Pixels of the camera across
+  the part, with a sensor of 4000:
+
+  | zoom | camera alone | cut from 2160 | from 1440 | from 1080 |
+  | --- | --- | --- | --- | --- |
+  | 1.5 | 2667 | 2560 | 1707 | 1280 |
+  | 2 | 2000 | 1920 | 1280 | 960 |
+  | 3 | 1333 | 1280 | 853 | 640 |
+  | 8 | 500 | 480 | 320 | 240 |
+
+  So from 4K it is as sharp as the camera's own zoom (720 lines are 1280 across), from 1080 about half as sharp
+  once it is moved. From fewer lines it would be worse than that, so such a lens stays in the middle.
+- At 60 a second a move never makes it slower: it is cut from the largest picture that Android lists for 60, or from
+  1080 lines if the lens does 60 without being listed. So it is softer there than at 30 (the last column).
+- **Only when needed**, since it costs warmth. In the middle, and at zoom 100, the camera zooms alone. The first
+  move out of it changes the way, a second in the middle changes it back; a drag that only comes through the
+  middle does not. The camera stays open and the encoder goes on: the picture stands still for a moment, and the
+  part before and after is the same. Every further place is only drawn, with the next picture.
+- The part is cut from the picture as the sensor has it, so neither how the sensor sits nor a mirror matters.
+- If OpenGL fails, the camera refuses its large picture or no cut picture comes within 2 seconds, the video goes on
+  in the middle, the record says "middle only", and the phone tells its lenses anew, this one without `moves`,
+  until Tether is started again.
 
 **What is sent** is never more than the app on the PC has opened: the smaller of that and the quality
 chosen. Of what the lens has, that is the nearest that is not larger, or else its smallest. A lens that

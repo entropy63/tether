@@ -14,7 +14,7 @@ import org.robolectric.RobolectricTestRunner
 class FolderIntentTest {
     @Test
     fun my_files_first_then_the_files_app_then_downloads() {
-        val asked = folderIntents("/storage/emulated/0")
+        val asked = folderIntents(root = "/storage/emulated/0")
         assertEquals(3, asked.size)
         assertEquals("samsung.myfiles.intent.action.LAUNCH_MY_FILES", asked[0].action)
         assertEquals(SAMSUNG_FILES, asked[0].`package`)

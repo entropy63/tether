@@ -789,6 +789,18 @@ been opened by this code.** Only a real phone and tablet show:
   may still go over to another, also close up or in the dark.
 - Moving while zoomed in: that the picture goes the way it is pulled, up to all four edges and no further, on
   the front and the back camera and with the phone held in every direction.
+- Moving on a camera that zooms only into the middle, as all of the S23 Ultra and the Tab S8+: there Tether cuts the
+  part out with OpenGL. When it does so, the arithmetic, the life of the drawing and a drag on a pretend PC are
+  tested; **not one picture was drawn**, as the tests have no OpenGL. Only a real device shows:
+  - that it draws at all, upright and not mirrored, in the same colours and brightness as the camera alone;
+  - how long the picture stands still at the first move and a second after "To the middle", and that it does not
+    jump, also not the colours; that no still picture is left when it is dragged back and forth;
+  - how sharp it is against the camera alone at 2x, 3x and 8x, above all with the 3x and 10x lens of the phone (cut
+    from 1440 lines) and the tablet's lenses that give only 1080;
+  - heat and battery in half an hour of it against half an hour in the middle: the camera gives 4K all the time;
+  - at 60 a second: that it stays at 60 once it is moved, what OpenGL costs then, and how soft it is from 1080 lines;
+  - another app or face unlock that takes the camera meanwhile, another lens and quality, and a dark screen;
+  - that `dumpsys activity service` has no "middle only" in its record.
 - The lenses behind another camera (`0.2`): zoomed only where Android says their picture can be cut, else the
   list says they cannot zoom. Whether a phone that says so does it.
 - The lens `auto`: whether the phone and the tablet offer it at all, that the picture goes over from wide to
@@ -807,3 +819,20 @@ says in every state (`camera-answers.json`). What that did not show:
 - The popup as a real window: its height when the camera's view opens and closes, and that the
   preview goes on after the window has slept.
 - Windows' own text size and its high contrast, a real screen reader, touch.
+
+## The folder for files from the PC (phone, after 0.16.0)
+
+Tested with a pretend storage provider over real files. Only a real phone or tablet shows:
+
+- Android's folder chooser on Samsung: that it opens, starts in the folder chosen before, lists the SD card (and
+  a USB stick), and refuses Download itself and the top of a storage.
+- That the permission is still there after a restart of the phone and after an update of Tether.
+- An SD card: how it is called, taking it out while a file is being saved and at other times, a full card,
+  and files over 4 GB on a card formatted as FAT32. Each should end in Download/Tether.
+- That another app opens a file from a chosen folder, and that a copied one can be pasted.
+- "Show in folder" for a chosen folder: that My Files starts in it, also on the SD card. Android's Files app is
+  the second try, and for a folder that is neither on the phone nor on a card nothing may open.
+- Saving straight into Download, beside what other apps put there, and a second file of the same name.
+- How long a big file takes into a chosen folder, which goes through one more layer of Android than Download.
+- That the system tells an app at once that its permission was taken back: a file there then reads as "cannot be
+  reached". In the tests the permission is missing, but the pretend storage would still have given the file.
