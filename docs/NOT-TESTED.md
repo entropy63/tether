@@ -517,8 +517,12 @@ rights, so only a real try on Windows shows:
 - After a restart of the PC: that it is on again without a question where Windows never asks, and
   "Off since the restart" where it does.
 - Ending Tether, the helper or both in Task Manager while a button and a key are held.
-- An update of Tether while the switch is on: that the installer is not stopped by the helper's
-  `tether.exe`, which it may not end itself but which ends with Tether.
+- An update of Tether while the switch is on. Seen on a real PC with 0.18.0 and both helpers on: the
+  first 0.19.0 installer gave up, as it may not end the helper. After the ordinary `tether.exe` was ended
+  the helper went by itself within seconds, the installer ran through, and "phones reach administrator
+  windows" came back with the new version without a question. The installer now does these steps itself.
+  Tried with two stand-ins, one of which refuses to be ended: silent, passive and with the window,
+  updating and uninstalling. Not tried: this installer with the real helpers.
 - Whether an antivirus or a game's anti-cheat minds the helper.
 - The delay for a hand. Measured is the way to a helper with ordinary rights and back.
 - On the phone: whether the shield is easy to see, and TalkBack on it.
