@@ -31,7 +31,7 @@ private fun Activity.ask(change: Asked.() -> Unit) {
     if (requestedOrientation != wanted) requestedOrientation = wanted
 }
 
-private fun Context.activity(): Activity? = when (this) {
+internal fun Context.activity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.activity()
     else -> null

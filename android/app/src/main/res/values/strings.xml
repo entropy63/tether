@@ -3,6 +3,7 @@
     <string name="app_name">Tether</string>
     <string name="widget_description">Control your PC from the home screen.</string>
     <!-- Shown by Android under Accessibility. -->
+    <string name="song_listener_name">Tether: song on your PC</string>
     <string name="noticer_name">Tether: notice copies</string>
     <string name="noticer_description">Lets Tether know that something was copied, by the “Copied” message Android shows, so that clipboard sync works after a restart without the log access box. It cannot see other apps’ screens or what you type.</string>
     <string name="widget_one">Tether · one action</string>
@@ -54,6 +55,30 @@
     <string name="clip_too_big">Too big for Tether</string>
     <string name="clip_unreadable">Tether could not read that</string>
     <string name="clip_nothing">Nothing new to send</string>
+    <!-- The PC's camera. -->
+    <string name="this_device">phone</string>
+    <string name="camera_channel">PC camera</string>
+    <string name="camera_tap_channel">Your PC wants the camera</string>
+    <string name="camera_sign_channel">Light up the screen</string>
+    <string name="camera_ready">PC camera is ready</string>
+    <string name="camera_ready_text">Your PC can turn on this %1$s’s camera.</string>
+    <string name="camera_on">PC camera is on</string>
+    <string name="camera_on_by">An app on %1$s is using it.</string>
+    <string name="camera_warm">Warm: %1$dp</string>
+    <string name="camera_hot">Hot: fewer pictures</string>
+    <string name="camera_reconnecting">Reconnecting to the PC</string>
+    <string name="camera_stopped">PC camera is stopped</string>
+    <string name="camera_stopped_text">It works again when the PC app opens the camera anew.</string>
+    <string name="camera_busy">Another app uses the camera</string>
+    <string name="camera_busy_text">The PC gets it back afterwards.</string>
+    <string name="camera_too_hot">Too hot for the PC camera</string>
+    <string name="camera_too_hot_text">It comes back when the %1$s is cooler.</string>
+    <string name="camera_wanted">Your PC wants the camera</string>
+    <string name="camera_wanted_text">Tap to turn it on.</string>
+    <string name="camera_again">PC camera needs a tap</string>
+    <string name="camera_again_text">Tap to make it ready again.</string>
+    <string name="camera_stop">Stop</string>
+    <string name="camera_flip">Flip</string>
     <string name="find_channel">Find my phone</string>
     <string name="find_title">Your PC is looking for this phone</string>
     <string name="find_text">Ringing at full volume</string>

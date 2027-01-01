@@ -192,6 +192,19 @@ class SmallWidgetTest {
         assertEquals(before, said(other))
     }
 
+    /** The whole way of a tap. Tailscale is not on here, so no laptop is reached. */
+    @Test
+    fun wake_away_from_home_goes_to_the_other_computer() {
+        app.store.savePaired("""{"pc":"ab","name":"My-PC","addresses":["192.168.77.10"]}""")
+        val id = place(SmallKind.One)
+        SmallWidgets.updateAll(app)
+        app.sendBroadcast(actionIntent(app, WidgetButton.Wake, id))
+        settle { said(id) == "Wake, Wake: home only" }
+        app.store.saveWakeHelper("100.101.102.103")
+        app.sendBroadcast(actionIntent(app, WidgetButton.Wake, id))
+        settle { said(id) == "Wake, No answer" }
+    }
+
     @Test
     fun two_widgets_with_the_same_action_do_not_share_a_press() {
         val a = actionIntent(app, WidgetButton.Sleep, 1)

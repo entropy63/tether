@@ -31,6 +31,8 @@ pub const CLSID_TETHER_CAMERA: GUID = GUID::from_u128(0xa6443fa2_0e27_40ca_82f3_
 pub const ATTR_PIPE: GUID = GUID::from_u128(0x74b5ed47_52b4_4a24_bd5b_660ce71ff14d);
 /// Text: the SID that must own the pipe.
 pub const ATTR_OWNER: GUID = GUID::from_u128(0x9e14f451_a08e_45cd_bb01_9753ea273406);
+/// Number: lines of the largest size that apps are offered.
+pub const ATTR_MOST: GUID = GUID::from_u128(0x3c0f5e0a_7d6b_4b1e_9a52_61c4f0d83b97);
 
 /// A Media Foundation object kept in one of ours, with what belongs to it.
 pub(crate) struct Safe<T>(pub T);
@@ -51,8 +53,8 @@ pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// The source without the way there, for tests.
 #[doc(hidden)]
-pub fn source(pipe: &str, owner: &str) -> Result<IMFMediaSource> {
-    source::Source::make(source::Settings::new(pipe.into(), owner.into()), None)
+pub fn source(pipe: &str, owner: &str, most: tether_frames::Size) -> Result<IMFMediaSource> {
+    source::Source::make(source::Settings::new(pipe.into(), owner.into()), Some(most), None)
 }
 
 #[implement(IClassFactory)]

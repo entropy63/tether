@@ -158,6 +158,16 @@ impl AppShell for StartMenu {
     }
 }
 
+/// What the Start menu calls the app with this key, if it has it. From any thread with COM.
+pub fn name_of(key: &str) -> Option<String> {
+    // SAFETY: the text outlives the call, and `text` frees what comes back.
+    unsafe {
+        let item: IShellItem =
+            SHCreateItemInKnownFolder(&FOLDERID_AppsFolder, KF_FLAG_DEFAULT, &HSTRING::from(key)).ok()?;
+        item.GetDisplayName(SIGDN_NORMALDISPLAY).ok().and_then(text)
+    }
+}
+
 /// Takes over a text that the shell gave.
 fn text(from: PWSTR) -> Option<String> {
     if from.is_null() {

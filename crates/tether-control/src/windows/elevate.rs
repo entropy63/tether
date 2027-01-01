@@ -1,12 +1,13 @@
-//! Running Windows' own tools with administrator rights. Windows may ask the person first,
-//! but many PCs are set so that it asks an administrator nothing at all. So whoever calls
-//! this must have the person's own yes before.
+//! Running a program, mostly one of Windows' own tools, with administrator rights. Windows
+//! may ask the person first, but many PCs are set so that it asks an administrator nothing
+//! at all. So whoever calls this must have the person's own yes before.
 
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use windows::core::{w, HSTRING, PCWSTR};
-use windows::Win32::Foundation::{CloseHandle, ERROR_CANCELLED, WAIT_OBJECT_0};
+use windows::Win32::Foundation::{ERROR_CANCELLED, HANDLE, WAIT_OBJECT_0};
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE};
 use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
 use windows::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject};
@@ -32,10 +33,12 @@ pub(super) fn system_folder() -> Result<PathBuf, Error> {
     Ok(PathBuf::from(String::from_utf16_lossy(&buffer[..length])))
 }
 
-/// Run one of Windows' own tools with administrator rights and wait for it, at most
-/// `patience`. After that it is `Failed`, but the tool goes on: look what became of it.
-pub(super) fn elevated(program: &Path, arguments: &str, patience: Duration) -> Result<u32, Error> {
+/// Start a program with administrator rights. Windows asks the person, unless it is set
+/// not to: then this waits for the answer.
+pub(super) fn start_elevated(program: &Path, arguments: &str) -> Result<OwnedHandle, Error> {
     let _com = Com::new(COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    // Not a folder of the person's: a program may look for its parts in the one it starts in.
+    let folder = HSTRING::from(system_folder()?.as_os_str());
     let file = HSTRING::from(program.as_os_str());
     let arguments = HSTRING::from(arguments);
     let mut info = SHELLEXECUTEINFOW {
@@ -44,31 +47,41 @@ pub(super) fn elevated(program: &Path, arguments: &str, patience: Duration) -> R
         lpVerb: w!("runas"),
         lpFile: PCWSTR(file.as_ptr()),
         lpParameters: PCWSTR(arguments.as_ptr()),
+        lpDirectory: PCWSTR(folder.as_ptr()),
         nShow: SW_HIDE.0,
         ..Default::default()
     };
-    // SAFETY: the strings outlive the call; the handle is closed below.
+    // SAFETY: the strings outlive the call; the handle is ours to close.
     unsafe {
         ShellExecuteExW(&mut info).map_err(|e| {
             if e.code() == ERROR_CANCELLED.to_hresult() {
                 Error::Refused
             } else {
-                log::warn!("could not start the tool with administrator rights, windows code {:#x}", e.code().0);
+                log::warn!("could not start with administrator rights, windows code {:#x}", e.code().0);
                 Error::Failed
             }
         })?;
-        let process = info.hProcess;
-        if process.is_invalid() {
+        if info.hProcess.is_invalid() {
             return Err(Error::Failed);
         }
-        let mut code = 1;
-        let ended = WaitForSingleObject(process, patience.as_millis() as u32) == WAIT_OBJECT_0;
-        let read = ended && GetExitCodeProcess(process, &mut code).is_ok();
-        let _ = CloseHandle(process);
-        if read {
-            Ok(code)
-        } else {
-            Err(Error::Failed)
-        }
+        Ok(OwnedHandle::from_raw_handle(info.hProcess.0))
+    }
+}
+
+/// Run a program with administrator rights and wait for its exit code, at most
+/// `patience`. After that it is `Failed`, but the program goes on: look what became of it.
+pub(super) fn elevated(program: &Path, arguments: &str, patience: Duration) -> Result<u32, Error> {
+    let owned = start_elevated(program, arguments)?;
+    let process = HANDLE(owned.as_raw_handle());
+    let mut code = 1;
+    // SAFETY: the handle is open until the end of this.
+    let read = unsafe {
+        WaitForSingleObject(process, patience.as_millis() as u32) == WAIT_OBJECT_0
+            && GetExitCodeProcess(process, &mut code).is_ok()
+    };
+    if read {
+        Ok(code)
+    } else {
+        Err(Error::Failed)
     }
 }

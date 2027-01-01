@@ -8,7 +8,9 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 use tether_link::client::{self, is_away_address, LinkError, Ways};
-use tether_link::screen::{self, End, Packet, Screen, ScreenAsk, ScreenInfo, ScreenNo, ScreenSource};
+use tether_link::screen::{
+    self, End, ListedSize, Over, Packet, Screen, ScreenAsk, ScreenInfo, ScreenNo, ScreenSizes, ScreenSource, ShapeNow,
+};
 use tether_link::server::{Handler, Server, ServerOptions};
 use tether_link::types::{
     AppEntry, AppIcon, AppList, Blocked, InputEvent, Key, MediaAction, Mic, Mixer, MixerApp, MouseButton, PhoneMedia,
@@ -19,6 +21,8 @@ use tether_link::{Command, CommandError, Fingerprint, Identity, PairCode, PhoneS
 #[derive(Default)]
 struct FakePc {
     ran: Mutex<Vec<Command>>,
+    /// The names the person at the PC was asked about.
+    asked: Mutex<Vec<String>>,
     synced: Mutex<Vec<Fingerprint>>,
     inputs: Mutex<Vec<InputEvent>>,
     input_ended: Mutex<Vec<Fingerprint>>,
@@ -33,6 +37,8 @@ struct FakePc {
     stop_screen: Arc<std::sync::atomic::AtomicBool>,
     /// Set when the capture was dropped.
     screen_closed: Arc<std::sync::atomic::AtomicBool>,
+    /// Why it was, when it was not the PC that ended it.
+    screen_over: Arc<Mutex<Vec<Over>>>,
     /// The Start menu; `None`: this phone may not open apps.
     apps: Mutex<Option<AppList>>,
     /// How large each app's picture is, in base64 characters.
@@ -46,12 +52,13 @@ struct FakeScreen {
     told: Arc<Mutex<Vec<u8>>>,
     stop: Arc<std::sync::atomic::AtomicBool>,
     closed: Arc<std::sync::atomic::AtomicBool>,
+    over: Arc<Mutex<Vec<Over>>>,
 }
 
 impl ScreenSource for FakeScreen {
     fn info(&self) -> ScreenInfo {
         let main = Screen { id: 0, name: "Main screen".into(), width: 2560, height: 1440, primary: true, x: 0, y: 0 };
-        ScreenInfo { screens: vec![main], screen: 0, width: 1280, height: 720, fps: 30 }
+        ScreenInfo { screens: vec![main], screen: 0, width: 1280, height: 720, fps: 30, shape: None, trial_left: None }
     }
     fn next(&mut self, wait: Duration) -> Option<Packet> {
         if self.stop.load(std::sync::atomic::Ordering::SeqCst) {
@@ -71,6 +78,9 @@ impl ScreenSource for FakeScreen {
             self.credit += 1;
         }
     }
+    fn over(&mut self, how: Over) {
+        self.over.lock().unwrap().push(how);
+    }
 }
 
 impl Drop for FakeScreen {
@@ -89,6 +99,7 @@ impl Handler for FakePc {
             n: 0,
             told: self.told.clone(),
             stop: self.stop_screen.clone(),
+            over: self.screen_over.clone(),
             closed: self.screen_closed.clone(),
         }))
     }
@@ -107,6 +118,7 @@ impl Handler for FakePc {
         Ok(())
     }
     fn approve_pairing(&self, name: &str) -> bool {
+        self.asked.lock().unwrap().push(name.into());
         name != "not this one"
     }
     fn sync(&self, phone: Fingerprint, body: Value) -> Option<Value> {
@@ -252,6 +264,21 @@ fn an_unpaired_phone_can_do_nothing() {
         assert_eq!(session.state().unwrap_err(), LinkError::Unreachable);
     }
     assert!(rig.pc.ran.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_ninth_device_is_refused_without_a_question() {
+    let rig = rig();
+    let devices: Vec<Identity> = (0..9).map(|_| Identity::generate().unwrap()).collect();
+    for (n, device) in devices[..8].iter().enumerate() {
+        client::pair(device, &rig.code().to_text(), &format!("Device {n}")).unwrap();
+    }
+    let refused = client::pair(&devices[8], &rig.code().to_text(), "Ninth").unwrap_err();
+    assert!(matches!(refused, LinkError::Declined), "{refused:?}");
+    assert_eq!(rig.pc.asked.lock().unwrap().len(), 8);
+    assert!(rig.store.lock().unwrap().is_paired(devices[0].fingerprint()));
+    // One of the eight that lost its record of this PC can pair again.
+    client::pair(&devices[3], &rig.code().to_text(), "Device 3").unwrap();
 }
 
 #[test]
@@ -829,7 +856,7 @@ fn the_screen_is_sent_as_fast_as_the_phone_shows_it() {
     let rig = rig();
     let phone = Identity::generate().unwrap();
     let record = client::pair(&phone, &rig.code().to_text(), "Phone").unwrap();
-    let ask = ScreenAsk { screen: None, height: 720, fps: 30 };
+    let ask = ScreenAsk { screen: None, height: 720, fps: 30, shape: None, size: None };
 
     let off = Session::open(&phone, &record).unwrap().watch(ScreenAsk { height: 1080, ..ask }).unwrap();
     assert!(matches!(off, Err(ScreenNo::Off)));
@@ -863,6 +890,8 @@ fn the_screen_is_sent_as_fast_as_the_phone_shows_it() {
     }
     for _ in 0..100 {
         if rig.pc.screen_closed.load(Ordering::SeqCst) {
+            // Only what the source does not know of itself is said to it.
+            assert_eq!(*rig.pc.screen_over.lock().unwrap(), vec![]);
             return;
         }
         std::thread::sleep(Duration::from_millis(20));
@@ -876,11 +905,12 @@ fn a_phone_that_leaves_ends_the_capture() {
     let rig = rig();
     let phone = Identity::generate().unwrap();
     let record = client::pair(&phone, &rig.code().to_text(), "Phone").unwrap();
-    let ask = ScreenAsk { screen: None, height: 720, fps: 30 };
+    let ask = ScreenAsk { screen: None, height: 720, fps: 30, shape: None, size: None };
     let video = Session::open(&phone, &record).unwrap().watch(ask).unwrap().ok().unwrap();
     drop(video);
     for _ in 0..200 {
         if rig.pc.screen_closed.load(Ordering::SeqCst) {
+            assert_eq!(*rig.pc.screen_over.lock().unwrap(), vec![Over::Closed]);
             return;
         }
         std::thread::sleep(Duration::from_millis(50));
@@ -1004,4 +1034,28 @@ fn only_tailscale_addresses_and_host_names_are_taken() {
     {
         assert!(!is_away_address(bad), "{bad}");
     }
+}
+
+#[test]
+fn the_sizes_of_a_screen_go_over_under_these_names() {
+    let request = |r: Request| serde_json::to_value(r).unwrap();
+    assert_eq!(request(Request::ScreenSizes { screen: None }), json!({"type": "screen_sizes", "screen": null}));
+    assert_eq!(request(Request::ScreenSizes { screen: Some(1) }), json!({"type": "screen_sizes", "screen": 1}));
+    let size = ListedSize { width: 2560, height: 1440, rate: 240, saved: true, own: false };
+    for (said, list) in [
+        (
+            json!({"sizes": [{"width": 2560, "height": 1440, "rate": 240, "saved": true, "own": false}]}),
+            ScreenSizes { sizes: vec![size], why: None },
+        ),
+        (json!({"sizes": [], "why": "duplicated"}), ScreenSizes { sizes: vec![], why: Some(ShapeNow::Duplicated) }),
+        (json!({"sizes": [], "why": "turned"}), ScreenSizes { sizes: vec![], why: Some(ShapeNow::Turned) }),
+        (json!({"sizes": [], "why": "waiting"}), ScreenSizes { sizes: vec![], why: Some(ShapeNow::Waiting) }),
+        (json!({"sizes": [], "why": "overtaken"}), ScreenSizes { sizes: vec![], why: Some(ShapeNow::Overtaken) }),
+    ] {
+        let said = json!({"type": "screen_sizes", "list": said});
+        assert_eq!(serde_json::to_value(Response::ScreenSizes { list: list.clone() }).unwrap(), said);
+        assert!(serde_json::from_value::<Response>(said).unwrap() == Response::ScreenSizes { list });
+    }
+    // An older PC does not speak of it.
+    assert_eq!(serde_json::from_str::<State>(r#"{"volume":50}"#).unwrap().pc_size, None);
 }

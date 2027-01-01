@@ -30,25 +30,38 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.tether.phone.BuildConfig
 import app.tether.phone.TetherApp
 import app.tether.phone.clip.Clipboard
+import app.tether.phone.link.InviteFeed
 import app.tether.phone.link.LinkCode
 import app.tether.phone.link.awayAddresses
 import app.tether.phone.link.Phase
 import app.tether.phone.quick.addTile
+import app.tether.phone.sound.SongListener
 import app.tether.phone.ui.apps.AppsTab
 import app.tether.phone.ui.clip.CheckResult
 import app.tether.phone.ui.clip.ClipboardTab
 import app.tether.phone.ui.clip.PhoneCheck
 import app.tether.phone.ui.clip.rememberPhoneCheck
 import app.tether.phone.ui.clip.rememberSetupActions
+import app.tether.phone.ui.home.EditHomeScreen
 import app.tether.phone.ui.home.MixerMenu
 import app.tether.phone.ui.home.HomeActions
+import app.tether.phone.ui.home.HomeBox
+import app.tether.phone.ui.home.CameraLine
 import app.tether.phone.ui.home.HomeScreen
+import app.tether.phone.ui.home.homeColumns
 import app.tether.phone.ui.home.homeUi
 import app.tether.phone.ui.home.micUi
+import app.tether.phone.ui.home.rememberPcSong
 import app.tether.phone.ui.keys.KeysTab
+import app.tether.phone.ui.pad.GamepadPage
+import app.tether.phone.ui.settings.HelperSaid
+import app.tether.phone.ui.settings.helperSaid
 import app.tether.phone.ui.settings.SettingsActions
 import app.tether.phone.ui.settings.SettingsScreen
+import app.tether.phone.ui.settings.rememberCameraSettings
 import app.tether.phone.ui.settings.SettingsUi
+import app.tether.phone.ui.settings.addDevice
+import app.tether.phone.ui.setup.InvitePage
 import app.tether.phone.ui.setup.PairState
 import app.tether.phone.ui.setup.PairingFlow
 import app.tether.phone.ui.setup.Permission
@@ -61,14 +74,16 @@ import app.tether.phone.widget.TetherWidget
 import app.tether.phone.widget.WidgetButtons
 import app.tether.phone.widget.requestWidget
 import app.tether.phone.widget.widgetsPlaced
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 /** What the person calls this phone, for the PC's list of paired phones. */
 fun phoneName(context: Context): String =
     Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME)
         ?.takeIf { it.isNotBlank() } ?: Build.MODEL
 
-private enum class Screen { Home, Apps, Clipboard, Keys, Stats, Settings, PairAgain }
+private enum class Screen { Home, Apps, Pad, Clipboard, Keys, Stats, Settings, PairAgain, AddDevice }
 
 @Composable
 fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCheck = rememberPhoneCheck()) {
@@ -89,15 +104,21 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
     }
     var screenLock by remember { mutableStateOf(check.available) }
     // It may have been set up or taken away in Android's settings.
+    var songAllowed by remember { mutableStateOf(SongListener.allowed(context)) }
     LifecycleResumeEffect(check) {
         screenLock = check.available
+        songAllowed = SongListener.allowed(context)
         onPauseOrDispose {}
     }
     var screen by rememberSaveable { mutableStateOf(Screen.Home) }
     var mixerOpen by rememberSaveable { mutableStateOf(false) }
     val homeScroll = rememberScrollState()
+    /** The code on "Add a phone or tablet". Not kept: rebuilt from nothing, the app shows no code. */
+    var invite by remember { mutableStateOf<InviteFeed?>(null) }
     /** The rows of "Keys" are being arranged. */
     var arranging by rememberSaveable { mutableStateOf(false) }
+    /** The boxes of Home are. */
+    var editing by rememberSaveable { mutableStateOf(false) }
     /** The screen's direction when the air mouse was switched on; `null` while it is off, as each time the app starts. */
     var airMouse by remember { mutableStateOf<Int?>(null) }
 
@@ -112,11 +133,24 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
 
     var notice by remember { mutableStateOf<String?>(null) }
     var awayByHand by remember { mutableStateOf(app.store.awayByHand()) }
+    var wakeHelper by remember { mutableStateOf(app.store.wakeHelper()) }
+    var helperSaid by remember { mutableStateOf<HelperSaid?>(null) }
+    /** Goes up with every Save; 0 asks nothing. */
+    var helperAsked by remember { mutableIntStateOf(0) }
+    LaunchedEffect(helperAsked) {
+        if (helperAsked == 0) return@LaunchedEffect
+        helperSaid = HelperSaid.Asking
+        val answer = withContext(Dispatchers.IO) { app.wakeHelper.look() }
+        helperSaid = helperSaid(answer, repository.ui.value.pcName)
+    }
     LaunchedEffect(repository) {
         repository.problems.collect {
             notice = when (it) {
                 LinkCode.Unreachable -> "Cannot reach the PC."
-                LinkCode.NotHome -> "Wake only works on your home Wi-Fi. A sleeping PC can't be woken from outside."
+                LinkCode.NotHome ->
+                    "Wake only works on your home Wi-Fi. A sleeping PC can't be woken from outside. " +
+                        "Settings can add another computer for it."
+                LinkCode.NoHelper -> "Your other computer can't be reached. Is Tailscale on?"
                 LinkCode.NoNetwork -> "No network."
                 else -> "The PC could not do that."
             }
@@ -132,17 +166,45 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
     val unpaired = link.phase == Phase.NotPaired
     val typing = keyboardOpen()
     val onKeys = !unpaired && screen == Screen.Keys
+    val onHome = !unpaired && screen == Screen.Home
+    // What it said is old when Settings is opened again.
+    LaunchedEffect(screen) {
+        if (screen != Screen.Settings) {
+            helperAsked = 0
+            helperSaid = null
+        }
+    }
     // Leaving the tab ends it; turning the phone or coming back to the app does not.
     LaunchedEffect(onKeys) { if (!onKeys) arranging = false }
-    // Back from the apps, Home is where their row is; from anywhere else it begins at its top.
-    LaunchedEffect(screen) { if (screen != Screen.Home && screen != Screen.Apps) homeScroll.scrollTo(0) }
+    LaunchedEffect(onHome) { if (!onHome) editing = false }
+    // Back from the apps or the gamepad, Home is where their row is; from anywhere else it begins at its top.
+    LaunchedEffect(screen) {
+        if (screen != Screen.Home && screen != Screen.Apps && screen != Screen.Pad) homeScroll.scrollTo(0)
+    }
     // Not for this phone, or not any more: another PC, or its right was taken away.
     if (screen == Screen.Apps && (unpaired || link.state?.apps == false)) {
         LaunchedEffect(Unit) { screen = Screen.Home }
     }
-    val bare = typing || arranging && onKeys
+    // The gamepad stays without that right: it says itself how to get it back. Removed on the PC, Home does.
+    if (screen == Screen.Pad && (unpaired || link.phase == Phase.Forgotten)) {
+        LaunchedEffect(Unit) { screen = Screen.Home }
+    }
+    if (screen == Screen.AddDevice && (unpaired || link.phase == Phase.Forgotten || invite == null)) {
+        LaunchedEffect(Unit) { screen = Screen.Settings }
+    }
+    // Lasting access for another device: only whoever unlocks this phone gives that, each time.
+    fun addDevice() {
+        if (!check.available) return
+        check.ask("Add a phone or tablet") {
+            if (it == CheckResult.Passed) {
+                invite = app.inviteFeed()
+                screen = Screen.AddDevice
+            }
+        }
+    }
+    val bare = typing || arranging && onKeys || editing && onHome
     // The pages under the bar run to the bottom edge; everything else stays clear of it.
-    val underBar = !unpaired && screen != Screen.PairAgain && !bare
+    val underBar = !unpaired && screen != Screen.PairAgain && screen != Screen.AddDevice && !bare
     val sides = if (underBar) WindowInsetsSides.Horizontal + WindowInsetsSides.Top
     else WindowInsetsSides.Horizontal + WindowInsetsSides.Vertical
     Box(
@@ -177,6 +239,28 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
                 },
             )
 
+            screen == Screen.AddDevice -> {
+                fun close() {
+                    screen = Screen.Settings
+                    invite = null
+                }
+                BackHandler { close() }
+                invite?.let { InvitePage(it, SystemClock::elapsedRealtime, again = ::addDevice, close = ::close) }
+            }
+
+            // It covers everything: there is nothing to be composed under it.
+            screen == Screen.Pad -> GamepadPage(
+                remember { app.gamepadTools() },
+                link.pcName,
+                may = link.state?.gamepad,
+                sees = link.state?.screen ?: (link.lastState?.screen == true),
+                p1440 = link.lastState?.p1440 == true,
+            ) {
+                screen = Screen.Home
+                // The gamepad may have heard before the link that this phone was removed.
+                repository.refresh()
+            }
+
             else -> {
                 BackHandler(screen != Screen.Home) { screen = Screen.Home }
                 val access by clipboard.access.collectAsStateWithLifecycle()
@@ -203,16 +287,17 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
                     app.settings.setSync(on)
                     clipboard.setSync(on)
                 }
+                val cameraSettings = rememberCameraSettings(app.camera, prefs, link)
                 var tileSaid by remember { mutableStateOf<String?>(null) }
 
                 WithBottomBar(
                     selected = when (screen) {
-                        Screen.Home, Screen.Apps -> Tab.Home
+                        Screen.Home, Screen.Apps, Screen.Pad -> Tab.Home
                         Screen.Clipboard -> Tab.Clipboard
                         Screen.Keys -> Tab.Keys
                         Screen.Stats -> Tab.Stats
                         Screen.Settings -> Tab.Settings
-                        Screen.PairAgain -> null
+                        Screen.PairAgain, Screen.AddDevice -> null
                     },
                     onSelect = {
                         screen = when (it) {
@@ -226,11 +311,15 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
                     // The keyboard needs the room, and so does arranging.
                     bar = !bare,
                 ) {
+                    // The one for the width the page has now.
+                    val home = prefs.home.of(homeColumns())
                     when (screen) {
                         Screen.Settings -> SettingsScreen(
                             SettingsUi(
                                 awayFromPc = app.store.record()?.let(::awayAddresses).orEmpty(),
                                 awayByHand = awayByHand,
+                                wakeHelper = wakeHelper,
+                                helperSaid = helperSaid,
                                 theme = prefs.theme,
                                 widgetButtons = prefs.widgetButtons,
                                 pcName = link.pcName,
@@ -247,7 +336,12 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
                                 widgetsPlaced = widgets,
                                 smallWidgets = small,
                                 pcSound = prefs.pcSound,
+                                pcSong = prefs.pcSong,
+                                songAllowed = songAllowed,
                                 tileSaid = tileSaid,
+                                addDevice = addDevice(link, screenLock),
+                                wideSound = home.isWide(HomeBox.Sound),
+                                camera = cameraSettings.ui,
                             ),
                             SettingsActions(
                                 checkCopies = clipboard::allowLogs,
@@ -273,15 +367,41 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
                                     app.settings.setPcSound(on)
                                     clipboard.setPcSound(on)
                                 },
+                                pcSong = { on ->
+                                    app.settings.setPcSong(on)
+                                    clipboard.songChanged()
+                                    if (on && !songAllowed) SongListener.openSettings(context)
+                                },
+                                camera = cameraSettings.actions,
                                 dots = { on -> unlessOff("Show passwords", on, app.settings::setDots) },
                                 lockHistory = { on -> unlessOff("Turn off the lock", on, app.settings::setLockHistory) },
                                 setup = setup,
+                                addDevice = ::addDevice,
+                                editHome = {
+                                    screen = Screen.Home
+                                    editing = true
+                                },
+                                wideSound = { app.settings.setHome(home.resized(HomeBox.Sound, it)) },
                                 addTile = { tile -> addTile(context, tile) { tileSaid = it } },
                                 saveAway = { address ->
                                     app.store.saveAwayByHand(address)
                                     awayByHand = address
                                     repository.refresh()
                                     clipboard.networkChanged()
+                                },
+                                saveHelper = { address ->
+                                    app.store.saveWakeHelper(address)
+                                    wakeHelper = address
+                                    helperSaid = null
+                                    when {
+                                        address.isEmpty() -> helperAsked = 0
+                                        // Android would let the question run into nothing.
+                                        localNetwork.state != Permission.Allowed -> {
+                                            helperAsked = 0
+                                            helperSaid = HelperSaid.NotAllowed
+                                        }
+                                        else -> helperAsked++
+                                    }
                                 },
                             ),
                         )
@@ -307,21 +427,39 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
 
                         Screen.Apps -> AppsTab(link, app::appsFeed) { screen = Screen.Home }
 
-                        else -> HomeScreen(
-                            ui = homeUi(link),
-                            actions = HomeActions(
-                                wake = repository::wake,
-                                run = repository::send,
-                                pairAgain = { ownerFirst("Pair again") { screen = Screen.PairAgain } },
-                                allowLocalNetwork = localNetwork.allow,
-                                mixer = { mixerOpen = true },
-                                apps = { screen = Screen.Apps },
-                            ),
-                            clock = SystemClock::elapsedRealtime,
-                            phoneName = remember { phoneName(context) },
-                            notice = notice,
-                            scroll = homeScroll,
-                        )
+                        else -> {
+                            // Not asked for while its box is taken off Home.
+                            val song = rememberPcSong(
+                                link.phase == Phase.Online && link.state?.song == true && home.shows(HomeBox.Sound),
+                                app::songFeed,
+                            )
+                            if (editing) EditHomeScreen(
+                                homeUi(link), prefs.home, app.settings::setHome,
+                                done = { editing = false },
+                                phoneName = remember { phoneName(context) },
+                                clock = SystemClock::elapsedRealtime,
+                                song = song,
+                            ) else HomeScreen(
+                                ui = homeUi(link),
+                                actions = HomeActions(
+                                    wake = repository::wake,
+                                    run = repository::send,
+                                    pairAgain = { ownerFirst("Pair again") { screen = Screen.PairAgain } },
+                                    allowLocalNetwork = localNetwork.allow,
+                                    mixer = { mixerOpen = true },
+                                    apps = { screen = Screen.Apps },
+                                    gamepad = { screen = Screen.Pad },
+                                    edit = { editing = true },
+                                ),
+                                clock = SystemClock::elapsedRealtime,
+                                phoneName = remember { phoneName(context) },
+                                notice = notice,
+                                scroll = homeScroll,
+                                layouts = prefs.home,
+                                song = song,
+                                top = { CameraLine(app.camera) },
+                            )
+                        }
                     }
                 }
             }

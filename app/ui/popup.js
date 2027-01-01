@@ -121,7 +121,7 @@
   function meta(item) {
     const parts = [];
     if (item.away) {
-      parts.push("On phone");
+      parts.push(item.home ? "On " + item.home : "On phone");
       // No time here, as in the design: with the Transfer button it did not fit.
       sizes(item, parts);
       return parts.join(" \u00b7 ");
@@ -142,6 +142,13 @@
 
   const moving = (item) => (item.away && item.transfer ? item.transfer.state : null);
 
+  // Whether it is on its way: then it is stopped, not asked for.
+  const under = (item) => moving(item) === "waiting" || moving(item) === "moving";
+
+  // Why it cannot be asked for now, or "": the device that has it is known and is away.
+  const gone = (item) =>
+    (item.away && item.home && !item.home_there && !under(item) ? item.home + " is not connected" : "");
+
   function percent(t) {
     return t.total > 0 ? Math.max(0, Math.min(100, Math.floor((t.done * 100) / t.total))) : 0;
   }
@@ -149,7 +156,7 @@
   // The second line of a row.
   function status(item) {
     const state = moving(item);
-    if (state === "waiting") return "Waiting for phone\u2026";
+    if (state === "waiting") return "Waiting for " + (item.home || "phone") + "\u2026";
     if (state === "moving") return "Transferring " + percent(item.transfer) + "%";
     if (state === "failed") return "Transfer failed";
     return meta(item);
@@ -252,10 +259,15 @@
     if (item.away) {
       // Nothing else can be done with it until it is here.
       row.classList.add("has-act");
-      if (!state) row.append(button("get", "transfer", "Transfer", () => transfer(item.id)));
-      else if (state === "failed") row.append(button("retry", "sync", "Try again", () => transfer(item.id)));
       // The second click of a double click on Transfer lands here; it is not a cancel.
-      else row.append(button("cancel", "x", "Cancel", (b, e) => { if (e.detail < 2) cancelTransfer(item.id); }));
+      const b = under(item) ? button("cancel", "x", "Cancel", (_, e) => { if (e.detail < 2) cancelTransfer(item.id); })
+        : state === "failed" ? button("retry", "sync", "Try again", () => transfer(item.id))
+          : button("get", "transfer", "Transfer", () => transfer(item.id));
+      if (gone(item)) {
+        b.disabled = true;
+        b.title = gone(item);
+      }
+      row.append(b);
     } else if (item.masked && item.kind !== "photo") {
       row.classList.add("has-act");
       if (!secret) row.append(button("show", "eye", "Show", () => reveal(item.id)));
@@ -290,8 +302,9 @@
   // swapped out under the mouse while the numbers change.
   function same(a, b) {
     for (const k in b) {
-      if (k !== "transfer" && a[k] !== b[k]) return false;
+      if (k !== "transfer" && k !== "home_there" && a[k] !== b[k]) return false;
     }
+    if (gone(a) !== gone(b)) return false;
     const shape = (item) => (moving(item) === "waiting" ? "moving" : moving(item));
     return shape(a) === shape(b);
   }
@@ -603,8 +616,8 @@
 
   function transfer(id) {
     const item = items.find((x) => x.id === id);
-    const state = item && moving(item);
-    if (state !== "waiting" && state !== "moving") send("clip_transfer", id);
+    if (item && gone(item)) toast(gone(item));
+    else if (!item || !under(item)) send("clip_transfer", id);
   }
 
   const cancelTransfer = (id) => send("clip_cancel_transfer", id);
@@ -637,7 +650,8 @@
     pasting = true;
     if (ticked && await stillAway(ids)) {
       pasting = false;
-      toast("Some items are still on the phone. Press Transfer first.", true);
+      const where = sync && sync.several ? "your phone or tablet" : "the phone";
+      toast("Some items are still on " + where + ". Press Transfer first.", true);
       return;
     }
     hideSecrets();

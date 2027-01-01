@@ -27,8 +27,8 @@ android {
         applicationId = "app.tether.phone"
         minSdk = 31
         targetSdk = 37
-        versionCode = 20
-        versionName = "0.9.0"
+        versionCode = 25
+        versionName = "0.14.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
             abiFilters += "arm64-v8a"

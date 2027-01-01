@@ -3,7 +3,8 @@
 //!
 //! Windows drops input meant for a program with administrator rights, or for the
 //! lock screen and its permission questions, and `SendInput` does not say so. It is
-//! only noticed and told; nothing here works around it or asks for more rights.
+//! only noticed and told. The same code runs in the helper with administrator rights
+//! ([`crate::admin`]), whose input Windows also lets into the windows of such programs.
 //! Nothing here logs what is typed.
 
 use std::sync::OnceLock;
@@ -12,16 +13,18 @@ use std::time::Duration;
 use tether_link::types::{Blocked, Key, Modifier, MouseButton, TouchPhase, MAX_FINGERS};
 use tether_link::CommandError;
 
+use crate::admin::Act;
 use crate::machine::Contact;
 use windows::core::PWSTR;
 use windows::Win32::Foundation::{CloseHandle, ERROR_ACCESS_DENIED, ERROR_NOT_READY, HANDLE, HWND, POINT, RECT};
 use windows::Win32::Security::{
     GetSidSubAuthority, GetSidSubAuthorityCount, GetTokenInformation, TokenElevationType, TokenElevationTypeFull,
-    TokenIntegrityLevel, TOKEN_ELEVATION_TYPE, TOKEN_MANDATORY_LABEL, TOKEN_QUERY,
+    TokenElevationTypeLimited, TokenIntegrityLevel, TOKEN_ELEVATION_TYPE, TOKEN_MANDATORY_LABEL, TOKEN_QUERY,
 };
 use windows::Win32::System::StationsAndDesktops::{
     CloseDesktop, GetUserObjectInformationW, OpenInputDesktop, DESKTOP_CONTROL_FLAGS, DESKTOP_READOBJECTS, UOI_NAME,
 };
+use windows::Win32::System::SystemServices::SECURITY_MANDATORY_HIGH_RID;
 use windows::Win32::System::Threading::{
     GetCurrentProcess, OpenProcess, OpenProcessToken, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
     PROCESS_QUERY_LIMITED_INFORMATION,
@@ -42,8 +45,8 @@ use windows::Win32::UI::Input::Pointer::{
     POINTER_FLAG_UP, POINTER_FLAG_UPDATE, POINTER_INFO, POINTER_TOUCH_INFO,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, GetForegroundWindow, GetSystemMetrics, GetWindowThreadProcessId, WindowFromPoint, PT_TOUCH, SM_SWAPBUTTON,
-    TOUCH_MASK_CONTACTAREA, TOUCH_MASK_ORIENTATION, TOUCH_MASK_PRESSURE,
+    GetCursorPos, GetForegroundWindow, GetSystemMetrics, GetWindowThreadProcessId, WindowFromPoint, PT_TOUCH,
+    SM_SWAPBUTTON, TOUCH_MASK_CONTACTAREA, TOUCH_MASK_ORIENTATION, TOUCH_MASK_PRESSURE,
 };
 
 fn mouse(dx: i32, dy: i32, data: i32, flags: MOUSE_EVENT_FLAGS) -> INPUT {
@@ -71,6 +74,21 @@ fn send(inputs: &[INPUT]) -> Result<(), CommandError> {
     }
 }
 
+/// Do one thing with the rights of this process.
+pub fn act(act: &Act) -> Result<(), CommandError> {
+    match act {
+        Act::Button { button: which, down } => button(*which, *down),
+        Act::Click(button) => click(*button),
+        Act::Move { dx, dy } => move_by(*dx, *dy),
+        Act::Wheel(dy) => wheel(*dy),
+        Act::Key(which) => key(*which),
+        Act::Modifier { modifier: which, down } => modifier(*which, *down),
+        Act::MaskTap => mask_tap(),
+        Act::Text(text) => type_text(text),
+        Act::Touch(contacts) => touch(contacts),
+    }
+}
+
 pub fn swapped() -> bool {
     // SAFETY: reads one setting.
     unsafe { GetSystemMetrics(SM_SWAPBUTTON) != 0 }
@@ -87,15 +105,15 @@ fn flags(button: MouseButton, down: bool) -> MOUSE_EVENT_FLAGS {
     }
 }
 
-pub fn button(button: MouseButton, down: bool) -> Result<(), CommandError> {
+fn button(button: MouseButton, down: bool) -> Result<(), CommandError> {
     send(&[mouse(0, 0, 0, flags(button, down))])
 }
 
-pub fn click(button: MouseButton) -> Result<(), CommandError> {
+fn click(button: MouseButton) -> Result<(), CommandError> {
     send(&[mouse(0, 0, 0, flags(button, true)), mouse(0, 0, 0, flags(button, false))])
 }
 
-pub fn move_by(dx: i32, dy: i32) -> Result<(), CommandError> {
+fn move_by(dx: i32, dy: i32) -> Result<(), CommandError> {
     send(&[mouse(dx, dy, 0, MOUSEEVENTF_MOVE)])
 }
 
@@ -105,7 +123,7 @@ pub fn nothing() {
     let _ = send(&[mouse(0, 0, 0, MOUSE_EVENT_FLAGS(0))]);
 }
 
-pub fn wheel(dy: i32) -> Result<(), CommandError> {
+fn wheel(dy: i32) -> Result<(), CommandError> {
     send(&[mouse(0, 0, dy, MOUSEEVENTF_WHEEL)])
 }
 
@@ -116,9 +134,8 @@ fn touch_screen() -> Option<HSYNTHETICPOINTERDEVICE> {
     DEVICE
         .get_or_init(|| {
             // SAFETY: asks for a device; it is never destroyed while in use.
-            let made = unsafe {
-                CreateSyntheticPointerDevice(PT_TOUCH, u32::from(MAX_FINGERS), POINTER_FEEDBACK_DEFAULT)
-            };
+            let made =
+                unsafe { CreateSyntheticPointerDevice(PT_TOUCH, u32::from(MAX_FINGERS), POINTER_FEEDBACK_DEFAULT) };
             made.ok().map(|d| d.0 as isize)
         })
         .map(|d| HSYNTHETICPOINTERDEVICE(d as *mut _))
@@ -149,7 +166,7 @@ fn finger(contact: &Contact) -> POINTER_TYPE_INFO {
     POINTER_TYPE_INFO { r#type: PT_TOUCH, Anonymous: POINTER_TYPE_INFO_0 { touchInfo: touch } }
 }
 
-pub fn touch(contacts: &[Contact]) -> Result<(), CommandError> {
+fn touch(contacts: &[Contact]) -> Result<(), CommandError> {
     let device = touch_screen().ok_or(CommandError::Unavailable)?;
     let frame: Vec<POINTER_TYPE_INFO> = contacts.iter().map(finger).collect();
     for _ in 0..3 {
@@ -228,7 +245,7 @@ fn codes(key: Key) -> (u16, bool) {
     (code, false)
 }
 
-pub fn key(key: Key) -> Result<(), CommandError> {
+fn key(key: Key) -> Result<(), CommandError> {
     let (code, extended) = codes(key);
     send(&[key_input(code, extended, true), key_input(code, extended, false)])
 }
@@ -236,7 +253,7 @@ pub fn key(key: Key) -> Result<(), CommandError> {
 /// Press and let go of a key that means nothing to any program.
 const VK_NOTHING: u16 = 0xe8;
 
-pub fn modifier(modifier: Modifier, down: bool) -> Result<(), CommandError> {
+fn modifier(modifier: Modifier, down: bool) -> Result<(), CommandError> {
     // The left one of each, as on a keyboard.
     let (code, extended) = match modifier {
         Modifier::Ctrl => (0xa2, false),
@@ -247,7 +264,7 @@ pub fn modifier(modifier: Modifier, down: bool) -> Result<(), CommandError> {
     send(&[key_input(code, extended, down)])
 }
 
-pub fn mask_tap() -> Result<(), CommandError> {
+fn mask_tap() -> Result<(), CommandError> {
     send(&[key_input(VK_NOTHING, false, true), key_input(VK_NOTHING, false, false)])
 }
 
@@ -263,7 +280,7 @@ fn key_input(code: u16, extended: bool, down: bool) -> INPUT {
 
 /// Characters, not keys: any language and emoji (as two units) go through,
 /// whatever keyboard layout the PC has.
-pub fn type_text(text: &str) -> Result<(), CommandError> {
+fn type_text(text: &str) -> Result<(), CommandError> {
     let inputs: Vec<INPUT> = text
         .encode_utf16()
         .flat_map(|unit| {
@@ -326,7 +343,7 @@ unsafe fn integrity(process: HANDLE) -> windows::core::Result<u32> {
 }
 
 /// Ours never changes while Tether runs.
-fn own_integrity() -> Option<u32> {
+pub(super) fn own_integrity() -> Option<u32> {
     static OWN: OnceLock<Option<u32>> = OnceLock::new();
     // SAFETY: the current process may always be queried.
     *OWN.get_or_init(|| unsafe { integrity(GetCurrentProcess()) }.ok())
@@ -335,6 +352,16 @@ fn own_integrity() -> Option<u32> {
 /// Whether someone chose "Run as administrator" for this program. With Windows'
 /// permission questions turned off there is no such choice, and this is `false`.
 pub fn run_as_administrator() -> bool {
+    elevation() == Some(TokenElevationTypeFull)
+}
+
+/// Whether the person is an administrator, and this program has only a part of their
+/// rights: then "runas" gives the rest to the same person.
+pub(super) fn could_be_administrator() -> bool {
+    elevation() == Some(TokenElevationTypeLimited)
+}
+
+fn elevation() -> Option<TOKEN_ELEVATION_TYPE> {
     let mut token = HANDLE::default();
     let mut kind = TOKEN_ELEVATION_TYPE::default();
     let mut length = 0;
@@ -342,7 +369,7 @@ pub fn run_as_administrator() -> bool {
     // said and the token is closed below.
     unsafe {
         if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token).is_err() {
-            return false;
+            return None;
         }
         let read = GetTokenInformation(
             token,
@@ -352,12 +379,12 @@ pub fn run_as_administrator() -> bool {
             &mut length,
         );
         let _ = CloseHandle(token);
-        read.is_ok() && kind == TokenElevationTypeFull
+        read.is_ok().then_some(kind)
     }
 }
 
-/// What is in the way of input to this window.
-fn in_the_way(window: HWND) -> Option<Blocked> {
+/// What is in the way of input to this window from a process of that level.
+fn in_the_way(window: HWND, level: Option<u32>) -> Option<Blocked> {
     if window.is_invalid() {
         return None;
     }
@@ -383,7 +410,7 @@ fn in_the_way(window: HWND) -> Option<Blocked> {
                 .to_ascii_lowercase()
                 .ends_with("\\lockapp.exe");
         let above = match integrity(process) {
-            Ok(theirs) => own_integrity().is_some_and(|ours| theirs > ours),
+            Ok(theirs) => level.is_some_and(|ours| theirs > ours),
             Err(e) => denied(&e),
         };
         let _ = CloseHandle(process);
@@ -395,12 +422,15 @@ fn in_the_way(window: HWND) -> Option<Blocked> {
     }
 }
 
-pub fn blocked(at_pointer: bool) -> Option<Blocked> {
+/// `helper`: input goes through the one with administrator rights. What belongs to Windows
+/// itself, such as its question about those rights, is above that one too.
+pub fn blocked(at_pointer: bool, helper: bool) -> Option<Blocked> {
+    let level = if helper { Some(SECURITY_MANDATORY_HIGH_RID as u32) } else { own_integrity() };
     if !on_everyday_desktop() {
         return Some(Blocked::LockScreen);
     }
     // SAFETY: plain reads of which window has the keyboard.
-    let front = in_the_way(unsafe { GetForegroundWindow() });
+    let front = in_the_way(unsafe { GetForegroundWindow() }, level);
     if front.is_some() || !at_pointer {
         return front;
     }
@@ -408,6 +438,6 @@ pub fn blocked(at_pointer: bool) -> Option<Blocked> {
     // SAFETY: reads the pointer's place and the window there.
     unsafe {
         GetCursorPos(&mut point).ok()?;
-        in_the_way(WindowFromPoint(point))
+        in_the_way(WindowFromPoint(point), level)
     }
 }

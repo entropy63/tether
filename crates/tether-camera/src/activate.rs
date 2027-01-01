@@ -4,6 +4,7 @@
 use std::ffi::c_void;
 use std::sync::Mutex;
 
+use tether_frames::Size;
 use windows::core::{implement, IUnknown, Interface, Ref, Result, BOOL, GUID, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{E_NOTIMPL, E_POINTER, E_UNEXPECTED};
 use windows::Win32::Media::MediaFoundation::{
@@ -15,7 +16,7 @@ use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
 
 use crate::source::{Settings, Source};
 use crate::used::Counted;
-use crate::{guard, lock, Safe, ATTR_OWNER, ATTR_PIPE};
+use crate::{guard, lock, Safe, ATTR_MOST, ATTR_OWNER, ATTR_PIPE};
 
 /// An empty attribute store of Media Foundation.
 pub(crate) fn attributes(room: u32) -> Result<IMFAttributes> {
@@ -54,6 +55,13 @@ impl Activate {
         };
         Settings::new(text(&ATTR_PIPE)?, text(&ATTR_OWNER)?)
     }
+
+    /// `None`: it was not given, or is no size of ours.
+    fn most(&self) -> Option<Size> {
+        // SAFETY: a plain read.
+        let lines = unsafe { self.store.0.GetUINT32(&ATTR_MOST) }.ok()?;
+        Size::ALL.into_iter().find(|size| size.height() == lines as usize)
+    }
 }
 
 impl IMFActivate_Impl for Activate_Impl {
@@ -68,7 +76,7 @@ impl IMFActivate_Impl for Activate_Impl {
             // SAFETY: a call to our own source, which refuses it once it was shut down.
             let source = match &*made {
                 Some(Safe(source)) if unsafe { source.GetCharacteristics() }.is_ok() => source.clone(),
-                _ => Source::make(self.settings(), Some(&self.store.0))?,
+                _ => Source::make(self.settings(), self.most(), Some(&self.store.0))?,
             };
             *made = Some(Safe(source.clone()));
             // SAFETY: `query` adds a reference to what it writes to `out`.

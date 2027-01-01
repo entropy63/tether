@@ -674,6 +674,67 @@ test("a refused transfer says why, and can be tried again", "popup.html", synced
   assert.equal(await count(page, "clip_transfer"), 2);
 });
 
+test("two devices: a row says where its file is, and does not ask one that is away", "popup.html",
+  { config: { sync: { ...linked, several: true }, history: [
+    { kind: "file", text: "a.pdf", file_count: 1, file_bytes: 219136, from_phone: true, away: true,
+      home: "Tablet", home_there: false },
+    { kind: "file", text: "b.pdf", file_count: 1, file_bytes: 219136, from_phone: true, away: true,
+      home: "Phone", home_there: true },
+    { kind: "file", text: "c.pdf", file_count: 1, file_bytes: 219136, from_phone: true, away: true },
+  ] } }, async (page) => {
+    const all = await ids(page);
+    assert.deepEqual(await metas(page),
+      ["On Tablet \u00b7 214 KB", "On Phone \u00b7 214 KB", "On phone \u00b7 214 KB"]);
+    assert.ok(await row(page, 0).locator(".get").isDisabled());
+    assert.equal(await row(page, 0).locator(".get").getAttribute("title"), "Tablet is not connected");
+    await row(page, 0).click();
+    await settle(page);
+    assert.equal(await page.textContent("#toast"), "Tablet is not connected");
+    assert.equal(await count(page, "clip_transfer"), 0);
+    await row(page, 1).locator(".get").click();
+    await settle(page);
+    assert.deepEqual(await calls(page, "clip_transfer"), [{ id: all[1] }]);
+    assert.equal((await metas(page))[1], "Waiting for Phone\u2026");
+    // It comes back: the button works again.
+    await change(page, 0, { home_there: true });
+    assert.ok(await row(page, 0).locator(".get").isEnabled());
+  });
+
+test("two devices: a failed transfer and Enter wait for the device too, and ticked items say where", "popup.html",
+  { config: { sync: { ...linked, several: true }, history: [
+    { text: "Here", copied_ms: Date.now() - 2 * MIN },
+    { kind: "file", text: "a.pdf", file_count: 1, file_bytes: 219136, from_phone: true, away: true,
+      home: "Tablet", home_there: false, transfer: { state: "failed", done: 0, total: 1 } },
+  ] } }, async (page) => {
+    assert.ok(await row(page, 1).locator(".retry").isDisabled());
+    assert.equal((await metas(page))[1], "Transfer failed");
+    await press(page, "ArrowDown", "ArrowDown", "Enter");
+    assert.equal(await page.textContent("#toast"), "Tablet is not connected");
+    assert.equal(await count(page, "clip_transfer"), 0);
+    await change(page, 1, { home_there: true });
+    await row(page, 1).locator(".retry").click();
+    await settle(page);
+    assert.equal(await count(page, "clip_transfer"), 1);
+    await change(page, 1, { transfer: null });
+    await press(page, "Space", "ArrowUp", "Space", "Enter"); // both rows
+    assert.equal(await page.textContent("#toast"),
+      "Some items are still on your phone or tablet. Press Transfer first.");
+    assert.equal(await count(page, "clip_paste"), 0);
+  });
+
+test("a row keeps its Cancel button while its device comes and goes", "popup.html",
+  { config: { sync: { ...linked, several: true }, history: [
+    { kind: "file", text: "a.pdf", file_count: 1, file_bytes: 219136, from_phone: true, away: true,
+      home: "Tablet", home_there: true, transfer: { state: "moving", done: 5, total: 10 } },
+  ] } }, async (page) => {
+    await page.evaluate(() => { window.__kept = document.querySelector(".row .cancel"); });
+    await change(page, 0, { home_there: false });
+    assert.ok(await page.evaluate(() => window.__kept.isConnected));
+    assert.equal((await metas(page))[0], "Transferring 50%");
+    await change(page, 0, { transfer: null });
+    assert.ok(await row(page, 0).locator(".get").isDisabled());
+  });
+
 test("pasting ticked items with one still on the phone asks for Transfer first", "popup.html", synced,
   async (page) => {
     const all = await ids(page);
@@ -840,7 +901,7 @@ test("the two sync switches; the second waits for the first", "index.html", {}, 
 
 test("Clipboard is the first and default page", "index.html", {}, async (page) => {
   assert.deepEqual(await page.$$eval(".side button", (b) => b.map((x) => x.textContent.trim())),
-    ["Clipboard", "Audio", "Phones", "Shortcuts", "General"]);
+    ["Clipboard", "Audio", "Stats", "Phones", "Shortcuts", "Claude", "General"]);
   assert.ok(await visible(page, "#page-clipboard"));
   assert.ok(!(await visible(page, "#page-audio")));
   assert.equal(await page.inputValue("#max"), "2");
@@ -1035,6 +1096,186 @@ const tokens = async (page, names) => Object.fromEntries(await Promise.all(
 const behind = (page) => page.evaluate(() => "#" + getComputedStyle(document.body).backgroundColor.match(/\d+/g)
   .slice(0, 3).map((n) => Number(n).toString(16).padStart(2, "0")).join("").toUpperCase());
 
+/* ---------- Claude page ---------- */
+
+const claudePage = (page) => page.click('[data-page="claude"]');
+const switchesOf = (page) => page.$$eval("#page-claude .sw", (s) =>
+  s.map((x) => [x.id, x.getAttribute("aria-checked"), x.disabled]));
+
+test("everything for Claude is off at first, and the other two wait for the first switch", "index.html", {},
+  async (page) => {
+    assert.equal(await count(page, "claude_state"), 0, "nothing is asked before the page is opened");
+    await claudePage(page);
+    await settle(page);
+    assert.deepEqual(await switchesOf(page),
+      [["cl-on", "false", false], ["cl-power", "false", true], ["cl-clipboard", "false", true]]);
+    await page.click("#cl-on");
+    assert.deepEqual(await last(page, "set_claude"), { name: "on", value: true });
+    await page.click("#cl-power");
+    assert.deepEqual(await last(page, "set_claude"), { name: "power", value: true });
+    await page.click("#cl-clipboard");
+    assert.deepEqual(await last(page, "set_claude"), { name: "clipboard", value: true });
+    await page.click("#cl-on");
+    assert.deepEqual(await last(page, "set_claude"), { name: "on", value: false });
+    await settle(page);
+    assert.deepEqual(await switchesOf(page),
+      [["cl-on", "false", false], ["cl-power", "true", true], ["cl-clipboard", "true", true]], "what was chosen stays");
+  });
+
+test("the clipboard switch says what it gives away", "index.html", {}, async (page) => {
+  await claudePage(page);
+  const words = await page.textContent("#l-cl-clipboard");
+  assert.ok(words.includes("Claude can read what you copied. That can include passwords, and it is sent to Claude."));
+});
+
+test("a switch that could not be saved stays as it was and says why", "index.html", {}, async (page) => {
+  await claudePage(page);
+  await page.evaluate(() => { window.__mock.fail.set_claude = "Could not save the setting. Is the disk full?"; });
+  await page.click("#cl-on");
+  await settle(page);
+  assert.equal(await page.getAttribute("#cl-on", "aria-checked"), "false");
+  assert.ok(await visible(page, "#error"));
+});
+
+test("the lines for connecting are shown and copied as they are", "index.html", {}, async (page) => {
+  await claudePage(page);
+  await settle(page);
+  const wanted = await page.evaluate(() => window.__mock.claude);
+  assert.equal(await page.textContent("#cl-code"), wanted.code);
+  assert.equal(await page.textContent("#cl-desktop"), wanted.desktop);
+  assert.ok(wanted.code.includes('"C:\\Users\\My Name\\AppData\\Local\\Tether\\tether.exe" --mcp'));
+  await page.evaluate(() => {
+    window.copied = [];
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: async (t) => { window.copied.push(t); } } });
+  });
+  await page.click('[data-copy="cl-code"]');
+  await page.click('[data-copy="cl-desktop"]');
+  assert.deepEqual(await page.evaluate(() => window.copied), [wanted.code, wanted.desktop]);
+  assert.equal(await page.textContent('[data-copy="cl-code"]'), "Copied");
+  await page.waitForFunction(() => document.querySelector('[data-copy="cl-code"]').textContent === "Copy");
+});
+
+test("where copying is not allowed the line is marked for Ctrl+C", "index.html", {}, async (page) => {
+  await claudePage(page);
+  await settle(page);
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: async () => { throw new Error("no"); } } });
+  });
+  await page.click('[data-copy="cl-code"]');
+  assert.equal(await page.textContent('[data-copy="cl-code"]'), "Press Ctrl+C");
+  assert.equal(await page.evaluate(() => window.getSelection().toString()), await page.textContent("#cl-code"));
+});
+
+test("what Claude did last is listed with its time, the newest first, and never as HTML", "index.html",
+  { config: { claude: { on: true } } }, async (page) => {
+    await claudePage(page);
+    await settle(page);
+    assert.ok(await visible(page, "#cl-none"));
+    assert.equal(await page.$$eval("#cl-lines li", (l) => l.length), 0);
+    await page.evaluate(() => {
+      const at = (days, hour, minute) => {
+        const d = new Date();
+        d.setDate(d.getDate() - days);
+        return d.setHours(hour, minute, 0, 0);
+      };
+      window.__mock.claude.lines = [
+        { words: "Claude set the volume to 30", at: at(0, 0, 0) },
+        { words: "Claude's timer was cancelled: <img src=x onerror=alert(1)>", at: at(1, 14, 2) },
+        { words: "Claude opened Paint", at: new Date(2020, 11, 26, 9, 5).getTime() },
+      ];
+    });
+    await emit(page, "claude");
+    const rows = await page.$$eval("#cl-lines li", (l) => l.map((x) => [...x.children].map((c) => c.textContent)));
+    assert.deepEqual(rows, [["Claude set the volume to 30", "00:00"],
+      ["Claude's timer was cancelled: <img src=x onerror=alert(1)>", "Yesterday, 14:02"], ["Claude opened Paint", "Dec 26, 09:05"]]);
+    assert.equal(await page.$$eval("#cl-lines img", (l) => l.length), 0);
+    assert.ok(!(await visible(page, "#cl-none")));
+  });
+
+test("a running timer of Claude's is on top of the list, whatever is in it, until it is gone", "index.html",
+  { config: { claude: { on: true } } }, async (page) => {
+    await claudePage(page);
+    await settle(page);
+    assert.ok(!(await visible(page, "#cl-timer")));
+    const set = (timer, lines) => page.evaluate(([t, l]) => Object.assign(window.__mock.claude, { timer: t, lines: l }), [timer, lines]);
+    const today = await page.evaluate(() => new Date().setHours(23, 0, 0, 0));
+    await set({ number: 7, then: "shut down", at: today }, []);
+    await emit(page, "claude");
+    assert.equal(await page.textContent("#cl-timer-words"), "Claude's timer: shut down at 23:00");
+    assert.ok(await visible(page, "#cl-timer") && !(await visible(page, "#cl-none")));
+    await set({ number: 7, then: "shut down", at: today }, Array.from({ length: 40 }, (_, i) => ({ words: "Claude did " + i, at: today })));
+    await emit(page, "claude");
+    assert.ok(await page.evaluate(() => document.getElementById("cl-timer").getBoundingClientRect().bottom
+      <= document.querySelector("#cl-lines li").getBoundingClientRect().top));
+    // Past midnight the day is said.
+    const day = await page.evaluate(() => { const d = new Date(); d.setDate(d.getDate() + 1); return d.setHours(0, 30, 0, 0); });
+    await set({ number: 8, then: "sleep", at: day }, []);
+    await emit(page, "claude");
+    assert.equal(await page.textContent("#cl-timer-words"),
+      "Claude's timer: sleep on " + new Date(day).toLocaleDateString("en-US", { weekday: "long" }) + " at 00:30");
+    await set(null, []);
+    await emit(page, "claude");
+    assert.ok(!(await visible(page, "#cl-timer")) && await visible(page, "#cl-none"));
+  });
+
+test("\"Cancel timer\" cancels the one that is shown, with every switch as it is", "index.html",
+  { config: { claude: { on: true, power: true }, claudeTimer: { number: 7, then: "shut down", at: Date.now() } } },
+  async (page) => {
+    await claudePage(page);
+    await settle(page);
+    await page.evaluate(() => { window.__mock.fail.cancel_claude_timer = "Tether is closing."; });
+    await page.click("#cl-timer-cancel");
+    await settle(page);
+    assert.ok(await visible(page, "#cl-timer"));
+    assert.equal(await page.textContent("#error"), "Tether is closing.");
+    await page.evaluate(() => { delete window.__mock.fail.cancel_claude_timer; });
+    const button = page.getByRole("button", { name: "Cancel timer", exact: true });
+    await button.focus();
+    await page.keyboard.press("Enter");
+    await settle(page);
+    assert.deepEqual(await last(page, "cancel_claude_timer"), { number: 7 });
+    assert.ok(!(await visible(page, "#cl-timer")) && !(await visible(page, "#error")));
+    assert.equal(await page.textContent("#cl-lines li span"), "You cancelled Claude's timer");
+    assert.equal(await page.evaluate(() => document.activeElement.id), "h-cl-lines", "the keyboard stays at the list");
+    assert.equal(await count(page, "set_claude"), 0);
+  });
+
+test("the page says where else the desktop app may keep its file", "index.html", {}, async (page) => {
+  await claudePage(page);
+  const words = await page.textContent("#cl-elsewhere");
+  assert.ok(words.includes("may read another file") && words.includes("claude_desktop_config.json"));
+  assert.ok(words.includes("%LOCALAPPDATA%\\Claude-Data"));
+});
+
+test("nothing is asked for while the page Claude is not shown", "index.html", {}, async (page) => {
+  await emit(page, "claude");
+  assert.equal(await count(page, "claude_state"), 0);
+  await claudePage(page);
+  await settle(page);
+  assert.equal(await count(page, "claude_state"), 1);
+  await emit(page, "claude");
+  assert.equal(await count(page, "claude_state"), 2);
+  await page.click('[data-page="general"]');
+  await emit(page, "claude");
+  assert.equal(await count(page, "claude_state"), 2);
+});
+
+test("a pipe that could not be made is said on the page", "index.html",
+  { config: { claude: { on: true }, claudeFailed: true } }, async (page) => {
+    await claudePage(page);
+    await settle(page);
+    assert.ok(await visible(page, "#cl-failed"));
+  });
+
+test("the page Claude has nothing wider than the window", "index.html",
+  { viewport: { width: 680, height: 440 }, config: { claude: { on: true },
+    claudeTimer: { number: 1, then: "shut down", at: Date.now() },
+    claudeLines: [{ words: "Claude opened " + "x".repeat(300), at: Date.now() }] } }, async (page) => {
+    await claudePage(page);
+    await settle(page);
+    assert.ok(await page.$eval(".main", (m) => m.scrollWidth <= m.clientWidth));
+  });
+
 test("Theme is the first row of General, with System chosen", "index.html", {}, async (page) => {
   await general(page);
   const group = page.locator("#page-general .fr").first().getByRole("radiogroup", { name: "Theme", exact: true });
@@ -1165,6 +1406,105 @@ for (const file of ["index.html", "popup.html"]) {
   });
 }
 
+test("the words of the sharing bar fit beside Stop", "screenbar.html", {}, async (page) => {
+  await page.waitForFunction(() => window.__mock.named("screen_shape").length === 1);
+  assert.equal(await page.locator(".words").textContent(), "Your phone or tablet is viewing this screen");
+  assert.deepEqual(await page.evaluate(() => {
+    const words = document.querySelector(".words");
+    return [document.body.scrollWidth - document.body.clientWidth, words.scrollWidth - words.clientWidth];
+  }), [0, 0]);
+});
+
+test("the sharing bar stops, and offers the screen back only while a monitor has the phone's shape", "screenbar.html", {},
+  async (page) => {
+    const offered = () => page.locator("#back").isVisible();
+    await page.waitForFunction(() => window.__mock.named("screen_shape").length === 1);
+    assert.equal(await offered(), false);
+    await page.evaluate(() => { window.__phones.shape(true); return window.look(); });
+    assert.equal(await offered(), true);
+    await page.click("#back");
+    await page.waitForFunction(() => window.__mock.named("screen_shape_back").length === 1);
+    await page.waitForFunction(() => document.getElementById("back").hidden);
+    assert.equal(await page.evaluate(() => window.__mock.named("screen_stop").length), 0, "the phone goes on watching");
+    await page.click("#stop");
+    assert.equal(await page.evaluate(() => window.__mock.named("screen_stop").length), 1);
+  });
+
+test("without a phone the bar only says that the screen is not back, and offers that", "screenbar.html",
+  { config: { phones: { shaped: true, watched: false } }, viewport: { width: 640, height: 48 } }, async (page) => {
+    await page.waitForSelector("#back:visible");
+    assert.ok((await page.locator(".words").boundingBox()).height < 20, "in one line");
+    assert.equal(await page.locator("#stop").isVisible(), false);
+    assert.equal(await page.locator(".words").textContent(), "The screen is not as it was before");
+    await page.evaluate(() => { window.__phones.shape(true); return window.look(); });
+    assert.equal(await page.locator("#stop").isVisible(), true);
+    assert.equal(await page.locator(".words").textContent(), "Your phone or tablet is viewing this screen");
+  });
+
+const KEPT = "Windows kept 120 Hz on this screen. You can change it in Windows\u2019 display settings.";
+const LONG = "Windows kept a display scale of 150% on the screen \u201cGeneric PnP Monitor\u201d. "
+  + "You can change it in Windows\u2019 display settings.";
+
+test("the sharing bar says which size the phone set, and it fits", "screenbar.html",
+  { config: { phones: { shaped: true, size: [3840, 2160] } }, viewport: { width: 650, height: 48 } }, async (page) => {
+    await page.waitForSelector("#back:visible");
+    assert.equal(await page.locator(".words").textContent(), "Your phone or tablet set this screen to 3840 x 2160");
+    assert.equal(await page.locator("#open").isVisible() || await page.locator("#leave").isVisible(), false);
+    const over = () => page.evaluate(() => {
+      const words = document.querySelector(".words");
+      return [document.body.scrollWidth - document.body.clientWidth, words.scrollWidth - words.clientWidth];
+    });
+    assert.deepEqual(await over(), [0, 0]);
+    await page.click("#back");
+    await page.waitForFunction(() => document.getElementById("back").hidden);
+    assert.equal(await page.locator(".words").textContent(), "Your phone or tablet is viewing this screen");
+  });
+
+test("with two screens the sharing bar names the one the phone set, and it fits", "screenbar.html",
+  { config: { phones: { shaped: true, size: [3840, 2160], on: "Generic PnP Monitor" } }, viewport: { width: 800, height: 48 } },
+  async (page) => {
+    await page.waitForSelector("#back:visible");
+    assert.equal(await page.locator(".words").textContent(), "Your phone or tablet set the screen \u201cGeneric PnP Monitor\u201d to 3840 x 2160");
+    const over = () => page.evaluate(() => {
+      const words = document.querySelector(".words");
+      return [document.body.scrollWidth - document.body.clientWidth, words.scrollWidth - words.clientWidth];
+    });
+    assert.deepEqual(await over(), [0, 0]);
+    // A longer name gives way, and never the buttons.
+    await page.evaluate(() => { window.__phones.on("A monitor with quite a long name of its own"); return window.look(); });
+    assert.equal((await over())[0], 0);
+    assert.equal(await page.locator("#stop").isVisible(), true);
+  });
+
+for (const [note, shaped] of [[KEPT, false], [LONG, true]]) {
+  test(`what Windows did not put back is said and can be closed${shaped ? ", or tried again" : ""}`, "screenbar.html",
+    { config: { phones: { shaped, note, watched: false } }, viewport: { width: shaped ? 790 : 640, height: 64 } }, async (page) => {
+      await page.waitForSelector("#open:visible");
+      assert.equal(await page.locator(".words").textContent(), note);
+      assert.equal(await page.locator("#back").isVisible(), shaped);
+      assert.equal(await page.locator("#stop").isVisible(), false);
+      const cut = await page.evaluate(() => {
+        const words = document.querySelector(".words").getBoundingClientRect();
+        return words.top < 0 || words.bottom > innerHeight || document.body.scrollWidth > document.body.clientWidth;
+      });
+      assert.equal(cut, false);
+      await page.click("#open");
+      await page.click("#leave");
+      const named = (name) => page.evaluate((n) => window.__mock.named(n).length, name);
+      assert.deepEqual([await named("screen_settings"), await named("screen_leave")], [1, 1]);
+    });
+}
+
+test("everything on the wide sharing bar fits", "screenbar.html",
+  { config: { phones: { shaped: true } }, viewport: { width: 560, height: 48 } }, async (page) => {
+    await page.waitForSelector("#back:visible");
+    const over = await page.evaluate(() => {
+      const words = document.querySelector(".words");
+      return [document.body.scrollWidth - document.body.clientWidth, words.scrollWidth - words.clientWidth];
+    });
+    assert.deepEqual(over, [0, 0]);
+  });
+
 test("Black in the sharing bar is Dark with its own three colors", "screenbar.html", { scheme: "black" }, async (page) => {
   const own = ["card", "line", "badbg"];
   const pick = (from) => Object.fromEntries(own.map((n) => [n, from[n]]));
@@ -1236,6 +1576,291 @@ test("text in Black is readable on everything it stands on", "index.html", { sch
   assert.deepEqual(poor, []);
 });
 
+/* ---------- Stats ---------- */
+
+// The page with a clock of the test's own, so that a minute takes no minute.
+async function statsPage(page) {
+  await page.clock.install();
+  await page.click('[data-page="stats"]');
+  await pass(page, 100);
+}
+async function pass(page, millis) {
+  // In steps: every answer has to arrive before the next is asked for.
+  for (let left = millis; left > 0; left -= 250) await page.clock.runFor(Math.min(250, left));
+  await settle(page);
+}
+const giveStats = (page, stats) => page.evaluate((s) => {
+  window.__mock.look = { seen: true, stats: { ...window.__mock.calm, ...s } };
+}, stats);
+const cardOf = (page, title) => page.locator(".sc", { has: page.getByRole("heading", { name: title, exact: true }) });
+const cardTitles = (page) => page.$$eval(".sc h2", (h) => h.map((x) => x.textContent));
+// Where each piece of a card's first line starts and ends, from 0, a minute ago, to 100, now.
+const spans = (page, title) => cardOf(page, title).locator(".line").first().evaluate((line) =>
+  line.getAttribute("d").split("M").slice(1).map((piece) => {
+    const x = piece.split("L").map((point) => Number(point.split(" ")[0]));
+    return [Math.round(x[0]), Math.round(x.at(-1))];
+  }));
+
+test("this PC is read only while the page Stats is shown", "index.html", {}, async (page) => {
+  await page.clock.install();
+  await pass(page, 5000);
+  assert.equal(await count(page, "pc_stats"), 0);
+  await page.click('[data-page="stats"]');
+  await pass(page, 5000);
+  const read = await count(page, "pc_stats");
+  assert.ok(read >= 4 && read <= 8, read + " readings in five seconds");
+  assert.equal(await page.textContent("#st-live"), "Live");
+  await page.click('[data-page="general"]');
+  await settle(page);
+  const left = await count(page, "pc_stats");
+  await pass(page, 20000);
+  assert.equal(await count(page, "pc_stats"), left);
+  await page.click('[data-page="stats"]');
+  await pass(page, 1000);
+  assert.ok(await count(page, "pc_stats") > left);
+  assert.equal(await page.textContent("#st-live"), "Live");
+});
+
+test("a hidden page and a minimized window stop the readings of Stats until they are back", "index.html", {}, async (page) => {
+  await statsPage(page);
+  const hide = (hidden) => page.evaluate((h) => {
+    Object.defineProperty(document, "hidden", { configurable: true, get: () => h });
+    document.dispatchEvent(new Event("visibilitychange"));
+  }, hidden);
+  await hide(true);
+  let left = await count(page, "pc_stats");
+  await pass(page, 20000);
+  assert.equal(await count(page, "pc_stats"), left);
+  assert.match(await page.textContent("#st-live"), /^Old, from \d\d:\d\d:\d\d$/);
+  await hide(false);
+  await pass(page, 1000);
+  assert.ok(await count(page, "pc_stats") > left);
+  assert.equal(await page.textContent("#st-live"), "Live");
+
+  // The web view says nothing, the answer does: one look, then none.
+  await page.evaluate(() => { window.__mock.look = { seen: false, stats: null }; });
+  await pass(page, 2000);
+  left = await count(page, "pc_stats");
+  await pass(page, 20000);
+  assert.equal(await count(page, "pc_stats"), left);
+  assert.match(await page.textContent("#st-live"), /^Old/);
+  await giveStats(page, {});
+  await emit(page, "stats-look");
+  await pass(page, 1000);
+  assert.ok(await count(page, "pc_stats") > left);
+  assert.equal(await page.textContent("#st-live"), "Live");
+
+  // Back while the answer "not seen" is on its way.
+  await page.evaluate(() => {
+    window.__mock.look = () => {
+      window.__mock.look = { seen: true, stats: window.__mock.calm };
+      window.__mock.emit("stats-look", null);
+      return { seen: false, stats: null };
+    };
+  });
+  await pass(page, 3000);
+  assert.equal(await page.textContent("#st-live"), "Live");
+
+  // The word is for the page Stats alone.
+  await page.click('[data-page="general"]');
+  await settle(page);
+  left = await count(page, "pc_stats");
+  await emit(page, "stats-look");
+  await pass(page, 3000);
+  assert.equal(await count(page, "pc_stats"), left);
+});
+
+test("one reading of Stats at a time, and a late one makes the page old", "index.html", {}, async (page) => {
+  await statsPage(page);
+  await page.evaluate(() => { window.__mock.slow.pc_stats = [6000]; });
+  await pass(page, 1500);
+  const asked = await count(page, "pc_stats");
+  await pass(page, 3500);
+  assert.equal(await count(page, "pc_stats"), asked);
+  assert.match(await page.textContent("#st-live"), /^Old/);
+  // Left and back meanwhile: still the same one.
+  await page.click('[data-page="general"]');
+  await page.click('[data-page="stats"]');
+  await settle(page);
+  assert.equal(await count(page, "pc_stats"), asked);
+  await pass(page, 3000);
+  assert.equal(await page.textContent("#st-live"), "Live");
+});
+
+test("the lines of Stats hold one minute, whatever the readings' pace", "index.html", {}, async (page) => {
+  await statsPage(page);
+  await pass(page, 30000);
+  const [[from, to]] = await spans(page, "Processor");
+  assert.ok(from > 40 && from < 60, "half a minute is half the width: " + from);
+  assert.equal(to, 100);
+  await pass(page, 60000);
+  assert.deepEqual(await spans(page, "Processor"), [[0, 100]]);
+  // A slow PC: far fewer readings, the same minute.
+  await page.evaluate(() => { window.__mock.slow.pc_stats = Array(40).fill(2500); });
+  await pass(page, 70000);
+  assert.deepEqual(await spans(page, "Processor"), [[0, 100]]);
+  const points = await cardOf(page, "Processor").locator(".line").getAttribute("d");
+  assert.ok(points.split("L").length < 40, points.split("L").length + " points");
+});
+
+test("a pause and a missing value are gaps in the lines of Stats", "index.html", {}, async (page) => {
+  await statsPage(page);
+  await pass(page, 10000);
+  await page.click('[data-page="general"]');
+  await pass(page, 10000);
+  await page.click('[data-page="stats"]');
+  await pass(page, 10000);
+  assert.equal((await spans(page, "Processor")).length, 2);
+  await giveStats(page, { cpu_percent: null });
+  await pass(page, 5000);
+  assert.equal(await cardOf(page, "Processor").locator(".ring b").textContent(), "\u2014");
+  assert.ok(!(await cardOf(page, "Processor").locator(".graph i").isVisible()));
+  const [, last] = await spans(page, "Processor");
+  assert.ok(last[1] < 97, "nothing is drawn where nothing was told: " + last[1]);
+  await giveStats(page, {});
+  await pass(page, 5000);
+  assert.equal((await spans(page, "Processor")).length, 3);
+  assert.equal((await spans(page, "Memory")).length, 2);
+});
+
+test("a reading of Stats that fails is said, and tried again", "index.html", {}, async (page) => {
+  await page.evaluate(() => { window.__mock.fail.pc_stats = "no"; });
+  await statsPage(page);
+  assert.equal(await page.textContent("#st-word"), "Could not read this PC.");
+  assert.ok(!(await visible(page, "#st-live")));
+  await page.evaluate(() => { window.__mock.fail = {}; });
+  await pass(page, 2500);
+  assert.ok(!(await visible(page, "#st-word")));
+  assert.equal(await page.textContent("#st-live"), "Live");
+  await page.evaluate(() => { window.__mock.look = { seen: true, stats: null }; });
+  await pass(page, 1500);
+  assert.equal(await page.textContent("#st-word"), "Could not read this PC.");
+  assert.match(await page.textContent("#st-live"), /^Old/);
+});
+
+test("Stats shows every part this PC has, and only those", "index.html", {}, async (page) => {
+  await statsPage(page);
+  assert.deepEqual(await cardTitles(page), ["Processor", "Graphics", "Memory", "Temperature", "Network", "Disks"]);
+  const text = async (title) => (await cardOf(page, title).innerText()).split("\n").filter(Boolean);
+  assert.deepEqual(await text("Processor"), ["12%", "Processor", "3.8 GHz \u00b7 46 \u00b0C"]);
+  assert.deepEqual(await text("Graphics"), ["41%", "Graphics", "58 \u00b0C \u00b7 3 of 12 GB"]);
+  assert.deepEqual(await text("Temperature"), ["Temperature", "CPU 46 \u00b0C", "Graphics 58 \u00b0C"]);
+  assert.deepEqual(await text("Network"), ["Network", "up to 5 MB/s", "\u2193 2.1 MB/s", "\u2191 0.3 MB/s"]);
+  assert.match(await page.textContent(".st-foot"), /Uptime 5 h 12 min\.$/);
+
+  const gpu = (name, percent, celsius) => ({ name, percent, celsius, memory: null });
+  await giveStats(page, { gpus: [gpu("Same <b>card</b>", 90, 60), gpu("Same <b>card</b>", 2, null)] });
+  await pass(page, 1500);
+  assert.deepEqual((await cardTitles(page)).slice(0, 4), ["Processor", "Graphics 1", "Graphics 2", "Memory"]);
+  assert.deepEqual(await text("Graphics 1"), ["90%", "Graphics 1", "Same <b>card</b>", "60 \u00b0C \u00b7 memory not available"]);
+  assert.deepEqual(await text("Graphics 2"),
+    ["2%", "Graphics 2", "Same <b>card</b>", "Temperature not available \u00b7 memory not available"]);
+
+  // No graphics card, no temperature, no network, one drive that does not tell its space.
+  await giveStats(page, { gpus: [], gpu_name: null, gpu_percent: null, gpu_celsius: null, cpu_celsius: null, net_down: null,
+    net_up: null, disks: [{ name: "C:", space: null }] });
+  await pass(page, 65000);
+  assert.deepEqual(await cardTitles(page), ["Processor", "Memory", "Disk"]);
+  assert.deepEqual(await text("Processor"), ["12%", "Processor", "3.8 GHz \u00b7 temperature not available"]);
+  assert.deepEqual(await text("Disk"), ["Disk", "C:", "Space not available"]);
+
+  const drive = (name) => ({ name, space: { used: 1, total: 2 } });
+  await giveStats(page, { disks: ["C:", "D:", "E:", "F:", "G:", "H:"].map(drive) });
+  await pass(page, 1500);
+  assert.equal(await cardOf(page, "Disks").locator(".disk").count(), 6);
+});
+
+test("Stats says hot after three readings in a row, and takes it back three degrees lower", "index.html", {}, async (page) => {
+  await statsPage(page);
+  const badge = async (title) => {
+    const node = cardOf(page, title).locator(".badge");
+    return (await node.isVisible()) ? node.textContent() : "";
+  };
+  // So many answers with that temperature, then none for a while.
+  const heat = async (celsius, times) => {
+    await page.evaluate(([c, n]) => {
+      const { calm } = window.__mock;
+      window.__left = n;
+      window.__mock.look = () => {
+        window.__left -= 1;
+        return { seen: true, stats: { ...calm, cpu_celsius: c, gpus: [{ ...calm.gpus[0], celsius: c && c - 2 }] } };
+      };
+    }, [celsius, times]);
+    while (await page.evaluate(() => window.__left) > 0) await page.clock.runFor(100);
+    await settle(page);
+  };
+  await heat(85, 2);
+  assert.equal(await badge("Processor"), "");
+  await heat(84, 1);
+  await heat(85, 2);
+  assert.equal(await badge("Processor"), "", "not three in a row");
+  await heat(85, 1);
+  assert.equal(await badge("Processor"), "Hot, 85 \u00b0C");
+  assert.equal(await badge("Graphics"), "Hot, 83 \u00b0C");
+  assert.equal(await cardOf(page, "Processor").locator(".detail").textContent(), "3.8 GHz", "said once");
+  await heat(83, 4);
+  assert.equal(await badge("Processor"), "Hot, 83 \u00b0C", "within the slack");
+  await heat(82, 1);
+  assert.equal(await badge("Processor"), "");
+  await heat(95, 3);
+  assert.equal(await badge("Processor"), "Very hot, 95 \u00b0C");
+  assert.equal(await badge("Graphics"), "Very hot, 93 \u00b0C");
+  await heat(92, 1);
+  assert.equal(await badge("Processor"), "Hot, 92 \u00b0C");
+  await heat(null, 2);
+  assert.equal(await badge("Processor"), "Hot");
+  await heat(null, 1);
+  assert.equal(await badge("Processor"), "");
+});
+
+test("the scale of the network in Stats grows with the most of the minute, and never goes below 1 MB/s", "index.html", {},
+  async (page) => {
+    await giveStats(page, { net_down: 3000, net_up: 0 });
+    await statsPage(page);
+    const scale = () => cardOf(page, "Network").locator(".ends span");
+    assert.ok(!(await scale().isVisible()));
+    const top = await cardOf(page, "Network").locator(".graph i").first().evaluate((dot) => parseFloat(dot.style.top));
+    assert.ok(top > 95, "a little noise stays at the bottom: " + top);
+    await giveStats(page, { net_down: 48 * 1024 * 1024, net_up: 0 });
+    await pass(page, 1500);
+    assert.equal(await scale().textContent(), "up to 50 MB/s");
+    await giveStats(page, { net_down: 0, net_up: 0 });
+    await pass(page, 30000);
+    assert.equal(await scale().textContent(), "up to 50 MB/s");
+    await pass(page, 35000);
+    assert.ok(!(await scale().isVisible()));
+  });
+
+test("a graph of Stats is drawn once for a reading, and nothing moves between", "index.html", {}, async (page) => {
+  await statsPage(page);
+  await page.evaluate(() => {
+    window.__drawn = 0;
+    new MutationObserver((all) => { window.__drawn += all.length; })
+      .observe(document.querySelector(".graph .line"), { attributes: true, attributeFilter: ["d"] });
+    window.__mock.calls.length = 0;
+  });
+  await pass(page, 10000);
+  assert.equal(await page.evaluate(() => window.__drawn), await count(page, "pc_stats"));
+  assert.equal(await page.evaluate(() => document.getAnimations().length), 0);
+});
+
+test("the page Stats has nothing wider than the window, and says its graphs in words", "index.html",
+  { viewport: { width: 680, height: 440 } }, async (page) => {
+    const gpus = [1, 2].map(() => ({ name: "A graphics card with a name that goes on and on and on", percent: 100, celsius: 99 }));
+    await giveStats(page, { cpu_percent: 100, cpu_celsius: 101, gpus, net_down: 1200 * 1024 * 1024 });
+    await statsPage(page);
+    await pass(page, 3000);
+    for (const width of [680, 780, 1200]) {
+      await page.setViewportSize({ width, height: 600 });
+      assert.ok(await page.$eval(".main", (m) => m.scrollWidth <= m.clientWidth), "at " + width);
+      const cut = await page.$$eval(".sc h2, .sc b, .sc .detail, .badge, .legend span", (all) =>
+        all.filter((x) => x.scrollWidth > x.clientWidth + 1 && getComputedStyle(x).display !== "inline").map((x) => x.textContent));
+      assert.deepEqual(cut, [], "at " + width);
+    }
+    assert.ok(await page.getByRole("img", { name: "Last minute, at most 100%", exact: true }).first().isVisible());
+    assert.ok(await page.getByRole("group", { name: "Processor", exact: true }).isVisible());
+  });
+
 /* ---------- phone sound ---------- */
 
 test("Reconnect is offered while connected and asks for it", "index.html", {}, async (page) => {
@@ -1272,6 +1897,7 @@ test("Phone sound buttons and slider send what was pressed", "index.html", { con
     { do: "previous" }, { do: "play_pause" }, { do: "next" }, { do: "set_muted", muted: true },
     { do: "set_volume", percent: 65 },
   ]);
+  assert.ok((await calls(page, "phone_sound_do")).every((c) => c.id === "p1"), "and to the one that is shown");
   // Shown at once, before the phone has said so.
   assert.equal(await page.getAttribute("#snd-mute", "aria-pressed"), "true");
   assert.equal(await page.textContent("#snd-pct"), "65%");

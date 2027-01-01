@@ -28,6 +28,8 @@ pub(crate) struct Core {
     changed: Condvar,
     /// `None`: the settings did not arrive or are not ours.
     settings: Option<Settings>,
+    /// The largest size that is offered.
+    most: Size,
 }
 
 struct Inner {
@@ -85,8 +87,8 @@ impl Inner {
 }
 
 impl Core {
-    pub fn new(settings: Option<Settings>) -> Result<(Arc<Self>, IMFMediaStream2, IMFStreamDescriptor)> {
-        let descriptor = descriptor()?;
+    pub fn new(settings: Option<Settings>, most: Size) -> Result<(Arc<Self>, IMFMediaStream2, IMFStreamDescriptor)> {
+        let descriptor = descriptor(most)?;
         let store = attributes(4)?;
         describe(&store)?;
         let inner = Inner {
@@ -104,7 +106,7 @@ impl Core {
             paused: false,
             halted: false,
         };
-        let core = Arc::new(Self { inner: Mutex::new(Safe(inner)), changed: Condvar::new(), settings });
+        let core = Arc::new(Self { inner: Mutex::new(Safe(inner)), changed: Condvar::new(), settings, most });
         let stream: IMFMediaStream2 = Stream { core: core.clone(), _counted: Counted::new() }.into();
         Ok((core, stream, descriptor))
     }
@@ -116,6 +118,29 @@ impl Core {
 
     pub fn attributes(&self) -> IMFAttributes {
         lock(&self.inner).0.attributes.clone()
+    }
+
+    /// The format an app chose. `None`: it left the stream out.
+    pub fn chosen(&self, given: &IMFPresentationDescriptor) -> Result<Option<(Kind, Size)>> {
+        let (mut selected, mut stream) = (BOOL(0), None);
+        // SAFETY: fills the two places.
+        unsafe { given.GetStreamDescriptorByIndex(0, &mut selected, &mut stream)? };
+        let stream: IMFStreamDescriptor = stream.ok_or_else(|| Error::from(E_UNEXPECTED))?;
+        selected.as_bool().then(|| self.current(&stream)).transpose()
+    }
+
+    /// Only what was offered: Media Foundation itself lets a caller set anything.
+    fn current(&self, stream: &IMFStreamDescriptor) -> Result<(Kind, Size)> {
+        // SAFETY: plain calls on the descriptor's own objects.
+        let (subtype, size) = unsafe {
+            let current = stream.GetMediaTypeHandler()?.GetCurrentMediaType()?;
+            (current.GetGUID(&MF_MT_SUBTYPE)?, current.GetUINT64(&MF_MT_FRAME_SIZE)?)
+        };
+        let size = Size::of((size >> 32) as u32, size as u32);
+        let mut offered = self.most.formats().into_iter();
+        offered
+            .find(|(kind, s)| format(*kind) == subtype && Some(*s) == size)
+            .ok_or_else(|| MF_E_INVALIDMEDIATYPE.into())
     }
 
     pub fn start(self: &Arc<Self>, kind: Kind, size: Size, now: &PROPVARIANT) -> Result<()> {
@@ -242,7 +267,7 @@ fn give(core: &Core, run: &Run) {
         let token = inner.0.waiting.pop_front().flatten();
         inner.0.pace.given(now);
         drop(inner);
-        // Copied without the lock: 3 MB take a moment, and Stop must not wait for it.
+        // Copied without the lock: up to 12 MB take a moment, and Stop must not wait for it.
         let bytes = match &picture {
             Some(picture) => &picture[..],
             None => &words.get_or_insert_with(|| own_words(run.size))[..],
@@ -326,13 +351,9 @@ fn media_type(kind: Kind, size: Size) -> Result<IMFMediaType> {
     }
 }
 
-fn descriptor() -> Result<IMFStreamDescriptor> {
-    let mut types = Vec::new();
-    for kind in [Kind::Nv12, Kind::Yuy2] {
-        for size in [Size::P720, Size::P1080] {
-            types.push(Some(media_type(kind, size)?));
-        }
-    }
+fn descriptor(most: Size) -> Result<IMFStreamDescriptor> {
+    let types = most.formats().into_iter().map(|(kind, size)| media_type(kind, size).map(Some));
+    let types = types.collect::<Result<Vec<_>>>()?;
     // SAFETY: plain calls on objects made here.
     unsafe {
         let made = MFCreateStreamDescriptor(0, &types)?;
@@ -351,25 +372,6 @@ fn describe(store: &IMFAttributes) -> Result<()> {
         store.SetUINT32(&MF_DEVICESTREAM_FRAMESERVER_SHARED, 1)?;
         store.SetUINT32(&MF_DEVICESTREAM_ATTRIBUTE_FRAMESOURCE_TYPES, MFFrameSourceTypes_Color.0 as u32)
     }
-}
-
-/// The format an app chose. `None`: it left the stream out.
-pub(crate) fn chosen(given: &IMFPresentationDescriptor) -> Result<Option<(Kind, Size)>> {
-    let (mut selected, mut stream) = (BOOL(0), None);
-    // SAFETY: fills the two places.
-    unsafe { given.GetStreamDescriptorByIndex(0, &mut selected, &mut stream)? };
-    let stream: IMFStreamDescriptor = stream.ok_or_else(|| Error::from(E_UNEXPECTED))?;
-    selected.as_bool().then(|| current(&stream)).transpose()
-}
-
-fn current(stream: &IMFStreamDescriptor) -> Result<(Kind, Size)> {
-    // SAFETY: plain calls on the descriptor's own objects.
-    let (subtype, size) = unsafe {
-        let current = stream.GetMediaTypeHandler()?.GetCurrentMediaType()?;
-        (current.GetGUID(&MF_MT_SUBTYPE)?, current.GetUINT64(&MF_MT_FRAME_SIZE)?)
-    };
-    let kind = [Kind::Nv12, Kind::Yuy2].into_iter().find(|kind| format(*kind) == subtype);
-    kind.zip(Size::of((size >> 32) as u32, size as u32)).ok_or_else(|| MF_E_INVALIDMEDIATYPE.into())
 }
 
 /// The stream as Windows sees it. It only hands over.
@@ -431,7 +433,7 @@ impl IMFMediaStream2_Impl for Stream_Impl {
                     // The format may have been changed in between.
                     let descriptor = inner.0.descriptor.clone();
                     drop(inner);
-                    let (kind, size) = current(&descriptor)?;
+                    let (kind, size) = self.core.current(&descriptor)?;
                     // SAFETY: a plain call.
                     return self.core.start(kind, size, &PROPVARIANT::from(unsafe { MFGetSystemTime() }));
                 }

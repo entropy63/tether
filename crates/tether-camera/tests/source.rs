@@ -8,7 +8,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use common::*;
-use tether_camera::{source, DllGetClassObject, ATTR_OWNER, ATTR_PIPE, CLSID_TETHER_CAMERA};
+use tether_camera::{source, DllGetClassObject, ATTR_MOST, ATTR_OWNER, ATTR_PIPE, CLSID_TETHER_CAMERA};
 use tether_frames::{own_words, put, test_picture, Ask, Head, Kind, Size, FPS};
 use windows::core::{IUnknown, Interface, GUID, HSTRING};
 use windows::Win32::Foundation::{CLASS_E_CLASSNOTAVAILABLE, CLASS_E_NOAGGREGATION, E_INVALIDARG};
@@ -39,16 +39,22 @@ fn the_factory_makes_only_our_class() {
 }
 
 #[test]
-fn it_offers_four_formats() {
+fn it_offers_what_it_was_told() {
     ready();
-    let source = source(&new_name(), &owner()).unwrap();
+    let source = source(&new_name(), &owner(), Size::P2160).unwrap();
     unsafe {
         let handler = media_types(&source.CreatePresentationDescriptor().unwrap());
-        assert_eq!(handler.GetMediaTypeCount().unwrap(), 4);
+        assert_eq!(handler.GetMediaTypeCount().unwrap(), 10);
         let wanted = [
             (MFVideoFormat_NV12, 1280, 720),
+            (MFVideoFormat_NV12, 640, 360),
+            (MFVideoFormat_NV12, 960, 540),
             (MFVideoFormat_NV12, 1920, 1080),
+            (MFVideoFormat_NV12, 2560, 1440),
+            (MFVideoFormat_NV12, 3840, 2160),
             (MFVideoFormat_YUY2, 1280, 720),
+            (MFVideoFormat_YUY2, 640, 360),
+            (MFVideoFormat_YUY2, 960, 540),
             (MFVideoFormat_YUY2, 1920, 1080),
         ];
         for (i, (format, width, height)) in wanted.into_iter().enumerate() {
@@ -64,6 +70,39 @@ fn it_offers_four_formats() {
         assert_eq!(current.GetGUID(&MF_MT_SUBTYPE).unwrap(), MFVideoFormat_NV12);
         assert_eq!(current.GetUINT64(&MF_MT_FRAME_SIZE).unwrap(), 1280 << 32 | 720);
         source.Shutdown().unwrap();
+    }
+}
+
+/// The largest size comes with the settings; what was not offered is not given.
+#[test]
+fn a_size_that_was_not_offered_is_refused() {
+    ready();
+    // Nothing said, no size of ours, and two that are.
+    for (most, count) in [(None, 6), (Some(4320), 6), (Some(720), 6), (Some(1440), 9)] {
+        unsafe {
+            let activate: IMFActivate = factory().CreateInstance(None).unwrap();
+            activate.SetString(&ATTR_PIPE, &HSTRING::from(new_name())).unwrap();
+            activate.SetString(&ATTR_OWNER, &HSTRING::from(owner())).unwrap();
+            if let Some(most) = most {
+                activate.SetUINT32(&ATTR_MOST, most).unwrap();
+            }
+            let source: IMFMediaSourceEx = activate.ActivateObject().unwrap();
+            assert_eq!(code(source.GetSourceAttributes().unwrap().GetUINT32(&ATTR_MOST)), MF_E_ATTRIBUTENOTFOUND);
+            let descriptor = source.CreatePresentationDescriptor().unwrap();
+            let handler = media_types(&descriptor);
+            assert_eq!(handler.GetMediaTypeCount().unwrap(), count, "{most:?}");
+            // The app's own idea of a format.
+            for (format, width, height) in [(MFVideoFormat_NV12, 3840, 2160), (MFVideoFormat_YUY2, 2560, 1440)] {
+                let own = MFCreateMediaType().unwrap();
+                handler.GetMediaTypeByIndex(0).unwrap().CopyAllItems(&own).unwrap();
+                own.SetGUID(&MF_MT_SUBTYPE, &format).unwrap();
+                own.SetUINT64(&MF_MT_FRAME_SIZE, width << 32 | height).unwrap();
+                handler.SetCurrentMediaType(&own).unwrap();
+                let begun = source.Start(&descriptor, &GUID::zeroed(), &PROPVARIANT::default());
+                assert_eq!(code(begun), MF_E_INVALIDMEDIATYPE, "{most:?}");
+            }
+            source.Shutdown().unwrap();
+        }
     }
 }
 
@@ -124,7 +163,7 @@ fn what_windows_gave_is_found_at_the_source() {
 #[test]
 fn its_one_profile_has_all_formats() {
     ready();
-    let source = source("", "").unwrap();
+    let source = source("", "", P720).unwrap();
     unsafe {
         let store = source.cast::<IMFMediaSourceEx>().unwrap().GetSourceAttributes().unwrap();
         let profiles: IMFSensorProfileCollection = store.GetUnknown(&MF_DEVICEMFT_SENSORPROFILE_COLLECTION).unwrap();
@@ -145,7 +184,7 @@ fn its_one_profile_has_all_formats() {
 #[test]
 fn start_says_what_microsoft_asks() {
     ready();
-    let source = source("", "").unwrap();
+    let source = source("", "", P720).unwrap();
     start(&source, 0).unwrap();
     assert_eq!(events(&source, 1), [MESourceStarted]);
     let new = event(&source, LONG).unwrap();
@@ -166,7 +205,7 @@ fn start_says_what_microsoft_asks() {
 #[test]
 fn odd_calls_are_refused() {
     ready();
-    let source = source(&new_name(), &owner()).unwrap();
+    let source = source(&new_name(), &owner(), P720).unwrap();
     let nowhere = PROPVARIANT::default();
     unsafe {
         assert_eq!(code(source.Start(None, &GUID::zeroed(), &nowhere)), E_INVALIDARG);
@@ -202,9 +241,7 @@ fn odd_calls_are_refused() {
 
 #[test]
 fn pictures_come_through_with_their_token() {
-    let (nv12, yuy2) = (Kind::Nv12, Kind::Yuy2);
-    let all = [(nv12, P720), (nv12, Size::P1080), (yuy2, P720), (yuy2, Size::P1080)];
-    for (format, (kind, size)) in all.into_iter().enumerate() {
+    for (format, (kind, size)) in Size::P2160.formats().into_iter().enumerate() {
         let name = new_name();
         let pretend = Pretend::new(&name);
         let open = open(&name, format as u32);
@@ -325,7 +362,7 @@ fn a_pipe_of_someone_else_is_not_used() {
     ready();
     let name = new_name();
     let pretend = Pretend::new(&name);
-    let source = source(&name, "S-1-5-18").unwrap();
+    let source = source(&name, "S-1-5-18", P720).unwrap();
     start(&source, 0).unwrap();
     assert!(pretend.connected(LONG));
     // Closed, and not one byte of a hello before that.
@@ -409,7 +446,7 @@ fn a_stream_nobody_chose_opens_nothing() {
     ready();
     let name = new_name();
     let pretend = Pretend::new(&name);
-    let source = source(&name, &owner()).unwrap();
+    let source = source(&name, &owner(), P720).unwrap();
     unsafe {
         let descriptor = source.CreatePresentationDescriptor().unwrap();
         descriptor.DeselectStream(0).unwrap();

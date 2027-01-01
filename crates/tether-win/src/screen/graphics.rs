@@ -31,12 +31,8 @@ impl Graphics {
             (item, on.cast::<IDirect3DDevice>()?)
         };
         let size = item.Size()?;
-        let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(
-            &on,
-            DirectXPixelFormat::B8G8R8A8UIntNormalized,
-            2,
-            size,
-        )?;
+        let pool =
+            Direct3D11CaptureFramePool::CreateFreeThreaded(&on, DirectXPixelFormat::B8G8R8A8UIntNormalized, 2, size)?;
         let session = pool.CreateCaptureSession(&item)?;
         // The phone draws the pointer itself. Older Windows has neither switch.
         let _ = session.SetIsCursorCaptureEnabled(false);

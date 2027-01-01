@@ -1,0 +1,311 @@
+package app.tether.phone.camera
+
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
+import android.os.VibratorManager
+import android.provider.Settings
+import androidx.core.content.edit
+import app.tether.phone.TetherApp
+import app.tether.phone.data.CameraLocked
+import app.tether.phone.data.Prefs
+import app.tether.phone.find.CameraWait
+import app.tether.phone.find.PcWait
+import app.tether.phone.link.CameraCall
+import app.tether.phone.link.CameraReady
+import app.tether.phone.link.PcState
+import app.tether.phone.ui.hasLocalNetwork
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import java.io.File
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+
+private class PrefsCameraMemory(context: Context) : CameraMemory {
+    private val kept = context.getSharedPreferences("camera", Context.MODE_PRIVATE)
+
+    override var stopped: Long
+        get() = kept.getLong("stopped", 0)
+        set(value) = kept.edit { putLong("stopped", value) }
+
+    /** Chosen here, until the PC has heard of it: that is who keeps it. */
+    var front: Boolean?
+        get() = if (kept.contains("front")) kept.getBoolean("front", true) else null
+        set(value) = kept.edit { if (value == null) remove("front") else putBoolean("front", value) }
+
+    /** When the switch was last pressed, until the PC has heard of it. 0: it has. */
+    var press: Long
+        get() = kept.getLong("press", 0)
+        set(value) = kept.edit { putLong("press", value) }
+}
+
+/**
+ * This phone as the PC's camera, for the rest of the app: Settings, Home, the service, the wait.
+ * Everything goes through here. Nothing of it exists while the switch is off.
+ *
+ * Whoever changes [Prefs.camera], or what it depends on ("Stop Tether in the background"), calls
+ * [switchChanged] after that; once too often does no harm.
+ */
+class CameraHooks(
+    private val app: TetherApp,
+    private val runner: (CameraHooks) -> CameraRunner = { androidRunner(it) },
+    private val startService: () -> Boolean = { CameraService.start(app) },
+    /** Blocks. */
+    private val tellSide: (Boolean) -> Boolean = { LinkCameraPort(app.link, app.store) { hasLocalNetwork(app) }.side(it) },
+    /** What the PC last said of itself. */
+    private val pc: () -> PcState?,
+) : CameraWait {
+    private val memory = PrefsCameraMemory(app)
+    private val main = Handler(Looper.getMainLooper())
+    private val notices = CameraNotices(app)
+    val record by lazy { CameraRecord(File(app.noBackupFilesDir, "camera-record.txt")) }
+
+    private val shown = MutableStateFlow(CameraState())
+    val state: StateFlow<CameraState> = shown
+
+    private var running: CameraRunner? = null
+    @Volatile private var service = false
+    /** The last call the PC named, which it then does not name again. */
+    @Volatile private var seen = 0L
+
+    val switchedOn get() = app.settings.prefs.value.camera
+
+    // The person, in Settings and on Home.
+
+    fun setOn(on: Boolean) {
+        app.settings.setCamera(on)
+        switchChanged()
+    }
+
+    /** "Use this phone": for the PC the same as the switch going on. */
+    fun choose() {
+        if (!switchedOn) return setOn(true)
+        press()
+        seen = 0
+        app.pcWait.restart()
+    }
+
+    private val chosen = MutableStateFlow(memory.front)
+
+    /** The side just chosen here, until the PC's own state says so; `null`: that state is right. */
+    val front: StateFlow<Boolean?> = chosen
+
+    private val aside = ThreadPoolExecutor(1, 1, 5, TimeUnit.SECONDS, LinkedBlockingQueue()) {
+        Thread(it, "tether-camera-side").apply { isDaemon = true }
+    }.apply { allowCoreThreadTimeOut(true) }
+
+    /**
+     * The PC keeps it, and says over the video's own connection what to send from now on. If it cannot
+     * be reached, the wait tells it once it can.
+     */
+    fun setFront(front: Boolean) {
+        main.removeCallbacks(asThePcSays)
+        memory.front = front
+        chosen.value = front
+        if (pc()?.camera == null) return
+        aside.execute {
+            val now = memory.front ?: return@execute
+            if (runCatching { tellSide(now) }.getOrDefault(false)) sideTold(now)
+        }
+    }
+
+    override fun side() = memory.front
+
+    override fun sideTold(front: Boolean) {
+        if (memory.front != front) return
+        memory.front = null
+        // Its state is asked for every few seconds; the last one may still say the other.
+        main.removeCallbacks(asThePcSays)
+        main.postDelayed(asThePcSays, STATE_MS)
+    }
+
+    private val asThePcSays = Runnable { if (memory.front == null) chosen.value = null }
+
+    fun setLocked(locked: CameraLocked) = app.settings.setCameraLocked(locked)
+    fun setLight(on: Boolean) = app.settings.setCameraLight(on)
+    fun setVibrate(on: Boolean) = app.settings.setCameraVibrate(on)
+    fun stop() = on { it.stopPressed() }
+    fun flip() = on { running -> (memory.front ?: running.front)?.let { setFront(!it) } }
+
+    /** Looks at the switch and makes everything so. */
+    fun switchChanged() {
+        val on = switchedOn
+        val before = app.settings.cameraWas
+        if (on != before) {
+            app.settings.cameraWas = on
+            press()
+        }
+        if (on) {
+            main.removeCallbacks(letGo)
+            ensure()
+            if (!service && !startService()) serviceStopped()
+            if (on != before) app.pcWait.restart()
+        } else if (running != null || service || on != before) {
+            synchronized(this) { running.also { running = null } }?.off()
+            shown.value = CameraState()
+            seen = 0
+            app.stopService(Intent(app, CameraService::class.java))
+            service = false
+            notices.show(CameraState(), service = false)
+            notices.cancelSign()
+            if (memory.press != 0L) {
+                // The wait stays a moment longer, to say that it is off.
+                app.pcWait.hold(PcWait.User.Camera)
+                app.pcWait.restart()
+                main.removeCallbacks(letGo)
+                main.postDelayed(letGo, TELL_MS)
+            } else {
+                letGo.run()
+            }
+        }
+    }
+
+    /** So that the PC sees the switch go on, and takes this device. */
+    private fun press() {
+        memory.press = System.currentTimeMillis().coerceAtLeast(memory.press + 1)
+    }
+
+    private val letGo = Runnable { if (!switchedOn) app.pcWait.release(PcWait.User.Camera) }
+
+    private fun ensure(): CameraRunner = synchronized(this) { running ?: runner(this).also { running = it } }
+
+    private fun on(what: (CameraRunner) -> Unit) {
+        synchronized(this) { running }?.let(what)
+    }
+
+    /** From the runner's thread. */
+    fun show(state: CameraState) {
+        // After the switch went off: that was shown already, and it may be on again.
+        if (synchronized(this) { running } == null || state.notice == Notice.None) return
+        shown.value = state
+        notices.show(state, service)
+        if (!state.on) notices.cancelSign()
+    }
+
+    /** The home network was gone for too long: the PC is to name the call again. */
+    fun forget(call: Long) {
+        if (seen != call) return
+        seen = 0
+        app.pcWait.restart()
+    }
+
+    fun noticeCleared() {
+        if (state.value.on) notices.show(state.value, service)
+    }
+
+    /** Another PC, or none: what the last one wanted is over. */
+    fun pairingChanged() {
+        memory.front = null
+        chosen.value = null
+        called(CameraCall(0))
+    }
+
+    // Android.
+
+    fun serviceStarted() {
+        service = true
+        ensure().started()
+        app.pcWait.hold(PcWait.User.Camera)
+    }
+
+    fun serviceStopped() {
+        service = false
+        if (!switchedOn) return
+        ensure().lost()
+        app.pcWait.release(PcWait.User.Camera)
+    }
+
+    /** Tether is on the screen: the moment in which Android lets the service start. */
+    fun appShown() {
+        if (!switchedOn) return
+        val waits = state.value.notice
+        if (!service || waits == Notice.Tap || waits == Notice.Again) startService()
+    }
+
+    /** After a restart of the phone or an update of Tether. */
+    fun booted() {
+        if (!switchedOn) return
+        if (Settings.canDrawOverlays(app)) {
+            runCatching {
+                app.startActivity(Intent(app, CameraTapActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
+            // A dark or locked screen may have kept it from that.
+            main.postDelayed({ if (!service) serviceStopped() }, BOOT_MS)
+        } else {
+            serviceStopped()
+        }
+    }
+
+    // The wait.
+
+    override fun ready(): CameraReady? = when {
+        switchedOn -> ready(true, seen)
+        // Said also when it is off, but only to a PC that can have known it on.
+        memory.press != 0L || pc()?.camera != null -> ready(false, 0)
+        else -> null
+    }
+
+    private fun ready(on: Boolean, seen: Long) = CameraReady(
+        on, seen, lenses().toJson(), tablet = app.resources.configuration.smallestScreenWidthDp >= 600,
+    )
+
+    @Volatile private var found: Lenses? = null
+
+    /** Asked of Android once. Blocks for a moment. */
+    fun lenses(): Lenses = found ?: androidLenses(app) { VideoEncoders.nameFor(it) != null }
+        // None at all is more likely a camera service that is just starting.
+        .also { if (it.all.isNotEmpty()) found = it }
+
+    override fun pressed() = memory.press
+
+    override fun told(press: Long) {
+        if (memory.press == press) memory.press = 0
+        main.post(letGo)
+    }
+
+    override fun called(call: CameraCall) {
+        if (!switchedOn) return
+        seen = call.call
+        if (call.call != 0L) {
+            // Until the camera's own: between two steps the phone must not fall asleep again.
+            app.getSystemService(PowerManager::class.java)
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "tether:camera-call").acquire(CALL_MS)
+        }
+        ensure().called(call)
+    }
+
+    // What the rows in Settings have to know.
+
+    /** Asked of Android, not guessed: many tablets cannot. */
+    val canVibrate by lazy { app.getSystemService(VibratorManager::class.java).defaultVibrator.hasVibrator() }
+    fun allowed() = app.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+
+    internal fun memory(): CameraMemory = memory
+    internal fun prefs(): Prefs = app.settings.prefs.value
+
+    private companion object {
+        const val TELL_MS = 5_000L
+        const val BOOT_MS = 3_000L
+        const val CALL_MS = 3_000L
+        const val STATE_MS = 10_000L
+
+        fun androidRunner(hooks: CameraHooks): CameraRunner {
+            val app = hooks.app
+            return CameraRunner(
+                LinkCameraPort(app.link, app.store) { hasLocalNetwork(app) },
+                CameraDesk(hooks::lenses, { hooks.prefs().cameraLocked == CameraLocked.Ask }, hooks.memory()),
+                hooks.record,
+                eye = { handler, events -> CameraEye(app, handler, events) },
+                encoder = { handler, events -> VideoEncoder(handler, events) },
+                body = { handler, events -> AndroidBody(app, handler, events, hooks::prefs) },
+                show = hooks::show,
+                forget = hooks::forget,
+            )
+        }
+    }
+}

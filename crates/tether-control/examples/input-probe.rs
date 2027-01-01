@@ -71,7 +71,7 @@ fn run(folder: PathBuf) -> Result<(), String> {
     std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
     let phones = folder.join("phones.json");
     let _ = std::fs::remove_file(&phones);
-    let controller = Arc::new(Controller::new(SystemMachine, App, folder.join("control.json")));
+    let controller = Arc::new(Controller::new(SystemMachine::default(), App, folder.join("control.json")));
     let store = Arc::new(Mutex::new(PhoneStore::load(phones)));
     let identity = Identity::generate()?;
     let options = ServerOptions { port: 0, discovery_port: 0, loopback_only: true };

@@ -50,11 +50,11 @@ h2{font-size:12.5px;color:var(--mu);font-weight:650;margin:18px 0 8px}
 .sw::after{content:"";position:absolute;left:3.5px;top:4px;width:17px;height:17px;border-radius:50%;background:var(--mu);transition:left .12s}
 .sw[aria-checked="true"]{background:var(--acc);border-color:var(--acc)}
 .sw[aria-checked="true"]::after{left:23px;background:#fff}
-.sw:disabled{opacity:.42}
+.sw:disabled,.sw[aria-disabled="true"]{opacity:.42}
 
 select{appearance:none;background:var(--raise) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%238b93bd' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E") no-repeat right 10px center;border:1px solid var(--line);border-radius:8px;padding:7px 32px 7px 12px;font-size:13px;font-weight:600;min-width:190px;max-width:260px;text-overflow:ellipsis}
 select option{background:var(--card);color:var(--tx)}
-select:disabled,.bt:disabled{opacity:.42}
+select:disabled,.bt:disabled,.bt[aria-disabled="true"]{opacity:.42}
 
 .st{display:flex;gap:8px;align-items:center}
 .dot{width:7px;height:7px;border-radius:50%;background:var(--mu);flex:none}
@@ -94,11 +94,29 @@ select.short{min-width:120px}
 select.unit{min-width:86px}
 .num{width:70px;background:var(--raise);border:1px solid var(--line);border-radius:8px;padding:7px 12px;font-size:13px;font-weight:600}
 .fr .grow{min-width:0}
+#ph-admin-note,.fr small.say{color:var(--tx)}
+#ph-admin-note:empty,.fr small.say:empty{display:none}
 .fr .err-text{color:var(--bad)}
 .combo{display:flex;gap:8px;align-items:center;color:var(--mu);font-size:13px}
 .combo .key{color:var(--tx)}
 .bt.pri{background:var(--acc);color:var(--onacc)}
 .bt.pri:hover:not(:disabled){background:var(--acc);filter:brightness(1.08)}
+/* Claude: lines to copy, and what was done. */
+.fr.code{display:block}
+.code .top{display:flex;gap:14px;align-items:center}
+.code .top .bt{margin-left:auto;flex:none;min-width:78px}
+.code>small{margin-top:8px}
+.code pre{margin-top:10px;padding:9px 12px;background:var(--raise);border:1px solid var(--line);border-radius:8px;font:500 12px/1.5 "Cascadia Mono",Consolas,"JetBrains Mono",ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;cursor:text}
+.lines{list-style:none}
+.lines:empty{display:none}
+#cl-timer:not([hidden])+.lines{border-top:1px solid var(--line)}
+#h-cl-lines{outline:none}
+.lines .fr{padding:9px 16px;font-weight:500;font-size:13.5px}
+.lines .fr span{min-width:0;overflow-wrap:anywhere}
+.lines time{font-variant-numeric:tabular-nums;font-size:12.5px;color:var(--mu);white-space:nowrap}
+/* What Windows did not put back: a sentence, and its buttons below. */
+#ph-note-row{flex-wrap:wrap}
+#ph-note{flex:1 1 100%}
 .banner-note{font-size:12.5px;font-weight:600;color:var(--warn);background:var(--warnbg);border-radius:9px;padding:9px 12px;margin-bottom:10px}
 #error{position:sticky;bottom:0}
 .scrim{position:fixed;inset:0;background:#0008;display:grid;place-items:center;padding:24px}

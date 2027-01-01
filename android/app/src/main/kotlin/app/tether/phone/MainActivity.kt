@@ -86,6 +86,7 @@ class MainActivity : ComponentActivity(), GivesVolumeKeys {
         super.onWindowFocusChanged(hasFocus)
         if (!hasFocus) return app.clipboard.focusLost()
         app.clipboard.appShown()
+        app.camera.appShown()
         if (resumeAsked) {
             resumeAsked = false
             app.clipboard.resumeTapped()

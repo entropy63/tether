@@ -7,14 +7,25 @@ import android.os.SystemClock
 import app.tether.phone.apps.AppShelf
 import app.tether.phone.apps.AppsFeed
 import app.tether.phone.apps.LinkAppsPort
+import app.tether.phone.camera.CameraHooks
 import app.tether.phone.clip.Clipboard
 import app.tether.phone.clip.ClipboardEngine
 import app.tether.phone.data.KeystoreBox
 import app.tether.phone.find.AndroidRingDevice
+import app.tether.phone.find.LinkRingPort
+import app.tether.phone.find.PcTargets
+import app.tether.phone.find.PcWait
 import app.tether.phone.find.PrefsRingMemory
+import app.tether.phone.find.RingLoop
 import app.tether.phone.find.Ringer
 import app.tether.phone.input.InputSession
+import app.tether.phone.input.AndroidMotion
 import app.tether.phone.input.LinkInputPort
+import app.tether.phone.input.pad.AndroidShaker
+import app.tether.phone.input.pad.GamepadPrefs
+import app.tether.phone.input.pad.LinkPadPort
+import app.tether.phone.input.pad.PadAim
+import app.tether.phone.input.pad.PadSession
 import app.tether.phone.screen.LinkScreenPort
 import app.tether.phone.screen.ScreenPrefs
 import app.tether.phone.screen.ScreenSession
@@ -22,16 +33,23 @@ import app.tether.phone.ui.screen.ScreenTools
 import app.tether.phone.data.PcStore
 import app.tether.phone.data.Settings
 import app.tether.phone.data.ThemeChoice
+import app.tether.phone.link.InviteFeed
+import app.tether.phone.link.LinkInvitePort
 import app.tether.phone.link.LinkMixerPort
 import app.tether.phone.link.MixerFeed
+import app.tether.phone.link.LinkSongPort
+import app.tether.phone.link.SongFeed
 import app.tether.phone.link.AndroidNetwork
+import app.tether.phone.link.AndroidTailscale
 import app.tether.phone.link.Dialer
 import app.tether.phone.link.Answer
 import app.tether.phone.link.NativeLink
 import app.tether.phone.link.PcRepository
+import app.tether.phone.link.WakeHelper
 import app.tether.phone.quick.QuickSwitches
 import app.tether.phone.ui.clip.HistoryLock
 import app.tether.phone.ui.hasLocalNetwork
+import app.tether.phone.ui.pad.GamepadTools
 import app.tether.phone.ui.phoneName
 import app.tether.phone.ui.setup.PairingController
 import app.tether.phone.widget.TetherWidget
@@ -70,16 +88,57 @@ class TetherApp : Application() {
             io = Dispatchers.IO,
             clock = SystemClock::elapsedRealtime,
             onRing = { ringer.ring(it) },
+            helper = wakeHelper,
             localNetworkAllowed = { hasLocalNetwork(this) },
         )
     }
 
+    /** The other computer at home that can wake the PC. */
+    val wakeHelper by lazy { WakeHelper(AndroidTailscale(this)) { store.wakeHelper() } }
+
     /** "Find my phone". */
     val ringer by lazy { Ringer(AndroidRingDevice(this), PrefsRingMemory(this)) }
+
+    /** The one connection that waits for the PC's calls. */
+    val pcWait: PcWait by lazy {
+        val network = AndroidNetwork(this)
+        val targets = PcTargets(this, store, network)
+        PcWait(network, targets::sync, targets::camera) { wait ->
+            RingLoop(
+                LinkRingPort(link),
+                target = wait::target,
+                stamp = targets::stamp,
+                seen = { ringer.seen },
+                ring = { ringer.ring(it) },
+                // So that the notification's button follows a pause made on the PC.
+                pause = { lastState()?.takeIf { it.audioWatch && wait.holds(PcWait.User.Sync) }?.phoneAudioPaused },
+                pauseChanged = { scope.launch { switches.audio() } },
+                camera = camera,
+            )
+        }
+    }
+
+    /** This phone as the PC's camera. */
+    val camera by lazy { CameraHooks(this, pc = ::lastState) }
+
+    /** What the PC last said, also a while ago. */
+    private fun lastState() = repository.ui.value.let { it.state ?: it.lastState }
 
     /** For one opening of the PC's volume mixer. */
     fun mixerFeed() = MixerFeed(
         LinkMixerPort(link, store, AndroidNetwork(this)) { hasLocalNetwork(this) },
+    )
+
+    /** What the PC plays, for one visit to Home. */
+    fun songFeed() = SongFeed(
+        LinkSongPort(link, store, AndroidNetwork(this)) { hasLocalNetwork(this) },
+        SystemClock::elapsedRealtime,
+    )
+
+    /** For one code that another device scans. */
+    fun inviteFeed() = InviteFeed(
+        LinkInvitePort(link, store, AndroidNetwork(this)) { hasLocalNetwork(this) },
+        SystemClock::elapsedRealtime,
     )
 
     /** What is kept of the PC's apps: their names and icons, and which are pinned. */
@@ -98,9 +157,24 @@ class TetherApp : Application() {
     val screenTools by lazy {
         val network = AndroidNetwork(this)
         val port = LinkScreenPort(link, store, network) { hasLocalNetwork(this) }
-        ScreenTools(ScreenPrefs(this), network::metered) { decoder, ask ->
+        ScreenTools(
+            ScreenPrefs(this), network::metered,
+            sizes = { screen -> withContext(Dispatchers.IO) { port.sizes(screen) } },
+        ) { decoder, ask ->
             ScreenSession(port, decoder, ask, scope, Dispatchers.IO)
         }
+    }
+
+    /** For one visit to the gamepad: it has a session of its own, and nothing of it is there before or after. */
+    fun gamepadTools(): GamepadTools {
+        val port = LinkPadPort(link, store, AndroidNetwork(this)) { hasLocalNetwork(this) }
+        return GamepadTools(
+            GamepadPrefs(this),
+            session = { rumble -> PadSession(port, rumble) },
+            shaker = AndroidShaker(this),
+            motion = { rotation -> AndroidMotion(this, PadAim.READ_EVERY, rotation) },
+            screen = screenTools,
+        )
     }
 
     /** For one visit to "Keys": input has a session of its own. */
@@ -118,6 +192,7 @@ class TetherApp : Application() {
                 repository.pair(qr, phoneName(this)).also {
                     if (it is Answer.Ok) {
                         ringer.forget()
+                        camera.pairingChanged()
                         clipboard.pairingChanged()
                         scope.launch(Dispatchers.IO) { appShelf.tidy() }
                     }
@@ -151,6 +226,7 @@ class TetherApp : Application() {
     fun removePc() {
         scope.launch {
             ringer.forget()
+            camera.pairingChanged()
             repository.forget()
             clipboard.pairingChanged()
             withContext(Dispatchers.IO) { appShelf.tidy() }

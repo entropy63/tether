@@ -18,6 +18,7 @@ import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTouchInput
@@ -54,6 +55,23 @@ import org.robolectric.annotation.Config
 @Config(qualifiers = "w412dp-h915dp-xhdpi")
 class KeysLayoutTest {
     @get:Rule val compose = createComposeRule()
+
+    /** Beside the PC's name, and it stays where there is little room for the name. */
+    @Test
+    @Config(qualifiers = "w320dp-h711dp-xhdpi")
+    fun the_shield_is_beside_the_name_and_stays_on_a_narrow_phone() {
+        var ui by mutableStateOf(KeysUi("My-PC", enabled = true, modifiers = true, adminWindows = true))
+        compose.setContent { TetherTheme(dark = true) { KeysScreen(ui, {}) } }
+        val shield = compose.onNodeWithContentDescription("Administrator windows can be controlled")
+        val name = compose.onNodeWithText("My-PC").getBoundsInRoot()
+        val at = shield.assertIsDisplayed().getBoundsInRoot()
+        assertTrue(at.left >= name.right && at.left - name.right < 12.dp)
+        ui = ui.copy(pcName = "The computer in the workshop upstairs", screen = true)
+        shield.assertIsDisplayed()
+        assertTrue(shield.getBoundsInRoot().right - shield.getBoundsInRoot().left >= 14.dp)
+        ui = ui.copy(adminWindows = false)
+        shield.assertDoesNotExist()
+    }
 
     private fun show(layout: PadLayout, ui: KeysUi = KeysUi("My-PC", enabled = true, modifiers = true)) {
         compose.setContent {

@@ -18,6 +18,7 @@ pub(super) struct Query {
     topology: DISPLAYCONFIG_TOPOLOGY_ID,
 }
 
+/// The screens as Windows has them for `flags`.
 pub(super) fn query(flags: QUERY_DISPLAY_CONFIG_FLAGS) -> Option<Query> {
     // The screens can change between asking for the size and reading: try again.
     for _ in 0..3 {

@@ -56,6 +56,10 @@ pub(crate) enum Body {
         width: u32,
         height: u32,
         thumb: Option<BlobRef>,
+        /// The key of the device that has the content, on the PC. `None` in older records
+        /// and on phones.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        home: Option<String>,
     },
 }
 
@@ -342,5 +346,13 @@ mod tests {
         assert_eq!((got, s.damaged), (vec![0, 3], 2));
         data.extend_from_slice(b"some rubbish at the end of the file");
         assert_eq!(read(&c, &data).1.damaged, 3);
+    }
+
+    #[test]
+    fn a_record_from_before_homes_reads_and_writes_as_it_was() {
+        let old = r#"{"Away":{"names":[["a.pdf",3]],"bytes":3,"width":0,"height":0,"thumb":null}}"#;
+        let body: Body = serde_json::from_str(old).unwrap();
+        assert!(matches!(&body, Body::Away { home: None, .. }));
+        assert_eq!(serde_json::to_string(&body).unwrap(), old);
     }
 }

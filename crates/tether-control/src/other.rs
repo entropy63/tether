@@ -5,11 +5,16 @@ use std::path::Path;
 use tether_link::types::{AudioOutput, Blocked, Key, Mic, Modifier, MouseButton, Stats};
 use tether_link::{CommandError, Projection};
 
+use crate::admin::AdminInput;
+use crate::heat::CpuHeat;
 use crate::machine::{Contact, Machine, Scale};
 use crate::net::Adapter;
 
 #[derive(Default)]
-pub struct SystemMachine;
+pub struct SystemMachine {
+    pub admin: AdminInput,
+    pub heat: CpuHeat,
+}
 
 impl Machine for SystemMachine {
     fn pc_name(&self) -> String {
@@ -128,6 +133,75 @@ pub fn run_as_administrator() -> bool {
 
 pub fn public_network() -> bool {
     false
+}
+
+/// Only Windows has such windows.
+pub mod admin_helper {
+    use crate::admin::{Own, StartNo, Started, Starter};
+
+    struct Helper;
+
+    impl Starter for Helper {
+        fn own(&self) -> Own {
+            Own::Enough
+        }
+        fn silent(&self) -> bool {
+            false
+        }
+        fn start(&self) -> Result<Started, StartNo> {
+            Err(StartNo::Failed)
+        }
+    }
+
+    pub fn helper() -> impl Starter {
+        Helper
+    }
+
+    pub fn serve(_name: Option<&str>) -> i32 {
+        1
+    }
+}
+
+/// Only Windows has this driver.
+pub mod heat_reader {
+    use crate::heat::{DriverIs, Place, Starter};
+
+    pub fn helper() -> impl Starter {
+        super::admin_helper::helper()
+    }
+
+    pub fn serve(_name: Option<&str>) -> i32 {
+        1
+    }
+
+    pub struct ThisPc;
+
+    impl Place for ThisPc {
+        fn processor(&self) -> bool {
+            false
+        }
+        fn driver(&self) -> DriverIs {
+            DriverIs::Missing
+        }
+    }
+}
+
+pub mod driver_setup {
+    use crate::heat::{FetchNo, Setup, Shop};
+
+    pub struct Maker;
+
+    impl Maker {
+        pub fn new(_folder: &super::Path) -> Self {
+            Self
+        }
+    }
+
+    impl Shop for Maker {
+        fn fetch(&self) -> Result<Box<dyn Setup>, FetchNo> {
+            Err(FetchNo::Failed)
+        }
+    }
 }
 
 pub mod firewall {

@@ -1,7 +1,9 @@
-use tether_link::types::{AudioOutput, Blocked, Key, Mic, Modifier, MouseButton, Stats, TouchPhase};
+use tether_link::types::{AudioOutput, Blocked, Key, Mic, Modifier, MouseButton, PadNo, Stats, TouchPhase};
 use tether_link::{CommandError, Projection};
 
 use crate::net::Adapter;
+use crate::pad::{Pad, PadDriver};
+use crate::song::SongSource;
 
 /// The display scale of one screen, by its corner on the desktop.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -109,12 +111,21 @@ pub trait Machine: Send + Sync + 'static {
     /// Why Windows will not take input now. `at_pointer` also looks at the window
     /// under the pointer, which is where a click or the wheel goes.
     fn input_blocked(&self, at_pointer: bool) -> Option<Blocked>;
+    /// Whether the phones' input reaches windows with administrator rights: the person has
+    /// turned that on at the PC, and the helper for it is there.
+    fn admin_windows(&self) -> bool {
+        false
+    }
     /// Whether the person has swapped the mouse buttons.
     fn buttons_swapped(&self) -> bool;
     /// Press or let go of one of the keys that are held.
     fn modifier(&self, modifier: Modifier, down: bool) -> Result<(), CommandError>;
     /// The display scale of each screen in use; empty when Windows does not tell.
     fn scales(&self) -> Vec<Scale>;
+    /// Tells the monitor with that corner from the others, wherever its corner goes.
+    fn screen_key(&self, _x: i32, _y: i32) -> Option<String> {
+        None
+    }
     /// `percent` is one of that screen's choices.
     fn set_scale(&self, x: i32, y: i32, percent: u16) -> Result<(), CommandError>;
     /// One frame of the touch screen: every finger that is down or has just been
@@ -141,6 +152,24 @@ pub trait Machine: Send + Sync + 'static {
     /// Read the PC once; what cannot be read is `None`. May take about a second.
     fn stats(&self) -> Stats;
 
+    /// The processor's temperature in whole degrees, where the person has turned that on at the
+    /// PC. Never waits: see [`crate::heat`]. Asking is what has it read.
+    fn cpu_celsius(&self) -> Option<i16> {
+        None
+    }
+
+    /// Whether this PC can tell the song it plays, and go to the one before it.
+    fn has_song(&self) -> bool {
+        false
+    }
+    /// Its players, for the thread this is called on. Asked only while a phone wants to know.
+    fn song_source(&self) -> Option<Box<dyn SongSource>> {
+        None
+    }
+    fn previous_track(&self) -> Result<(), CommandError> {
+        Err(CommandError::Unavailable)
+    }
+
     /// Whether this PC can list and change each app's volume.
     fn has_mixer(&self) -> bool {
         false
@@ -152,6 +181,16 @@ pub trait Machine: Send + Sync + 'static {
     /// Its Start menu, for the thread this is called on.
     fn app_shell(&self) -> Option<Box<dyn AppShell>> {
         None
+    }
+    /// How the driver for a game controller is. Asked only when a phone wants to be one, or
+    /// a page shows it.
+    fn pad_driver(&self) -> PadDriver {
+        PadDriver::Missing
+    }
+    /// Plug one in and wait until games can see it, at most a few seconds; or why not, also
+    /// when it is the driver that is missing.
+    fn plug_pad(&self) -> Result<Box<dyn Pad>, PadNo> {
+        Err(PadNo::NoDriver)
     }
     /// Every session that has not ended.
     fn sound_sessions(&self) -> Vec<SoundSession> {

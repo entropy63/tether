@@ -1,24 +1,55 @@
 //! The bytes on the pipe between Tether and the camera part.
 
-/// The camera's two sizes. Nothing else is ever offered or taken.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+use crate::Kind;
+
+/// The camera's sizes, all 16:9. Nothing else is ever offered or taken.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Size {
+    P360,
+    P540,
     P720,
     P1080,
+    P1440,
+    P2160,
 }
 
 impl Size {
+    /// The smallest first.
+    pub const ALL: [Size; 6] = [Size::P360, Size::P540, Size::P720, Size::P1080, Size::P1440, Size::P2160];
+
+    /// The largest size that apps are offered: the one rule for it. `quality`: lines that the
+    /// person chose, since an app that always takes the largest would only get a smaller
+    /// picture blown up. `card`: a graphics card decodes the video; without one 4K takes the
+    /// processor longer than there is time for a picture. 1280x720 is always there.
+    pub fn most(quality: u16, card: bool) -> Size {
+        let most = if card { Size::P2160 } else { Size::P1440 };
+        let chosen = Size::ALL.into_iter().rev().find(|s| s.height() <= quality.into());
+        chosen.map_or(Size::P720, |chosen| chosen.clamp(Size::P720, most))
+    }
+
+    /// What apps are offered, in this order, when `self` is the largest. 1280x720 comes first,
+    /// because some apps take the first there is. YUY2 is for older apps; above 1080 lines it
+    /// would cost the camera part three times as much as NV12.
+    pub fn formats(self) -> Vec<(Kind, Size)> {
+        let up_to = |kind, most| {
+            let others = Size::ALL.into_iter().filter(move |s| *s != Size::P720 && *s <= most);
+            [Size::P720].into_iter().chain(others).map(move |size| (kind, size))
+        };
+        up_to(Kind::Nv12, self).chain(up_to(Kind::Yuy2, self.min(Size::P1080))).collect()
+    }
+
     pub fn width(self) -> usize {
-        match self {
-            Size::P720 => 1280,
-            Size::P1080 => 1920,
-        }
+        self.height() * 16 / 9
     }
 
     pub fn height(self) -> usize {
         match self {
+            Size::P360 => 360,
+            Size::P540 => 540,
             Size::P720 => 720,
             Size::P1080 => 1080,
+            Size::P1440 => 1440,
+            Size::P2160 => 2160,
         }
     }
 
@@ -28,7 +59,7 @@ impl Size {
     }
 
     pub fn of(width: u32, height: u32) -> Option<Size> {
-        [Size::P720, Size::P1080].into_iter().find(|s| (s.width() as u32, s.height() as u32) == (width, height))
+        Size::ALL.into_iter().find(|s| (s.width() as u32, s.height() as u32) == (width, height))
     }
 }
 
@@ -142,6 +173,46 @@ mod tests {
             odd[at] = value;
             assert_eq!(Ask::from_bytes(&odd), None, "byte {at}");
         }
+    }
+
+    #[test]
+    fn every_size_goes_over() {
+        let sizes = Size::ALL.map(|s| (s.width(), s.height()));
+        assert_eq!(sizes, [(640, 360), (960, 540), (1280, 720), (1920, 1080), (2560, 1440), (3840, 2160)]);
+        for size in Size::ALL {
+            let ask = Ask { size, fps: FPS };
+            assert_eq!(Ask::from_bytes(&ask.to_bytes()), Some(ask));
+            let head = Head { length: size.nv12() as u32, number: 1 };
+            assert_eq!(Head::from_bytes(&Head::picture(size, 1).to_bytes(), size), Some(head));
+        }
+        assert_eq!((Size::of(3840, 1080), Size::of(4096, 2160), Size::of(0, 0)), (None, None, None));
+    }
+
+    #[test]
+    fn apps_are_offered_what_was_chosen_and_always_720() {
+        for (quality, card, most) in [
+            (0, true, Size::P720),
+            (360, true, Size::P720),
+            (720, false, Size::P720),
+            (1080, false, Size::P1080),
+            (1439, true, Size::P1080),
+            (1440, false, Size::P1440),
+            (2160, false, Size::P1440),
+            (2160, true, Size::P2160),
+            (u16::MAX, true, Size::P2160),
+        ] {
+            assert_eq!(Size::most(quality, card), most, "{quality} {card}");
+        }
+        let (nv12, yuy2) = (Kind::Nv12, Kind::Yuy2);
+        let small = [Size::P720, Size::P360, Size::P540];
+        let wanted = small.map(|s| (nv12, s)).into_iter().chain(small.map(|s| (yuy2, s)));
+        assert_eq!(Size::P720.formats(), wanted.collect::<Vec<_>>());
+        let all = Size::P2160.formats();
+        assert_eq!(all.len(), 10);
+        assert_eq!(
+            (all[0], all[5], all[6], all[9]),
+            ((nv12, Size::P720), (nv12, Size::P2160), (yuy2, Size::P720), (yuy2, Size::P1080))
+        );
     }
 
     #[test]

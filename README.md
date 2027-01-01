@@ -2,7 +2,7 @@
 
 One app for the PC and the phone. This repository holds both.
 
-## What works now (PC 0.12.0, phone 0.9.0)
+## What works now (PC 0.14.0, phone 0.11.0)
 
 - Icon near the clock with a small menu, one copy at a time, optional start with Windows.
 - Phone audio: the PC plays the phone's sound over Bluetooth, connects by itself at
@@ -18,14 +18,57 @@ One app for the PC and the phone. This repository holds both.
   (`docs/phone-apps.md`).
 - The phone is an air mouse too: turned in the hand, it moves the PC's pointer. Its preview of
   the PC's screen goes up to 1440p.
+- While the phone shows the PC's screen, it can also give that screen another resolution, or the
+  phone's own shape in full screen. The PC goes back to its own when the preview closes, and also
+  before Tether lets it sleep, restart or shut down. Off until you allow it in Tether on the PC.
+- The phone is an Xbox 360 controller for the PC's games. That needs the driver ViGEmBus on the
+  PC, which you install yourself; the settings say when it is missing and where to get it.
 - Clipboard sync with the paired phone, over the encrypted link on the home network. The
   protocol is in `docs/sync-protocol.md`.
+- Claude on the same PC can use Tether as a tool: sound, apps, screens, lights and the phone, and
+  with a switch of its own each also power and the clipboard history. Off until you allow it; see
+  "Tether for Claude" below.
 - Settings window. The theme follows Windows, or is Dark, Black or Light.
+
+## Tether for Claude
+
+Settings, page Claude:
+
+1. Turn on "Let Claude use Tether". Two more switches add power (lock, sleep, restart, shut down,
+   timer) and the clipboard history. That one lets Claude read what you copied. It can include
+   passwords, and it is sent to Claude.
+2. Copy the line for Claude Code into a terminal, or the few lines for Claude's desktop app into
+   its settings file. Tether changes no settings of Claude itself. If Tether does not show up in the
+   desktop app, the app may read another file of the same name: look for
+   `claude_desktop_config.json` in the folder `%LOCALAPPDATA%\Claude-Data`.
+3. Ask Claude: "set the volume to 30", "is my phone charged?", "send this file to my phone".
+
+Claude starts `tether.exe --mcp`, which speaks MCP and passes every question to the running
+Tether through a local pipe that only your own Windows account can open. The running Tether checks
+each one again. Nothing listens on the network. While the switch is off there is no pipe, and
+switching off counts at once: a timer that Claude set is cancelled with it, one from the phone
+stays. While Claude's timer runs, the page shows it with a button to cancel it. Claude Code asks you
+before every call that uses power, sets a timer or reads the clipboard history, also where you
+allowed the tool for good. It does not ask before Claude cancels a timer: Claude can cancel only one
+that it set itself, never yours. Claude never gets the mouse, the keyboard, the screen's picture or
+resolution, the camera, pairing, or Tether's settings. A display scale that Claude sets while a phone
+has given the screen another size goes back with that size, and Claude is told so. Files that look like keys or passwords, programs and
+installers are not sent. The page also lists the last 20 things Claude did, and under them older
+ones from the last hour with power, the timer, the clipboard or a sent file. The same again and
+again is one line with a count.
+
+To try the built program against a pretend Tether, without touching an installed one:
+
+    cargo build --release -p tether
+    cargo build -p tether-mcp --example pretend-tether
+    node ci/mcp-run.js target/release/tether.exe target/debug/examples/pretend-tether.exe
 
 ## Layout
 
 | Folder | What it is |
 |---|---|
+| `crates/tether-actions` | The one list of what others may ask Tether to do, with its limits. |
+| `crates/tether-mcp` | Tether for Claude: `tether.exe --mcp`, the pipe, and the rules behind it. |
 | `crates/tether-core` | Platform-free logic: settings, reconnect rules, log. |
 | `crates/tether-clip` | The clipboard history: encryption, store, cleaning, search. |
 | `crates/tether-sync` | Clipboard sync: what wins, the PC end and the phone end. |
@@ -48,4 +91,5 @@ only and needs no admin rights. On Linux, `cargo test` runs the logic tests and
 
 See `docs/NOT-TESTED.md` for what only the real PC and phone can prove.
 
-Inter font: SIL Open Font License, `app/ui/Inter-LICENSE.txt`.
+Inter font: SIL Open Font License, `app/ui/Inter-LICENSE.txt`. The PawnIO module that reads the
+processor's temperature: LGPL-2.1, `app/Third-party-notices.txt`, which is installed with Tether.

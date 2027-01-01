@@ -62,6 +62,14 @@ class Dialer(
         return answer ?: refused(LinkCode.NoAway)
     }
 
+    /** The home network or nothing: a camera is not sent over Tailscale or mobile data, nor to another Wi-Fi. */
+    override fun openHome(identity: ByteArray, record: String): String {
+        if (!nearHome(record)) return refused(LinkCode.NotHome)
+        return gate.on(wifi = true) { wifi ->
+            if (wifi) link.dial(identity, record, home = true, away = false, typed = "") else refused(LinkCode.NotHome)
+        }
+    }
+
     /** Pairing is for the home network only. */
     override fun pair(identity: ByteArray, qr: String, phoneName: String): String =
         gate.on(wifi = true) { wifi ->
@@ -69,8 +77,12 @@ class Dialer(
         }
 
     /** The wake packet cannot leave the home network, so elsewhere it says so. */
-    override fun wake(record: String): String = gate.on(wifi = true) { wifi ->
-        if (wifi && nearHome(record)) link.wake(record) else refused(LinkCode.NotHome)
+    override fun wake(record: String): String {
+        // Seen without waiting for the calls that are under way on another network.
+        if (!nearHome(record)) return refused(LinkCode.NotHome)
+        return gate.on(wifi = true) { wifi ->
+            if (wifi) link.wake(record) else refused(LinkCode.NotHome)
+        }
     }
 
     private fun nearHome(record: String): Boolean {
