@@ -120,6 +120,20 @@
                 <data android:mimeType="image/*" />
                 <data android:mimeType="*/*" />
             </intent-filter>
+            <!-- Tether can be chosen to open these: for the downloads of the PC (docs/downloads.md). -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="magnet" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="content" />
+                <data android:mimeType="application/x-bittorrent" />
+            </intent-filter>
         </activity>
 
         <!-- Optional, turned on by the person under Accessibility: notices copies without the

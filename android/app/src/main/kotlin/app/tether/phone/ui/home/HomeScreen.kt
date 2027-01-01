@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import app.tether.phone.R
 import app.tether.phone.link.Command
+import app.tether.phone.link.DownloadsCard
 import app.tether.phone.link.Projection
 import app.tether.phone.link.SongUi
 import app.tether.phone.link.TimerAction
@@ -70,7 +71,9 @@ import app.tether.phone.ui.ConfirmSheet
 import app.tether.phone.ui.HEADER_TOP
 import app.tether.phone.ui.PAGE_TITLE
 import app.tether.phone.ui.Sheet
+import app.tether.phone.ui.StoppedLine
 import app.tether.phone.ui.Dot
+import app.tether.phone.ui.GiveWay
 import app.tether.phone.ui.Glyph
 import app.tether.phone.ui.Label
 import app.tether.phone.ui.LocalBottomCover
@@ -96,8 +99,12 @@ class HomeActions(
     /** The page with the PC's apps. */
     val apps: () -> Unit = {},
     val gamepad: () -> Unit = {},
+    /** The page with the PC's downloads. */
+    val downloads: () -> Unit = {},
     /** "Edit Home". */
     val edit: () -> Unit = {},
+    /** Tether was stopped in the background. */
+    val turnOn: () -> Unit = {},
 )
 
 /** What opens over Home. */
@@ -113,6 +120,7 @@ internal class BoxActions(
     val apps: () -> Unit = {},
     val gamepad: () -> Unit = {},
     val open: (HomeSheet) -> Unit = {},
+    val downloads: () -> Unit = {},
 )
 
 /** What the timer needs to say how it goes. */
@@ -149,10 +157,13 @@ fun HomeScreen(
     wallTime: () -> Long = System::currentTimeMillis,
     phoneName: String = "",
     notice: String? = null,
+    stopped: Boolean = false,
     scroll: ScrollState = rememberScrollState(),
     layouts: HomeLayouts = HomeLayouts(),
     /** What the PC plays, see [rememberPcSong]. */
     song: SongUi? = null,
+    /** The PC's downloads in short, see [rememberDownloadsCard]. */
+    downloads: DownloadsCard? = null,
 ) {
     val colors = LocalColors.current
     // The command waiting for "are you sure".
@@ -176,6 +187,7 @@ fun HomeScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Header(ui)
+            if (stopped) StoppedLine(actions.turnOn, Modifier.padding(horizontal = 4.dp))
             if (ui.offerPairAgain) {
                 Notice("Pair again to keep using it.", "Pair again", actions.pairAgain)
             }
@@ -191,6 +203,7 @@ fun HomeScreen(
             val sight = homeSight(ui)
             val boxes = BoxActions(
                 actions.run, ::ask, actions.wake, actions.mixer, actions.apps, actions.gamepad, open = { open = it },
+                downloads = actions.downloads,
             )
             val times = HomeClock(clock, wallTime)
             if (layout.columns.indices.all { layout.rows(it, sight).isEmpty() }) {
@@ -204,7 +217,7 @@ fun HomeScreen(
                                 BoxRow(row, layout) { box, wide, its ->
                                     HomeBoxView(
                                         box, wide, row.whole, ui, song, boxes, phoneName, times,
-                                        its.holding(actions.edit),
+                                        its.holding(actions.edit), downloads,
                                     )
                                 }
                             }
@@ -342,6 +355,7 @@ internal fun HomeBoxView(
     phoneName: String,
     clock: HomeClock,
     modifier: Modifier,
+    downloads: DownloadsCard? = null,
 ) {
     val dim = modifier.alpha(if (ui.enabled) 1f else FADED)
     when (box) {
@@ -383,6 +397,7 @@ internal fun HomeBoxView(
                 else -> TimerSetup(ui.enabled, dim, actions.run)
             }
         }
+        HomeBox.Downloads -> DownloadsBox(downloads, wide, ui.enabled, dim, actions.downloads)
         HomeBox.Apps ->
             PageTile("Open an app", R.drawable.ic_apps, "open an app", ui.enabled, whole, dim, actions.apps)
         HomeBox.Gamepad ->
@@ -557,11 +572,13 @@ private fun Outputs(ui: HomeUi, wide: Boolean, run: (Command) -> Unit, all: () -
         @Composable
         fun each(its: Modifier) = ui.outputRows.forEach { output ->
             key(output.id) {
-                Box(its) { OutputChoice(output, ui.enabled, whole = false) { run(Command.SetOutput(output.id)) } }
+                Box(its, propagateMinConstraints = true) { OutputChoice(output, ui.enabled, whole = false) { run(Command.SetOutput(output.id)) } }
             }
         }
         if (wide) {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { each(Modifier.weight(1f)) }
+            Row(Modifier.height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                each(Modifier.weight(1f).fillMaxHeight())
+            }
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { each(Modifier) }
         }
@@ -629,7 +646,8 @@ private fun HalfSwitch(
 ) {
     val colors = LocalColors.current
     Tile(modifier, selected = highlight, padding = PaddingValues(0.dp)) {
-        Row(
+        GiveWay(
+            10.dp,
             Modifier
                 .toggleable(
                     value = switch.on == true,
@@ -639,11 +657,10 @@ private fun HalfSwitch(
                 )
                 .testTag(title)
                 .padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            start = { Glyph(icon, iconSize) },
+            end = { SwitchKnob(switch.on == true) },
         ) {
-            Glyph(icon, iconSize)
-            Column(Modifier.weight(1f)) {
+            Column {
                 TextUpTo {
                     Label(
                         short, inter(12.5f, 650),
@@ -660,7 +677,6 @@ private fun HalfSwitch(
                     inter(15f, 700), Modifier.padding(top = 3.dp),
                 )
             }
-            SwitchKnob(switch.on == true)
         }
         if (warning != null) Label(warning, inter(12f, 600), Modifier.padding(start = 14.dp), colors.warn)
         if (options != null) {
@@ -686,7 +702,8 @@ private fun PhoneSound(
 ) {
     val colors = LocalColors.current
     Tile(modifier, padding = PaddingValues(0.dp)) {
-        Row(
+        GiveWay(
+            12.dp,
             Modifier
                 .toggleable(
                     value = switch.on == true,
@@ -695,11 +712,10 @@ private fun PhoneSound(
                     onValueChange = onChange,
                 )
                 .padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            start = { Glyph(R.drawable.ic_phone, 24.dp) },
+            end = { SwitchKnob(switch.on == true) },
         ) {
-            Glyph(R.drawable.ic_phone, 24.dp)
-            Column(Modifier.weight(1f)) {
+            Column {
                 Label("Pause phone sound", inter(14f, 650))
                 val how = when (switch.on) {
                     true -> "Paused on the PC"
@@ -709,7 +725,6 @@ private fun PhoneSound(
                 val named = if (switch.on == false && phoneName.isNotBlank()) "$how · $phoneName" else how
                 Label(named, inter(12f, 450), Modifier.padding(top = 2.dp), colors.muted)
             }
-            SwitchKnob(switch.on == true)
         }
     }
 }
@@ -720,20 +735,17 @@ private fun PageTile(
     name: String, icon: Int, tag: String, enabled: Boolean, alone: Boolean, modifier: Modifier, open: () -> Unit,
 ) {
     Tile(modifier, padding = PaddingValues(0.dp)) {
-        Row(
+        GiveWay(
+            12.dp,
             Modifier
                 .clickable(enabled = enabled, role = Role.Button, onClick = open)
                 .then(if (alone) Modifier else Modifier.weight(1f))
                 .heightIn(min = 60.dp)
                 .testTag(tag)
                 .padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Glyph(icon, 24.dp)
-            Label(name, inter(14f, 650), Modifier.weight(1f))
-            if (alone) Glyph(R.drawable.ic_chevron, 20.dp)
-        }
+            start = { Glyph(icon, 24.dp) },
+            end = if (alone) ({ Glyph(R.drawable.ic_chevron, 20.dp) }) else null,
+        ) { Label(name, inter(14f, 650)) }
     }
 }
 

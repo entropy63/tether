@@ -61,6 +61,9 @@
     refuse: !!config.refuse,
     // How the driver behind the gamepad is.
     driver: config.driver || "ready",
+    // The download manager. `null`: not on this PC.
+    down: config.down === null ? null
+      : Object.assign({ on: false, says: "running", path: "D:\\Tools\\Gopeed Custom\\gopeed.exe" }, config.down),
     // "Find my phone": whether a rung phone picks up, and what the tray left to say.
     picksUp: config.picksUp !== false,
     notice: config.notice || null,
@@ -125,7 +128,7 @@
     },
     phones_ring({ id }) {
       const rung = state.phones.find((p) => p.id === id);
-      if (!rung || !rung.connected) throw "This phone is not connected.";
+      if (!rung || !rung.connected) throw "This device is not connected.";
       return state.picksUp;
     },
     ring_notice() {
@@ -235,6 +238,15 @@
       return state.driver;
     },
     phones_gamepad_page: () => null,
+    phones_downloads: () => copy(state.down),
+    phones_set_downloads({ path }) {
+      const { down } = state;
+      if (path && path !== down.path) return copy(down);
+      down.on = !!path;
+      if (down.on && down.says === "another") down.says = "running";
+      if (config.notSaved) throw "This is on, but only until Tether ends: the choice could not be saved. Is the disk full?";
+      return copy(down);
+    },
     phones_set_lights({ effect, color }) {
       if (!effect.trim()) throw "Type the name of an effect.";
       state.lights = { effect: effect.trim(), color };
@@ -267,6 +279,10 @@
     heat(is) {
       Object.assign(state.heat, is);
       window.__mock.emit("phones", null);
+    },
+    // The download manager is another way now, and the page does not know.
+    down(is) {
+      Object.assign(state.down, is);
     },
     // A phone uses this PC, and the page does not know.
     uses(wait) {

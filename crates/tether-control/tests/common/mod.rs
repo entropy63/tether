@@ -69,6 +69,8 @@ pub struct Pc {
     /// The sound sessions of the mixer; `None`: this PC has no mixer.
     pub sessions: Option<Vec<SoundSession>>,
     pub sound_reads: u32,
+    /// The download manager; `None`: this PC cannot have one.
+    pub gopeed: Option<Arc<dyn tether_control::gopeed::Gopeed>>,
     /// The players; `None`: this PC cannot tell what it plays.
     pub players: Option<Players>,
     pub scales: Vec<Scale>,
@@ -126,6 +128,7 @@ impl Default for Pc {
             tv: false,
             signalrgb: true,
             sessions: None,
+            gopeed: None,
             players: None,
             sound_reads: 0,
             start_menu: None,
@@ -461,6 +464,9 @@ impl Machine for FakeMachine {
     fn app_shell(&self) -> Option<Box<dyn AppShell>> {
         self.hang(&["shell"]);
         Some(Box::new(FakeShell(self.clone())))
+    }
+    fn gopeed(&self) -> Option<Arc<dyn tether_control::gopeed::Gopeed>> {
+        self.pc().gopeed.clone()
     }
     fn has_song(&self) -> bool {
         self.pc().players.is_some()

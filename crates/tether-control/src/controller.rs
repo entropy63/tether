@@ -9,9 +9,10 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::Value;
+use tether_link::downloads::{DownloadsAnswer, DownloadsAsk, DownloadsCard, DownloadsNow};
 use tether_link::pad::{PadReply, PadSeat, PadState};
 use tether_link::screen::{ScreenAsk, ScreenNo, ScreenSizes, ScreenSource};
-use tether_link::server::Paired;
+use tether_link::server::{News, Paired};
 use tether_link::song::{Picture, Song, SongNow};
 use tether_link::types::{
     AppIcon, AppList, Battery, Blocked, InputEvent, MediaAction, Mixer, PadAsk, PadNo, PhoneMedia, ScaleUndo,
@@ -19,6 +20,7 @@ use tether_link::types::{
 };
 use tether_link::{Command, CommandError, Fingerprint, Handler, Projection, State, TimerAction, WakeTarget};
 
+use crate::downloads::{DownloadTimes, Downloads};
 use crate::input::Input;
 use crate::lights::{self, LightsSetting};
 use crate::machine::Machine;
@@ -160,6 +162,8 @@ pub struct Options {
     pub apps: AppTimes,
     /// Listening to the PC's players.
     pub song: SongTimes,
+    /// Asking the download manager.
+    pub downloads: DownloadTimes,
     pub clock: Arc<dyn Fn() -> SystemTime + Send + Sync>,
 }
 
@@ -183,10 +187,14 @@ impl Default for Options {
             allow_after: Duration::from_secs(30),
             apps: AppTimes::default(),
             song: SongTimes::default(),
+            downloads: DownloadTimes::default(),
             clock: Arc::new(SystemTime::now),
         }
     }
 }
+
+/// How often a phone that wants to know has the pause of its sound looked at.
+const WATCH_PAUSE: Duration = Duration::from_millis(500);
 
 #[derive(Default)]
 struct Slot {
@@ -228,7 +236,7 @@ struct Inner<M> {
     keeps: AtomicU64,
     /// Apart from `saved`, so input never waits for a reading of the state.
     input: Input,
-    calls: Calls,
+    calls: Arc<Calls>,
     media: Media,
     phone_songs: PhoneSongs,
     /// Each phone's battery as last reported, while Tether runs.
@@ -241,6 +249,8 @@ struct Inner<M> {
     reading: Mutex<Option<(Instant, Stats)>>,
     start_menu: StartMenu,
     songs: Songs,
+    /// With locks of its own only: what is slow there holds up nothing here.
+    downloads: Option<Downloads>,
     pads: Seats,
 }
 
@@ -446,6 +456,11 @@ impl<M: Machine> Controller<M> {
         let loaded = file.load();
         let able = Mutex::new(loaded.phone_sound.clone());
         let saved = Mutex::new(loaded);
+        let calls = Arc::new(Calls::default());
+        let downloads = machine.gopeed().map(|gopeed| {
+            let calls = calls.clone();
+            Downloads::new(gopeed, options.downloads, move || calls.nudge())
+        });
         let inner = Inner {
             machine,
             hooks: Box::new(hooks),
@@ -457,7 +472,7 @@ impl<M: Machine> Controller<M> {
             scales: Mutex::default(),
             keeps: AtomicU64::new(0),
             input: Input::default(),
-            calls: Calls::default(),
+            calls,
             media: Media::default(),
             phone_songs: PhoneSongs::default(),
             batteries: Mutex::default(),
@@ -465,6 +480,7 @@ impl<M: Machine> Controller<M> {
             reading: Mutex::default(),
             start_menu: StartMenu::default(),
             songs: Songs::default(),
+            downloads,
             pads: Seats::default(),
         };
         Self { inner: Arc::new(inner) }
@@ -472,6 +488,11 @@ impl<M: Machine> Controller<M> {
 
     pub fn machine(&self) -> &M {
         &self.inner.machine
+    }
+
+    /// The download manager, where this PC can have one. Its switch is off until it is set.
+    pub fn downloads(&self) -> Option<&Downloads> {
+        self.inner.downloads.as_ref()
     }
 
     /// The "lights on" choice; `None` without SignalRGB.
@@ -631,6 +652,9 @@ impl<M: Machine> Controller<M> {
         self.inner.media.close();
         self.inner.phone_songs.close();
         self.inner.songs.close();
+        if let Some(downloads) = &self.inner.downloads {
+            downloads.close();
+        }
     }
 
     /// It changes what the person at the PC sees, so it goes with the mouse and keyboard.
@@ -1004,6 +1028,8 @@ impl<M: Machine> Handler for Controller<M> {
             // And this, by how that phone came here.
             invite: None,
             song: machine.has_song(),
+            // From memory: its pipe is never asked for this.
+            downloads: self.inner.downloads.as_ref().map(Downloads::on),
         }
     }
 
@@ -1106,8 +1132,70 @@ impl<M: Machine> Handler for Controller<M> {
     ) -> Option<(Option<u64>, Option<bool>)> {
         let options = &self.inner.options;
         let changed = || self.inner.hooks.phone_audio_paused() != Some(paused);
-        let ring = self.inner.calls.wait_or(phone, seen, timeout, &*options.clock, options.ring_valid, Some(&changed));
+        let also: (&dyn Fn() -> bool, _) = (&changed, WATCH_PAUSE);
+        let ring = self.inner.calls.wait_or(phone, seen, timeout, &*options.clock, options.ring_valid, Some(also));
         Some((ring, self.inner.hooks.phone_audio_paused()))
+    }
+
+    fn wait_news(
+        &self,
+        phone: Fingerprint,
+        seen: u64,
+        paused: Option<bool>,
+        downloads: u64,
+        timeout: Duration,
+        gone: &dyn Fn() -> bool,
+    ) -> Option<News> {
+        let options = &self.inner.options;
+        let _listens = self.inner.downloads.as_ref().map(Downloads::listen);
+        let done = || self.inner.downloads.as_ref().and_then(|d| d.done(downloads));
+        let changed = || {
+            paused.is_some_and(|p| self.inner.hooks.phone_audio_paused() != Some(p))
+                || done().is_some_and(|d| d.mark != downloads)
+                || gone()
+        };
+        // A finished download says so by itself. What is left is a phone that went: the download
+        // manager is not to be asked for it once more.
+        let every = if paused.is_some() { WATCH_PAUSE } else { options.downloads.signal };
+        let also: (&dyn Fn() -> bool, _) = (&changed, every);
+        let ring = self.inner.calls.wait_or(phone, seen, timeout, &*options.clock, options.ring_valid, Some(also));
+        Some(News { ring, paused: paused.and_then(|_| self.inner.hooks.phone_audio_paused()), downloads: done() })
+    }
+
+    fn downloads_wait(
+        &self,
+        _phone: Fingerprint,
+        seen: u64,
+        timeout: Duration,
+        gone: &dyn Fn() -> bool,
+    ) -> Option<Option<DownloadsNow>> {
+        self.inner.downloads.as_ref().map(|d| d.wait(seen, timeout, gone))
+    }
+
+    fn downloads_card(
+        &self,
+        _phone: Fingerprint,
+        seen: u64,
+        timeout: Duration,
+        gone: &dyn Fn() -> bool,
+    ) -> Option<Option<DownloadsCard>> {
+        self.inner.downloads.as_ref().map(|d| d.card(seen, timeout, gone))
+    }
+
+    fn downloads(
+        &self,
+        phone: Fingerprint,
+        connection: u64,
+        ask: DownloadsAsk,
+        gone: &dyn Fn() -> bool,
+    ) -> Option<DownloadsAnswer> {
+        self.inner.downloads.as_ref().map(|d| d.act(phone, connection, ask, gone))
+    }
+
+    fn downloads_ended(&self, phone: Fingerprint, connection: u64) {
+        if let Some(downloads) = &self.inner.downloads {
+            downloads.ended(phone, connection);
+        }
     }
 
     fn run_for(&self, phone: Fingerprint, command: &Command) -> Result<(), CommandError> {

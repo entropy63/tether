@@ -47,6 +47,7 @@ fun ClipboardTab(
     turnSyncOn: () -> Unit,
     setup: SetupActions,
     modifier: Modifier = Modifier,
+    stopped: Boolean = false,
     now: () -> Long = System::currentTimeMillis,
     decodeOn: CoroutineDispatcher = Dispatchers.Default,
 ) {
@@ -64,7 +65,7 @@ fun ClipboardTab(
     } else {
         ClipboardScreen(
             clipboard, dots, check, turnSyncOn, setup, modifier,
-            unprotected = gate == Gate.NoScreenLock, now = now, decodeOn = decodeOn,
+            unprotected = gate == Gate.NoScreenLock, stopped = stopped, now = now, decodeOn = decodeOn,
         )
     }
 }

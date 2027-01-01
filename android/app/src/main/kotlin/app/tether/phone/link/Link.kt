@@ -26,6 +26,12 @@ interface Link {
     fun songWait(handle: Long, secs: Int, seen: Long): String = """{"error":"protocol"}"""
     fun songPicture(handle: Long, id: String): ByteArray = ByteArray(0)
     fun phonePicture(handle: Long, jpeg: ByteArray): String = """{"error":"protocol"}"""
+    // Only for a PC whose state has `downloads`; for the first four see [DownloadsPort].
+    fun downloadsWait(handle: Long, secs: Int, seen: Long): String = """{"error":"protocol"}"""
+    fun downloadsCard(handle: Long, secs: Int, seen: Long): String = """{"error":"protocol"}"""
+    fun downloads(handle: Long, ask: String): String = """{"error":"protocol"}"""
+    fun downloadsTorrent(handle: Long, torrent: ByteArray): String = """{"error":"protocol"}"""
+    fun waitNews(handle: Long, secs: Int, seen: Long, paused: Int, downloads: Long): String = """{"error":"protocol"}"""
     fun invite(handle: Long): String = """{"error":"protocol"}"""
     fun inviteWait(handle: Long, secs: Int): String = """{"error":"protocol"}"""
     fun inviteAnswer(handle: Long, id: Long, allow: Boolean): String = """{"error":"protocol"}"""
@@ -63,6 +69,12 @@ class NativeLink : Link {
     override fun songWait(handle: Long, secs: Int, seen: Long) = Native.songWait(handle, secs, seen)
     override fun songPicture(handle: Long, id: String) = Native.songPicture(handle, id) ?: ByteArray(0)
     override fun phonePicture(handle: Long, jpeg: ByteArray) = Native.phonePicture(handle, jpeg)
+    override fun downloadsWait(handle: Long, secs: Int, seen: Long) = Native.downloadsWait(handle, secs, seen)
+    override fun downloadsCard(handle: Long, secs: Int, seen: Long) = Native.downloadsCard(handle, secs, seen)
+    override fun downloads(handle: Long, ask: String) = Native.downloads(handle, ask)
+    override fun downloadsTorrent(handle: Long, torrent: ByteArray) = Native.downloadsTorrent(handle, torrent)
+    override fun waitNews(handle: Long, secs: Int, seen: Long, paused: Int, downloads: Long) =
+        Native.waitNews(handle, secs, seen, paused, downloads)
     override fun invite(handle: Long) = Native.invite(handle)
     override fun inviteWait(handle: Long, secs: Int) = Native.inviteWait(handle, secs)
     override fun inviteAnswer(handle: Long, id: Long, allow: Boolean) = Native.inviteAnswer(handle, id, allow)

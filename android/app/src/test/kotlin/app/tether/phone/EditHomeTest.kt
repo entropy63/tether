@@ -82,7 +82,7 @@ import org.robolectric.annotation.Config
 class EditHomeTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
-    private val full = SampleState.copy(apps = true, gamepad = true, mixer = true, mic = Mic(80, false))
+    private val full = SampleState.copy(apps = true, gamepad = true, mixer = true, mic = Mic(80, false), downloads = true)
     private var pc by mutableStateOf<PcState?>(full)
     private var kept by mutableStateOf(HomeLayouts())
     private var saves = 0
@@ -310,7 +310,7 @@ class EditHomeTest {
         assertFalse(Timer in order())
         val node = compose.onNodeWithTag("edit power").fetchSemanticsNode().config
         assertEquals(listOf("Power"), node.getOrNull(SemanticsProperties.ContentDescription))
-        assertEquals("Small, 1 of 9", node.getOrNull(SemanticsProperties.StateDescription))
+        assertEquals("Small, 1 of 10", node.getOrNull(SemanticsProperties.StateDescription))
         // What is in the boxes is not there for it.
         for (name in listOf("Sleep", "Lock", "Speakers", "Apps ›")) compose.onNodeWithText(name).assertDoesNotExist()
         act(Gamepad, "Move up")

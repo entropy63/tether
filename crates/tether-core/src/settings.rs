@@ -156,6 +156,9 @@ pub struct Settings {
     /// Phones may see the processor's temperature, which a part of Tether with administrator
     /// rights reads. As with the one above: see `tether_control::heat`.
     pub cpu_temperature: bool,
+    /// Phones may see and steer the downloads of this program on the PC: its full path, as the
+    /// person saw it when turning that on. `None`: off.
+    pub downloads_from: Option<String>,
     pub claude: ClaudeSettings,
     /// The paired device that the phone controls beside the clock are for: its key in hex.
     /// `None` until the person chooses.
@@ -174,6 +177,7 @@ impl Default for Settings {
             match_shape: false,
             admin_windows: false,
             cpu_temperature: false,
+            downloads_from: None,
             claude: ClaudeSettings::default(),
             tray_phone: None,
         }
@@ -361,6 +365,9 @@ mod tests {
         assert!(read(r#"{"version":1,"admin_windows":true}"#).0.admin_windows);
         assert!(!read(r#"{"version":1,"admin_windows":true}"#).0.cpu_temperature);
         assert!(read(r#"{"version":1,"cpu_temperature":true}"#).0.cpu_temperature);
+        assert_eq!(read(r#"{"version":1,"cpu_temperature":true}"#).0.downloads_from, None);
+        let from = read(r#"{"version":1,"downloads_from":"D:\\Tools\\gopeed.exe"}"#).0.downloads_from;
+        assert_eq!(from.as_deref(), Some(r"D:\Tools\gopeed.exe"));
         // Claude may do nothing until somebody says so, and then only that.
         assert_eq!(Settings::default().claude, ClaudeSettings { on: false, power: false, clipboard: false });
         assert_eq!(read(r#"{"version":1,"screen_share":true}"#).0.claude, ClaudeSettings::default());

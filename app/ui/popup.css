@@ -7,8 +7,9 @@
 .search input::placeholder{color:var(--mu);font-weight:400}
 
 .tabs{display:flex;gap:6px;margin:12px 0 10px;align-items:center;flex:none}
-.tablist{display:flex;gap:6px}
-.sync{margin-left:auto;display:flex;gap:6px;align-items:center;font-size:12px;color:var(--mu);white-space:nowrap}
+.tablist{display:flex;gap:6px;flex:none}
+.sync{margin-left:auto;display:flex;gap:6px;align-items:center;font-size:12px;color:var(--mu);white-space:nowrap;min-width:0}
+#chip-text{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .tabs button{padding:6px 14px;min-height:28px;border-radius:999px;font-size:13px;font-weight:600;color:var(--mu)}
 .tabs button:hover{background:var(--raise)}
 .tabs button[aria-selected="true"]{background:var(--acc);color:var(--onacc)}

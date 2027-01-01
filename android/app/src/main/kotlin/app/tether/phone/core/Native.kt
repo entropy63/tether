@@ -48,6 +48,22 @@ object Native {
     /** The picture of what the phone plays, once the PC has asked for it. */
     external fun phonePicture(handle: Long, jpeg: ByteArray): String
 
+    // The PC's downloads: docs/downloads.md. Never for a PC whose state has no `downloads`.
+
+    /** Blocks. The list once it is not what `seen` stands for. */
+    external fun downloadsWait(handle: Long, secs: Int, seen: Long): String
+
+    /** Blocks. The same in short, for Home. */
+    external fun downloadsCard(handle: Long, secs: Int, seen: Long): String
+
+    /** Can take a minute. Links and passwords in [ask] are never logged. */
+    external fun downloads(handle: Long, ask: String): String
+
+    external fun downloadsTorrent(handle: Long, torrent: ByteArray): String
+
+    /** As [waitWatching], and also answered when downloads have finished. [paused] is 1, 0 or -1 for "need not watch". */
+    external fun waitNews(handle: Long, secs: Int, seen: Long, paused: Int, downloads: Long): String
+
     /** A code for another device: a secret, and over with this connection. */
     external fun invite(handle: Long): String
 

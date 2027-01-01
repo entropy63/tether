@@ -9,6 +9,7 @@ mod audio;
 mod com;
 mod display;
 pub mod firewall;
+mod gopeed;
 pub mod heat;
 mod input;
 mod mixer;
@@ -29,10 +30,13 @@ mod stats;
 pub use adlx::{report as sizes_report, Driver};
 pub use stats::report as stats_report;
 
+use std::sync::Arc;
+
 use tether_link::types::{AudioOutput, Blocked, Key, Mic, Modifier, MouseButton, PadNo, Stats};
 use tether_link::{CommandError, Projection};
 
 use crate::admin::{Act, AdminInput};
+use crate::gopeed::Gopeed;
 use crate::heat::CpuHeat;
 use crate::machine::{AppShell, Contact, Machine, Scale, SoundSession};
 use crate::net::Adapter;
@@ -65,6 +69,9 @@ fn refused(what: &str, e: windows::core::Error) -> CommandError {
 }
 
 impl Machine for SystemMachine {
+    fn gopeed(&self) -> Option<Arc<dyn Gopeed>> {
+        gopeed::OnThisPc::new().map(|g| Arc::new(g) as Arc<dyn Gopeed>)
+    }
     fn pc_name(&self) -> String {
         power::computer_name()
     }

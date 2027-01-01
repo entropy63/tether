@@ -36,7 +36,9 @@ import app.tether.phone.find.Ringer
 import app.tether.phone.link.AndroidNetwork
 import app.tether.phone.link.Link
 import app.tether.phone.link.Network
+import app.tether.phone.ui.StopWords
 import app.tether.phone.ui.hasLocalNetwork
+import app.tether.phone.ui.sayStopped
 import app.tether.phone.sound.AndroidSoundDevice
 import app.tether.phone.sound.AndroidSongDevice
 import app.tether.phone.sound.LinkSoundPort
@@ -144,6 +146,13 @@ class ClipboardEngine(
         // So that the notification's button follows a pause made on the PC.
         pause = { app.repository.ui.value.let { it.state ?: it.lastState }?.takeIf { it.audioWatch }?.phoneAudioPaused },
         pauseChanged = ::lookAtAudio,
+        news = {
+            app.settings.prefs.value.tellDownloads &&
+                app.repository.ui.value.let { it.state ?: it.lastState }?.downloads != null
+        },
+        finished = { count ->
+            if (!app.downloadsSeen && !stopped()) notices.downloads(count, app.repository.ui.value.pcName)
+        },
     )
     /** Lets the PC control this phone's sound, for as long as the service runs. */
     private val sounds = SoundLoop(
@@ -447,6 +456,9 @@ class ClipboardEngine(
         return Read.Taken
     }
 
+    /** The guard for whatever another app hands over. */
+    fun mayRead(uri: Uri): Boolean = intake.mayRead(uri)
+
     /** What another app shared to Tether; `false` if there is nothing in it to keep. */
     fun share(intent: Intent, release: () -> Unit): Boolean {
         // Another app's intent may hold anything.
@@ -480,16 +492,21 @@ class ClipboardEngine(
                 }
             }
         }
-        if (announce) say(message)
+        if (!announce) return@launch
+        if (message == R.string.clip_added && stopped()) say(StopWords.KEPT) else say(app.getString(message))
     }
 
-    fun say(message: Int) {
+    fun say(message: Int) = say(app.getString(message))
+
+    private fun say(message: String) {
         main.post { Toast.makeText(app, message, Toast.LENGTH_SHORT).show() }
     }
 
     override val listening: Boolean get() = serving
 
     // Access, the accessibility service and the log watcher.
+
+    private fun stopped() = app.settings.prefs.value.stopped
 
     private fun noticing() = CopyNoticer.enabled(app)
 
@@ -549,6 +566,7 @@ class ClipboardEngine(
     }
 
     override fun allowLogs() {
+        if (stopped()) return sayStopped(app)
         ensureService()
         if (noticing()) return
         logs.ask()
@@ -562,6 +580,7 @@ class ClipboardEngine(
     }
 
     override fun tryOtherWays() {
+        if (stopped()) return sayStopped(app)
         ensureService()
         logs.tryOthers()
     }
@@ -719,6 +738,12 @@ class ClipboardEngine(
             // One that is only just starting sees the switch and stops by itself.
             app.stopService(Intent(app, ClipService::class.java))
         }
+        if (stopped()) {
+            // Both can be there without the service.
+            logs.stop()
+            notices.cancelSyncOff()
+            notices.cancelDownloads()
+        }
         refreshStatus()
     }
 
@@ -734,6 +759,9 @@ class ClipboardEngine(
     }
 
     override fun songChanged() = sounds.songChanged()
+
+    // A wait that is out already asks for the old thing.
+    override fun tellDownloadsChanged() = rings.restart()
 
     override fun pairingChanged() {
         io.launch {

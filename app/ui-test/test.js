@@ -498,18 +498,47 @@ async function change(page, n, patch) {
 
 test("connected: the chip, and where each row came from", "popup.html", synced, async (page) => {
   assert.ok(await visible(page, "#chip"));
-  assert.equal(await page.textContent("#chip"), "Phone connected");
+  assert.equal(await page.textContent("#chip"), "Galaxy S23 Ultra connected");
   assert.equal(await page.getAttribute("#chip-dot", "class"), "dot ok");
   assert.ok(!(await visible(page, "#syncoff")));
   assert.deepEqual(await metas(page), ["PC \u00b7 2 min ago", "Phone \u00b7 2 min ago",
     "On phone \u00b7 214 KB", "On phone \u00b7 1.2 MB"]);
   await press(page, "Tab");
-  assert.equal(await page.textContent("#chip"), "Phone connected");
+  assert.equal(await page.textContent("#chip"), "Galaxy S23 Ultra connected");
   assert.equal((await metas(page))[0], "Flat 12, Al Olaya Street, Riyadh", "a named text shows the text");
   await page.click("#tab-history");
   await settle(page);
   assert.equal((await ids(page)).length, 4, "the chip is not a tab");
 });
+
+test("the chip names the one device that is there, and counts more of them", "popup.html", synced, async (page) => {
+  const chip = async (...names) => {
+    await page.evaluate((n) => { window.__mock.phone.names = n; }, names);
+    await emit(page, "history-changed");
+    const fits = await page.$eval("#chip-text", (e) => e.scrollWidth <= e.clientWidth);
+    const inside = await page.$eval("#tabs", (e) => e.scrollWidth <= e.clientWidth);
+    assert.ok(fits && inside, "all of it is on the page: " + names);
+    return page.textContent("#chip");
+  };
+  assert.equal(await chip("Galaxy Tab"), "Galaxy Tab connected");
+  assert.equal(await page.getAttribute("#chip", "title"), null, "nothing was left out");
+  assert.equal(await chip("Galaxy Tab", "Galaxy S23 Ultra"), "2 devices connected");
+  assert.equal(await chip("a", "b", "c"), "3 devices connected");
+  const long = "Samsung Galaxy Tab S8+ of the living room upstairs";
+  const short = await chip(long);
+  assert.match(short, /^Samsung .*\u2026.*upstairs connected$/, short);
+  assert.equal(await page.getAttribute("#chip", "title"), long + " connected");
+  assert.match(await chip("\u{1F4F1}".repeat(40)), /^(\u{1F4F1})+\u2026(\u{1F4F1})+ connected$/u, "no half letters");
+  assert.equal(await chip("Galaxy Tab"), "Galaxy Tab connected");
+  assert.equal(await page.getAttribute("#chip", "title"), null);
+});
+
+test("a long name is made to fit again once the letters of the app are there", "popup.html",
+  { config: { sync: { ...linked, names: ["Samsung Galaxy Tab S8+ of the living room upstairs"] } } }, async (page) => {
+    await settle(page);
+    assert.ok(await page.$eval("#chip-text", (e) => e.scrollWidth <= e.clientWidth));
+    assert.match(await page.textContent("#chip"), /^Samsung .*\u2026.* connected$/);
+  });
 
 test("paired but away, or nothing paired: no chip and no banner", "popup.html", synced, async (page) => {
   await page.evaluate(() => { window.__mock.phone.connected = false; });
@@ -525,7 +554,7 @@ test("paired but away, or nothing paired: no chip and no banner", "popup.html", 
     "without a phone only rows that came from one name it");
   await page.evaluate(() => Object.assign(window.__mock.phone, { paired: true, connected: true }));
   await emit(page, "history-changed");
-  assert.equal(await page.textContent("#chip"), "Phone connected", "the phone came back");
+  assert.equal(await page.textContent("#chip"), "Galaxy S23 Ultra connected", "the phone came back");
 });
 
 test("sync off: chip, banner and Turn on", "popup.html",
@@ -1914,7 +1943,7 @@ test("what the phone reports is shown, and a phone that is away is quiet", "inde
 
     await page.evaluate(() => window.__mock.setSound({ connected: false, playing: null, volume: null, muted: null }));
     await emit(page, "phone-sound");
-    assert.equal(await page.textContent("#snd-text"), "Phone not connected");
+    assert.equal(await page.textContent("#snd-text"), "Not connected");
     for (const b of ["#snd-prev", "#snd-play", "#snd-next", "#snd-mute", "#snd-vol"]) {
       assert.ok(await page.isDisabled(b), b);
     }

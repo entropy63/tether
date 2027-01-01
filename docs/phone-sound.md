@@ -59,7 +59,7 @@ Then ask again.
   for it.
 - New phone, old PC: no `phone_sound` in the state, so the phone sends nothing new.
 - A paired phone that has reported once is remembered as able, so the PC can say
-  "Phone not connected" instead of hiding the row.
+  "Not connected" instead of hiding the row.
 
 ## Notes for the phone side (your choice)
 

@@ -273,7 +273,7 @@ test("a phone that is not connected cannot be rung", { rule: true, phones: [{}] 
   assert.ok(await page.isDisabled(".ph-ring"));
   assert.match(await page.getAttribute(".ph-ring", "title"), /^Not connected\./);
   assert.ok(await shows(page, "ph-away"));
-  assert.match(await page.textContent("#ph-away"), /only while its clipboard sync is on or Tether is open on it/);
+  assert.match(await page.textContent("#ph-away"), /^A device can be rung only while its clipboard sync is on or Tether is open on it\.$/);
   assert.ok(await page.isEnabled(".ph-remove"));
   assert.deepEqual(await calls(page, "phones_ring"), []);
 });
@@ -281,10 +281,10 @@ test("a phone that is not connected cannot be rung", { rule: true, phones: [{}] 
 test("an unanswered call from the tray opens this page and says why",
   { rule: true, phones: [{ connected: false }] }, async (page) => {
     assert.ok(!(await shows(page, "page-phones")));
-    await page.evaluate(() => window.__phones.unanswered("No phone is connected."));
+    await page.evaluate(() => window.__phones.unanswered("No device is connected."));
     await settle(page);
     assert.ok(await shows(page, "page-phones"));
-    assert.equal(await page.textContent("#ph-ring"), "No phone is connected.");
+    assert.equal(await page.textContent("#ph-ring"), "No device is connected.");
     assert.deepEqual(await calls(page, "phones_state"), [{ opened: true }]);
   });
 
@@ -781,6 +781,113 @@ test("each way the installing can end is said, and it can be pressed again", { h
   assert.match((await driver(page)).note, /^It is installed\. Restart this PC first;/);
 });
 
+// The switch for the downloads, and how the download manager stands.
+const EXE = "D:\\Tools\\Gopeed Custom\\gopeed.exe";
+const down = (page) => page.evaluate(() => {
+  const its = (id) => document.getElementById(id);
+  const seen = (id) => (its(id).offsetParent ? its(id).textContent : null);
+  return {
+    on: its("ph-down-on").getAttribute("aria-checked"), off: its("ph-down-on").getAttribute("aria-disabled"),
+    dot: its("ph-down-dot").className, title: seen("ph-down-title"), text: seen("ph-down-text"),
+    path: seen("ph-down-path"), button: seen("ph-down-do"),
+  };
+});
+const RUNS = { off: "false", dot: "dot ok", title: "Gopeed Custom found", text: "It is running.", button: null };
+
+test("the downloads are off until the person turns them on for the program shown", {}, async (page) => {
+  assert.deepEqual(await calls(page, "phones_downloads"), []);
+  await go(page);
+  assert.deepEqual(await down(page), { ...RUNS, on: "false", path: EXE });
+  assert.ok((await page.textContent("#ph-down")).includes(
+    "See, add, pause and delete the downloads of Gopeed Custom from a paired phone."));
+  await page.locator("#ph-down-on").focus();
+  await page.keyboard.press("Space");
+  await settle(page);
+  assert.deepEqual(await down(page), { ...RUNS, on: "true", path: null });
+  // It can still be looked up.
+  assert.equal(await page.getAttribute("#ph-down-state", "title"), EXE);
+  await click(page, "#ph-down-on");
+  assert.deepEqual(await down(page), { ...RUNS, on: "false", path: EXE });
+  assert.deepEqual(await calls(page, "phones_set_downloads"), [{ path: EXE }, { path: null }]);
+});
+
+test("without the download manager the switch waits, and looking again finds it", {
+  down: { says: "missing", path: null },
+}, async (page) => {
+  await go(page);
+  assert.deepEqual(await down(page), {
+    on: "false", off: "true", dot: "dot warn", title: "Gopeed Custom not found", path: null, button: "Look again",
+    text: "Install Gopeed Custom on this PC, then look again. The ordinary Gopeed does not work with Tether.",
+  });
+  await pressAt(page, "ph-down-on");
+  assert.deepEqual(await calls(page, "phones_set_downloads"), []);
+  await click(page, "#ph-down-do");
+  assert.equal((await down(page)).title, "Gopeed Custom not found");
+  await page.evaluate((path) => window.__phones.down({ says: "stopped", path }), EXE);
+  await page.locator("#ph-down-do").focus();
+  await page.keyboard.press("Enter");
+  await settle(page);
+  assert.deepEqual(await down(page), { ...RUNS, on: "false", text: "It is not running.", path: EXE });
+  assert.equal(await page.evaluate(() => document.activeElement.id), "ph-down-on");
+  await click(page, "#ph-down-on");
+  assert.equal((await down(page)).text, "It is not running. A phone can start it.");
+});
+
+test("it can be turned off while the download manager is gone", {
+  down: { on: true, says: "missing", path: null },
+}, async (page) => {
+  await go(page);
+  assert.deepEqual([(await down(page)).on, (await down(page)).off], ["true", "false"]);
+  await click(page, "#ph-down-on");
+  assert.deepEqual([(await down(page)).on, (await down(page)).off], ["false", "true"]);
+});
+
+test("another program is never taken by itself", { down: { on: true } }, async (page) => {
+  await go(page);
+  const other = "C:\\Temp\\gopeed.exe";
+  await page.evaluate((path) => window.__phones.down({ says: "another", path }), other);
+  // The person comes back to the window.
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await settle(page);
+  const is = await down(page);
+  assert.deepEqual([is.on, is.dot, is.title, is.path, is.button],
+    ["true", "dot warn", "Another Gopeed Custom", other, "Use this one"]);
+  assert.match(is.text, /^This is not the one you turned this on for/);
+  await click(page, "#ph-down-do");
+  assert.deepEqual(await calls(page, "phones_set_downloads"), [{ path: other }]);
+  assert.deepEqual(await down(page), { ...RUNS, on: "true", path: null });
+});
+
+test("one that came while the page was open is shown first", {}, async (page) => {
+  await go(page);
+  const other = "C:\\Temp\\gopeed.exe";
+  await page.evaluate((path) => window.__phones.down({ path }), other);
+  await click(page, "#ph-down-on");
+  assert.deepEqual(await down(page), { ...RUNS, on: "false", path: other });
+  await click(page, "#ph-down-on");
+  assert.equal((await down(page)).on, "true");
+});
+
+test("one that runs without its pipe says what to do", { down: { on: true, says: "closed" } }, async (page) => {
+  await go(page);
+  const is = await down(page);
+  assert.deepEqual([is.on, is.dot, is.button], ["true", "dot warn", "Look again"]);
+  assert.match(is.text, /Quit Gopeed Custom and start it again/);
+});
+
+test("a choice that was not saved is said", { notSaved: true }, async (page) => {
+  await go(page);
+  await click(page, "#ph-down-on");
+  await settle(page);
+  assert.match(await page.textContent("#ph-error"), /could not be saved/);
+  assert.equal((await down(page)).on, "true");
+});
+
+test("where there are no downloads there is no such part", { down: null }, async (page) => {
+  await go(page);
+  assert.ok(!(await shows(page, "ph-down")) && (await shows(page, "ph-screen")));
+});
+
 test("where there is no such driver there is no such part", { heat: null }, async (page) => {
   await go(page);
   assert.ok(!(await shows(page, "ph-heat-part")) && (await shows(page, "ph-screen")));
@@ -870,9 +977,9 @@ for (const [driver, wanted] of Object.entries(PAD)) {
     const under = await page.evaluate(() => {
       const heads = [...document.querySelectorAll("#page-phones h2")].filter((h) => h.offsetParent);
       const names = heads.map((h) => h.textContent);
-      return names.slice(names.indexOf("Screen"), names.indexOf("Screen") + 2);
+      return names.slice(names.indexOf("Screen"), names.indexOf("Screen") + 3);
     });
-    assert.deepEqual(under, ["Screen", "Gamepad"]);
+    assert.deepEqual(under, ["Screen", "Downloads", "Gamepad"]);
     if (!wanted[2]) return;
     await click(page, "#ph-pad-get");
     assert.equal((await calls(page, "phones_gamepad_page")).length, 1);
@@ -1029,6 +1136,33 @@ test("other pages still switch", {}, async (page) => {
       await page.evaluate(() => document.getElementById("ph-heat-part").scrollIntoView({ block: "center" }));
       await page.mouse.move(1, 1);
       await page.screenshot({ path: path.join(OUT, scheme, "pc-heat-" + name + ".png") });
+      if (page.problems.length) {
+        failed += 1;
+        console.log(page.problems.join("\n"));
+      }
+      await page.context().close();
+    }
+  }
+  // The switch for the downloads, with each way the download manager can stand.
+  for (const scheme of ["dark", "black", "light"]) {
+    const [on, narrow] = [{ on: true }, { width: 680, height: 440 }];
+    const other = { on: true, says: "another", path: "C:\\Users\\Me\\Downloads\\gopeed-custom-new\\gopeed.exe" };
+    for (const [name, is, viewport, zoom] of [
+      ["on", on], ["off", {}], ["stopped", { says: "stopped" }], ["stopped-on", { ...on, says: "stopped" }],
+      ["missing", { says: "missing", path: null }], ["missing-on", { ...on, says: "missing", path: null }],
+      ["closed", { ...on, says: "closed" }], ["another", other],
+      ["missing-narrow", { says: "missing", path: null }, narrow], ["another-narrow", other, narrow],
+      ["another-large", other, { width: 780, height: 500 }, 2],
+    ]) {
+      const page = await open(browser, "index.html", { scheme, viewport: viewport || { width: 780, height: 600 }, scale: 1.5,
+        config: { phones: { rule: true, phones: [{}], screen: true, down: is } } });
+      await go(page);
+      await page.evaluate((zoom) => {
+        if (zoom) document.body.style.zoom = zoom;
+        document.getElementById("ph-down").scrollIntoView({ block: "end" });
+      }, zoom || 0);
+      await page.mouse.move(1, 1);
+      await page.screenshot({ path: path.join(OUT, scheme, "pc-downloads-" + name + ".png") });
       if (page.problems.length) {
         failed += 1;
         console.log(page.problems.join("\n"));

@@ -1,13 +1,10 @@
 package app.tether.phone.ui.home
 
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalDensity
@@ -16,6 +13,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import app.tether.phone.R
 import app.tether.phone.link.TimerAction
+import app.tether.phone.ui.GiveWay
 import app.tether.phone.ui.Glyph
 import app.tether.phone.ui.Label
 import app.tether.phone.ui.TextUpTo
@@ -50,24 +48,25 @@ private fun OpenTile(
 ) {
     val colors = LocalColors.current
     Tile(modifier, selected = selected, padding = PaddingValues(0.dp)) {
-        Row(
+        // Larger text needs the chevron's room: "Projection" is one word, and the time left is wider still.
+        val scale = LocalDensity.current.fontScale
+        val chevron = scale <= if (selected) 1f else 1.15f
+        GiveWay(
+            10.dp,
             Modifier
                 .clickable(enabled = enabled, role = Role.Button, onClickLabel = "Open", onClick = open)
                 .weight(1f)
                 .testTag("small $title")
                 .padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            start = { Glyph(icon, 24.dp) },
+            end = if (chevron) ({ Glyph(R.drawable.ic_chevron, 18.dp, colors.muted) }) else null,
         ) {
-            Glyph(icon, 24.dp)
-            Column(Modifier.weight(1f)) {
+            Column {
                 TextUpTo {
                     Label(title, inter(12.5f, 650), color = if (selected) colors.onSelected else colors.muted, lines = 2)
-                    Label(now, inter(15f, 700), Modifier.padding(top = 3.dp), lines = 2)
+                    Label(now, inter(15f, 700), Modifier.padding(top = 3.dp), lines = if (scale > 1f) 3 else 2)
                 }
             }
-            // Larger text needs its room: "Projection" is one word.
-            if (LocalDensity.current.fontScale <= 1.15f) Glyph(R.drawable.ic_chevron, 18.dp, colors.muted)
         }
     }
 }

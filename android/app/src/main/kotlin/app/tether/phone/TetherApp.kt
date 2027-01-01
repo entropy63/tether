@@ -30,6 +30,10 @@ import app.tether.phone.data.Settings
 import app.tether.phone.data.ThemeChoice
 import app.tether.phone.link.InviteFeed
 import app.tether.phone.link.LinkInvitePort
+import app.tether.phone.link.DownloadLook
+import app.tether.phone.link.DownloadsCardFeed
+import app.tether.phone.link.DownloadsDesk
+import app.tether.phone.link.LinkDownloadsPort
 import app.tether.phone.link.LinkMixerPort
 import app.tether.phone.link.MixerFeed
 import app.tether.phone.link.LinkSongPort
@@ -53,6 +57,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.MutableStateFlow
 import java.io.File
 
 /**
@@ -69,6 +74,12 @@ class TetherApp : Application() {
     }
     /** Whether the app's own screen was made since the app started. */
     var opened = false
+
+    /** The page Downloads is on the screen: what finishes is seen there, and no notice says so. */
+    @Volatile var downloadsSeen = false
+
+    /** The notice about finished downloads was tapped, and the page is not open yet. */
+    val downloadsAsked = MutableStateFlow(false)
 
     /** Every connection to the PC is made here. */
     val link by lazy {
@@ -104,6 +115,17 @@ class TetherApp : Application() {
         LinkSongPort(link, store, AndroidNetwork(this)) { hasLocalNetwork(this) },
         SystemClock::elapsedRealtime,
     )
+
+    /** The PC's downloads in short, for one visit to Home. */
+    fun downloadsCardFeed() = DownloadsCardFeed(downloadsPort())
+
+    /** For one visit to the page Downloads. */
+    fun downloadsDesk() = DownloadsDesk(downloadsPort())
+
+    /** For one link or torrent that is looked at. */
+    fun downloadLook() = DownloadLook(downloadsPort())
+
+    private fun downloadsPort() = LinkDownloadsPort(link, store, AndroidNetwork(this)) { hasLocalNetwork(this) }
 
     /** For one code that another device scans. */
     fun inviteFeed() = InviteFeed(
@@ -179,10 +201,16 @@ class TetherApp : Application() {
             syncOn = { settings.prefs.value.sync },
             setSync = { on ->
                 settings.setSync(on)
-                clipboard.setSync(on)
+                clipboard.setSync(settings.prefs.value.sync)
             },
             once = repository::once,
         )
+    }
+
+    /** "Stop Tether in the background", and "Turn on again". Only the app's own screens do either. */
+    fun setStopped(stopped: Boolean) {
+        settings.setStopped(stopped)
+        clipboard.setSync(settings.prefs.value.sync)
     }
 
     /** Whether the phone's sound plays on the PC, as the PC last said; `null` if unknown. */

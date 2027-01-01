@@ -50,7 +50,11 @@ const val FRESH_MS = 5_000L
  */
 class CopyNoticer : AccessibilityService() {
     private val main = Handler(Looper.getMainLooper())
-    internal var copies: () -> NoticedCopies? = { (application as TetherApp).clipboard as? NoticedCopies }
+    /** None while Tether is stopped in the background: Android keeps this bound, and it does nothing. */
+    internal var copies: () -> NoticedCopies? = {
+        val app = application as TetherApp
+        if (app.settings.prefs.value.stopped) null else app.clipboard as? NoticedCopies
+    }
     private var window: View? = null
     private var askedAt: Long? = null
     /** The stamp Android put on the last clip read from here. */

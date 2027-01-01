@@ -75,6 +75,7 @@ import app.tether.phone.ui.HEADER_UNDER_TEXT
 import app.tether.phone.ui.PAGE_TITLE
 import app.tether.phone.ui.PageHeader
 import app.tether.phone.ui.Sheet
+import app.tether.phone.ui.StopWords
 import app.tether.phone.ui.headerChip
 import app.tether.phone.ui.theme.LocalColors
 import app.tether.phone.ui.theme.inter
@@ -102,6 +103,8 @@ fun ClipboardScreen(
     modifier: Modifier = Modifier,
     /** The history lock is wanted but there is no screen lock. */
     unprotected: Boolean = false,
+    /** Tether is stopped in the background: [turnSyncOn] then turns that on again. */
+    stopped: Boolean = false,
     now: () -> Long = System::currentTimeMillis,
     decodeOn: CoroutineDispatcher = Dispatchers.Default,
 ) {
@@ -254,7 +257,8 @@ fun ClipboardScreen(
     Box(modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().padding(start = 14.dp, end = 14.dp, top = 6.dp)) {
             Header(status)
-            when (status) {
+            if (stopped) Banner("${StopWords.NOW}. Copies stay on this phone.", StopWords.ON, turnSyncOn)
+            else when (status) {
                 SyncStatus.Off -> Banner("Sync is off. Copies stay on this phone.", "Turn on", turnSyncOn)
                 SyncStatus.NoLocalNetwork ->
                     Banner("Sync needs local network access. Allow it on the Home tab.")

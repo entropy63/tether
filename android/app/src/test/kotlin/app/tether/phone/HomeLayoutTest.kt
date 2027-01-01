@@ -4,6 +4,7 @@ import android.content.Context
 import app.tether.phone.data.Settings
 import app.tether.phone.ui.home.HomeBox
 import app.tether.phone.ui.home.HomeBox.Apps
+import app.tether.phone.ui.home.HomeBox.Downloads
 import app.tether.phone.ui.home.HomeBox.Gamepad
 import app.tether.phone.ui.home.HomeBox.Lights
 import app.tether.phone.ui.home.HomeBox.Output
@@ -46,12 +47,12 @@ class HomeLayoutTest {
         assertEquals(
             listOf(
                 whole(Power), pair(Sound, Output), whole(Projection), pair(Lights, TvMode),
-                whole(PhoneSound), whole(Timer), pair(Apps, Gamepad),
+                whole(PhoneSound), whole(Downloads), whole(Timer), pair(Apps, Gamepad),
             ),
             ONE.rows(0, all),
         )
         assertEquals(listOf(whole(Power), whole(Projection), pair(Lights, TvMode), whole(Timer)), TWO.rows(0, all))
-        assertEquals(listOf(pair(Sound, Output), whole(PhoneSound), pair(Apps, Gamepad)), TWO.rows(1, all))
+        assertEquals(listOf(pair(Sound, Output), whole(PhoneSound), whole(Downloads), pair(Apps, Gamepad)), TWO.rows(1, all))
         for (layout in listOf(ONE, TWO)) assertEquals(HomeBox.entries.toSet(), layout.columns.flatten().map { it.box }.toSet())
         for (layout in listOf(ONE, TWO)) assertEquals(HomeBox.entries.size, layout.columns.flatten().size)
     }
@@ -97,7 +98,7 @@ class HomeLayoutTest {
         assertEquals(ONE, less.putBack(TvMode).putBack(Timer))
         // Also after others were moved meanwhile.
         val moved = less.moved(PhoneSound, -1, all)!!
-        assertEquals(listOf(Projection, PhoneSound, Lights, Apps, Gamepad), moved.seen(0, all).drop(3))
+        assertEquals(listOf(Projection, PhoneSound, Lights, Downloads, Apps, Gamepad), moved.seen(0, all).drop(3))
         assertEquals(Timer, moved.putBack(Timer).seen(0, all).let { it[it.indexOf(Apps) - 1] })
         // Its size too.
         assertEquals(true, ONE.resized(Sound, true).removed(Sound).putBack(Sound).isWide(Sound))
@@ -125,7 +126,7 @@ class HomeLayoutTest {
     fun what_is_not_seen_keeps_its_place_when_others_move() {
         val sight = without(Lights, TvMode)
         val moved = ONE.moved(PhoneSound, -1, sight)!!
-        assertEquals(listOf(Power, Sound, Output, PhoneSound, Projection, Lights, TvMode, Timer, Apps, Gamepad), moved.order()[0])
+        assertEquals(listOf(Power, Sound, Output, PhoneSound, Projection, Lights, TvMode, Downloads, Timer, Apps, Gamepad), moved.order()[0])
         assertEquals(ONE.seen(0, sight), moved.moved(PhoneSound, 1, sight)!!.seen(0, sight))
     }
 
@@ -134,9 +135,9 @@ class HomeLayoutTest {
         val over = TWO.movedAcross(Projection, all)
         assertEquals(listOf(Power, Lights, TvMode, Timer), over.seen(0, all))
         // Not between the two that share a row.
-        assertEquals(listOf(Projection, Sound, Output, PhoneSound, Apps, Gamepad), over.seen(1, all))
+        assertEquals(listOf(Projection, Sound, Output, PhoneSound, Downloads, Apps, Gamepad), over.seen(1, all))
         val last = TWO.movedAcross(Gamepad, all)
-        assertEquals(listOf(Power, Projection, Lights, TvMode, Gamepad, Timer), last.seen(0, all))
+        assertEquals(listOf(Power, Projection, Lights, TvMode, Timer, Gamepad), last.seen(0, all))
         val none = TWO.columns[1].fold(TWO) { it, placed -> it.movedAcross(placed.box, all) }
         assertEquals(emptyList<HomeBox>(), none.seen(1, all))
         assertEquals(listOf(Sound), none.movedAcross(Sound, all).seen(1, all))
@@ -243,6 +244,21 @@ class HomeLayoutTest {
             val older = text.split(',').filterNot { it.startsWith(box.id + "=") }.joinToString(",")
             assertEquals("${box.id} is new", ONE, HomeLayout.decode(older, ONE))
         }
+    }
+
+    /** Arranged by hand in phone 0.14.0, which had no downloads. */
+    @Test
+    fun a_home_arranged_before_the_downloads_keeps_its_order_and_gets_their_box() {
+        val one = "gamepad=small,apps=small,-timer=wide,sound=wide,phone=small,lights=small,power=wide,output=small,tv=small,projection=small"
+        val now = HomeLayout.decode(one, ONE)
+        assertEquals(one.split(','), now.encode().split(',').filter { !it.startsWith("downloads") })
+        assertEquals(true, now.isWide(Downloads))
+        // After "Phone sound", but not between the two that share its row.
+        assertEquals(listOf(PhoneSound, Lights, Downloads, Power), now.seen(0, all).let { it.drop(it.indexOf(PhoneSound)).take(4) })
+        val two = "output=small,sound=small,power=wide,-lights=small|timer=wide,projection=wide,tv=small,apps=small,phone=wide,gamepad=small"
+        val wide = HomeLayout.decode(two, TWO)
+        assertEquals(two.split('|').map { it.split(',') }, wide.encode().split('|').map { of -> of.split(',').filter { !it.startsWith("downloads") } })
+        assertEquals(listOf(PhoneSound, Downloads, Gamepad), wide.seen(1, all).takeLast(3))
     }
 
     @Test

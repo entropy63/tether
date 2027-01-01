@@ -157,10 +157,10 @@ fun actionIntent(context: Context, button: WidgetButton, widget: Int? = null): I
 
 /**
  * After an update Android can drop the broadcast that restarts sync, while it still has
- * the widgets redrawn. Does nothing if sync is off or already running.
+ * the widgets redrawn. Does nothing if sync is off or already running, or Tether is stopped.
  */
 internal fun keepSyncing(app: TetherApp) {
-    (app.clipboard as? ClipboardEngine)?.ensureService()
+    if (app.settings.prefs.value.sync) (app.clipboard as? ClipboardEngine)?.ensureService()
 }
 
 class TetherWidget : AppWidgetProvider() {

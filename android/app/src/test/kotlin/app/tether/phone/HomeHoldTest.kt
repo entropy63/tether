@@ -43,7 +43,7 @@ import org.robolectric.annotation.Config
 class HomeHoldTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
-    private val full = SampleState.copy(apps = true, gamepad = true, mixer = true, mic = Mic(80, false))
+    private val full = SampleState.copy(downloads = true, apps = true, gamepad = true, mixer = true, mic = Mic(80, false))
     private val sent = mutableListOf<Command>()
     private val opened = mutableListOf<String>()
     private val small = HomeLayouts(HomeBox.entries.fold(HomeLayout.ONE) { it, box -> it.resized(box, false) })

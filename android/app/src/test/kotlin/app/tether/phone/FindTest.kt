@@ -237,6 +237,13 @@ private class FakeRingPort : RingPort {
     override fun close(handle: Long) {
         closed.add(handle)
     }
+
+    /** As the real one: the call that waits on it ends. */
+    override fun cut(handle: Long) {
+        cut.add(handle)
+        answers.add(Answer.Error(LinkCode.Unreachable))
+    }
+    val cut = CopyOnWriteArrayList<Long>()
 }
 
 class RingLoopTest {
@@ -354,6 +361,16 @@ class RingLoopTest {
         port.answers.add(Answer.Ok(1001))
         until { port.closed.size == 1 }
         assertTrue(rung.isEmpty())
+    }
+
+    @Test
+    fun stopping_hangs_up_and_does_not_wait_for_the_pc() {
+        loop.start()
+        until { port.asked.size == 1 }
+        loop.stop()
+        until { port.closed.size == 1 }
+        assertEquals(listOf(1L), port.cut)
+        assertEquals("no new connection", 1, port.opened.size)
     }
 
     @Test

@@ -36,7 +36,7 @@
   // Why the phone cannot be told anything, or "".
   function away() {
     if (!state.paired) return "Pair your phone in Settings.";
-    if (!state.connected) return several() ? state.name + " is not connected." : "Phone not connected.";
+    if (!state.connected) return (state.name || "Your phone") + " is not connected.";
     return "";
   }
 
@@ -231,7 +231,7 @@
     if (!dragging) $("t-vol").value = String(usable ? media.volume : 0);
     $("t-pct").textContent = usable ? $("t-vol").value + "%" : "";
     fill();
-    const hint = why || (media ? "" : "The phone app has not said it can be controlled.");
+    const hint = why || (media ? "" : "Tether on " + (state.name || "your phone") + " has not said it can be controlled.");
     $("t-why").textContent = hint;
     $("t-why").hidden = !hint;
 

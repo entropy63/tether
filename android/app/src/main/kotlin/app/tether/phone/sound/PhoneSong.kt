@@ -66,7 +66,7 @@ private const val JUMP_MS = 1_500L
 class SongListener : NotificationListenerService() {
     override fun onListenerConnected() {
         // The person has just turned it on, or the phone has started.
-        (application as? TetherApp)?.clipboard?.songChanged()
+        (application as? TetherApp)?.takeIf { !it.settings.prefs.value.stopped }?.clipboard?.songChanged()
         runCatching { requestUnbind() }
     }
 

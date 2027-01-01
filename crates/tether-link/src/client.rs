@@ -10,9 +10,13 @@ use rustls::{ClientConnection, StreamOwned};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::downloads::{
+    torrent_part, DownloadsAnswer, DownloadsAsk, DownloadsCard, DownloadsNow, Why, MAX_DOWNLOADS_WAIT_SECS, MAX_TORRENT,
+};
 use crate::identity::{Fingerprint, Identity};
 use crate::pad::{PadFrame, PadReply, PadState, Parts, LEAVE, MOST_UNANSWERED, SILENCE};
 use crate::pairing::PairCode;
+use crate::server::News;
 use crate::song::{self, Picture, Pieces, Song, SongNow, PICTURE_PART};
 use crate::store::{clean_name, clean_text};
 use crate::timed::Timed;
@@ -41,6 +45,11 @@ const REPLY_TIMEOUT: Duration = Duration::from_secs(8);
 const SHAPE_TIMEOUT: Duration = Duration::from_secs(25);
 /// Pairing waits for a person at the PC, who has a minute.
 const PAIR_TIMEOUT: Duration = Duration::from_secs(75);
+/// Downloads: what the download manager does at once, and what it may take a minute for. Longer than
+/// the PC needs at most (22 and 62 seconds, and up to 13 for its turn and a look at the list before), so
+/// that a phone is not told "not reachable" of something that is being done.
+const DOWNLOADS_TIMEOUT: Duration = Duration::from_secs(40);
+const DOWNLOADS_SLOW: Duration = Duration::from_secs(80);
 const DISCOVERY_WAIT: Duration = Duration::from_millis(1500);
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
@@ -565,7 +574,7 @@ impl Session {
     /// Wait up to `secs` seconds for the PC to call this phone.
     pub fn wait(&mut self, secs: u32, seen: u64) -> Result<Option<u64>, LinkError> {
         let limit = REPLY_TIMEOUT + Duration::from_secs(u64::from(secs));
-        match self.request_within(Request::Wait { secs, seen, paused: None }, limit)? {
+        match self.request_within(Request::Wait { secs, seen, paused: None, downloads: None }, limit)? {
             Response::Wait { ring, .. } => Ok(ring),
             _ => Err(LinkError::Protocol),
         }
@@ -581,9 +590,82 @@ impl Session {
         paused: bool,
     ) -> Result<(Option<u64>, Option<bool>), LinkError> {
         let limit = REPLY_TIMEOUT + Duration::from_secs(u64::from(secs));
-        match self.request_within(Request::Wait { secs, seen, paused: Some(paused) }, limit)? {
-            Response::Wait { ring, paused } => Ok((ring, paused)),
+        match self.request_within(Request::Wait { secs, seen, paused: Some(paused), downloads: None }, limit)? {
+            Response::Wait { ring, paused, .. } => Ok((ring, paused)),
             _ => Err(LinkError::Protocol),
+        }
+    }
+
+    /// As [`Session::wait`] and, with `paused`, [`Session::wait_watching`], answered also when
+    /// a download has finished since `downloads`, the last mark (0: none). Only when the PC's
+    /// state has `downloads`.
+    pub fn wait_news(&mut self, secs: u32, seen: u64, paused: Option<bool>, downloads: u64) -> Result<News, LinkError> {
+        let limit = REPLY_TIMEOUT + Duration::from_secs(u64::from(secs));
+        match self.request_within(Request::Wait { secs, seen, paused, downloads: Some(downloads) }, limit)? {
+            Response::Wait { ring, paused, downloads } => Ok(News { ring, paused, downloads }),
+            _ => Err(LinkError::Protocol),
+        }
+    }
+
+    /// The PC's downloads, once they are not what `seen` stands for (0: now). `None` after
+    /// `secs` seconds without a change. Only when its state has `downloads`. Names are made fit
+    /// to show.
+    pub fn downloads_wait(&mut self, secs: u32, seen: u64) -> Result<Option<DownloadsNow>, LinkError> {
+        let secs = secs.min(MAX_DOWNLOADS_WAIT_SECS);
+        let limit = REPLY_TIMEOUT + Duration::from_secs(u64::from(secs));
+        match self.request_within(Request::DownloadsWait { secs, seen }, limit)? {
+            Response::DownloadsNow { now } => Ok(now.map(DownloadsNow::clean)),
+            _ => Err(LinkError::Protocol),
+        }
+    }
+
+    /// The same in short.
+    pub fn downloads_card(&mut self, secs: u32, seen: u64) -> Result<Option<DownloadsCard>, LinkError> {
+        let secs = secs.min(MAX_DOWNLOADS_WAIT_SECS);
+        let limit = REPLY_TIMEOUT + Duration::from_secs(u64::from(secs));
+        match self.request_within(Request::DownloadsCard { secs, seen }, limit)? {
+            Response::DownloadsCard { now } => Ok(now),
+            _ => Err(LinkError::Protocol),
+        }
+    }
+
+    /// Have something done with them. What is looked at is given up when this session ends.
+    pub fn downloads(&mut self, ask: DownloadsAsk) -> Result<DownloadsAnswer, LinkError> {
+        if let Err(why) = ask.check() {
+            return Ok(DownloadsAnswer::No { why });
+        }
+        let ask = ask.limited();
+        let limit = match &ask {
+            DownloadsAsk::RemoveFile { .. } | DownloadsAsk::Cancel { .. } => DOWNLOADS_SLOW,
+            DownloadsAsk::LookResult { secs, .. } => DOWNLOADS_TIMEOUT + Duration::from_secs(u64::from(*secs)),
+            _ => DOWNLOADS_TIMEOUT,
+        };
+        match self.request_within(Request::Downloads { ask }, limit)? {
+            Response::Downloads { answer } => Ok(answer.fit()),
+            _ => Err(LinkError::Protocol),
+        }
+    }
+
+    /// Have the PC look at this torrent file. The answer is as for [`DownloadsAsk::Look`].
+    pub fn downloads_torrent(&mut self, torrent: &[u8]) -> Result<DownloadsAnswer, LinkError> {
+        if torrent.len() > MAX_TORRENT {
+            return Ok(DownloadsAnswer::No { why: Why::TooLarge });
+        }
+        // As the PC sees it from the first piece: a page of a website, for example.
+        if torrent.first() != Some(&b'd') {
+            return Ok(DownloadsAnswer::No { why: Why::BadTorrent });
+        }
+        let mut from = 0;
+        loop {
+            let Some(part) = torrent_part(torrent, from) else {
+                return Ok(DownloadsAnswer::No { why: Why::BadTorrent });
+            };
+            match self.downloads(part)? {
+                // Never back, so that it comes to an end.
+                DownloadsAnswer::More { from: next } if next as usize > from => from = next as usize,
+                DownloadsAnswer::More { .. } => return Err(LinkError::Protocol),
+                answer => return Ok(answer),
+            }
         }
     }
 

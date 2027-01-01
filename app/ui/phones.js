@@ -56,7 +56,7 @@
   const TRASH = "M5 7h14M10 7V5h4v2M7 7l1 13h8l1-13";
   const PEN = "M4 20h4L19 9l-4-4L4 16zM13 7l4 4";
   const RING = "M9 5h6a1.5 1.5 0 0 1 1.5 1.5v11A1.5 1.5 0 0 1 15 19H9a1.5 1.5 0 0 1-1.5-1.5v-11A1.5 1.5 0 0 1 9 5zM4 9v6M20 9v6";
-  const UNREACHABLE = "A phone can be rung only while its clipboard sync is on or Tether is open on it.";
+  const UNREACHABLE = "A device can be rung only while its clipboard sync is on or Tether is open on it.";
 
   // What became of a call.
   function say(text) {
@@ -444,6 +444,72 @@
     }
   });
 
+  // The download manager: dot, title, text, and what the button does. Asked for on its own, as
+  // the answer needs a look at Windows.
+  const GOPEED = {
+    running: ["ok", "Gopeed Custom found", "It is running."],
+    stopped: ["ok", "Gopeed Custom found", "It is not running."],
+    closed: ["warn", "Gopeed Custom found", "It is running, but Tether cannot reach it. Quit Gopeed Custom and start it again. " +
+      "If that does not help, it needs an update.", "Look again"],
+    another: ["warn", "Another Gopeed Custom", "This is not the one you turned this on for, so your phones cannot use it. " +
+      "Choose it only if you moved or replaced Gopeed Custom yourself.", "Use this one"],
+    missing: ["warn", "Gopeed Custom not found", "Install Gopeed Custom on this PC, then look again. " +
+      "The ordinary Gopeed does not work with Tether.", "Look again"],
+  };
+  let down = null;
+  let downAsked = 0;
+
+  function renderDownloads() {
+    $("ph-down").hidden = !down;
+    if (!down) return;
+    const [dot, title, text, button] = GOPEED[down.says];
+    // Turning it off works always.
+    $("ph-down-on").setAttribute("aria-checked", String(down.on));
+    $("ph-down-on").setAttribute("aria-disabled", String(!down.on && !down.path));
+    $("ph-down-dot").className = "dot " + dot;
+    note("ph-down-title", title);
+    note("ph-down-text", text + (down.on && down.says === "stopped" ? " A phone can start it." : ""));
+    // Turning it on is a yes to this very program, so it is to be seen before that.
+    note("ph-down-path", down.path || "");
+    $("ph-down-path").hidden = !down.path || (down.on && down.says !== "another");
+    $("ph-down-state").title = down.path || "";
+    // The button goes, and the switch is what comes next.
+    if (!button && document.activeElement === $("ph-down-do")) $("ph-down-on").focus();
+    $("ph-down-do").hidden = !button;
+    $("ph-down-do").textContent = button || "";
+  }
+
+  async function askDownloads(command = "phones_downloads", args = {}) {
+    const mine = ++downAsked;
+    $("ph-down-do").setAttribute("aria-disabled", "true");
+    if (command !== "phones_downloads") $("ph-error").hidden = true;
+    try {
+      const next = await invoke(command, args);
+      if (mine !== downAsked) return;
+      down = next;
+    } catch (e) {
+      if (command === "phones_downloads") return;
+      $("ph-error").textContent = String(e);
+      $("ph-error").hidden = false;
+      // It was used all the same.
+      if (mine === downAsked) await askDownloads();
+      return;
+    } finally {
+      if (mine === downAsked) $("ph-down-do").removeAttribute("aria-disabled");
+    }
+    renderDownloads();
+  }
+
+  $("ph-down-on").addEventListener("click", () => {
+    if ($("ph-down-on").getAttribute("aria-disabled") === "true") return;
+    askDownloads("phones_set_downloads", { path: down.on ? null : down.path });
+  });
+  $("ph-down-do").addEventListener("click", () => {
+    if ($("ph-down-do").getAttribute("aria-disabled") === "true") return;
+    if (down.says === "another") askDownloads("phones_set_downloads", { path: down.path });
+    else askDownloads();
+  });
+
   let soundList = "";
 
   function renderTv() {
@@ -614,6 +680,7 @@
         onPage = true;
         refresh(true);
         askPad();
+        askDownloads();
       } else if (onPage) {
         leave();
       }
@@ -621,7 +688,10 @@
   });
   document.addEventListener("visibilitychange", () => {
     if (document.hidden && onPage && view && (view.code || view.question)) call("phones_cancel", {});
-    if (!document.hidden && onPage) askPad();
+    if (!document.hidden && onPage) {
+      askPad();
+      askDownloads();
+    }
   });
   listen("phones", () => {
     if (onPage) refresh(false);
@@ -631,7 +701,9 @@
     if (onPage) askPad();
   });
   window.addEventListener("focus", () => {
-    if (onPage) askPad();
+    if (!onPage) return;
+    askPad();
+    askDownloads();
   });
 
   // "Find my phone" in the tray rang nothing: show this page and say why.

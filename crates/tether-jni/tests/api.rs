@@ -2,13 +2,20 @@
 
 use std::net::Ipv4Addr;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use tether_jni::api;
-use tether_link::server::{Handler, Server, ServerOptions};
+use tether_link::downloads::{
+    Download, DownloadsAnswer, DownloadsAre, DownloadsAsk, DownloadsCard, DownloadsDone, DownloadsNow,
+};
+use tether_link::server::{Handler, News, Server, ServerOptions};
 use tether_link::song::{Picture, Song, SongNow};
 use tether_link::types::{AppEntry, AppIcon, AppList};
 use tether_link::{Command, CommandError, Fingerprint, PhoneStore, Projection, State, TimerAction, WakeTarget};
+
+/// With this number the PC holds the wait for the downloads.
+const HELD: u64 = 99;
 
 #[derive(Default)]
 struct Fake(Mutex<Vec<Command>>, Mutex<Vec<String>>);
@@ -35,13 +42,7 @@ impl Handler for Fake {
     fn app_icons(&self, _phone: Fingerprint, ids: &[String]) -> Option<Vec<AppIcon>> {
         Some(ids.iter().map(|id| AppIcon { id: id.clone(), png: Some("AAAA".into()) }).collect())
     }
-    fn song_wait(
-        &self,
-        _phone: Fingerprint,
-        seen: u64,
-        _: std::time::Duration,
-        _: &dyn Fn() -> bool,
-    ) -> Option<Option<SongNow>> {
+    fn song_wait(&self, _phone: Fingerprint, seen: u64, _: Duration, _: &dyn Fn() -> bool) -> Option<Option<SongNow>> {
         let song = Song { title: "Evening Ferry".into(), picture: Some(cover().id().into()), ..Song::default() };
         Some((seen != u64::MAX).then_some(SongNow { rev: u64::MAX, song: Some(song) }))
     }
@@ -56,6 +57,63 @@ impl Handler for Fake {
     }
     fn phone_picture(&self, _: Fingerprint, picture: Picture) {
         self.1.lock().unwrap().push(picture.id().into());
+    }
+    fn wait_news(
+        &self,
+        _: Fingerprint,
+        _: u64,
+        paused: Option<bool>,
+        mark: u64,
+        _: Duration,
+        _: &dyn Fn() -> bool,
+    ) -> Option<News> {
+        Some(News { ring: None, paused, downloads: Some(DownloadsDone { mark: mark + 2, count: 2 }) })
+    }
+    fn downloads_wait(
+        &self,
+        _: Fingerprint,
+        seen: u64,
+        most: Duration,
+        gone: &dyn Fn() -> bool,
+    ) -> Option<Option<DownloadsNow>> {
+        if seen == HELD {
+            self.1.lock().unwrap().push("held".into());
+            let start = Instant::now();
+            while start.elapsed() < most && !gone() {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            self.1.lock().unwrap().push(if gone() { "gone" } else { "waited" }.into());
+            return Some(None);
+        }
+        let row = Download { id: "id-1".into(), name: "رحلة.mp4".into(), ..Download::default() };
+        let now = DownloadsNow {
+            rev: 7,
+            is: DownloadsAre::List,
+            full: true,
+            rows: vec![row],
+            can_keep: true,
+            ..DownloadsNow::default()
+        };
+        Some((seen != 7).then_some(now))
+    }
+    fn downloads_card(
+        &self,
+        _: Fingerprint,
+        seen: u64,
+        _: Duration,
+        _: &dyn Fn() -> bool,
+    ) -> Option<Option<DownloadsCard>> {
+        Some((seen != 7).then_some(DownloadsCard { rev: 7, downloading: 2, ..DownloadsCard::default() }))
+    }
+    fn downloads(&self, _: Fingerprint, _: u64, ask: DownloadsAsk, _: &dyn Fn() -> bool) -> Option<DownloadsAnswer> {
+        self.1.lock().unwrap().push(format!("{ask:?}"));
+        Some(match ask {
+            DownloadsAsk::LookTorrent { .. } => DownloadsAnswer::Look { look: "a3f5".into() },
+            DownloadsAsk::Cancel { keep, .. } => {
+                DownloadsAnswer::Removed { moved: u32::from(!keep), stayed: 0, why: None, folder_stays: false }
+            }
+            _ => DownloadsAnswer::Ok,
+        })
     }
     fn approve_pairing(&self, _name: &str) -> bool {
         true
@@ -201,4 +259,79 @@ fn bad_input_is_an_error_not_a_crash() {
     assert_eq!(parse(api::pair(&api::new_identity(), "junk", "x"))["error"], "bad_code");
     assert_eq!(parse(api::open(&api::new_identity(), "{}"))["error"], "protocol");
     assert_eq!(parse(api::wake("nope"))["error"], "protocol");
+}
+
+#[test]
+fn the_downloads_as_the_phone_reads_them() {
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let pc = Arc::new(Fake::default());
+    let store = Arc::new(Mutex::new(PhoneStore::load(dir.path().join("p.json"))));
+    let options = ServerOptions { port: 0, discovery_port: 0, loopback_only: true };
+    let server = Server::start(options, &tether_link::Identity::generate().unwrap(), store, pc.clone()).unwrap();
+    let qr = server.open_pairing(vec![Ipv4Addr::LOCALHOST]).unwrap().to_text();
+    let phone = api::new_identity();
+    let record = parse(api::pair(&phone, &qr, "S23"))["ok"].to_string();
+    let handle = parse(api::open(&phone, &record))["ok"]["handle"].as_i64().unwrap();
+
+    assert_eq!(
+        parse(api::downloads_wait(handle, 5, 0)),
+        json!({"ok": {"rev": 7, "is": "list", "full": true, "finished": 0, "can_keep": true, "rows": [
+            {"id": "id-1", "name": "رحلة.mp4", "state": "unknown", "done": 0, "added": 0}]}})
+    );
+    assert_eq!(parse(api::downloads_wait(handle, 5, 7)), json!({ "ok": null }));
+    assert_eq!(parse(api::downloads_card(handle, 5, 0))["ok"]["downloading"], 2);
+    assert_eq!(parse(api::downloads_card(handle, 5, 7)), json!({ "ok": null }));
+    let news = json!({"ok": {"ring": null, "paused": true, "downloads": {"mark": 7, "count": 2}}});
+    assert_eq!(parse(api::wait_news(handle, 5, 0, Some(true), 5)), news);
+    assert_eq!(parse(api::wait_news(handle, 5, 0, None, 5))["ok"]["paused"], Value::Null);
+
+    let done = json!({ "ok": { "is": "ok" } });
+    assert_eq!(parse(api::downloads(handle, r#"{"do":"pause","id":"id-1"}"#)), done);
+    assert_eq!(parse(api::downloads(handle, r#"{"do":"download","look":"a3f5","folder":0,"files":[0,2]}"#)), done);
+    let removed = |moved: u32| json!({ "ok": { "is": "removed", "moved": moved, "stayed": 0, "folder_stays": false } });
+    assert_eq!(parse(api::downloads(handle, r#"{"do":"cancel","id":"id-1","keep":true}"#)), removed(0));
+    assert_eq!(parse(api::downloads(handle, r#"{"do":"cancel","id":"id-1"}"#)), removed(1));
+    let no = |why: &str| json!({ "ok": { "is": "no", "why": why } });
+    assert_eq!(parse(api::downloads(handle, r#"{"do":"look","link":"file:///C:/x"}"#)), no("bad_link"));
+    assert_eq!(parse(api::downloads(handle, r#"{"do":"run","path":"C:/x"}"#)), no("unknown_action"));
+    // What cannot be read is not quoted.
+    assert_eq!(api::downloads(handle, r#"{"do":"look","link":"https://secret.example"#), r#"{"error":"invalid"}"#);
+    let look = json!({ "ok": { "is": "look", "look": "a3f5" } });
+    assert_eq!(parse(api::downloads_torrent(handle, b"d8:announce0:e")), look);
+    assert_eq!(parse(api::downloads_torrent(handle, b"<html>")), no("bad_torrent"));
+    assert!(pc.1.lock().unwrap().iter().all(|said| !said.contains("id-1") && !said.contains("example")));
+    api::close(handle);
+}
+
+#[test]
+fn cut_ends_a_wait_for_the_downloads_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let pc = Arc::new(Fake::default());
+    let store = Arc::new(Mutex::new(PhoneStore::load(dir.path().join("p.json"))));
+    let options = ServerOptions { port: 0, discovery_port: 0, loopback_only: true };
+    let server = Server::start(options, &tether_link::Identity::generate().unwrap(), store, pc.clone()).unwrap();
+    let qr = server.open_pairing(vec![Ipv4Addr::LOCALHOST]).unwrap().to_text();
+    let phone = api::new_identity();
+    let record = parse(api::pair(&phone, &qr, "S23"))["ok"].to_string();
+    let handle = parse(api::open(&phone, &record))["ok"]["handle"].as_i64().unwrap();
+    let said = |what: &str| {
+        let until = Instant::now() + Duration::from_secs(5);
+        while !pc.1.lock().unwrap().iter().any(|s| s == what) {
+            assert!(Instant::now() < until, "never {what}: {:?}", pc.1.lock().unwrap());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+
+    let waits = std::thread::spawn(move || (api::downloads_wait(handle, 30, HELD), Instant::now()));
+    said("held");
+    let cut = Instant::now();
+    api::cut(handle);
+    let (answer, ended) = waits.join().unwrap();
+    // On Windows the PC's last word can still come, and that has nothing in it.
+    assert!([r#"{"error":"unreachable"}"#, r#"{"ok":null}"#].contains(&answer.as_str()), "{answer}");
+    assert!(ended - cut < Duration::from_secs(1), "{:?}", ended - cut);
+    // And the PC does not go on for nobody.
+    said("gone");
+    assert!(cut.elapsed() < Duration::from_secs(2), "{:?}", cut.elapsed());
 }

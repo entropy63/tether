@@ -1,6 +1,9 @@
+use std::sync::Arc;
+
 use tether_link::types::{AudioOutput, Blocked, Key, Mic, Modifier, MouseButton, PadNo, Stats, TouchPhase};
 use tether_link::{CommandError, Projection};
 
+use crate::gopeed::Gopeed;
 use crate::net::Adapter;
 use crate::pad::{Pad, PadDriver};
 use crate::song::SongSource;
@@ -168,6 +171,12 @@ pub trait Machine: Send + Sync + 'static {
     }
     fn previous_track(&self) -> Result<(), CommandError> {
         Err(CommandError::Unavailable)
+    }
+
+    /// The download manager that phones may see and steer; `None` where there is no such thing.
+    /// Asked once, when Tether starts.
+    fn gopeed(&self) -> Option<Arc<dyn Gopeed>> {
+        None
     }
 
     /// Whether this PC can list and change each app's volume.

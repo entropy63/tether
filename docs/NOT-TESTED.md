@@ -656,3 +656,75 @@ a screen reader calls, at the sizes of a phone and a tablet. Only a real device 
 - A real keyboard: Tab from box to box, the arrows and Delete.
 - Turning the device, split screen and DeX while editing: below 640 dp Home is one column, from there two, each
   with an arrangement of its own.
+
+## Large text on Home, and names in the PC's windows (after PC 0.17.0 and phone 0.14.0)
+
+Every box of Home and Edit Home was laid out 360 dp wide, small and wide, at 100 to 200 % text, and its
+lines were read back: no word is broken in two. Only a real device shows:
+
+- The same in Samsung's own letters, if another font is chosen in Android's settings: some are wider.
+- Names that the person or Windows gives, such as an output's, still end in dots where they are too long.
+- The name on the PC's popup with a real phone and a real tablet connected, one after the other and both.
+
+## Stop Tether in the background (phone, after 0.14.0)
+
+Settings, right under "Sync with PC". Tested without a device: after Stop the service, its notice and its loops
+are gone, nothing starts at boot, after an update or from a tile, widget or share, and every switch is as it
+was after "Turn on again". Only a real device shows:
+
+- That the PC sees the phone leave within a few seconds of Stop, and that no connection of Tether is left.
+  Hanging up wakes a waiting read on Android but not on Windows, where the tests run.
+- A restart of the phone, and an update of the app, while it is stopped: no notice and nothing in "Active apps".
+- What the battery page says of Tether after a day stopped, against a day with sync on.
+- Samsung's own limits ("Sleeping apps", "Deep sleeping apps"): whether sync comes back by itself after "Turn
+  on again" when the phone has put Tether to sleep meanwhile.
+- The tiles of Quick Settings that were already open when it was stopped: "Stopped" shows at the next opening.
+
+## The PC's downloads, the PC's side (after PC 0.17.0)
+
+The part that asks Gopeed Custom ran against a pretend one, and the real pipe calls against a server
+inside the test, with a pipe name of its own. The Gopeed Custom of this PC was never asked, started or
+stopped. Only a real PC shows:
+
+- That Tether finds Gopeed Custom where it lies, tells it from the ordinary Gopeed, and shows the right
+  path before the switch is turned on. It has no installer: Tether looks at what it starts with Windows,
+  at its link type, in the usual folders, and at a running gopeed.exe.
+- That the real one lets Tether in and understands every question: list, pages, pause, go on, delete,
+  unpack, links, magnets, torrents, "when all finish".
+- A torrent with more than 100 files, of which some are picked: that just these come. Tether tells the
+  phone their places and asks Gopeed Custom by its own numbers, page by page; tried with pretend ones.
+- Phone and tablet at once, with Downloads open on both: Gopeed Custom has room for three connections, and
+  Tether never holds more.
+- "Start it" from the phone: that it comes up without a window, and how long it takes until its pipe is
+  open (Tether waits 30 seconds).
+- That a download begun at the PC is noticed while a phone only waits for "finished": Tether goes by how
+  much the process writes. If the real one writes a lot while nothing downloads, it is asked every 15
+  seconds, which costs a little and changes nothing else.
+- What it costs both programs, by the Task Manager, with a page open and with a phone only waiting.
+- Narrator reading the switch and the line below it.
+
+## Downloads of the PC (phone, after 0.14.0)
+
+The box on Home, the page, its sheets, Add download, sharing and the notice ran in tests against made-up
+answers, and the calls themselves once against the pretend PC. Only real devices show:
+
+- The whole of it with Gopeed Custom on the PC: that a link, a magnet and a `.torrent` really arrive, and how
+  long a magnet takes.
+- Sharing from a real browser and from a file manager: which kind of file they say a `.torrent` is, and that
+  Tether is offered. One that is opened (not shared) under another type than `application/x-bittorrent` is
+  not offered to Tether.
+- That Tether appears among the apps for `magnet:` links, beside a torrent app on the phone.
+- The windows over another app: how the question looks over the browser, and the keyboard over the field. Pressing
+  Home ends a shared look, a screen that goes dark does not (for two minutes, as long as the PC remembers it).
+  That a tap does not count while another app draws over the question.
+- Leaving Tether to copy the password of an archive, and coming back to the same sheet.
+- "Remove from the list" of an unfinished one: that the real Gopeed Custom says it can (only a new build does;
+  with an older one the phone offers "Cancel download" alone), that what has arrived really stays on the PC, and
+  that "Delete the file too" puts it into the Recycle Bin. What stays may have its final name and size and look
+  finished.
+- Files that could not be added ("2 of 5 could not be added"): no pretend PC says that.
+- The notice "A download has finished": with the screen off, on Wi-Fi and away from home, and that a tap opens
+  the page. On mobile data it waits until the screen is on, as "Find my phone" does.
+- After Android ended Tether, what finished meanwhile is not told: the phone starts counting anew.
+- TalkBack on the page and its sheets, and a torrent of very many files.
+- How much battery the page and the box take while something downloads.

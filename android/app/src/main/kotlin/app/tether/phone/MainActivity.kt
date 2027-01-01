@@ -33,7 +33,10 @@ class MainActivity : ComponentActivity(), GivesVolumeKeys {
         // behind another one. While the app goes on, a new activity may come of just that direction.
         if (!app.opened) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         app.opened = true
-        if (savedInstanceState == null) resumeAsked = Notices.asksToResume(intent)
+        if (savedInstanceState == null) {
+            resumeAsked = Notices.asksToResume(intent)
+            if (Notices.asksForDownloads(intent)) app.downloadsAsked.value = true
+        }
         // Without notifications or "appear on top" no screen comes up by itself when the
         // phone rings: opening Tether then shows the one with the Stop button.
         lifecycleScope.launch {
@@ -64,6 +67,7 @@ class MainActivity : ComponentActivity(), GivesVolumeKeys {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         if (Notices.asksToResume(intent)) resumeAsked = true
+        if (Notices.asksForDownloads(intent)) app.downloadsAsked.value = true
     }
 
     // The link lives exactly as long as the app can be seen.

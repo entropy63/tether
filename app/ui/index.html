@@ -163,7 +163,7 @@
       <p class="banner-note" id="ph-tail" role="status" hidden>To reach this PC from away with Tailscale, Windows Firewall has to allow it once. <button type="button" class="bt" id="ph-tail-allow">Allow</button></p>
       <ul class="set ph-list" id="ph-list" aria-label="Paired phones" hidden></ul>
       <p class="note ph-empty" id="ph-none" hidden>No phone is paired.</p>
-      <p class="note" id="ph-away" hidden>A phone can be rung only while its clipboard sync is on or Tether is open on it.</p>
+      <p class="note" id="ph-away" hidden>A device can be rung only while its clipboard sync is on or Tether is open on it.</p>
       <p class="note" id="ph-ring" role="status" hidden></p>
       <h2>Pair a phone</h2>
       <div class="set ph-card">
@@ -212,6 +212,19 @@
         <div class="fr" id="ph-shapes-row" hidden>
           <span>Phone shapes<small>Screen sizes that Tether added for your phones, and what it still has to put back on a screen that is off.</small></span>
           <div class="r"><button type="button" class="bt" id="ph-forget-shapes">Forget phone shapes</button></div>
+        </div>
+      </div>
+      <div id="ph-down" hidden>
+        <h2>Downloads</h2>
+        <div class="set">
+          <div class="fr">
+            <span><span id="l-down">Downloads on your phones</span><small id="ph-down-about">See, add, pause and delete the downloads of Gopeed Custom from a paired phone.</small></span>
+            <div class="r"><button type="button" class="sw" role="switch" id="ph-down-on" aria-labelledby="l-down" aria-describedby="ph-down-about ph-down-state"></button></div>
+          </div>
+          <div class="fr folds">
+            <span id="ph-down-state" class="grow" role="status"><span class="st"><i class="dot" id="ph-down-dot"></i><span id="ph-down-title"></span></span><small id="ph-down-text"></small><small id="ph-down-path" class="path" hidden></small></span>
+            <div class="r"><button type="button" class="bt" id="ph-down-do" hidden></button></div>
+          </div>
         </div>
       </div>
       <div id="ph-pad" hidden>

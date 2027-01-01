@@ -96,6 +96,10 @@ select.unit{min-width:86px}
 .fr .grow{min-width:0}
 #ph-admin-note,.fr small.say{color:var(--tx)}
 #ph-admin-note:empty,.fr small.say:empty{display:none}
+/* With large text the button goes below. */
+.fr.folds{flex-wrap:wrap}
+.fr.folds .grow{flex:1 1 170px}
+.fr .path{overflow-wrap:anywhere;user-select:text}
 .fr .err-text{color:var(--bad)}
 .combo{display:flex;gap:8px;align-items:center;color:var(--mu);font-size:13px}
 .combo .key{color:var(--tx)}

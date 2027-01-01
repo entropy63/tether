@@ -9,6 +9,8 @@ import android.service.quicksettings.TileService
 import app.tether.phone.MainActivity
 import app.tether.phone.TetherApp
 import app.tether.phone.clip.ClipService
+import app.tether.phone.ui.StopWords
+import app.tether.phone.ui.sayStopped
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -18,6 +20,9 @@ import kotlinx.coroutines.launch
 data class Face(val state: Int, val says: String)
 
 fun syncFace(on: Boolean) = if (on) Face(Tile.STATE_ACTIVE, "On") else Face(Tile.STATE_INACTIVE, "Off")
+
+/** While Tether is stopped in the background. Not greyed: Android would then take no press, and say nothing. */
+val stoppedFace = Face(Tile.STATE_INACTIVE, StopWords.TILE)
 
 /** `null` while the PC is being asked. */
 fun audioFace(audio: Audio?) = when (audio) {
@@ -30,6 +35,7 @@ fun audioFace(audio: Audio?) = when (audio) {
 
 abstract class SwitchTileService : TileService() {
     protected val app get() = application as TetherApp
+    protected val stopped get() = app.settings.prefs.value.stopped
 
     protected fun show(face: Face) {
         qsTile?.apply {
@@ -51,7 +57,7 @@ class SyncTileService : SwitchTileService() {
     override fun onStartListening() {
         watching?.cancel()
         watching = app.scope.launch {
-            app.settings.prefs.map { it.sync }.distinctUntilChanged().collect { show(syncFace(it)) }
+            app.settings.prefs.map { if (it.stopped) stoppedFace else syncFace(it.sync) }.distinctUntilChanged().collect(::show)
         }
     }
 
@@ -60,6 +66,7 @@ class SyncTileService : SwitchTileService() {
     }
 
     override fun onClick() {
+        if (stopped) return sayStopped(app)
         val turn = !app.switches.syncOn()
         unlocked {
             app.switches.setSync(turn)
@@ -86,9 +93,11 @@ class AudioTileService : SwitchTileService() {
     private var shown: Audio? = null
     private var asking: Job? = null
 
-    override fun onStartListening() = ask(null)
+    // Looking at the panel is no reason to ask the PC then.
+    override fun onStartListening() = if (stopped) show(stoppedFace) else ask(null)
 
     override fun onClick() {
+        if (stopped) return sayStopped(app)
         val turn = when (shown) {
             Audio.On -> false
             Audio.Off -> true

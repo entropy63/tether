@@ -37,7 +37,8 @@ interface ClipNative {
 
 open class CoreClipNative : ClipNative {
     override fun open(identity: ByteArray, record: String) = Native.open(identity, record, true, false, "")
-    override fun close(handle: Long) = Native.close(handle)
+    // One may be blocked in a wait for the PC's news: it ends with this, and not a minute later.
+    override fun close(handle: Long) = Native.cut(handle)
     override fun clipOpen(dir: String, key: ByteArray, stateFile: String) = Native.clipOpen(dir, key, stateFile)
     override fun clipCall(request: String) = Native.clipCall(request)
     override fun clipAddImage(png: ByteArray, thumb: ByteArray, private: Boolean, at: Long) =

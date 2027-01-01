@@ -5,6 +5,7 @@
 mod claude;
 mod clip_commands;
 mod commands;
+mod downloads;
 mod history;
 mod phones;
 mod popup;
@@ -316,6 +317,8 @@ fn main() {
             phones::phones_set_screen,
             phones::phones_set_admin,
             phones::phones_set_heat,
+            downloads::phones_downloads,
+            downloads::phones_set_downloads,
             phones::phones_install_driver,
             phones::phones_clean_driver,
             phones::phones_gamepad,

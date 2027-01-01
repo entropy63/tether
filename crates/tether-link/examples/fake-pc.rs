@@ -23,6 +23,17 @@
 //! While there is a file `<folder>/locked` it says that the PC is locked, and with a reason such
 //! as `no_driver` in `<folder>/pad-no` it refuses.
 //!
+//! It has made-up downloads, which move and finish by the clock: eleven that show something
+//! each, and enough finished ones for three pages. "garden-plans.zip" needs the password
+//! "tulip"; the file of "walking-guide.pdf" is in use and stays. Every link leads to a file of
+//! the name at its end, in two seconds: one with "missing" in it to nothing, one without a file
+//! at its end (or with "web") to a web page, one with "many" to 250 files. A magnet link and any
+//! torrent file lead to five files, and a magnet with "nobody" in it to nothing, for ever. While
+//! there is a file `<folder>/downloads-off` the switch on the PC is off, with `downloads-no` the
+//! download manager is not found, with `downloads-closed` it does not let Tether in, and with
+//! `downloads-stopped` it does not run until the phone starts it, which takes three seconds. With
+//! `downloads-no-keep` it is an older one, which cannot remove a download and keep what has arrived.
+//!
 //! A paired phone can add another device. Only one code is open at a time, so while there is a
 //! file `<folder>/no-code` it shows none of its own.
 
@@ -33,11 +44,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use tether_link::downloads::{DownloadsAnswer, DownloadsAsk, DownloadsCard, DownloadsNow};
 use tether_link::pad::{PadReply, PadSeat, PadState, LOCKED};
 use tether_link::screen::{
     self, ListedSize, Packet, Screen, ScreenAsk, ScreenInfo, ScreenNo, ScreenSizes, ScreenSource, ShapeNow,
 };
-use tether_link::server::{Handler, Paired, Server, ServerOptions};
+use tether_link::server::{Handler, News, Paired, Server, ServerOptions};
 use tether_link::song::{Picture, Song, SongNow};
 use tether_link::types::AudioOutput;
 use tether_link::types::{
@@ -49,6 +61,8 @@ use tether_link::{Command, CommandError, Identity, PhoneStore, Projection, State
 
 #[path = "fake-pc-screen/bands.rs"]
 mod bands;
+#[path = "fake-pc-downloads/pretend.rs"]
+mod pretend;
 
 struct Fake {
     address: Ipv4Addr,
@@ -59,6 +73,7 @@ struct Fake {
     music: Mutex<Music>,
     /// The phone's picture is wanted.
     picture: AtomicBool,
+    downloads: pretend::Downloads,
 }
 
 /// What the pretend PC plays.
@@ -287,7 +302,7 @@ impl Handler for Fake {
     }
 
     fn state(&self) -> State {
-        self.state.lock().unwrap().clone()
+        State { downloads: self.downloads.on(), ..self.state.lock().unwrap().clone() }
     }
 
     fn input(
@@ -494,6 +509,52 @@ impl Handler for Fake {
         ])
     }
 
+    fn wait_news(
+        &self,
+        _phone: Fingerprint,
+        _seen: u64,
+        paused: Option<bool>,
+        downloads: u64,
+        timeout: Duration,
+        _gone: &dyn Fn() -> bool,
+    ) -> Option<News> {
+        Some(News { ring: None, paused, downloads: self.downloads.done(downloads, timeout) })
+    }
+
+    fn downloads_wait(
+        &self,
+        _phone: Fingerprint,
+        seen: u64,
+        timeout: Duration,
+        gone: &dyn Fn() -> bool,
+    ) -> Option<Option<DownloadsNow>> {
+        Some(self.downloads.list(seen, timeout, gone))
+    }
+
+    fn downloads_card(
+        &self,
+        _phone: Fingerprint,
+        seen: u64,
+        timeout: Duration,
+        gone: &dyn Fn() -> bool,
+    ) -> Option<Option<DownloadsCard>> {
+        Some(self.downloads.card(seen, timeout, gone))
+    }
+
+    fn downloads(
+        &self,
+        phone: Fingerprint,
+        connection: u64,
+        ask: DownloadsAsk,
+        gone: &dyn Fn() -> bool,
+    ) -> Option<DownloadsAnswer> {
+        Some(self.downloads.ask(phone, connection, ask, gone))
+    }
+
+    fn downloads_ended(&self, _phone: Fingerprint, connection: u64) {
+        self.downloads.ended(connection);
+    }
+
     fn approve_pairing(&self, _name: &str) -> bool {
         true
     }
@@ -560,6 +621,8 @@ fn main() {
         // The server fills this in.
         invite: None,
         song: true,
+        // As the file says that stands for the switch.
+        downloads: None,
     };
     let handler = Arc::new(Fake {
         address,
@@ -569,6 +632,7 @@ fn main() {
         mixer: Mutex::new(apps()),
         music: Mutex::new(Music { rev: u64::MAX / 2 + 5, second: false, playing: true, at: (84_000, Instant::now()) }),
         picture: AtomicBool::new(false),
+        downloads: pretend::Downloads::new(folder.clone()),
     });
     let store = Arc::new(Mutex::new(PhoneStore::load(folder.join("phones.json"))));
     let identity = Identity::generate().expect("identity");

@@ -4,6 +4,7 @@
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 
+use crate::downloads::{DownloadsAnswer, DownloadsAsk, DownloadsCard, DownloadsDone, DownloadsNow};
 use crate::song::{PicturePart, Song, SongNow};
 
 /// The fixed list of things the phone can make the PC do.
@@ -798,6 +799,11 @@ pub struct State {
     /// The PC tells the song it plays ([`Request::SongWait`]) and knows
     /// [`Command::PreviousTrack`]. `false` from an older PC.
     pub song: bool,
+    /// Whether the phone may see and steer the PC's downloads ([`Request::Downloads`]):
+    /// `None` when the PC cannot, as an older one, `Some(false)` while the switch on the PC is
+    /// off. It does not say whether the download manager runs.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub downloads: Option<bool>,
 }
 
 /// How to wake the PC: read by the PC itself and stored on the phone.
@@ -1002,6 +1008,10 @@ pub enum Request {
         /// is true.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         paused: Option<bool>,
+        /// The last [`DownloadsDone::mark`], 0 for none: the PC also answers when a
+        /// download has finished since. Only to a PC whose [`State::downloads`] is there.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        downloads: Option<u64>,
     },
     /// The phone's media sound changed. See `docs/phone-sound.md`.
     MediaReport {
@@ -1040,6 +1050,22 @@ pub enum Request {
     SongPicture {
         id: String,
         from: u32,
+    },
+    /// Answered when the downloads are not what `seen` stands for (0: now), or after `secs`.
+    /// Only to a PC whose [`State::downloads`] is there, and only while a person looks at
+    /// them. See `docs/downloads.md`.
+    DownloadsWait {
+        secs: u32,
+        seen: u64,
+    },
+    /// The same in short, for Home.
+    DownloadsCard {
+        secs: u32,
+        seen: u64,
+    },
+    /// Have something done with them.
+    Downloads {
+        ask: DownloadsAsk,
     },
     /// The apps of the PC's Start menu. Answered at once. See `docs/phone-apps.md`.
     Apps {
@@ -1093,6 +1119,9 @@ impl std::fmt::Debug for Request {
             Request::PhonePicture { .. } => f.write_str("PhonePicture"),
             Request::SongWait { .. } => f.write_str("SongWait"),
             Request::SongPicture { .. } => f.write_str("SongPicture"),
+            Request::DownloadsWait { .. } => f.write_str("DownloadsWait"),
+            Request::DownloadsCard { .. } => f.write_str("DownloadsCard"),
+            Request::Downloads { ask } => write!(f, "Downloads {ask:?}"),
             Request::Apps { .. } => f.write_str("Apps"),
             Request::AppIcons { .. } => f.write_str("AppIcons"),
             Request::ScreenSizes { .. } => f.write_str("ScreenSizes"),
@@ -1142,6 +1171,9 @@ pub enum Response {
         /// audio is set up).
         #[serde(default)]
         paused: Option<bool>,
+        /// In answer to a `Wait` with `downloads`; `None` while they are switched off.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        downloads: Option<DownloadsDone>,
     },
     Media {
         actions: Vec<MediaAction>,
@@ -1156,6 +1188,16 @@ pub enum Response {
     SongPicture {
         /// `None`: the PC has no such picture any more.
         part: Option<PicturePart>,
+    },
+    DownloadsNow {
+        /// `None`: nothing has changed.
+        now: Option<DownloadsNow>,
+    },
+    DownloadsCard {
+        now: Option<DownloadsCard>,
+    },
+    Downloads {
+        answer: DownloadsAnswer,
     },
     Apps {
         /// `None`: still the list the phone has.
@@ -1200,6 +1242,9 @@ impl std::fmt::Debug for Response {
             Response::Mixer { .. } => f.write_str("Mixer"),
             Response::Song { .. } => f.write_str("Song"),
             Response::SongPicture { .. } => f.write_str("SongPicture"),
+            Response::DownloadsNow { now } => write!(f, "DownloadsNow {now:?}"),
+            Response::DownloadsCard { .. } => f.write_str("DownloadsCard"),
+            Response::Downloads { answer } => write!(f, "Downloads {answer:?}"),
             Response::Apps { .. } => f.write_str("Apps"),
             Response::AppIcons { .. } => f.write_str("AppIcons"),
             Response::ScreenSizes { .. } => f.write_str("ScreenSizes"),

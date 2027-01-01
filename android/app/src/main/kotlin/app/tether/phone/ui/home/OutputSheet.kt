@@ -11,11 +11,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import app.tether.phone.R
 import app.tether.phone.link.AudioOutput
 import app.tether.phone.ui.Choice
+import app.tether.phone.ui.GiveWay
 import app.tether.phone.ui.Glyph
 import app.tether.phone.ui.Label
 import app.tether.phone.ui.TextUpTo
@@ -57,17 +59,24 @@ internal fun OutputChoice(output: AudioOutput, enabled: Boolean, whole: Boolean,
         modifier = Modifier.fillMaxWidth(),
         padding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
     ) {
+        val icon = @Composable { Glyph(outputIcon(output.name), 18.dp) }
+        if (!whole && LocalDensity.current.fontScale > 1f) {
+            GiveWay(9.dp, Modifier.fillMaxWidth(), start = icon) {
+                TextUpTo(1.15f) { Label(output.name, inter(13f, 600), lines = 1) }
+            }
+            return@Choice
+        }
         Row(
             Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(9.dp),
         ) {
-            Glyph(outputIcon(output.name), 18.dp)
+            icon()
             if (whole) {
                 Label(output.name, inter(13f, 600), Modifier.weight(1f))
                 if (output.current) Glyph(R.drawable.ic_check, 16.dp)
             } else {
-                TextUpTo(1.15f) { Label(output.name, inter(13f, 600), lines = 1) }
+                Label(output.name, inter(13f, 600), lines = 1)
             }
         }
     }

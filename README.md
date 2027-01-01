@@ -2,7 +2,7 @@
 
 One app for the PC and the phone. This repository holds both.
 
-## What works now (PC 0.17.0, phone and tablet 0.14.0)
+## What works now (PC 0.18.0, phone and tablet 0.15.0)
 
 - Icon near the clock with a small menu, one copy at a time, optional start with Windows.
 - Phone audio: the PC plays the phone's sound over Bluetooth, connects by itself at
@@ -31,6 +31,15 @@ One app for the PC and the phone. This repository holds both.
 - Up to eight phones and tablets on one PC. A new one can be added from a phone that is paired.
 - The song that plays, with its picture, on Home of the phone and in the small window at the PC's clock. Stats with the
   last minute. Home on the phone can be arranged: move, resize, remove and add back its boxes.
+- The downloads of Gopeed Custom on the phone and tablet: see them, add a link, a magnet or a torrent (also by
+  sharing it to Tether), pause, go on, unpack, and a notice when one has finished. This needs the download
+  manager Gopeed Custom on the PC; the ordinary Gopeed does not work. Off until you turn on "Downloads on your
+  phones" in Tether's settings on the PC (`docs/downloads.md`).
+- Two ways to remove a download that is not finished: take it off the list and keep what has arrived, or delete
+  the file too. Keeping it needs the newest Gopeed Custom; with an older one the download can only be
+  cancelled, and its file goes too.
+- "Stop Tether in the background" in the phone's settings: no sync, no notice and no waiting for the PC until you
+  turn it on again. Tether still controls the PC while it is open.
 - Optional, off at first, each with Windows' administrator question: windows that run as
   administrator controlled from the phone, and the processor's temperature (needs the driver PawnIO).
 - Settings window. The theme follows Windows, or is Dark, Black or Light.

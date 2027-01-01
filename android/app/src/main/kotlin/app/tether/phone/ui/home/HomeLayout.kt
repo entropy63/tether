@@ -16,6 +16,7 @@ enum class HomeBox(
     Lights("lights", "Lights", false),
     TvMode("tv", "TV mode", false),
     PhoneSound("phone", "Phone sound", true),
+    Downloads("downloads", "Downloads", true),
     Timer("timer", "Timer", true),
     Apps("apps", "Open an app", false),
     Gamepad("gamepad", "Gamepad", false),
@@ -139,7 +140,8 @@ data class HomeLayout(val columns: List<List<Placed>>) {
                 listOf(
                     Placed(HomeBox.Power, wide = true), Placed(HomeBox.Sound), Placed(HomeBox.Output),
                     Placed(HomeBox.Projection, wide = true), Placed(HomeBox.Lights), Placed(HomeBox.TvMode),
-                    Placed(HomeBox.PhoneSound, wide = true), Placed(HomeBox.Timer, wide = true),
+                    Placed(HomeBox.PhoneSound, wide = true), Placed(HomeBox.Downloads, wide = true),
+                    Placed(HomeBox.Timer, wide = true),
                     Placed(HomeBox.Apps), Placed(HomeBox.Gamepad),
                 ),
             ),
@@ -152,7 +154,7 @@ data class HomeLayout(val columns: List<List<Placed>>) {
                 ),
                 listOf(
                     Placed(HomeBox.Sound), Placed(HomeBox.Output), Placed(HomeBox.PhoneSound, wide = true),
-                    Placed(HomeBox.Apps), Placed(HomeBox.Gamepad),
+                    Placed(HomeBox.Downloads, wide = true), Placed(HomeBox.Apps), Placed(HomeBox.Gamepad),
                 ),
             ),
         )

@@ -1,5 +1,7 @@
 //! Every tool, carried out by the real controller on a pretend PC with a pretend phone.
 
+#[path = "../../tether-control/tests/common/gopeed.rs"]
+mod gopeed;
 mod pretend;
 
 use std::net::Ipv4Addr;
@@ -186,6 +188,41 @@ fn no_tool_tells_or_even_asks_what_plays() {
     for action in ACTIONS {
         let words = format!("{} {} {}", action.id, action.title, action.about).to_lowercase();
         assert!(!words.contains("song title") && !words.contains("artist"), "{words}");
+    }
+}
+
+/// What somebody downloads is for their own devices only, and Claude can neither see nor add,
+/// stop or delete it, also while a phone does.
+#[test]
+fn no_tool_tells_of_the_downloads_or_reaches_the_download_manager() {
+    use tether_actions::ACTIONS;
+    let gopeed = gopeed::Pretend::default();
+    gopeed.put(gopeed::row("id-of-it", "Evening Ferry.mkv", "downloading"));
+    let pc = FakeMachine::default();
+    pc.pc().gopeed = Some(Arc::new(gopeed.clone()));
+    let all = all_with(pc);
+    let private = |id: &str, said: &str| {
+        let lower = said.to_lowercase();
+        for word in ["ferry", "id-of-it", "gopeed", "downloading"] {
+            assert!(!lower.contains(word), "{id}: {said}");
+        }
+    };
+    let downloads = all.rig.controller.downloads().unwrap();
+    all.every_tool(private);
+    assert!(!downloads.on(), "it cannot be turned on");
+    assert!(downloads.turn_on(gopeed::EXE));
+    all.every_tool(private);
+    assert_eq!(gopeed.door().asked.len(), 0);
+    // And while a phone has the page open.
+    let long = Duration::from_secs(5);
+    let now = downloads.wait(0, long, &|| false).unwrap();
+    assert_eq!(now.rows[0].name, "Evening Ferry.mkv");
+    all.every_tool(private);
+    assert!(gopeed.door().asked.iter().all(|q| q["do"] == "list"));
+    assert!(downloads.on(), "nor turned off");
+    for action in ACTIONS {
+        let words = format!("{} {} {}", action.id, action.title, action.about).to_lowercase();
+        assert!(!words.contains("download") && !words.contains("gopeed"), "{words}");
     }
 }
 

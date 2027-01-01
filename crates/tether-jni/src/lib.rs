@@ -132,6 +132,72 @@ pub extern "system" fn Java_app_tether_phone_core_Native_waitWatching(
 }
 
 #[no_mangle]
+pub extern "system" fn Java_app_tether_phone_core_Native_waitNews(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    secs: jint,
+    seen: jlong,
+    // Below 0: the PC need not watch it.
+    paused: jint,
+    downloads: jlong,
+) -> jstring {
+    let paused = (paused >= 0).then_some(paused != 0);
+    let result = api::wait_news(handle, secs.max(0) as u32, seen.max(0) as u64, paused, downloads.max(0) as u64);
+    out(&mut env, result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_app_tether_phone_core_Native_downloadsWait(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    secs: jint,
+    seen: jlong,
+) -> jstring {
+    // As in `mixerWait`: the number may be any 64 bits.
+    let result = api::downloads_wait(handle, secs.max(0) as u32, seen as u64);
+    out(&mut env, result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_app_tether_phone_core_Native_downloadsCard(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    secs: jint,
+    seen: jlong,
+) -> jstring {
+    let result = api::downloads_card(handle, secs.max(0) as u32, seen as u64);
+    out(&mut env, result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_app_tether_phone_core_Native_downloads(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    ask: JString,
+) -> jstring {
+    // There may be a password in it.
+    let ask = zeroize::Zeroizing::new(text(&mut env, &ask));
+    let result = api::downloads(handle, &ask);
+    out(&mut env, result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_app_tether_phone_core_Native_downloadsTorrent(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    torrent: JByteArray,
+) -> jstring {
+    let torrent = bytes(&mut env, &torrent);
+    let result = api::downloads_torrent(handle, &torrent);
+    out(&mut env, result)
+}
+
+#[no_mangle]
 pub extern "system" fn Java_app_tether_phone_core_Native_mediaReport(
     mut env: JNIEnv,
     _class: JClass,
