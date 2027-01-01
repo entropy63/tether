@@ -1,5 +1,6 @@
 package app.tether.phone.clip
 
+import android.net.Uri
 import kotlinx.coroutines.flow.StateFlow
 
 /**
@@ -34,9 +35,16 @@ interface Clipboard {
     /** Open a transferred file, or with [folder] show the folder it is in. */
     suspend fun open(id: String, folder: Boolean = false): Opening
 
-    /** Fetch an item's content from the PC; files land in Download/Tether. */
+    /** Fetch an item's content from the PC; files land in the folder chosen in Settings. */
     fun transfer(id: String)
     fun cancelTransfer(id: String)
+
+    /** Files from the PC are saved there from now on. */
+    suspend fun saveIn(where: SaveIn) {}
+    /** ...or in the folder that Android's chooser gave; `false` if nothing can be saved there. */
+    suspend fun saveIn(tree: Uri): Boolean = false
+    /** Whether the chosen folder can be reached now. */
+    suspend fun folderReachable(): Boolean = true
 
     /** Look at [access] again, for example after returning from Android's settings. */
     fun refreshAccess()

@@ -15,6 +15,7 @@ import app.tether.phone.clip.ClipTab
 import app.tether.phone.clip.Opening
 import app.tether.phone.clip.Clipboard
 import app.tether.phone.clip.SyncStatus
+import app.tether.phone.clip.TRANSFER_FOLDER
 import app.tether.phone.clip.Transfer
 import app.tether.phone.ui.clip.CheckResult
 import app.tether.phone.ui.clip.PhoneCheck
@@ -41,9 +42,10 @@ fun clip(
     away: Boolean = false,
     hasThumb: Boolean = false,
     files: Int = if (kind == ClipKind.File || kind == ClipKind.Video) 1 else 0,
+    folder: String? = TRANSFER_FOLDER.takeIf { files > 0 && !fromPhone && !away },
 ) = ClipItem(
     id, kind, private, saved, title, CLIP_NOW - ago * MINUTE, if (private) "" else preview,
-    width, height, files, bytes, fromPhone, away, hasThumb,
+    width, height, files, bytes, fromPhone, away, hasThumb, folder,
 )
 
 /** Made-up rows like the design's. */

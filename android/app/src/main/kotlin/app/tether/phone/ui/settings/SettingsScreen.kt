@@ -105,6 +105,7 @@ data class SettingsUi(
     val addDevice: AddDevice? = null,
     /** The box "Sound" on Home. */
     val wideSound: Boolean = false,
+    val saveFolder: SaveFolderUi = SaveFolderUi(),
     /** `null` hides the group. */
     val camera: CameraUi? = null,
 )
@@ -134,6 +135,7 @@ class SettingsActions(
     val addDevice: () -> Unit = {},
     val editHome: () -> Unit = {},
     val wideSound: (Boolean) -> Unit = {},
+    val saveFolder: SaveFolderActions = SaveFolderActions(),
     val camera: CameraActions = CameraActions(),
 )
 
@@ -193,6 +195,8 @@ fun SettingsScreen(ui: SettingsUi, actions: SettingsActions, modifier: Modifier 
                     ui.lockHistory, actions.lockHistory,
                 )
             }
+
+            SaveFolderTile(ui.saveFolder, actions.saveFolder)
 
             ui.tellDownloads?.let { on ->
                 Tile(Modifier.fillMaxWidth(), padding = PaddingValues(0.dp)) {

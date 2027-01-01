@@ -27,6 +27,8 @@ data class ClipItem(
     /** The content is still on the PC: offer Transfer. */
     val away: Boolean,
     val hasThumb: Boolean,
+    /** Where its files were saved on this phone, if they were. */
+    val folder: String? = null,
 )
 
 /** A file that came over from the PC and is on the phone now: a tap opens it. */

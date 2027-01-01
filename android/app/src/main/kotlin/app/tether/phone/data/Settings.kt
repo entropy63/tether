@@ -1,6 +1,7 @@
 package app.tether.phone.data
 
 import android.content.Context
+import app.tether.phone.clip.SaveIn
 import app.tether.phone.ui.home.HomeLayout
 import app.tether.phone.ui.home.HomeLayouts
 import app.tether.phone.widget.WidgetButton
@@ -35,6 +36,8 @@ data class Prefs(
     val pcSong: Boolean = false,
     /** One notice when a download on the PC has finished. */
     val tellDownloads: Boolean = true,
+    /** Where files from the PC are saved. */
+    val saveIn: SaveIn = SaveIn.Tether,
     /** The switch "Use as the PC's camera", as the person left it: see [camera]. */
     val cameraSwitch: Boolean = false,
     val cameraLocked: CameraLocked = CameraLocked.TurnOn,
@@ -72,6 +75,11 @@ class Settings(context: Context) {
         pcSound = store.getBoolean(PC_SOUND, true),
         pcSong = store.getBoolean(PC_SONG, false),
         tellDownloads = store.getBoolean(TELL_DOWNLOADS, true),
+        saveIn = when (val where = store.getString(SAVE_IN, null)) {
+            null -> SaveIn.Tether
+            SAVE_IN_DOWNLOAD -> SaveIn.Download
+            else -> SaveIn.Folder(where, store.getString(SAVE_IN_NAME, null).orEmpty())
+        },
         cameraSwitch = store.getBoolean(CAMERA, false),
         cameraLocked = CameraLocked.entries.firstOrNull { it.name == store.getString(CAMERA_LOCKED, null) }
             ?: CameraLocked.TurnOn,
@@ -108,6 +116,19 @@ class Settings(context: Context) {
     fun setPcSong(on: Boolean) = save { putBoolean(PC_SONG, on) }
 
     fun setTellDownloads(on: Boolean) = save { putBoolean(TELL_DOWNLOADS, on) }
+
+    fun setSaveIn(where: SaveIn) = save {
+        putString(
+            SAVE_IN,
+            when (where) {
+                SaveIn.Tether -> null
+                SaveIn.Download -> SAVE_IN_DOWNLOAD
+                is SaveIn.Folder -> where.tree
+            },
+        )
+        putString(SAVE_IN_NAME, (where as? SaveIn.Folder)?.name)
+    }
+
     /** The switch as the rest of the app has seen it pressed. */
     var cameraWas: Boolean
         get() = store.getBoolean(CAMERA_WAS, false)
@@ -124,6 +145,7 @@ class Settings(context: Context) {
     fun setHome(layout: HomeLayout) =
         save { putString(if (layout.columns.size == 2) HOME_TWO else HOME_ONE, layout.encode()) }
 
+    @Synchronized
     private fun save(edit: android.content.SharedPreferences.Editor.() -> Unit) {
         store.edit().apply(edit).apply()
         _prefs.value = load()
@@ -141,6 +163,9 @@ class Settings(context: Context) {
         const val PC_SOUND = "pc_sound"
         const val PC_SONG = "pc_song"
         const val TELL_DOWNLOADS = "tell_downloads"
+        const val SAVE_IN = "save_in"
+        const val SAVE_IN_NAME = "save_in_name"
+        const val SAVE_IN_DOWNLOAD = "download"
         const val CAMERA = "camera"
         const val CAMERA_WAS = "camera_was"
         const val CAMERA_LOCKED = "camera_locked"

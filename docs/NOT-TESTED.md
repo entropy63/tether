@@ -803,3 +803,20 @@ says in every state (`camera-answers.json`). What that did not show:
 - The popup as a real window: its height when the camera's view opens and closes, and that the
   preview goes on after the window has slept.
 - Windows' own text size and its high contrast, a real screen reader, touch.
+
+## The folder for files from the PC (phone, after 0.16.0)
+
+Tested with a pretend storage provider over real files. Only a real phone or tablet shows:
+
+- Android's folder chooser on Samsung: that it opens, starts in the folder chosen before, lists the SD card (and
+  a USB stick), and refuses Download itself and the top of a storage.
+- That the permission is still there after a restart of the phone and after an update of Tether.
+- An SD card: how it is called, taking it out while a file is being saved and at other times, a full card,
+  and files over 4 GB on a card formatted as FAT32. Each should end in Download/Tether.
+- That another app opens a file from a chosen folder, and that a copied one can be pasted.
+- "Show in folder" for a chosen folder: that My Files starts in it, also on the SD card. Android's Files app is
+  the second try, and for a folder that is neither on the phone nor on a card nothing may open.
+- Saving straight into Download, beside what other apps put there, and a second file of the same name.
+- How long a big file takes into a chosen folder, which goes through one more layer of Android than Download.
+- That the system tells an app at once that its permission was taken back: a file there then reads as "cannot be
+  reached". In the tests the permission is missing, but the pretend storage would still have given the file.

@@ -28,7 +28,8 @@
     <string name="file_coming">Receiving a file from your PC</string>
     <string name="file_cancel">Cancel</string>
     <string name="file_failed">A file from your PC did not arrive</string>
-    <string name="file_saved">A file from your PC is in Download/Tether</string>
+    <string name="file_saved">A file from your PC is in %1$s</string>
+    <string name="file_refused">It could not be saved in %1$s</string>
     <string name="file_not_saved">A file from your PC arrived but could not be saved</string>
     <string name="file_open">Tap to open Tether</string>
     <string name="clip_tile">Send clipboard</string>

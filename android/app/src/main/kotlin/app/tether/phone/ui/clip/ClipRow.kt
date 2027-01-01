@@ -177,7 +177,7 @@ fun ClipRow(
             // Being fetched again.
             transfer != null && !transfer.failed && item.transferred ->
                 SmallButton("Cancel", actions.cancel, fill = fill)
-            // Here, but not yet in Download/Tether: moving it needs no PC.
+            // Here, but not yet in its folder: moving it needs no PC.
             transfer?.failed == true ->
                 SmallButton("Try again", actions.transfer, icon = R.drawable.ic_transfer, fill = fill)
             item.private && dots ->
@@ -186,7 +186,7 @@ fun ClipRow(
                 } else {
                     SmallButton("Hide", actions.hide, icon = R.drawable.ic_eye, fill = fill)
                 }
-            // A picture copied as such. A picture file is in Download/Tether already.
+            // A picture copied as such. A picture file is in its folder already.
             item.kind == ClipKind.Photo && item.fileCount == 0 ->
                 SmallButton("Save", actions.save, icon = R.drawable.ic_save, fill = fill, enabled = !saving)
         }

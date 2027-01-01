@@ -221,11 +221,22 @@ class Notices(private val context: Context) {
         postFile(id, notice.build())
     }
 
-    fun received(id: String, saved: Boolean) = postFile(
+    /** It is in [folder], or with `null` could not be saved. [refused]: the chosen folder, which did not take it. */
+    fun received(id: String, folder: String?, refused: String? = null) = postFile(
         id,
         builder(fileChannel())
-            .setContentTitle(context.getString(if (saved) R.string.file_saved else R.string.file_not_saved))
-            .setContentText(context.getString(R.string.file_open))
+            .setContentTitle(
+                if (folder == null) context.getString(R.string.file_not_saved)
+                else context.getString(R.string.file_saved, folder),
+            )
+            .setContentText(
+                if (refused == null) context.getString(R.string.file_open)
+                else context.getString(R.string.file_refused, refused),
+            )
+            // The name of a folder may be long.
+            .setStyle(
+                refused?.let { Notification.BigTextStyle().bigText(context.getString(R.string.file_refused, it)) },
+            )
             .setAutoCancel(true)
             .build(),
     )

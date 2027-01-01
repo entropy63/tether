@@ -38,6 +38,9 @@ One app for the PC and the phone. This repository holds both.
 - Two ways to remove a download that is not finished: take it off the list and keep what has arrived, or delete
   the file too. Keeping it needs the newest Gopeed Custom; with an older one the download can only be
   cancelled, and its file goes too.
+- Files from the PC are saved in one folder of the phone: Download/Tether, until you choose Download or any other
+  folder in Settings, also on an SD card. A change counts for files that come from then on. If the folder cannot
+  be reached or is full, the file goes to Download/Tether and the notice says so.
 - "Stop Tether in the background" in the phone's settings: no sync, no notice and no waiting for the PC until you
   turn it on again. Tether still controls the PC while it is open.
 - The phone or tablet as this PC's webcam, for the apps on the PC that use a camera: front or back, each lens by
