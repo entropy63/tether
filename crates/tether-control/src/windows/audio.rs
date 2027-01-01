@@ -12,7 +12,7 @@ use windows::Win32::Media::Audio::{
 use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_ALL, COINIT_MULTITHREADED, STGM_READ};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP,
-    VIRTUAL_KEY, VK_MEDIA_NEXT_TRACK, VK_MEDIA_PLAY_PAUSE,
+    VIRTUAL_KEY, VK_MEDIA_NEXT_TRACK, VK_MEDIA_PLAY_PAUSE, VK_MEDIA_PREV_TRACK,
 };
 
 use super::com::Com;
@@ -205,6 +205,7 @@ pub fn outputs() -> Vec<AudioOutput> {
 pub enum MediaKey {
     PlayPause,
     Next,
+    Previous,
 }
 
 /// The same keys a keyboard's media buttons send, for whatever is playing on the PC.
@@ -212,6 +213,7 @@ pub fn media_key(key: MediaKey) -> Result<(), CommandError> {
     let vk: VIRTUAL_KEY = match key {
         MediaKey::PlayPause => VK_MEDIA_PLAY_PAUSE,
         MediaKey::Next => VK_MEDIA_NEXT_TRACK,
+        MediaKey::Previous => VK_MEDIA_PREV_TRACK,
     };
     let press = |flags: KEYBD_EVENT_FLAGS| INPUT {
         r#type: INPUT_KEYBOARD,

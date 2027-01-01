@@ -8,6 +8,7 @@
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="black.css">
 <link rel="stylesheet" href="phones.css">
+<link rel="stylesheet" href="stats.css">
 </head>
 <body>
 <header class="tb" data-tauri-drag-region>
@@ -25,11 +26,17 @@
     <button type="button" data-page="audio">
       <svg viewBox="0 0 24 24" width="19" height="19"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path d="M15.5 9a4 4 0 0 1 0 6"/><path d="M18 6.5a8 8 0 0 1 0 11"/></svg>Audio
     </button>
+    <button type="button" data-page="stats">
+      <svg viewBox="0 0 24 24" width="19" height="19"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>Stats
+    </button>
     <button type="button" data-page="phones" id="nav-phones">
       <svg viewBox="0 0 24 24" width="19" height="19"><rect x="7" y="3" width="10" height="18" rx="2.5"/><path d="M11 17.5h2"/></svg>Phones
     </button>
     <button type="button" data-page="shortcuts">
       <svg viewBox="0 0 24 24" width="19" height="19"><rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6.5 10h.01M10 10h.01M14 10h.01M17.5 10h.01M7 14h10"/></svg>Shortcuts
+    </button>
+    <button type="button" data-page="claude">
+      <svg viewBox="0 0 24 24" width="19" height="19"><path d="M20.5 11.5a7.5 7.5 0 0 1-7.5 7.5H5.5l1.6-2.7A7.5 7.5 0 0 1 11 4h2a7.5 7.5 0 0 1 7.5 7.5Z"/><path d="M9 11.5h.01M12 11.5h.01M15 11.5h.01"/></svg>Claude
     </button>
     <button type="button" data-page="general">
       <svg class="gear" viewBox="0 0 24 24" width="19" height="19"><path d="M9.17 5.16 10.27 4.8 10.67 2.09h2.66l.4 2.71 1.1.36 1.04.53 2.2-1.64 1.88 1.88-1.64 2.2.53 1.04.36 1.1 2.71.4v2.66l-2.71.4-.36 1.1-.53 1.04 1.64 2.2-1.88 1.88-2.2-1.64-1.04.53-1.1.36-.4 2.71h-2.66l-.4-2.71-1.1-.36-1.04-.53-2.2 1.64-1.88-1.88 1.64-2.2-.53-1.04-.36-1.1-2.71-.4v-2.66l2.71-.4.36-1.1.53-1.04-1.64-2.2 1.88-1.88 2.2 1.64Z"/><circle cx="12" cy="12" r="3"/></svg>General
@@ -140,8 +147,16 @@
         <button type="button" class="link" id="refresh">Look again</button>
       </p>
     </section>
+    <section id="page-stats" hidden>
+      <div class="st-live" id="st-live" hidden><span class="dot" id="st-dot"></span><span id="st-live-text"></span></div>
+      <h1>Stats</h1>
+      <p class="st-word" id="st-word">Reading…</p>
+      <div class="st-grid" id="st-grid"></div>
+      <p class="note st-foot">The last minute. Live only while this page is open.<span id="st-uptime"></span></p>
+    </section>
+
     <section id="page-phones" hidden>
-      <h1>Phones</h1>
+      <h1 id="ph-title">Phones</h1>
       <p class="banner-note" id="ph-key" role="status" hidden>The pairing key cannot be opened on this PC, so phones paired before cannot connect. Show a new code and pair your phone again.</p>
       <p class="banner-note" id="ph-public" role="status" hidden>Windows treats this network as Public, so the phone cannot connect. Set the network to Private in Windows network settings.</p>
       <p class="banner-note" id="ph-norule" hidden>Windows Firewall has no rule for Tether, so paired phones cannot reach this PC and Tether is not listening for them.</p>
@@ -166,6 +181,7 @@
             <button type="button" class="bt" id="ph-new" hidden>New code</button>
             <button type="button" class="bt" id="ph-cancel" hidden>Cancel</button>
           </div>
+          <p class="note" id="ph-full" hidden>This PC can keep 8 devices. Remove one first.</p>
         </div>
       </div>
       <p class="links" id="ph-rule" hidden>The firewall rule for the phone is still there.
@@ -176,6 +192,48 @@
         <div class="fr">
           <span id="l-screen">Let the phone see this screen<small>Only the paired phone, and only while you watch on it. A bar with Stop shows here meanwhile.</small></span>
           <div class="r"><button type="button" class="sw" role="switch" id="ph-screen" aria-labelledby="l-screen"></button></div>
+        </div>
+        <div class="fr" id="ph-admin-row" hidden>
+          <span><span id="l-admin">Let the phone control administrator windows</span><small id="ph-admin-about">For programs that run as administrator. While this is on, whoever uses a paired phone can change anything on this PC.</small><small id="ph-admin-note" role="status"></small></span>
+          <div class="r"><button type="button" class="sw" role="switch" id="ph-admin" aria-labelledby="l-admin" aria-describedby="ph-admin-about ph-admin-note"></button></div>
+        </div>
+        <div class="fr" id="ph-shape-row" hidden>
+          <span id="l-shape">Let phones change the screen&#8217;s size while they watch<small>For &#8220;PC resolution&#8221; and &#8220;Match phone&#8221; on the phone. The screen goes back to its own size when you stop watching.</small></span>
+          <div class="r"><button type="button" class="sw" role="switch" id="ph-shape" aria-labelledby="l-shape"></button></div>
+        </div>
+        <div class="fr" id="ph-note-row" role="status" hidden>
+          <span id="ph-note"></span>
+          <div class="r">
+            <button type="button" class="bt" id="ph-note-back" hidden>Put the screen back</button>
+            <button type="button" class="bt" id="ph-note-open">Display settings</button>
+            <button type="button" class="bt" id="ph-note-close" title="Leave the screen as it is">Close</button>
+          </div>
+        </div>
+        <div class="fr" id="ph-shapes-row" hidden>
+          <span>Phone shapes<small>Screen sizes that Tether added for your phones, and what it still has to put back on a screen that is off.</small></span>
+          <div class="r"><button type="button" class="bt" id="ph-forget-shapes">Forget phone shapes</button></div>
+        </div>
+      </div>
+      <div id="ph-pad" hidden>
+        <h2>Gamepad</h2>
+        <div class="set">
+          <div class="fr">
+            <span><span id="ph-pad-title"></span><small id="ph-pad-about"></small></span>
+            <div class="r"><button type="button" class="bt pri" id="ph-pad-get" hidden>Open download page</button></div>
+          </div>
+        </div>
+      </div>
+      <div id="ph-heat-part" hidden>
+        <h2>Stats</h2>
+        <div class="set">
+          <div class="fr">
+            <span><span id="l-heat">Show the processor&#8217;s temperature on the phone</span><small id="ph-heat-about">Windows gives it only to administrators. While a phone shows Stats, a small part of Tether with these rights reads it, and nothing else.</small><small id="ph-heat-note" class="say" role="status"></small></span>
+            <div class="r"><button type="button" class="sw" role="switch" id="ph-heat" aria-labelledby="l-heat" aria-describedby="ph-heat-about ph-heat-note"></button></div>
+          </div>
+          <div class="fr" id="ph-driver-row" hidden>
+            <span><span id="ph-driver-title">A driver is missing</span><small id="ph-driver-about">PawnIO, made by namazso, is a driver that lets programs read a PC&#8217;s hardware. It can reach deep into this PC, and the anti-cheat of some games may object to it.</small><small id="ph-driver-note" class="say" role="status"></small></span>
+            <div class="r"><button type="button" class="bt pri" id="ph-driver-get" aria-describedby="ph-driver-about ph-driver-note">Install the driver</button></div>
+          </div>
         </div>
       </div>
       <div id="ph-lights" hidden>
@@ -229,15 +287,41 @@
       </div>
       <p class="note err" id="ph-error" role="alert" hidden></p>
       <div class="scrim ph-ask" id="ph-ask" hidden>
-        <div class="dialog" role="alertdialog" aria-modal="true" aria-labelledby="ph-ask-title" aria-describedby="ph-ask-text">
+        <div class="dialog" role="alertdialog" aria-modal="true" aria-labelledby="ph-ask-title" aria-describedby="ph-ask-text ph-ask-same ph-ask-wait">
           <h2 id="ph-ask-title"></h2>
           <p id="ph-ask-text">A phone showed the code. Allow it only if it is yours.</p>
+          <p id="ph-ask-same" hidden></p>
+          <p id="ph-ask-wait" aria-live="polite" hidden></p>
           <div class="btns">
             <button type="button" class="bt" id="ph-deny">Don&#8217;t allow</button>
             <button type="button" class="bt pri" id="ph-yes">Allow</button>
           </div>
         </div>
       </div>
+      <dialog class="dialog" id="ph-gone" aria-labelledby="ph-gone-title" aria-describedby="ph-gone-text">
+        <h2 id="ph-gone-title"></h2>
+        <p id="ph-gone-text">It can no longer reach this PC, from now on.</p>
+        <label class="ph-too" id="ph-gone-added" hidden>
+          <input type="checkbox" id="ph-gone-too" aria-describedby="ph-gone-why">
+          <span><span id="ph-gone-names"></span><small id="ph-gone-why"></small></span>
+        </label>
+        <div class="btns">
+          <button type="button" class="bt" id="ph-gone-no" autofocus>Cancel</button>
+          <button type="button" class="bt pri" id="ph-gone-yes">Remove</button>
+        </div>
+      </dialog>
+      <dialog class="dialog" id="ph-naming" aria-labelledby="ph-naming-title">
+        <form id="ph-naming-form">
+          <h2 id="ph-naming-title">Name on this PC</h2>
+          <input class="ph-text" type="text" id="ph-name" maxlength="40" aria-labelledby="ph-naming-title" aria-describedby="ph-name-own ph-name-no" autocomplete="off" spellcheck="false">
+          <p id="ph-name-own"></p>
+          <p class="ph-no" id="ph-name-no" role="alert" hidden></p>
+          <div class="btns">
+            <button type="button" class="bt" id="ph-name-cancel">Cancel</button>
+            <button type="submit" class="bt pri" id="ph-name-save">Save</button>
+          </div>
+        </form>
+      </dialog>
     </section>
     <section id="page-shortcuts" hidden>
       <h1>Shortcuts</h1>
@@ -261,6 +345,50 @@
           <div class="r"><button type="button" class="bt" id="restart">Restart Explorer</button></div>
         </div>
       </div>
+    </section>
+    <section id="page-claude" hidden>
+      <h1>Claude</h1>
+      <p class="banner-note" id="cl-failed" role="status" hidden>Claude cannot reach Tether: Windows did not allow it. Turn the first switch off and on again, or start Tether again.</p>
+      <div class="set">
+        <div class="fr">
+          <span id="l-cl-on">Let Claude use Tether<small>Claude on this PC can see and change sound, apps, screens and lights, and send files to your phone or ring it.</small></span>
+          <div class="r"><button type="button" class="sw" role="switch" id="cl-on" aria-labelledby="l-cl-on"></button></div>
+        </div>
+        <div class="fr">
+          <span id="l-cl-power">Power too<small>Lock, sleep, restart and shut down this PC, and the timer.</small></span>
+          <div class="r"><button type="button" class="sw" role="switch" id="cl-power" aria-labelledby="l-cl-power"></button></div>
+        </div>
+        <div class="fr">
+          <span id="l-cl-clipboard">Clipboard history too<small>Claude can read what you copied. That can include passwords, and it is sent to Claude.</small></span>
+          <div class="r"><button type="button" class="sw" role="switch" id="cl-clipboard" aria-labelledby="l-cl-clipboard"></button></div>
+        </div>
+      </div>
+      <h2>Connect Claude once</h2>
+      <div class="set">
+        <div class="fr code">
+          <div class="top"><span id="l-cl-code">Claude Code<small>Paste this line into a terminal and press Enter.</small></span>
+            <button type="button" class="bt" data-copy="cl-code" aria-describedby="l-cl-code">Copy</button></div>
+          <pre id="cl-code" tabindex="0" role="textbox" aria-readonly="true" aria-labelledby="l-cl-code"></pre>
+        </div>
+        <div class="fr code">
+          <div class="top"><span id="l-cl-desktop">Claude's desktop app<small>In Claude, open Settings, Developer, Edit Config. Put this into the file and save it. Then quit Claude and start it again.</small></span>
+            <button type="button" class="bt" data-copy="cl-desktop" aria-describedby="l-cl-desktop">Copy</button></div>
+          <pre id="cl-desktop" tabindex="0" role="textbox" aria-readonly="true" aria-multiline="true" aria-labelledby="l-cl-desktop"></pre>
+          <small>If the file already has something in it, add only the part "tether" to its "mcpServers".</small>
+          <small id="cl-elsewhere">If Tether does not show up in Claude, the app may read another file of the same name. Look for claude_desktop_config.json in the folder %LOCALAPPDATA%\Claude-Data.</small>
+        </div>
+      </div>
+      <p class="note">Tether changes nothing in Claude's own settings.</p>
+      <h2 id="h-cl-lines" tabindex="-1">What Claude did last</h2>
+      <div class="set">
+        <div class="fr" id="cl-timer" hidden>
+          <span id="cl-timer-words"></span>
+          <div class="r"><button type="button" class="bt" id="cl-timer-cancel">Cancel timer</button></div>
+        </div>
+        <ol class="lines" id="cl-lines" aria-labelledby="h-cl-lines"></ol>
+      </div>
+      <p class="note" id="cl-none">Nothing yet.</p>
+      <p class="note">The last 20 things. Under them, what is older but from the last hour: power, the timer, the clipboard and sent files. Kept only until Tether closes. Copied texts are never shown here.</p>
     </section>
     <section id="page-general" hidden>
       <h1>General</h1>
@@ -304,5 +432,7 @@
 </div>
 <script src="app.js"></script>
 <script src="phones.js"></script>
+<script src="claude.js"></script>
+<script src="stats.js"></script>
 </body>
 </html>

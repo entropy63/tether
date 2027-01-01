@@ -1,9 +1,7 @@
 package app.tether.phone.ui.keys
 
-import android.content.Context
 import android.content.pm.ActivityInfo
 import android.hardware.display.DisplayManager
-import android.net.wifi.WifiManager
 import android.os.SystemClock
 import android.view.Surface
 import androidx.activity.compose.LocalActivity
@@ -49,6 +47,7 @@ import app.tether.phone.link.LinkUi
 import app.tether.phone.link.Phase
 import app.tether.phone.screen.PcScreen
 import app.tether.phone.ui.KeptDirection
+import app.tether.phone.ui.LowLatencyWifi
 import app.tether.phone.ui.screenDirection
 import app.tether.phone.ui.screen.ScreenPreview
 import app.tether.phone.ui.screen.ScreenTools
@@ -181,6 +180,7 @@ fun KeysTab(
             mods = input.mods,
             screen = showScreen.takeIf { screen != null && canShow },
             oldForSmooth = state != null && !canSmooth,
+            adminWindows = online && state?.adminWindows == true,
         ),
         send = { session?.send(it) },
         actions = KeysActions(
@@ -208,6 +208,9 @@ fun KeysTab(
                     choose = { shownScreen = it },
                     known = knownScreens,
                     p1440 = state?.p1440 == true,
+                    matchShape = state?.matchShape,
+                    canSize = state?.pcSize,
+                    adminWindows = online && state?.adminWindows == true,
                     onFull = { fullScreen = it },
                 )
             }
@@ -313,17 +316,3 @@ internal fun uprightRoom(): Float {
 
 /** The header, the page's own edges and the bottom bar. */
 private const val AROUND_THE_ROWS = 148f
-
-/** Wi-Fi power saving adds a delay to every move; off while this is on the screen. */
-@Composable
-private fun LowLatencyWifi() {
-    val context = LocalContext.current.applicationContext
-    LifecycleStartEffect(context) {
-        val lock = runCatching {
-            (context.getSystemService(Context.WIFI_SERVICE) as WifiManager)
-                .createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "tether:input")
-                .apply { acquire() }
-        }.getOrNull()
-        onStopOrDispose { lock?.takeIf { it.isHeld }?.release() }
-    }
-}

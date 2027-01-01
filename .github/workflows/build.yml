@@ -44,7 +44,11 @@ jobs:
       - name: Installer
         working-directory: app
         shell: bash
-        run: npx --yes @tauri-apps/cli@2.13.1 build -- --locked 2>&1 | tee ../ci-out/4-installer.log
+        run: |
+          # The camera part goes into the program, see app/build.rs.
+          cargo build -p tether-camera --profile camera-dll --locked
+          export TETHER_CAMERA_DLL="$(cygpath -w "$GITHUB_WORKSPACE/target/camera-dll/tether_camera.dll")"
+          npx --yes @tauri-apps/cli@2.13.1 build -- --locked 2>&1 | tee ../ci-out/4-installer.log
       - name: Test helpers
         id: helpers
         run: |

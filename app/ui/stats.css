@@ -1,0 +1,50 @@
+/* Settings: the page "Stats". Colors come from style.css. */
+.st-live{float:right;display:flex;gap:7px;align-items:center;margin-top:4px;padding:5px 11px;border-radius:20px;background:var(--card);color:var(--mu);font-size:12px;font-weight:650;font-variant-numeric:tabular-nums}
+.st-word{text-align:center;color:var(--mu);font-size:13px;font-weight:550;margin-bottom:10px}
+/* Two beside each other in the window as it opens, one in the smallest, more in a large one. */
+.st-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:10px}
+.st-grid.old{opacity:.55}
+.sc{display:flex;flex-direction:column;justify-content:space-between;min-width:0;padding:13px 14px;border-radius:12px;background:var(--card);color:var(--mu);font-size:11.5px;font-weight:450;font-variant-numeric:tabular-nums}
+.sc h2{margin:0;font-size:12.5px;line-height:1.35}
+.sc.part{flex-direction:row;align-items:center;justify-content:flex-start;gap:13px}
+.sc .beside{flex:1;min-width:0}
+.sc .ends{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:2px 8px}
+.sc .beside .ends{min-height:21px}
+.sc .name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sc .beside .detail{margin-top:6px}
+
+/* What a line, a ring or a dot is drawn in. */
+.c-acc{--c:var(--acc)}.c-ic{--c:var(--ic)}.c-mu{--c:var(--mu)}.c-ok{--c:var(--ok)}.c-warn{--c:var(--warn)}.c-bad{--c:var(--bad)}
+.ring{position:relative;flex:none;width:84px;height:84px}
+.ring svg{width:100%;height:100%;stroke-width:8.5}
+.ring .all{stroke:var(--raise)}
+.ring .now{stroke:var(--c)}
+.ring b{position:absolute;inset:0;display:grid;place-items:center;font-size:19.7px;font-weight:750;letter-spacing:-.02em;color:var(--tx)}
+.badge{padding:3px 9px;border-radius:20px;font-size:11.5px;font-weight:700;white-space:nowrap;background:var(--warnbg);color:var(--warn)}
+.badge.c-bad{background:var(--badbg);color:var(--bad)}
+
+.graph{position:relative;height:52px;margin-top:10px}
+.beside .graph{height:46px;margin-top:4px}
+.graph svg{display:block;width:100%;height:100%;overflow:visible}
+.graph .line{stroke:var(--c);stroke-width:2}
+.graph .area{stroke:none}
+.graph stop{stop-color:var(--c)}
+.graph i{position:absolute;right:-3.5px;width:7px;height:7px;margin-top:-3.5px;border-radius:50%;background:var(--c)}
+
+.legend{display:flex;flex-wrap:wrap;gap:4px 16px;margin-top:9px;font-size:13px;font-weight:700;color:var(--tx)}
+.legend span{display:flex;gap:7px;align-items:center;white-space:nowrap}
+.legend b{font-weight:inherit}
+.legend i{width:8px;height:8px;border-radius:50%;background:var(--c)}
+
+.disk{padding-top:9px}
+.disk b{font-size:13px;font-weight:700;color:var(--tx)}
+.disk .ends{align-items:baseline}
+.sbar{height:7px;margin-top:7px;border-radius:9px;background:var(--raise);overflow:hidden}
+.sbar i{display:block;height:100%;border-radius:9px;background:var(--acc)}
+/* High contrast takes the fills away. */
+@media (forced-colors:active){
+  .sc{border:1px solid CanvasText}
+  .sbar{outline:1px solid CanvasText}
+  .sbar i,.legend i,.graph i{forced-color-adjust:none}
+}
+.st-foot{text-align:center}

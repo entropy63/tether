@@ -307,19 +307,34 @@ impl Drop for Rule {
     }
 }
 
-/// An event of Windows that stays set.
-struct Event(Owned<HANDLE>);
+/// An event of Windows.
+pub(super) struct Event(Owned<HANDLE>);
 // SAFETY: a handle to an event may be used from any thread.
 unsafe impl Send for Event {}
 unsafe impl Sync for Event {}
 
 impl Event {
-    fn new() -> Result<Self> {
-        // SAFETY: a new handle, owned from here on.
-        unsafe { Ok(Self(Owned::new(CreateEventW(None, true, false, PCWSTR::null())?))) }
+    /// One that stays set.
+    pub fn new() -> Result<Self> {
+        Self::make(true)
     }
 
-    fn set(&self) {
+    /// One that wakes a single wait and is not set any more.
+    pub fn once() -> Result<Self> {
+        Self::make(false)
+    }
+
+    fn make(stays: bool) -> Result<Self> {
+        // SAFETY: a new handle, owned from here on.
+        unsafe { Ok(Self(Owned::new(CreateEventW(None, stays, false, PCWSTR::null())?))) }
+    }
+
+    /// Only as long as the event lives.
+    pub fn handle(&self) -> HANDLE {
+        *self.0
+    }
+
+    pub fn set(&self) {
         // SAFETY: the handle lives as long as `self`.
         let _ = unsafe { SetEvent(*self.0) };
     }

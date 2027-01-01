@@ -38,7 +38,7 @@ mod trial {
     use tether_control::camera_files::{FOLDER, KEY};
     use tether_control::camera_setup::{self, Error, Removed};
     use tether_frames::{own_words, test_picture, Ask, Head, Size};
-    use tether_win::camera::{Address, Device, Listener, Used, Who, ATTR_OWNER, ATTR_PIPE, CLSID, NAME};
+    use tether_win::camera::{Address, Device, Listener, Used, Who, ATTR_MOST, ATTR_OWNER, ATTR_PIPE, CLSID, NAME};
     use windows::core::{s, IUnknown, Interface, Result, BOOL, GUID, HRESULT, HSTRING};
     use windows::Win32::Foundation::{FreeLibrary, E_FAIL};
     use windows::Win32::Media::MediaFoundation::*;
@@ -231,7 +231,7 @@ mod trial {
         }
         let (_listener, address) = listen(Who::CameraService, say).map_err(|e| format!("no pipe: {e}"))?;
         let log = Box::new(|word: &str| say(&format!("windows: {word}")));
-        let device = Device::make(&address, Some(log)).map_err(|e| format!("no camera: {e}"))?;
+        let device = Device::make(&address, Size::P2160, Some(log)).map_err(|e| format!("no camera: {e}"))?;
         say(&format!("camera made: \"{NAME}\". Press Enter to end"));
 
         let (tell, told) = channel();
@@ -302,6 +302,7 @@ mod trial {
             let activate: IMFActivate = factory.CreateInstance(None)?;
             activate.SetString(&ATTR_PIPE, &HSTRING::from(&address.suffix))?;
             activate.SetString(&ATTR_OWNER, &HSTRING::from(&address.owner))?;
+            activate.SetUINT32(&ATTR_MOST, Size::P2160.height() as u32)?;
             let source: IMFMediaSource = activate.ActivateObject()?;
             let seen = pictures(&source);
             let shut = source.Shutdown();
@@ -397,6 +398,6 @@ mod tests {
     /// moving picture arrives. Nothing is registered.
     #[test]
     fn the_picture_goes_the_whole_way_inside_this_program() {
-        assert_eq!(look(tether_camera::DllGetClassObject).unwrap(), "class ok, 4 formats, 3 pictures");
+        assert_eq!(look(tether_camera::DllGetClassObject).unwrap(), "class ok, 10 formats, 3 pictures");
     }
 }

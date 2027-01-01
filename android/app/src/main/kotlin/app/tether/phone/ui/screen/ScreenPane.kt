@@ -19,6 +19,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -27,6 +30,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.keepScreenOn
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.platform.testTag
@@ -41,6 +45,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import app.tether.phone.R
 import app.tether.phone.screen.PcScreen
+import app.tether.phone.screen.PcSize
 import app.tether.phone.screen.Quality
 import app.tether.phone.screen.ScreenPhase
 import app.tether.phone.screen.ScreenUi
@@ -70,6 +75,7 @@ internal fun words(phase: ScreenPhase): Pair<String, Boolean>? = when (phase) {
     ScreenPhase.NoPicture -> "The PC couldn't make a picture of its screen. Tap to try again." to true
     ScreenPhase.NothingToSee ->
         "The PC has nothing to show. Its screen may be off, or its lid closed. Tap to try again." to true
+    ScreenPhase.NotDrawn -> "The PC sends its screen, but it can't be shown here. Tap to try again." to true
 }
 
 data class PaneUi(
@@ -83,6 +89,8 @@ data class PaneUi(
     val screens: List<PcScreen> = screen.info?.screens.orEmpty(),
     /** The one of [screens] in the picture, or asked for. */
     val shown: PcScreen? = screens.firstOrNull { it.id == screen.info?.screen },
+    /** What this phone does reaches administrator windows too. */
+    val adminWindows: Boolean = false,
 )
 
 /** A place to draw on has come ([here]) or gone. */
@@ -108,6 +116,7 @@ fun ScreenPane(
     pointer: () -> Pair<Float, Float>? = { ui.screen.pointer },
     /** The phone's keyboard is up: the picture stands alone, only a scale on trial keeps its buttons. */
     typing: Boolean = keyboardOpen(),
+    zoom: PreviewZoom = remember { PreviewZoom() },
 ) {
     val colors = LocalColors.current
     val info = ui.screen.info
@@ -118,6 +127,7 @@ fun ScreenPane(
         known != null -> known.width.toFloat() / known.height
         else -> 16f / 9f
     }
+    SideEffect { if (info != null) zoom.shows(info.screen, shape) }
     BoxWithConstraints(modifier.fillMaxWidth()) {
     // Short of room (a low window): without the row, and the full screen button beside the
     // picture. Its place is kept free also while there is no picture.
@@ -148,11 +158,18 @@ fun ScreenPane(
                         .size(width, width / shape)
                         .clipToBounds()
                         .testTag("preview")
-                        .semantics { contentDescription = "The PC's screen" },
+                        .semantics { contentDescription = "The PC's screen" }
+                        // None of it is for the PC.
+                        .then(if (message == null) Modifier.pointerInput(zoom) { zoom.fingers(this) } else Modifier),
                 ) {
                     if (!ui.waiting) {
-                        Picture(onSurface)
-                        Pointer(pointer)
+                        Box(Modifier.fillMaxSize().enlarged(zoom).testTag("enlarged")) { Picture(onSurface) }
+                        // The arrow stays as small as it is.
+                        Pointer { pointer()?.let { zoom.part.place(it) } }
+                    }
+                    if (message == null) {
+                        FollowPointer(zoom, pointer)
+                        ZoomLabel(zoom, Modifier.align(AbsoluteAlignment.TopLeft))
                     }
                 }
                 if (message != null) {
@@ -323,7 +340,7 @@ private fun Chip(
 }
 
 @Composable
-internal fun Picture(onSurface: OnSurface) {
+internal fun Picture(onSurface: OnSurface, stayOn: Boolean = true) {
     AndroidView(
         { context ->
             SurfaceView(context).apply {
@@ -335,7 +352,7 @@ internal fun Picture(onSurface: OnSurface) {
             }
         },
         // Watching is not touching: the phone's screen stays on meanwhile.
-        Modifier.fillMaxSize().keepScreenOn(),
+        if (stayOn) Modifier.fillMaxSize().keepScreenOn() else Modifier.fillMaxSize(),
     )
 }
 
@@ -373,9 +390,12 @@ fun PreviewSettingsSheet(
     onDismiss: () -> Unit,
     scale: ScreenScale? = null,
     p1440: Boolean = false,
+    size: PcSizeUi = PcSizeUi(),
+    onSize: (PcSize?) -> Unit = {},
+    askSizes: () -> Unit = {},
     run: (Command) -> Unit = {},
 ) {
-    Sheet(onDismiss) { PreviewSettings(quality, metered, onQuality, scale, p1440, run) }
+    Sheet(onDismiss) { PreviewSettings(quality, metered, onQuality, scale, p1440, size, onSize, askSizes, run) }
 }
 
 @Composable
@@ -386,6 +406,10 @@ fun PreviewSettings(
     scale: ScreenScale? = null,
     /** The PC can send 1440 lines. */
     p1440: Boolean = false,
+    size: PcSizeUi = PcSizeUi(),
+    onSize: (PcSize?) -> Unit = {},
+    /** Once more, after the PC did not say. */
+    askSizes: () -> Unit = {},
     run: (Command) -> Unit = {},
 ) {
     val colors = LocalColors.current
@@ -416,6 +440,10 @@ fun PreviewSettings(
         if (metered) "These are your choices for mobile data." else "Mobile data keeps its own choices.",
         inter(12f, 450, 1.4f), Modifier.padding(top = 4.dp), colors.muted,
     )
+    if (size.can != null) {
+        heading("PC resolution")
+        PcResolution(size, onSize, askSizes)
+    }
     if (scale != null) {
         heading("Display scale on the PC")
         val back = scale.undo
@@ -443,8 +471,9 @@ fun PreviewSettings(
                     repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
+            // It is for the size the phone has set.
             Label(
-                "Windows suggests ${scale.recommended}%. It changes how large things look on the PC; " +
+                size.goesBack?.plus(" ").orEmpty() + "Windows suggests ${scale.recommended}%. It changes how large things look on the PC; " +
                     "some open apps look blurry until restarted.",
                 inter(12f, 450, 1.4f), color = colors.muted,
             )

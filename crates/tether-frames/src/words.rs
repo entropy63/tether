@@ -35,19 +35,20 @@ impl Words {
         Words::Broken,
     ];
 
-    pub fn text(self) -> &'static str {
+    /// For a phone. A new line where the picture has one.
+    fn text(self) -> &'static str {
         match self {
-            Words::Starting => "Starting the phone's camera...",
+            Words::Starting => "Connecting to your phone",
             Words::NotReachable => "Phone not reachable",
             Words::Tap => "Tap the notice on your phone",
-            Words::Off => "Camera is off on the phone",
-            Words::InUse => "The phone's camera is in use",
+            Words::Off => "Camera is off on your phone",
+            Words::InUse => "Your phone's camera is in use",
             Words::Reconnecting => "Reconnecting...",
-            Words::NotSetUp => "Turn on \"PC camera\" in Tether on your phone",
-            Words::OffHere => "The camera is off in Tether on this PC",
-            Words::TooHot => "The phone is too hot. The camera comes back when it is cooler",
-            Words::Failed => "The camera did not start. Open Tether on your phone",
-            Words::Black => "Check the camera switch on the phone",
+            Words::NotSetUp => "Turn on PC camera\nin Tether on your phone",
+            Words::OffHere => "Camera is off in Tether on this PC",
+            Words::TooHot => "Your phone is too hot.\nThe camera comes back when it is cooler",
+            Words::Failed => "The camera did not start.\nOpen Tether on your phone",
+            Words::Black => "Check the camera switch on your phone",
             Words::Broken => "This PC cannot show the video",
         }
     }
@@ -62,6 +63,24 @@ impl Words {
     }
 }
 
+/// Those words about the device that is the camera.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Say {
+    pub words: Words,
+    pub tablet: bool,
+}
+
+impl Say {
+    pub fn text(self) -> String {
+        let text = self.words.text();
+        if self.tablet {
+            text.replace("phone", "tablet").replace("Phone", "Tablet")
+        } else {
+            text.into()
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -71,8 +90,11 @@ mod tests {
         for (i, words) in Words::ALL.into_iter().enumerate() {
             assert_eq!(words.byte(), i as u8 + 1);
             assert_eq!(Words::from_byte(words.byte()), Some(words));
-            assert!(!words.text().is_empty());
+            let (phone, tablet) = (Say { words, tablet: false }.text(), Say { words, tablet: true }.text());
+            assert!(!phone.is_empty() && !tablet.to_lowercase().contains("phone"), "{tablet}");
         }
+        let say = Say { words: Words::NotReachable, tablet: true };
+        assert_eq!(say.text(), "Tablet not reachable");
         assert_eq!((Words::from_byte(0), Words::from_byte(Words::ALL.len() as u8 + 1)), (None, None));
     }
 }

@@ -8,6 +8,7 @@
 
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::Path;
+use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use tether_clip::{Capture, Content, Device, KeyProtector, Limits, Protector, Store, Tab};
@@ -38,9 +39,14 @@ fn pair(app_data: &Path, local: &Path, phone: &Path) -> Result<(), String> {
     write(&phone.join("phone.bin"), &identity.to_bytes())?;
     write(&phone.join("pc.txt"), pc.fingerprint().to_hex().as_bytes())?;
     std::fs::create_dir_all(app_data).map_err(say)?;
-    let record =
-        PairedPhone { fingerprint: identity.fingerprint(), name: "Test phone".into(), paired_at: now() / 1000 };
-    PhoneStore::load(app_data.join("phones.json")).add(record).map_err(say)
+    let record = PairedPhone {
+        fingerprint: identity.fingerprint(),
+        name: "Test phone".into(),
+        paired_at: now() / 1000,
+        own: None,
+        added_by: None,
+    };
+    PhoneStore::add(&Mutex::new(PhoneStore::load(app_data.join("phones.json"))), record).map_err(say)
 }
 
 struct Phone {

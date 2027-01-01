@@ -60,6 +60,7 @@
 .row:hover .btn,.row.focus .btn{background:var(--raise)}
 .btn:hover,.row .btn:hover{background:var(--sel)}
 .row.sel .btn{background:var(--card)}
+.row .btn:disabled{opacity:.42;background:var(--raise)}
 .btn.pin{display:none}
 .row:hover .btn.pin{display:flex}
 .n{width:22px;height:22px;border-radius:50%;background:var(--acc);color:var(--onacc);font-size:12px;font-weight:800;display:none;place-items:center;flex:none}

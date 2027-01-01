@@ -1,12 +1,9 @@
 package app.tether.phone.ui.screen
 
-import android.view.ViewGroup
-import android.view.WindowManager
 import android.view.accessibility.AccessibilityManager
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -40,7 +38,6 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -52,7 +49,6 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsPropertyKey
@@ -66,10 +62,6 @@ import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.window.DialogWindowProvider
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
 import app.tether.phone.R
 import app.tether.phone.input.InputEvent
 import app.tether.phone.input.TouchPhase
@@ -78,8 +70,10 @@ import app.tether.phone.screen.PcScreen
 import app.tether.phone.screen.ScreenPhase
 import app.tether.phone.ui.Choice
 import app.tether.phone.ui.Glyph
+import app.tether.phone.ui.Immersive
 import app.tether.phone.ui.Label
 import app.tether.phone.ui.TextUpTo
+import app.tether.phone.ui.keys.ADMIN_WINDOWS
 import app.tether.phone.ui.keys.TouchFeel
 import app.tether.phone.ui.keys.TypingField
 import app.tether.phone.ui.keys.fingers
@@ -99,7 +93,10 @@ class FullActions(
     val settings: () -> Unit = {},
     /** Show this one of the PC's screens. */
     val screen: (Int) -> Unit = {},
-    val fill: (Boolean) -> Unit = {},
+    /** Match phone, or Fit. */
+    val match: (Boolean) -> Unit = {},
+    /** The answer to the trial of the monitor in the phone's shape. */
+    val keepShape: (Boolean) -> Unit = {},
     val exit: () -> Unit = {},
     val feel: TouchFeel = TouchFeel(),
     /** The fingers left the touchpad. */
@@ -111,21 +108,21 @@ class FullActions(
 fun FullScreen(
     ui: PaneUi,
     touch: Boolean,
-    fill: Boolean,
+    match: MatchUi,
     onSurface: OnSurface,
     actions: FullActions,
     pointer: () -> Pair<Float, Float>? = { ui.screen.pointer },
+    whySize: WhySize? = null,
 ) {
     Dialog(actions.exit, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         Immersive()
-        FullScreenContent(ui, touch, onSurface, actions, fill = fill, pointer = pointer)
+        FullScreenContent(ui, touch, onSurface, actions, match = match, pointer = pointer, whySize = whySize)
     }
 }
 
 /**
  * The picture with the buttons at its side. With [touch] a finger on the picture is a
- * finger on the PC; without, the whole screen is a touchpad. With [fill] the picture
- * leaves no bars: it is slid after the [pointer], or by hand while [touch] is on.
+ * finger on the PC; without, the whole screen is a touchpad.
  */
 @Composable
 fun FullScreenContent(
@@ -134,8 +131,10 @@ fun FullScreenContent(
     onSurface: OnSurface,
     actions: FullActions,
     menuAtFirst: Boolean = false,
-    fill: Boolean = false,
+    match: MatchUi = MatchUi(),
     pointer: () -> Pair<Float, Float>? = { ui.screen.pointer },
+    /** The PC's screen did not take the size chosen for it. */
+    whySize: WhySize? = null,
 ) {
     val context = LocalContext.current
     var menu by remember { mutableStateOf(menuAtFirst) }
@@ -168,10 +167,6 @@ fun FullScreenContent(
         ui.shown != null && ui.shown.width > 0 && ui.shown.height > 0 -> ui.shown.width.toFloat() / ui.shown.height
         else -> 16f / 9f
     }
-    // Begins afresh with another screen or another choice. Not with another shape: that is
-    // a little different in each quality, as the PC sends even sizes only.
-    val slide = remember(ui.shown?.id, fill) { Slide() }
-    val seen = ui.screen.phase == ScreenPhase.Showing
     var room by remember { mutableStateOf(IntSize.Zero) }
 
     Box(Modifier.fillMaxSize().background(Color.Black).imePadding()) {
@@ -191,15 +186,11 @@ fun FullScreenContent(
             Modifier.fillMaxSize().testTag("full").then(pad).onSizeChanged { room = it },
         ) { pictures, constraints ->
             val view = IntSize(constraints.maxWidth, constraints.maxHeight)
-            val (width, height) = pictureSize(view.width.toFloat(), view.height.toFloat(), shape, fill)
+            val (width, height) = pictureSize(view.width.toFloat(), view.height.toFloat(), shape)
             val size = IntSize(width.roundToInt(), height.roundToInt())
             val picture = pictures.single().measure(Constraints.fixed(size.width, size.height))
-            // Only this last part runs again when the pointer moves. Not mirrored on phones
-            // that are read from right to left.
             layout(view.width, view.height) {
-                // By touch the picture stays: it would move away under the finger. Without
-                // fill all of it is in view, and it has nowhere to go.
-                picture.place(slide.place(view, size, pointer, follow = fill && !touch, seen))
+                picture.place((view.width - size.width) / 2, (view.height - size.height) / 2)
             }
         }
         words(ui.screen.phase)?.let { (message, again) ->
@@ -215,16 +206,19 @@ fun FullScreenContent(
                 TextUpTo { Label(message, inter(14f, 550, 1.4f), color = Color.White, align = TextAlign.Center) }
             }
         }
+        val low = Modifier.align(Alignment.BottomCenter).padding(EDGE)
+        if (match.trial != null) TrialCard(match.trial, actions.keepShape, low)
+        else if (!menu) WhyNote(match.why?.words ?: whySize?.words, low)
         // A touch beside the menu only closes it.
         if (menu) Box(Modifier.fillMaxSize().pointerInput(Unit) { awaitDown { menu = false } })
         Row(Modifier.align(Alignment.TopEnd).padding(EDGE), Arrangement.spacedBy(GAP)) {
-            if (menu) Menu(ui, touch, fill, actions) { menu = false }
+            if (menu) Menu(ui, touch, match, actions) { menu = false }
             SideButtons(
                 room = { room },
-                shape, fill,
+                shape,
                 // Without a picture there is nothing they are in the way of.
                 mayFade = !menu && words(ui.screen.phase) == null,
-                slide = if (fill && touch) slide::by else null,
+                shield = ui.adminWindows,
             ) { touched ->
                 SideButton(R.drawable.ic_more, "Options", menu, touched) { menu = !menu }
                 SideButton(R.drawable.ic_keyboard, "Keyboard", false, touched) {
@@ -248,33 +242,32 @@ internal val Faded = SemanticsPropertyKey<Boolean>("Faded")
 
 private const val FADES_AFTER_MS = 3_000L
 
+/** Under them, while administrator windows can be used. */
+private val SHIELD = 26.dp
+
 /** The side buttons: their size, between them, and from the edges of the phone. */
 private val SIDE = 48.dp
 private val GAP = 10.dp
 private val EDGE = 10.dp
 
 /**
- * The [buttons], and under them the handle that slides the picture, if [slide] is there to
- * be told. Where they lie on the picture they fade when they are not touched for a while.
+ * The [buttons]. Where they lie on the picture they fade when they are not touched for a while.
  */
 @Composable
 private fun SideButtons(
     room: () -> IntSize,
     shape: Float,
-    fill: Boolean,
     mayFade: Boolean,
-    slide: ((Offset) -> Unit)?,
+    /** Shown under them; a finger there is one on the picture. */
+    shield: Boolean,
     buttons: @Composable (touched: Modifier) -> Unit,
 ) {
     val density = LocalDensity.current
-    val covers by remember(shape, fill, density) {
+    val high = SIDE * 2 + GAP + if (shield) GAP + SHIELD else 0.dp
+    val covers by remember(shape, density, high) {
         derivedStateOf {
-            with(density) { onPicture(room().toSize(), shape, fill, (EDGE + SIDE).toPx(), (EDGE + SIDE * 2 + GAP).toPx()) }
+            with(density) { onPicture(room().toSize(), shape, (EDGE + SIDE).toPx(), (EDGE + high).toPx()) }
         }
-    }
-    // Above the phone's keyboard three are too many for one column.
-    val low by remember(density) {
-        derivedStateOf { with(density) { room().height in 1 until (EDGE * 2 + SIDE * 3 + GAP * 2).roundToPx() } }
     }
     /** How many fingers are on them. */
     var held by remember { mutableIntStateOf(0) }
@@ -282,18 +275,13 @@ private fun SideButtons(
     val touched = remember {
         Modifier.pointerInput(Unit) {
             var here = 0
-            try {
-                awaitPointerEventScope {
-                    while (true) {
-                        val now = awaitPointerEvent(PointerEventPass.Initial).changes.count { it.pressed }
-                        if (now > here) touches++
-                        held += now - here
-                        here = now
-                    }
+            awaitPointerEventScope {
+                while (true) {
+                    val now = awaitPointerEvent(PointerEventPass.Initial).changes.count { it.pressed }
+                    if (now > here) touches++
+                    held += now - here
+                    here = now
                 }
-            } finally {
-                // The button went from under them.
-                held -= here
             }
         }
     }
@@ -310,17 +298,19 @@ private fun SideButtons(
         }
     }
     val alpha by animateFloatAsState(if (faded) 0.4f else 1f, label = "side buttons")
-    Row(
+    Column(
         Modifier
             .testTag("side buttons")
             .semantics { this[Faded] = faded }
             .graphicsLayer { this.alpha = alpha },
         Arrangement.spacedBy(GAP),
+        Alignment.CenterHorizontally,
     ) {
-        if (slide != null && low) SlideHandle(touched, slide)
-        Column(verticalArrangement = Arrangement.spacedBy(GAP)) {
-            buttons(touched)
-            if (slide != null && !low) SlideHandle(touched, slide)
+        buttons(touched)
+        if (shield) {
+            Box(Modifier.size(SHIELD).clip(CircleShape).background(SHADE), Alignment.Center) {
+                Glyph(R.drawable.ic_shield, 15.dp, Color.White, ADMIN_WINDOWS)
+            }
         }
     }
 }
@@ -339,26 +329,6 @@ private fun screenReader(): Boolean {
     return on
 }
 
-/** What is dragged on it slides the picture, and never reaches the PC. */
-@Composable
-private fun SlideHandle(modifier: Modifier, slide: (Offset) -> Unit) {
-    val current by rememberUpdatedState(slide)
-    Box(
-        modifier
-            .size(SIDE)
-            .clip(RoundedCornerShape(14.dp))
-            .background(SHADE)
-            .semantics { contentDescription = "Slide the picture" }
-            .pointerInput(Unit) {
-                detectDragGestures { change, by ->
-                    change.consume()
-                    current(by)
-                }
-            },
-        Alignment.Center,
-    ) { Glyph(R.drawable.ic_move, 22.dp, Color.White) }
-}
-
 @Composable
 private fun SideButton(icon: Int, description: String, chosen: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val colors = LocalColors.current
@@ -374,7 +344,7 @@ private fun SideButton(icon: Int, description: String, chosen: Boolean, modifier
 }
 
 @Composable
-private fun Menu(ui: PaneUi, touch: Boolean, fill: Boolean, actions: FullActions, close: () -> Unit) {
+private fun Menu(ui: PaneUi, touch: Boolean, match: MatchUi, actions: FullActions, close: () -> Unit) {
     val colors = LocalColors.current
     TextUpTo {
         Column(
@@ -402,11 +372,7 @@ private fun Menu(ui: PaneUi, touch: Boolean, fill: Boolean, actions: FullActions
                 else "Slide to move the pointer. Tap to click.",
                 inter(12f, 450, 1.4f), color = colors.muted,
             )
-            Label("Picture", inter(12.5f, 650), color = colors.muted)
-            Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp)) {
-                Choice(!fill, { actions.fill(false) }, Modifier.weight(1f)) { Label("Fit", inter(13f, 700), lines = 1) }
-                Choice(fill, { actions.fill(true) }, Modifier.weight(1f)) { Label("Fill", inter(13f, 700), lines = 1) }
-            }
+            PictureChoice(match, actions.match)
             if (ui.screens.size > 1) {
                 Label("Screen", inter(12.5f, 650), color = colors.muted)
                 val rows = ui.screens.chunked(3)
@@ -498,25 +464,5 @@ private suspend fun PointerInputScope.touches(screen: PcScreen, send: (InputEven
         }
     } finally {
         down.values.forEach { send(it.copy(phase = TouchPhase.Up)) }
-    }
-}
-
-/** The status and navigation bars are away until swiped for. */
-@Composable
-private fun Immersive() {
-    val view = LocalView.current
-    DisposableEffect(view) {
-        (view.parent as? DialogWindowProvider)?.window?.let { window ->
-            window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-            window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-            window.attributes = window.attributes.apply {
-                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-            }
-            WindowCompat.getInsetsController(window, view).apply {
-                systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                hide(WindowInsetsCompat.Type.systemBars())
-            }
-        }
-        onDispose {}
     }
 }

@@ -39,6 +39,23 @@ object Native {
     /** Blocks. The PC's volume mixer once it differs from the list `seen`. */
     external fun mixerWait(handle: Long, secs: Int, seen: Long): String
 
+    /** Blocks. What the PC plays once it is not what `seen` stands for. See docs/song.md. */
+    external fun songWait(handle: Long, secs: Int, seen: Long): String
+
+    /** Its picture, a small JPEG; empty when the PC plays something else by now. */
+    external fun songPicture(handle: Long, id: String): ByteArray?
+
+    /** The picture of what the phone plays, once the PC has asked for it. */
+    external fun phonePicture(handle: Long, jpeg: ByteArray): String
+
+    /** A code for another device: a secret, and over with this connection. */
+    external fun invite(handle: Long): String
+
+    /** Blocks up to `secs` seconds, until a device has scanned that code or it is over. */
+    external fun inviteWait(handle: Long, secs: Int): String
+
+    external fun inviteAnswer(handle: Long, id: Long, allow: Boolean): String
+
     /** The apps of the PC's Start menu, or `null` when it is still the list `seen`. */
     external fun apps(handle: Long, seen: Long): String
 
@@ -51,11 +68,28 @@ object Native {
      */
     external fun screenStart(handle: Long, ask: String): String
 
+    /** The sizes a screen of the PC can be set to; [screen] below 0 is the main one. */
+    external fun screenSizes(handle: Long, screen: Int): String
+
     /** Blocks. One byte of kind and the body; empty once it is over (crates/tether-jni/src/screen.rs). */
     external fun screenNext(handle: Long): ByteArray?
 
     /** The video decoder needs a picture it can start from. */
     external fun screenKey(handle: Long)
+
+    /**
+     * Turns the connection into a controller for the PC's games. [ask] is `{}`, room for later; `ok` is `null`.
+     * After this the handle takes only [padSend], [close] and [cut].
+     */
+    external fun padStart(handle: Long, ask: String): String
+
+    /**
+     * The whole controller. Never waits for an answer. [keys] is `buttons shl 16 | lt shl 8 | rt` with XInput's
+     * bits, [sticks] is lx, ly, rx and ry of 16 bits each, lx on top. The answer: bits 0-7 the large motor, 8-15
+     * the small one, 16-23 unanswered messages, 24-47 the delay in microseconds, 48 not sent, 49 the PC is
+     * locked; below 0 it is over.
+     */
+    external fun padSend(handle: Long, keys: Int, sticks: Long): Long
 
     external fun close(handle: Long)
 

@@ -6,7 +6,7 @@
 use std::ffi::c_void;
 use std::sync::{Arc, Mutex};
 
-use tether_frames::is_pipe_suffix;
+use tether_frames::{is_pipe_suffix, Size};
 use windows::core::{implement, w, Error, IUnknown, Ref, Result, GUID, HRESULT};
 use windows::Win32::Foundation::{ERROR_SET_NOT_FOUND, E_INVALIDARG, S_OK};
 use windows::Win32::Media::KernelStreaming::{IKsControl, IKsControl_Impl, KSCAMERAPROFILE_Legacy, KSIDENTIFIER};
@@ -14,9 +14,9 @@ use windows::Win32::Media::MediaFoundation::*;
 use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
 
 use crate::activate::attributes;
-use crate::stream::{self, Core};
+use crate::stream::Core;
 use crate::used::Counted;
-use crate::{guard, lock, Safe, ATTR_OWNER, ATTR_PIPE};
+use crate::{guard, lock, Safe, ATTR_MOST, ATTR_OWNER, ATTR_PIPE};
 
 /// Where the pictures are.
 #[derive(Clone)]
@@ -96,8 +96,12 @@ impl Source {
     ///
     /// `given` is what Windows and Tether set on the object that makes it. Microsoft's page:
     /// all of it must be found at the source too.
-    pub fn make(settings: Option<Settings>, given: Option<&IMFAttributes>) -> Result<IMFMediaSource> {
-        let (core, stream, descriptor) = Core::new(settings)?;
+    pub fn make(
+        settings: Option<Settings>,
+        most: Option<Size>,
+        given: Option<&IMFAttributes>,
+    ) -> Result<IMFMediaSource> {
+        let (core, stream, descriptor) = Core::new(settings, most.unwrap_or(Size::P720))?;
         // SAFETY: plain calls that make objects of Media Foundation.
         let state = unsafe {
             let descriptor = MFCreatePresentationDescriptor(Some(&[Some(descriptor)]))?;
@@ -138,6 +142,7 @@ fn describe(given: Option<&IMFAttributes>) -> Result<IMFAttributes> {
             // Every app can read these here, and none needs them.
             store.DeleteItem(&ATTR_PIPE)?;
             store.DeleteItem(&ATTR_OWNER)?;
+            store.DeleteItem(&ATTR_MOST)?;
         }
         // Microsoft's own samples have it; the page only recommends it.
         if let Ok(profiles) = profiles() {
@@ -197,7 +202,7 @@ impl IMFMediaSource_Impl for Source_Impl {
                 return Err(MF_E_UNSUPPORTED_TIME_FORMAT.into());
             }
             // What the app chose; anything but our own formats is refused here.
-            let chosen = stream::chosen(given)?;
+            let chosen = state.core.chosen(given)?;
             // SAFETY: plain calls on Media Foundation's own objects.
             unsafe {
                 let now = PROPVARIANT::from(MFGetSystemTime());

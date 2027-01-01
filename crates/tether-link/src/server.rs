@@ -12,15 +12,19 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use rustls::{ServerConfig, ServerConnection, StreamOwned};
 use serde_json::Value;
 
+use crate::camera::{self, CameraCall, CameraChosen, CameraInfo, CameraNo, CameraReady, CameraSink, NoCamera};
 use crate::identity::{Fingerprint, Identity};
-use crate::pairing::{self, Claim, PairCode, Window};
-use crate::screen::{self, ScreenAsk, ScreenNo, ScreenSource};
+use crate::invite::{By, Door, ANSWER_TIME};
+use crate::pad::{self, PadSeat};
+use crate::pairing::{self, Claim, PairCode, CODE_LIFETIME};
+use crate::screen::{self, ScreenAsk, ScreenNo, ScreenSizes, ScreenSource};
+use crate::song::{is_picture_id, Parts, Picture, Pieces, Song, SongNow, MAX_SONG_WAIT_SECS};
 use crate::store::{clean_name, PairedPhone, PhoneStore};
 use crate::timed::Timed;
 use crate::types::{
-    fit_icons, is_app_id, AppIcon, AppList, Battery, Blocked, Command, CommandError, Envelope, InputEvent, MediaAction,
-    Mixer, PcInfo, PhoneMedia, Refusal, Request, Response, State, Stats, WakeTarget, MAX_AWAY, MAX_ICONS,
-    MAX_MIXER_WAIT_SECS, MAX_WAIT_SECS,
+    fit_icons, is_app_id, AppIcon, AppList, Battery, Blocked, Command, CommandError, Envelope, InputEvent, InviteEnd,
+    InviteNo, MediaAction, Mixer, PadAsk, PadNo, PcInfo, PhoneMedia, Refusal, Request, Response, State, Stats,
+    WakeTarget, MAX_AWAY, MAX_ICONS, MAX_INVITE_WAIT_SECS, MAX_MIXER_WAIT_SECS, MAX_WAIT_SECS,
 };
 use crate::{discovery, frame, tls, PROTOCOL};
 
@@ -28,6 +32,9 @@ use crate::{discovery, frame, tls, PROTOCOL};
 const FIRST_TIMEOUT: Duration = Duration::from_secs(10);
 /// A paired phone that says nothing for this long is dropped.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(90);
+/// The same for one that shows a code: it asks how that stands all the time, so one that
+/// does not has lost its network, and its code ends.
+const INVITE_IDLE: Duration = Duration::from_secs(8);
 /// Connections that have not proved they are a paired phone: in all, and from one
 /// address. Paired phones are counted apart, so strangers cannot take their place.
 const MAX_WAITING: usize = 24;
@@ -35,11 +42,39 @@ const MAX_WAITING_PER_ADDRESS: usize = 4;
 /// A phone holds separate connections for commands, input, waiting and transfers.
 const MAX_PER_PHONE: usize = 14;
 
+/// Runs a step while the phone cannot be removed. `false`: it is not paired any more, and the
+/// step did not run.
+pub type Paired<'a> = &'a dyn Fn(&mut dyn FnMut()) -> bool;
+
+/// What a phone waits for in [`Request::Wait`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WaitAsk {
+    /// The last call it rang for.
+    pub seen: u64,
+    pub paused: Option<bool>,
+    /// `None`: it does not speak of a camera.
+    pub camera: Option<CameraReady>,
+    /// It is not on the home network: its camera is not called.
+    pub away: bool,
+}
+
+/// What ended that wait; each `None` when it was something else, or nothing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Woken {
+    pub ring: Option<u64>,
+    pub paused: Option<bool>,
+    pub camera: Option<CameraCall>,
+}
+
 /// What the PC part of the app provides.
 pub trait Handler: Send + Sync + 'static {
     fn state(&self) -> State;
     /// `command` has already passed [`Command::is_valid`].
     fn run(&self, command: &Command) -> Result<(), CommandError>;
+    /// As [`Handler::run`], for one that asks which phone it was.
+    fn run_for(&self, _phone: Fingerprint, command: &Command) -> Result<(), CommandError> {
+        self.run(command)
+    }
     fn pc_name(&self) -> String;
     /// Network cards to wake, preferably the one the phone reached (`reached`).
     fn wake_targets(&self, reached: Ipv4Addr) -> Vec<WakeTarget>;
@@ -51,6 +86,19 @@ pub trait Handler: Send + Sync + 'static {
     /// shown the right code, may pair. Blocks until answered, at most about a
     /// minute. No default: forgetting it must not mean "yes".
     fn approve_pairing(&self, name: &str) -> bool;
+    /// The same. `becomes` is the name it gets on this PC where another device has `name`.
+    fn approve_pairing_as(&self, name: &str, _becomes: Option<&str>) -> bool {
+        self.approve_pairing(name)
+    }
+    /// Whether a paired phone may add another device: it shows the code, and the question goes
+    /// to it and never to [`Handler::approve_pairing_as`], nor the other way round.
+    fn may_invite(&self) -> bool {
+        false
+    }
+    /// The addresses of this PC on the home network, for that code.
+    fn invite_addresses(&self) -> Vec<Ipv4Addr> {
+        Vec::new()
+    }
     /// Answer a sync message from the paired phone `phone`. May block for up to a
     /// minute (long poll); each connection has its own thread. `None` means this
     /// PC does not sync.
@@ -94,12 +142,51 @@ pub trait Handler: Send + Sync + 'static {
     ) -> Option<(Option<u64>, Option<bool>)> {
         self.wait_ring(phone, seen, timeout).map(|ring| (ring, None))
     }
+    /// Block until there is something of all that the phone waits for, or `timeout` has
+    /// passed. `None`: this PC does not call phones. `gone` as for [`Handler::media_wait`]:
+    /// worth a look when a camera is wanted, not all the time.
+    fn wait_all(
+        &self,
+        phone: Fingerprint,
+        ask: &WaitAsk,
+        timeout: Duration,
+        _gone: &dyn Fn() -> bool,
+    ) -> Option<Woken> {
+        let (ring, paused) = match ask.paused {
+            Some(paused) => self.wait_ring_or_audio(phone, ask.seen, paused, timeout)?,
+            None => (self.wait_ring(phone, ask.seen, timeout)?, None),
+        };
+        Some(Woken { ring, paused, camera: None })
+    }
+    /// Take the video of this phone's camera for call `call`. Must answer within a few
+    /// seconds. Only one connection carries it: the newest.
+    fn camera(&self, _phone: Fingerprint, _call: u64) -> Result<(CameraInfo, Box<dyn CameraSink>), NoCamera> {
+        Err(NoCamera::Off)
+    }
+    /// The device that is the camera, if `phone` may hear of it:
+    /// [`camera::CameraPhones::chosen_for`].
+    fn camera_chosen(&self, _phone: Fingerprint) -> Option<Fingerprint> {
+        None
+    }
+    /// Whether `phone` would use its front camera: [`camera::CameraPhones::front`].
+    fn camera_front(&self, _phone: Fingerprint) -> Option<bool> {
+        None
+    }
+    /// The person chose that on the phone: [`camera::CameraPhones::use_side`].
+    fn camera_side(&self, _phone: Fingerprint, _front: bool) {}
+    /// The phone sends no video for call `call`.
+    fn camera_no(&self, _phone: Fingerprint, _call: u64, _why: CameraNo) {}
     /// The phone's media sound changed. `false`: this PC does not show it.
     fn media_report(&self, _phone: Fingerprint, _media: PhoneMedia) -> bool {
         false
     }
     /// The battery as last reported; `None` from an older phone app.
     fn battery(&self, _phone: Fingerprint, _battery: Option<Battery>) {}
+    /// What the phone plays, made fit to show; `None` when that is nothing, when the person
+    /// does not let it tell, and from an older phone app. Comes with every report.
+    fn phone_song(&self, _phone: Fingerprint, _song: Option<Song>) {}
+    /// The picture that was asked for with [`MediaAction::SongPicture`].
+    fn phone_picture(&self, _phone: Fingerprint, _picture: Picture) {}
     /// Block until there is something for the phone's media to do, or `timeout`
     /// has passed (then the list is empty). `None`: this PC does not control it.
     /// `gone` says that the phone has closed the connection; ask it now and then.
@@ -123,6 +210,22 @@ pub trait Handler: Send + Sync + 'static {
     ) -> Option<Option<Mixer>> {
         None
     }
+    /// Block until the PC plays something other than what `seen` stands for, or `timeout`
+    /// has passed (then `Some(None)`). The outer `None`: this PC does not tell.
+    /// `gone` as for [`Handler::media_wait`].
+    fn song_wait(
+        &self,
+        _phone: Fingerprint,
+        _seen: u64,
+        _timeout: Duration,
+        _gone: &dyn Fn() -> bool,
+    ) -> Option<Option<SongNow>> {
+        None
+    }
+    /// The picture `id`, if the PC still has it.
+    fn song_picture(&self, _phone: Fingerprint, _id: &str) -> Option<Picture> {
+        None
+    }
     /// The PC's apps; `Some(None)` when that is still the list `seen`. Must answer
     /// within a few seconds. The outer `None`: this phone may not open apps. The link
     /// makes the list fit.
@@ -134,11 +237,31 @@ pub trait Handler: Send + Sync + 'static {
     fn app_icons(&self, _phone: Fingerprint, _ids: &[String]) -> Option<Vec<AppIcon>> {
         None
     }
-    /// A phone paired, connected or left.
     /// Start showing the screen to this phone.
     fn screen(&self, _phone: Fingerprint, _ask: &ScreenAsk) -> Result<Box<dyn ScreenSource>, ScreenNo> {
         Err(ScreenNo::Unavailable)
     }
+    /// The sizes a screen can be given, at most [`screen::MAX_SIZES`]. Must answer within a few
+    /// seconds. `None`: this phone may not change them, or the PC cannot.
+    fn screen_sizes(&self, _phone: Fingerprint, _screen: Option<u32>) -> Option<ScreenSizes> {
+        None
+    }
+    /// Make this phone the controller for games, on its connection `connection` (a later
+    /// one has a higher number). This may take a few seconds. The phone can be removed
+    /// meanwhile, so whatever gives it something runs through `paired`.
+    fn pad(
+        &self,
+        _phone: Fingerprint,
+        _connection: u64,
+        _ask: &PadAsk,
+        _paired: Paired,
+    ) -> Result<Box<dyn PadSeat>, PadNo> {
+        Err(PadNo::Failed)
+    }
+    /// A phone was removed, and nothing more is taken from it: let go of all it holds. Its
+    /// connections may take a while to notice, and so may the disk.
+    fn phone_removed(&self, _phone: Fingerprint) {}
+    /// A phone paired, connected or left.
     fn phones_changed(&self) {}
 }
 
@@ -166,6 +289,21 @@ impl Drop for InputUse<'_> {
     fn drop(&mut self) {
         if let Some(phone) = self.phone {
             self.handler.input_ended(phone, self.connection);
+        }
+    }
+}
+
+/// Ends the code that a connection was given, and its question, however the connection ends.
+struct Invited<'a> {
+    door: &'a Door,
+    connection: u64,
+    any: bool,
+}
+
+impl Drop for Invited<'_> {
+    fn drop(&mut self) {
+        if self.any {
+            self.door.ended(self.connection);
         }
     }
 }
@@ -209,12 +347,16 @@ fn victim(waiting: &[(u64, IpAddr)], from: IpAddr) -> Option<u64> {
     None
 }
 
+/// Connections are counted for as long as Tether runs, not from the start of a listener:
+/// the handler goes by which of two is the newer one.
+static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+
 struct Shared {
     handler: Arc<dyn Handler>,
     store: Arc<Mutex<PhoneStore>>,
-    window: Mutex<Window>,
+    door: Door,
+    port: u16,
     live: Mutex<Vec<Live>>,
-    next_id: AtomicU64,
     input_gate: RwLock<()>,
     stop: AtomicBool,
     pc: Fingerprint,
@@ -248,9 +390,9 @@ impl Server {
         let shared = Arc::new(Shared {
             handler,
             store,
-            window: Mutex::new(Window::default()),
+            door: Door::default(),
+            port,
             live: Mutex::new(Vec::new()),
-            next_id: AtomicU64::new(1),
             input_gate: RwLock::new(()),
             stop: AtomicBool::new(false),
             pc: identity.fingerprint(),
@@ -286,21 +428,22 @@ impl Server {
     }
 
     /// Start accepting one new phone, and return what the QR code must say.
-    /// An earlier code stops working.
+    /// An earlier code stops working, also one that a phone shows, and its question ends.
     pub fn open_pairing(&self, addresses: Vec<Ipv4Addr>) -> Result<PairCode, String> {
-        let secret = pairing::new_secret()?;
-        lock(&self.shared.window).open(secret.clone(), Instant::now());
+        let code = code(&self.shared, addresses)?;
+        self.shared.door.open_at_pc(code.secret.clone(), Instant::now());
         log::info!("link: pairing code shown");
-        Ok(PairCode { pc: self.shared.pc, secret, port: self.port, addresses, pc_name: self.shared.handler.pc_name() })
+        Ok(code)
     }
 
+    /// The code of [`Server::open_pairing`] ends. One that a phone shows does not.
     pub fn close_pairing(&self) {
-        lock(&self.shared.window).close();
+        self.shared.door.close_at_pc();
     }
 
-    /// Seconds the shown code still works.
+    /// Seconds that code still works.
     pub fn pairing_remaining(&self) -> Option<u64> {
-        lock(&self.shared.window).remaining(Instant::now())
+        self.shared.door.remaining_at_pc(Instant::now())
     }
 
     pub fn is_connected(&self, phone: Fingerprint) -> bool {
@@ -309,21 +452,27 @@ impl Server {
 
     /// Forget a phone and cut its connections at once.
     pub fn remove_phone(&self, phone: Fingerprint) -> io::Result<bool> {
-        let removed = lock(&self.shared.store).remove(phone);
+        let known = lock(&self.shared.store).forget(phone);
+        self.shared.door.removed(phone);
         // Wait out any input that was checked before the phone was removed.
         drop(self.shared.input_gate.write().unwrap_or_else(|p| p.into_inner()));
         for live in lock(&self.shared.live).iter().filter(|l| l.phone == Some(phone)) {
             let _ = live.stream.shutdown(Shutdown::Both);
         }
+        if known {
+            self.shared.handler.phone_removed(phone);
+        }
+        // It is out by now, however long the disk takes.
+        let saved = if known { PhoneStore::save(&self.shared.store) } else { Ok(()) };
         self.shared.handler.phones_changed();
-        removed
+        saved.map(|()| known)
     }
 }
 
 impl Drop for Server {
     fn drop(&mut self) {
         self.shared.stop.store(true, Ordering::SeqCst);
-        lock(&self.shared.window).close();
+        self.shared.door.shut();
         for live in lock(&self.shared.live).iter() {
             let _ = live.stream.shutdown(Shutdown::Both);
         }
@@ -375,7 +524,7 @@ fn accept_loop(listener: TcpListener, config: Arc<ServerConfig>, shared: Arc<Sha
             log::warn!("link: refused a caller from outside the home network");
             continue;
         }
-        let id = shared.next_id.fetch_add(1, Ordering::SeqCst);
+        let id = NEXT_ID.fetch_add(1, Ordering::SeqCst);
         {
             let mut live = lock(&shared.live);
             let waiting: Vec<(u64, IpAddr)> =
@@ -438,6 +587,8 @@ fn serve(stream: TcpStream, config: Arc<ServerConfig>, shared: &Shared, id: u64)
     let mut last_seq = 0u64;
     let mut admitted = false;
     let mut input = InputUse { handler: shared.handler.as_ref(), phone: None, connection: id };
+    let mut coming = Parts::default();
+    let mut invited = Invited { door: &shared.door, connection: id, any: false };
     loop {
         let message: Envelope<Request> = frame::read(&mut tls)?;
         if message.seq <= last_seq {
@@ -450,7 +601,11 @@ fn serve(stream: TcpStream, config: Arc<ServerConfig>, shared: &Shared, id: u64)
         let response = match message.body {
             Request::Pair { secret, name } => {
                 // A new phone pairs at home only.
-                let result = if away { Err(Refusal::CodeExpired) } else { pair(shared, id, phone, &secret, &name) };
+                let result = if away {
+                    Err(Refusal::CodeExpired)
+                } else {
+                    pair(shared, id, phone, &secret, &name, &|| tls.sock.gone())
+                };
                 // The person may have taken a while to answer.
                 tls.sock.within(FIRST_TIMEOUT);
                 match result {
@@ -470,8 +625,8 @@ fn serve(stream: TcpStream, config: Arc<ServerConfig>, shared: &Shared, id: u64)
                 }
                 match body {
                     Request::Hello => Response::Info { info: info(shared, reached) },
-                    Request::GetState => Response::State { state: state_for(shared, phone) },
-                    Request::Run { command } => run(shared, phone, &command),
+                    Request::GetState => Response::State { state: state_for(shared, phone, away) },
+                    Request::Run { command } => run(shared, phone, &command, away),
                     Request::Input { events } => {
                         // Held while the input happens, so that "Remove" at the PC
                         // returns only when nothing more of this phone can follow.
@@ -505,26 +660,68 @@ fn serve(stream: TcpStream, config: Arc<ServerConfig>, shared: &Shared, id: u64)
                             Err(why) => Response::NoScreen { why },
                         }
                     }
+                    Request::Pad { ask } => {
+                        // As for input: once "Remove" at the PC has returned, nothing of
+                        // this phone can follow.
+                        let paired = |step: &mut dyn FnMut()| {
+                            let _gate = shared.input_gate.read().unwrap_or_else(|p| p.into_inner());
+                            let paired = lock(&shared.store).is_paired(phone);
+                            if paired {
+                                step();
+                            }
+                            paired
+                        };
+                        let seat = paired(&mut || ()).then(|| shared.handler.pad(phone, id, &ask, &paired));
+                        match seat {
+                            Some(Ok(seat)) => {
+                                reply(&mut tls, message.seq, Response::Pad)?;
+                                return pad::serve(&mut tls, seat, &|step| {
+                                    let mut done = Err(PadNo::NotAllowed);
+                                    paired(&mut || done = step());
+                                    done
+                                });
+                            }
+                            Some(Err(why)) if paired(&mut || ()) => Response::NoPad { why },
+                            _ => Response::Refused { why: Refusal::NotPaired },
+                        }
+                    }
                     Request::Stats => match shared.handler.stats() {
                         Some(stats) => Response::Stats { stats },
                         None => Response::Refused { why: Refusal::Command(CommandError::Unavailable) },
                     },
-                    Request::Wait { secs, seen, paused } => {
+                    Request::Wait { secs, seen, paused, camera } => {
                         let timeout = Duration::from_secs(u64::from(secs.min(MAX_WAIT_SECS)));
-                        let answer = match paused {
-                            Some(paused) => shared.handler.wait_ring_or_audio(phone, seen, paused, timeout),
-                            None => shared.handler.wait_ring(phone, seen, timeout).map(|ring| (ring, None)),
-                        };
-                        match answer {
-                            Some((ring, paused)) => Response::Wait { ring, paused },
+                        let camera = camera.map(|c| CameraReady { lenses: camera::clean(c.lenses), ..c });
+                        let ask = WaitAsk { seen, paused, camera, away };
+                        match shared.handler.wait_all(phone, &ask, timeout, &|| tls.sock.gone()) {
+                            Some(Woken { ring, paused, camera }) => {
+                                Response::Wait { ring, paused, camera: camera.filter(|_| may_call(&ask)) }
+                            }
                             None => Response::Refused { why: Refusal::Command(CommandError::Unavailable) },
                         }
                     }
-                    Request::MediaReport { media, battery } => {
+                    Request::Camera { call } => match camera_for(shared, phone, call, away) {
+                        Ok((info, mut sink)) => {
+                            reply(&mut tls, message.seq, Response::Camera { info })?;
+                            // Taken off the list ("Remove"), the socket is shut and this ends.
+                            return camera::serve(&mut tls, sink.as_mut(), &|| shared.stop.load(Ordering::SeqCst));
+                        }
+                        Err(why) => Response::NoCamera { why },
+                    },
+                    Request::CameraSide { front } => {
+                        shared.handler.camera_side(phone, front);
+                        Response::State { state: state_for(shared, phone, away) }
+                    }
+                    Request::CameraNo { call, why } => {
+                        shared.handler.camera_no(phone, call, why);
+                        Response::Noted
+                    }
+                    Request::MediaReport { media, battery, song } => {
                         shared.handler.battery(phone, battery.filter(|b| b.percent <= 100));
                         if media.volume > 100 {
                             Response::Refused { why: Refusal::Command(CommandError::Invalid) }
                         } else if shared.handler.media_report(phone, media) {
+                            shared.handler.phone_song(phone, song.and_then(Song::clean));
                             Response::Media { actions: Vec::new() }
                         } else {
                             Response::Refused { why: Refusal::Command(CommandError::Unavailable) }
@@ -544,6 +741,26 @@ fn serve(stream: TcpStream, config: Arc<ServerConfig>, shared: &Shared, id: u64)
                             None => Response::Refused { why: Refusal::Command(CommandError::Unavailable) },
                         }
                     }
+                    Request::PhonePicture { part } => match coming.add(&part) {
+                        Pieces::Bad => Response::Refused { why: Refusal::Command(CommandError::Invalid) },
+                        now => {
+                            if let Pieces::Whole(picture) = now {
+                                shared.handler.phone_picture(phone, picture);
+                            }
+                            Response::Media { actions: Vec::new() }
+                        }
+                    },
+                    Request::SongWait { secs, seen } => {
+                        let timeout = Duration::from_secs(u64::from(secs.min(MAX_SONG_WAIT_SECS)));
+                        match shared.handler.song_wait(phone, seen, timeout, &|| tls.sock.gone()) {
+                            Some(now) => Response::Song { now },
+                            None => Response::Refused { why: Refusal::Command(CommandError::Unavailable) },
+                        }
+                    }
+                    Request::SongPicture { id, from } => {
+                        let picture = is_picture_id(&id).then(|| shared.handler.song_picture(phone, &id)).flatten();
+                        Response::SongPicture { part: picture.and_then(|p| p.part(from)) }
+                    }
                     Request::Apps { seen } => match shared.handler.apps(phone, seen) {
                         Some(mut list) => {
                             if let Some(list) = &mut list {
@@ -562,6 +779,25 @@ fn serve(stream: TcpStream, config: Arc<ServerConfig>, shared: &Shared, id: u64)
                                 None => Response::Refused { why: Refusal::Command(CommandError::Unavailable) },
                             }
                         }
+                    }
+                    Request::ScreenSizes { screen } => match shared.handler.screen_sizes(phone, screen) {
+                        Some(list) => Response::ScreenSizes { list },
+                        None => Response::Refused { why: Refusal::Command(CommandError::Unavailable) },
+                    },
+                    Request::Invite => match invite(shared, id, phone, away) {
+                        Ok(code) => {
+                            invited.any = true;
+                            tls.sock.relax(INVITE_IDLE)?;
+                            Response::Invite { code: code.to_text(), secs: CODE_LIFETIME.as_secs() }
+                        }
+                        Err(why) => Response::NoInvite { why },
+                    },
+                    Request::InviteWait { secs } => {
+                        let timeout = Duration::from_secs(u64::from(secs.min(MAX_INVITE_WAIT_SECS)));
+                        Response::InviteNow { now: shared.door.wait(id, timeout, &|| tls.sock.gone()) }
+                    }
+                    Request::InviteAnswer { id: question, allow } => {
+                        Response::InviteNow { now: shared.door.answer(id, question, allow) }
                     }
                     Request::Sync { body } => match shared.handler.sync(phone, body) {
                         Some(body) => Response::Sync { body },
@@ -611,16 +847,43 @@ fn admit(shared: &Shared, id: u64, phone: Fingerprint, sock: &mut Timed) -> io::
     Ok(())
 }
 
-fn state_for(shared: &Shared, phone: Fingerprint) -> State {
-    State { ring: shared.handler.ringing(phone), ..shared.handler.state() }
+fn state_for(shared: &Shared, phone: Fingerprint, away: bool) -> State {
+    let invite = shared.handler.may_invite().then_some(!away);
+    let camera_chosen = shared.handler.camera_chosen(phone).and_then(|chosen| {
+        let name = lock(&shared.store).phones().iter().find(|p| p.fingerprint == chosen)?.name.clone();
+        Some(CameraChosen { here: chosen == phone, name })
+    });
+    let camera_front = shared.handler.camera_front(phone);
+    State { ring: shared.handler.ringing(phone), invite, camera_chosen, camera_front, ..shared.handler.state() }
 }
 
-fn run(shared: &Shared, phone: Fingerprint, command: &Command) -> Response {
-    let result = if command.is_valid() { shared.handler.run(command) } else { Err(CommandError::Invalid) };
+/// Whether the camera of the phone that waits like this may be called, whatever the handler says.
+fn may_call(ask: &WaitAsk) -> bool {
+    !ask.away && ask.camera.as_ref().is_some_and(|ready| ready.on)
+}
+
+/// Where the video of `phone` for call `call` goes.
+fn camera_for(
+    shared: &Shared,
+    phone: Fingerprint,
+    call: u64,
+    away: bool,
+) -> Result<(CameraInfo, Box<dyn CameraSink>), NoCamera> {
+    if away {
+        return Err(NoCamera::Home);
+    }
+    if call == 0 {
+        return Err(NoCamera::Gone);
+    }
+    shared.handler.camera(phone, call)
+}
+
+fn run(shared: &Shared, phone: Fingerprint, command: &Command, away: bool) -> Response {
+    let result = if command.is_valid() { shared.handler.run_for(phone, command) } else { Err(CommandError::Invalid) };
     match result {
         Ok(()) => {
             log::info!("link: did {}", name_of(command));
-            Response::State { state: state_for(shared, phone) }
+            Response::State { state: state_for(shared, phone, away) }
         }
         Err(e) => {
             log::warn!("link: could not do {}: {e:?}", name_of(command));
@@ -642,11 +905,13 @@ fn name_of(command: &Command) -> &'static str {
         Command::SetMuted { .. } => "mute",
         Command::PlayPause => "play/pause",
         Command::NextTrack => "next track",
+        Command::PreviousTrack => "previous track",
         Command::SetOutput { .. } => "sound output",
         Command::SetProjection { .. } => "projection",
         Command::SetLights { .. } => "lights",
         Command::SetScale { .. } => "display scale",
         Command::KeepScale => "keep display scale",
+        Command::KeepShape { .. } => "keep monitor shape",
         Command::SetTvMode { .. } => "TV mode",
         Command::SetTvSettings { .. } => "TV mode settings",
         Command::SetPhoneAudioPaused { .. } => "phone audio",
@@ -664,37 +929,104 @@ fn info(shared: &Shared, reached: Ipv4Addr) -> PcInfo {
     PcInfo { protocol: PROTOCOL, pc_name: shared.handler.pc_name(), wake: shared.handler.wake_targets(reached), away }
 }
 
-fn pair(shared: &Shared, id: u64, phone: Fingerprint, secret: &str, name: &str) -> Result<(), Refusal> {
-    // Bound first, so the lock is not held while the person decides.
-    let claim = lock(&shared.window).claim(secret, Instant::now());
-    match claim {
-        Claim::Accepted => {}
+/// What a QR code says, with a new secret in it. It does not work yet.
+fn code(shared: &Shared, addresses: Vec<Ipv4Addr>) -> Result<PairCode, String> {
+    let secret = pairing::new_secret()?;
+    Ok(PairCode { pc: shared.pc, secret, port: shared.port, addresses, pc_name: shared.handler.pc_name() })
+}
+
+/// A code for `phone`, which is paired, to show to another device.
+fn invite(shared: &Shared, id: u64, phone: Fingerprint, away: bool) -> Result<PairCode, InviteNo> {
+    if !shared.handler.may_invite() {
+        return Err(InviteNo::Unavailable);
+    }
+    // A stolen phone must be brought home first, and the new device pairs there only.
+    if away {
+        return Err(InviteNo::Away);
+    }
+    if lock(&shared.store).is_full() {
+        return Err(InviteNo::Full);
+    }
+    let addresses = shared.handler.invite_addresses();
+    if addresses.is_empty() {
+        return Err(InviteNo::Unavailable);
+    }
+    let code = code(shared, addresses).map_err(|_| InviteNo::Unavailable)?;
+    shared.door.open_for(phone, id, code.secret.clone(), Instant::now())?;
+    log::info!("link: a paired phone shows a pairing code");
+    Ok(code)
+}
+
+fn pair(
+    shared: &Shared,
+    id: u64,
+    phone: Fingerprint,
+    secret: &str,
+    name: &str,
+    gone: &dyn Fn() -> bool,
+) -> Result<(), Refusal> {
+    let (by, _at_pc) = shared.door.claim(secret, Instant::now()).map_err(|no| match no {
         Claim::Wrong => {
             log::warn!("link: wrong pairing secret");
-            return Err(Refusal::BadCode);
+            Refusal::BadCode
         }
-        Claim::Expired => return Err(Refusal::CodeExpired),
-    }
+        _ => Refusal::CodeExpired,
+    })?;
+    let settle = |became| {
+        if let By::Phone { code, .. } = by {
+            shared.door.settle(code, became);
+        }
+    };
     let name = clean_name(name);
+    if lock(&shared.store).is_full_for(phone) {
+        log::warn!("link: no room for another device");
+        settle(Err(InviteEnd::Full));
+        return Err(Refusal::Declined);
+    }
     let asking = |yes: bool| {
         if let Some(l) = lock(&shared.live).iter_mut().find(|l| l.id == id) {
             l.asking = yes;
         }
     };
     asking(true);
-    let allowed = shared.handler.approve_pairing(&name);
+    let becomes = lock(&shared.store).becomes(phone, &name);
+    // Whoever showed the code is asked, and nobody else.
+    let allowed = match by {
+        By::Pc => shared.handler.approve_pairing_as(&name, becomes.as_deref()),
+        By::Phone { code, .. } => shared.door.ask(code, &name, becomes.as_deref(), ANSWER_TIME, gone),
+    };
     asking(false);
     if !allowed || shared.stop.load(Ordering::SeqCst) {
-        log::info!("link: pairing was not allowed at the PC");
+        log::info!("link: pairing was not allowed {}", if by == By::Pc { "at the PC" } else { "on the phone" });
+        settle(Err(InviteEnd::Declined));
         return Err(Refusal::Declined);
     }
+    let added_by = match by {
+        By::Pc => None,
+        By::Phone { phone: by, .. } => {
+            let adder = lock(&shared.store).adder(by);
+            if adder.is_none() {
+                log::warn!("link: the phone that let another in was removed");
+                settle(Err(InviteEnd::Failed));
+                return Err(Refusal::Declined);
+            }
+            adder
+        }
+    };
     let paired_at = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-    let entry = PairedPhone { fingerprint: phone, name, paired_at };
-    lock(&shared.store).add(entry).map_err(|e| {
+    let entry = PairedPhone { fingerprint: phone, name: name.clone(), paired_at, own: None, added_by };
+    PhoneStore::add(&shared.store, entry).map_err(|e| {
         log::error!("link: pairing not saved: {}", e.kind());
+        settle(Err(InviteEnd::Failed));
         Refusal::Command(CommandError::Failed)
     })?;
-    log::info!("link: a phone was paired");
+    let shown = lock(&shared.store).phones().iter().find(|p| p.fingerprint == phone).map(|p| p.name.clone());
+    settle(Ok(shown.unwrap_or(name)));
+    log::info!("link: a phone was paired{}", if by == By::Pc { "" } else { " with a paired phone" });
+    if by != By::Pc {
+        // Nobody at the PC was there for it: its list shows it at once, connected or not.
+        shared.handler.phones_changed();
+    }
     Ok(())
 }
 
@@ -715,6 +1047,129 @@ mod tests {
         assert!(!over_tailscale(ip("100.64.1.2"), ip("192.168.1.10"), &ours));
         assert!(!over_tailscale(ip("100.64.1.2"), ip("100.101.102.103"), &[]));
         assert!(!over_tailscale(ip("8.8.8.8"), ip("100.101.102.103"), &ours));
+    }
+
+    struct Pc;
+
+    impl Handler for Pc {
+        fn state(&self) -> State {
+            State::default()
+        }
+        fn run(&self, _: &Command) -> Result<(), CommandError> {
+            Ok(())
+        }
+        fn pc_name(&self) -> String {
+            "My-PC".into()
+        }
+        fn wake_targets(&self, _: Ipv4Addr) -> Vec<WakeTarget> {
+            Vec::new()
+        }
+        fn approve_pairing(&self, _: &str) -> bool {
+            false
+        }
+        fn may_invite(&self) -> bool {
+            true
+        }
+        fn invite_addresses(&self) -> Vec<Ipv4Addr> {
+            vec![Ipv4Addr::new(192, 168, 1, 10)]
+        }
+    }
+
+    /// What is worked out for a connection over Tailscale, which a test cannot make.
+    #[test]
+    fn a_phone_that_is_not_at_home_gets_no_code() {
+        let dir = tempfile::tempdir().unwrap();
+        let phone = Fingerprint([1; 32]);
+        let shared = Shared {
+            handler: Arc::new(Pc),
+            store: Arc::new(Mutex::new(PhoneStore::load(dir.path().join("phones.json")))),
+            door: Door::default(),
+            port: 5,
+            live: Mutex::default(),
+            input_gate: RwLock::new(()),
+            stop: AtomicBool::new(false),
+            pc: Fingerprint([9; 32]),
+        };
+        assert_eq!(state_for(&shared, phone, true).invite, Some(false));
+        assert_eq!(invite(&shared, 1, phone, true).unwrap_err(), InviteNo::Away);
+        // Nothing was opened, and it does not count as one of its codes.
+        assert_eq!(shared.door.wait(1, Duration::ZERO, &|| false), over_by(InviteEnd::Replaced));
+        assert_eq!(state_for(&shared, phone, false).invite, Some(true));
+        for _ in 0..5 {
+            let code = invite(&shared, 1, phone, false).unwrap();
+            assert_eq!((code.port, code.addresses, code.pc_name.as_str()), (5, Pc.invite_addresses(), "My-PC"));
+        }
+        // And this is what tells the two apart.
+        let ip = |a: &str| a.parse::<IpAddr>().unwrap();
+        assert!(discovery::is_local(ip("192.168.1.20")) && !discovery::is_local(ip("100.64.1.2")));
+    }
+
+    /// The same for the camera: the address of the caller cannot be made up in a test.
+    #[test]
+    fn the_camera_is_for_home() {
+        struct Nothing;
+        impl CameraSink for Nothing {
+            fn take(&mut self, _: camera::Packet) -> bool {
+                true
+            }
+            fn say(&mut self) -> Option<Vec<u8>> {
+                None
+            }
+        }
+        struct Takes;
+        impl Handler for Takes {
+            fn state(&self) -> State {
+                State::default()
+            }
+            fn run(&self, _: &Command) -> Result<(), CommandError> {
+                Ok(())
+            }
+            fn pc_name(&self) -> String {
+                "My-PC".into()
+            }
+            fn wake_targets(&self, _: Ipv4Addr) -> Vec<WakeTarget> {
+                Vec::new()
+            }
+            fn approve_pairing(&self, _: &str) -> bool {
+                false
+            }
+            fn camera(&self, _: Fingerprint, _: u64) -> Result<(CameraInfo, Box<dyn CameraSink>), NoCamera> {
+                Ok((CameraInfo::new(camera::LensId::new("0").unwrap(), 720), Box::new(Nothing)))
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let shared = |handler: Arc<dyn Handler>| Shared {
+            handler,
+            store: Arc::new(Mutex::new(PhoneStore::load(dir.path().join("phones.json")))),
+            door: Door::default(),
+            port: 5,
+            live: Mutex::default(),
+            input_gate: RwLock::new(()),
+            stop: AtomicBool::new(false),
+            pc: Fingerprint([9; 32]),
+        };
+        let phone = Fingerprint([1; 32]);
+        let takes = shared(Arc::new(Takes));
+        assert_eq!(camera_for(&takes, phone, 7, true).err(), Some(NoCamera::Home));
+        assert_eq!(camera_for(&takes, phone, 0, false).err(), Some(NoCamera::Gone));
+        assert!(camera_for(&takes, phone, 7, false).is_ok());
+        // A PC that has no camera says so.
+        assert_eq!(camera_for(&shared(Arc::new(Pc)), phone, 7, false).err(), Some(NoCamera::Off));
+
+        // And nobody away is called, nor with the switch off, nor an older phone.
+        let ask = |on, away| WaitAsk {
+            seen: 0,
+            paused: None,
+            camera: Some(CameraReady { on, ..CameraReady::default() }),
+            away,
+        };
+        assert!(may_call(&ask(true, false)));
+        assert!(!may_call(&ask(true, true)) && !may_call(&ask(false, false)));
+        assert!(!may_call(&WaitAsk { camera: None, ..ask(true, false) }));
+    }
+
+    fn over_by(why: InviteEnd) -> crate::types::InviteNow {
+        crate::types::InviteNow::Over { why }
     }
 
     #[test]

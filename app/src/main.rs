@@ -1,6 +1,10 @@
 // No console window in release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[cfg(windows)]
+mod camera;
+#[cfg(windows)]
+mod claude;
 mod clip_commands;
 mod commands;
 mod history;
@@ -8,6 +12,8 @@ mod phones;
 mod popup;
 mod reading;
 mod screen;
+mod shape;
+mod stats;
 mod sync;
 mod theme;
 mod tray;
@@ -79,6 +85,10 @@ impl App {
         }
         if old.clipboard.sync != new.clipboard.sync {
             sync::set_on(app, new.clipboard.sync);
+        }
+        #[cfg(windows)]
+        if old.claude != new.claude {
+            claude::apply(app);
         }
         if old.theme != new.theme {
             theme::apply(app);
@@ -154,6 +164,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     theme::start(&handle, settings.theme);
     let audio_settings = settings.audio.clone();
     let start_with_windows = settings.start_with_windows;
+    let match_shape = settings.match_shape;
     let needs_phone = settings.audio.phone.is_none();
     let clipboard_settings = settings.clipboard.clone();
     app.manage(App {
@@ -175,7 +186,12 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     // Without a Downloads folder, next to the history.
     let downloads = app.path().download_dir().or_else(|_| app.path().app_local_data_dir())?;
     sync::start(&handle, downloads.join("Tether"), clipboard_settings.sync);
+    // Before a phone can ask for anything.
+    shape::start(&handle, &app.path().app_local_data_dir()?, match_shape);
     phones::start(&handle, &app.path().app_data_dir()?, &app.path().app_local_data_dir()?);
+    // Last: what Claude may ask for is all there now.
+    #[cfg(windows)]
+    claude::start(&handle);
 
     // Started by hand with no phone chosen yet: show where to pick one.
     if needs_phone && !std::env::args().any(|a| a == AUTOSTART_FLAG) {
@@ -186,8 +202,25 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 
 /// Run by the uninstaller: give Win+V back to Windows.
 const UNDO_WINV_FLAG: &str = "--undo-winv";
+/// As in tauri.conf.json: the name of Tether's folders, before there is an app to ask.
+#[cfg(windows)]
+const APP_ID: &str = "app.tether.pc";
 
 fn main() {
+    // The helper with administrator rights is this and nothing else: no log, no settings, no
+    // window, nothing of the app.
+    if std::env::args().nth(1).as_deref() == Some(tether_control::admin::FLAG) {
+        std::process::exit(tether_control::admin_helper::serve(std::env::args().nth(2).as_deref()));
+    }
+    // The same goes for the reader of the processor's temperature.
+    if std::env::args().nth(1).as_deref() == Some(tether_control::heat::FLAG) {
+        std::process::exit(tether_control::heat_reader::serve(std::env::args().nth(2).as_deref()));
+    }
+    // The go-between for Claude: nothing of the app may start, or touch the running one.
+    #[cfg(windows)]
+    if std::env::args().nth(1).as_deref() == Some(tether_mcp::FLAG) {
+        tether_mcp::serve::run();
+    }
     if std::env::args().any(|a| a == UNDO_WINV_FLAG) {
         std::process::exit(i32::from(tether_win::winv::disable().is_err()));
     }
@@ -196,6 +229,21 @@ fn main() {
     if std::env::args().nth(1).as_deref() == Some(screen::FLAG) {
         let args: Vec<String> = std::env::args().skip(2).collect();
         std::process::exit(tether_win::screen::serve_screen(&args));
+    }
+    #[cfg(windows)]
+    match std::env::args().nth(1).as_deref() {
+        Some(camera::FLAG) => std::process::exit(tether_win::camera::serve_camera()),
+        Some(camera::CARD_FLAG) => std::process::exit(tether_win::camera::probe_card()),
+        Some(camera::REMOVE_FLAG) => std::process::exit(i32::from(!camera::remove())),
+        _ => {}
+    }
+    #[cfg(windows)]
+    if std::env::args().nth(1).as_deref() == Some(shape::FLAG) {
+        std::process::exit(tether_control::screens::serve());
+    }
+    #[cfg(windows)]
+    if std::env::args().nth(1).as_deref() == Some(shape::LEAVE_FLAG) {
+        return shape::leave(APP_ID);
     }
     if std::env::args().nth(1).as_deref() == Some(reading::FLAG) {
         tether_win::serve_pictures();
@@ -211,6 +259,7 @@ fn main() {
         // A phone pairing code works only while the settings window can be seen.
         .on_window_event(phones::window_event)
         .on_window_event(theme::window_event)
+        .on_window_event(stats::window_event)
         .invoke_handler(tauri::generate_handler![
             commands::get_state,
             commands::window_ready,
@@ -246,24 +295,71 @@ fn main() {
             phones::phones_pair,
             phones::phones_allow,
             phones::phones_allow_away,
+            #[cfg(windows)]
+            camera::camera_state,
+            #[cfg(windows)]
+            camera::camera_switch,
+            #[cfg(windows)]
+            camera::camera_remove,
+            #[cfg(windows)]
+            camera::camera_choose,
+            #[cfg(windows)]
+            camera::camera_side,
+            #[cfg(windows)]
+            camera::camera_lens,
+            #[cfg(windows)]
+            camera::camera_quality,
+            #[cfg(windows)]
+            camera::camera_auto,
+            #[cfg(windows)]
+            camera::camera_zoom,
+            #[cfg(windows)]
+            camera::camera_move,
+            #[cfg(windows)]
+            camera::camera_middle,
+            #[cfg(windows)]
+            camera::camera_picture,
+            #[cfg(windows)]
+            claude::claude_state,
+            #[cfg(windows)]
+            claude::set_claude,
+            #[cfg(windows)]
+            claude::cancel_claude_timer,
+            stats::pc_stats,
             tray_view::tray_state,
+            tray_view::tray_picture,
             tray_view::tray_fit,
             tray_view::tray_history,
             tray_view::tray_settings,
             tray_view::tray_send_file,
+            tray_view::tray_send_to,
             tray_view::tray_stop_send,
             phones::phones_cancel,
             phones::phones_ring,
             phones::ring_notice,
             phones::phone_sound,
             phones::phone_sound_do,
+            phones::tray_choose,
+            phones::phones_rename,
             phones::phones_remove,
             phones::phones_remove_rule,
             phones::phones_set_lights,
             phones::phones_set_tv,
             phones::phones_set_tv_color,
             phones::phones_set_screen,
+            phones::phones_set_admin,
+            phones::phones_set_heat,
+            phones::phones_install_driver,
+            phones::phones_clean_driver,
+            phones::phones_gamepad,
+            phones::phones_gamepad_page,
             phones::screen_stop,
+            phones::phones_set_shape,
+            phones::phones_forget_shapes,
+            phones::screen_shape,
+            phones::screen_shape_back,
+            phones::screen_settings,
+            phones::screen_leave,
         ])
         .setup(setup)
         .build(tauri::generate_context!());
@@ -273,10 +369,16 @@ fn main() {
             // Closing the settings window must not end the app.
             RunEvent::ExitRequested { code: None, api, .. } => api.prevent_exit(),
             RunEvent::Exit => {
+                #[cfg(windows)]
+                claude::close(app);
+                #[cfg(windows)]
+                camera::stop(app);
                 // A mouse button a phone holds would stay down.
                 if let Some(phones) = app.try_state::<phones::Phones>() {
                     phones.stop();
                 }
+                // Nor a monitor in the phone's shape.
+                shape::close(app);
                 // A mute put on for a moment must not outlive the app.
                 tether_win::finish_restart();
                 // Windows closes the Bluetooth connection when the process ends.

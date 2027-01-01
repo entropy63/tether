@@ -9,6 +9,9 @@
 //! window's menu. That is wanted only for a tap, so any other such release is
 //! preceded by a key that means nothing.
 //!
+//! While a question is open that only the person at the PC may answer, nothing is taken
+//! at all ([`Input::rest`]): Windows cannot tell a phone's click from a real one.
+//!
 //! This has its own lock, so input never waits for a reading of the state. Nothing
 //! here logs what is typed or which keys are pressed.
 
@@ -89,6 +92,10 @@ struct State {
     glide: Option<Gliding>,
     /// A thread is making it.
     gliding: bool,
+    /// How many questions are open that no phone may answer.
+    resting: u32,
+    /// When a phone last did anything here, or had an app started.
+    acted: Option<Instant>,
     closed: bool,
 }
 
@@ -319,6 +326,14 @@ impl Input {
         if state.closed {
             return Applied { result: Err(CommandError::Unavailable), watch: false, glide: false };
         }
+        if state.resting > 0 {
+            // Nothing is held, so "still here" says nothing.
+            let result = if events.is_empty() { Ok(None) } else { Err(CommandError::Unavailable) };
+            return Applied { result, watch: false, glide: false };
+        }
+        if !events.is_empty() {
+            state.acted = Some(Instant::now());
+        }
         // A newer connection means the phone has given up on the older one and
         // no longer thinks it holds anything.
         state.let_go_all(machine, |p, c| p == phone && c < connection);
@@ -450,6 +465,36 @@ impl Input {
     pub fn ended<M: Machine>(&self, machine: &M, phone: Fingerprint, connection: u64) {
         self.state().let_go_all(machine, |p, c| p == phone && c == connection);
         self.changed.notify_all();
+    }
+
+    /// Let go of everything, and take nothing until [`Input::rested`]. A message that is just
+    /// being done is waited for, so none follows this.
+    pub fn rest<M: Machine>(&self, machine: &M) {
+        let mut state = self.state();
+        if !state.idle() || state.glide.is_some() {
+            state.acted = Some(Instant::now());
+        }
+        state.let_go_all(machine, |_, _| true);
+        state.resting += 1;
+        self.changed.notify_all();
+    }
+
+    pub fn rested(&self) {
+        self.state().resting -= 1;
+    }
+
+    /// An app is about to be started for a phone or for Claude. `false`: not now.
+    pub fn starts_app(&self) -> bool {
+        let mut state = self.state();
+        let may = state.resting == 0;
+        if may {
+            state.acted = Some(Instant::now());
+        }
+        may
+    }
+
+    pub fn acted(&self) -> Option<Instant> {
+        self.state().acted
     }
 
     /// Let go of everything and take no more input.

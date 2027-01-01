@@ -33,6 +33,7 @@ class PcStore(
     private val statusFile = AtomicFile(File(folder, "status"))
     private val pairedFile = AtomicFile(File(folder, "paired_at"))
     private val awayFile = AtomicFile(File(folder, "away"))
+    private val helperFile = AtomicFile(File(folder, "wake_through"))
     private val forgottenFile = File(folder, "forgotten")
 
     @Synchronized
@@ -67,6 +68,13 @@ class PcStore(
 
     @Synchronized
     fun saveAwayByHand(address: String) = write(awayFile, address.trim().encodeToByteArray())
+
+    /** The address of the other computer that can wake the PC, or empty. */
+    @Synchronized
+    fun wakeHelper(): String = read(helperFile)?.decodeToString().orEmpty()
+
+    @Synchronized
+    fun saveWakeHelper(address: String) = write(helperFile, address.trim().encodeToByteArray())
 
     @Synchronized
     fun pairedAt(): Long? = read(pairedFile)?.decodeToString()?.toLongOrNull()
@@ -127,7 +135,9 @@ class PcStore(
 
     @Synchronized
     fun clear() {
-        listOf(identityFile, recordFile, stateFile, outputsFile, statusFile, pairedFile, awayFile).forEach { it.delete() }
+        listOf(
+            identityFile, recordFile, stateFile, outputsFile, statusFile, pairedFile, awayFile, helperFile,
+        ).forEach { it.delete() }
         forgottenFile.delete()
         onStatusChanged()
     }

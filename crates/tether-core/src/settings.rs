@@ -124,6 +124,18 @@ fn known_theme<'de, D: Deserializer<'de>>(from: D) -> Result<Theme, D::Error> {
     Ok(Theme::deserialize(value).unwrap_or_default())
 }
 
+/// What Claude on this PC may do with Tether. All of it is off until turned on here.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct ClaudeSettings {
+    /// "Let Claude use Tether". Without it the other two mean nothing.
+    pub on: bool,
+    /// "Power too": lock, sleep, restart, shut down, and the timer.
+    pub power: bool,
+    /// "Clipboard history too": reading what was copied.
+    pub clipboard: bool,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(default)]
 pub struct Settings {
@@ -135,6 +147,21 @@ pub struct Settings {
     pub clipboard: ClipboardSettings,
     /// The paired phone may watch this PC's screen. Off until turned on here.
     pub screen_share: bool,
+    /// The monitor may take the phone's shape while the phone shows it in full. Off until
+    /// turned on here.
+    pub match_shape: bool,
+    /// Phones may use windows with administrator rights. Read only when Tether starts, and
+    /// then nobody is asked: see `tether_control::admin`.
+    pub admin_windows: bool,
+    /// Phones may see the processor's temperature, which a part of Tether with administrator
+    /// rights reads. As with the one above: see `tether_control::heat`.
+    pub cpu_temperature: bool,
+    /// The PC's apps may use a phone or tablet as a webcam. Off until turned on here.
+    pub camera: bool,
+    pub claude: ClaudeSettings,
+    /// The paired device that the phone controls beside the clock are for: its key in hex.
+    /// `None` until the person chooses.
+    pub tray_phone: Option<String>,
 }
 
 impl Default for Settings {
@@ -146,6 +173,12 @@ impl Default for Settings {
             audio: AudioSettings::default(),
             clipboard: ClipboardSettings::default(),
             screen_share: false,
+            match_shape: false,
+            admin_windows: false,
+            cpu_temperature: false,
+            camera: false,
+            claude: ClaudeSettings::default(),
+            tray_phone: None,
         }
     }
 }
@@ -322,9 +355,22 @@ mod tests {
 
     #[test]
     fn a_file_of_0_10_has_no_theme_and_reads_as_system() {
-        let (s, note, _) = read(r#"{"version":1,"start_with_windows":false,"screen_share":true}"#);
+        let (s, note, _) = read(r#"{"version":1,"start_with_windows":false,"screen_share":true,"match_shape":true}"#);
         assert_eq!((s.theme, note), (Theme::System, LoadNote::Loaded));
-        assert!(!s.start_with_windows && s.screen_share);
+        assert!(!s.start_with_windows && s.screen_share && s.match_shape);
+        // Not from before there was such a thing.
+        assert!(!read(r#"{"version":1,"screen_share":true}"#).0.match_shape);
+        assert!(!read(r#"{"version":1,"screen_share":true}"#).0.admin_windows);
+        assert!(!read(r#"{"version":1,"screen_share":true}"#).0.camera);
+        assert!(read(r#"{"version":1,"camera":true}"#).0.camera);
+        assert!(read(r#"{"version":1,"admin_windows":true}"#).0.admin_windows);
+        assert!(!read(r#"{"version":1,"admin_windows":true}"#).0.cpu_temperature);
+        assert!(read(r#"{"version":1,"cpu_temperature":true}"#).0.cpu_temperature);
+        // Claude may do nothing until somebody says so, and then only that.
+        assert_eq!(Settings::default().claude, ClaudeSettings { on: false, power: false, clipboard: false });
+        assert_eq!(read(r#"{"version":1,"screen_share":true}"#).0.claude, ClaudeSettings::default());
+        let only = read(r#"{"version":1,"claude":{"on":true}}"#).0.claude;
+        assert_eq!(only, ClaudeSettings { on: true, power: false, clipboard: false });
     }
 
     #[test]

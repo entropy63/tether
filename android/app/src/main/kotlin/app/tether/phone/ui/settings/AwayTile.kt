@@ -66,8 +66,8 @@ fun AwayTile(fromPc: List<String>, byHand: String, save: (String) -> Unit) {
             )
         }
         Label(
-            "Away from home: a sleeping PC can't be woken, and on mobile data copied pictures wait " +
-                "for Wi-Fi unless you share them to Tether.",
+            "Away from home: a sleeping PC can only be woken through another computer, and on mobile " +
+                "data copied pictures wait for Wi-Fi unless you share them to Tether.",
             inter(12.5f, 450, 1.4f), Modifier.padding(top = 10.dp), colors.muted,
         )
     }

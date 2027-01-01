@@ -2,6 +2,7 @@
 
 use std::sync::OnceLock;
 
+use tether_frames::Size;
 use windows::core::{implement, s, w, Error, Interface, Ref, Result, BOOL, GUID, HRESULT, HSTRING, PCSTR, PCWSTR};
 use windows::Win32::Foundation::{E_NOTIMPL, E_POINTER, FARPROC};
 use windows::Win32::Media::MediaFoundation::*;
@@ -17,6 +18,7 @@ pub const NAME: &str = "Tether phone camera";
 pub const CLSID: GUID = GUID::from_u128(0xa6443fa2_0e27_40ca_82f3_b7f3efaa21a5);
 pub const ATTR_PIPE: GUID = GUID::from_u128(0x74b5ed47_52b4_4a24_bd5b_660ce71ff14d);
 pub const ATTR_OWNER: GUID = GUID::from_u128(0x9e14f451_a08e_45cd_bb01_9753ea273406);
+pub const ATTR_MOST: GUID = GUID::from_u128(0x3c0f5e0a_7d6b_4b1e_9a52_61c4f0d83b97);
 
 type Create = unsafe extern "system" fn(
     MFVirtualCameraType,
@@ -85,6 +87,13 @@ pub struct Device {
 unsafe impl Send for Device {}
 
 impl Device {
+    /// Whether this Windows is one with virtual cameras (Windows 11), without loading anything.
+    pub fn on_this_windows() -> bool {
+        let version = windows_registry::LOCAL_MACHINE.open(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion");
+        let build = version.and_then(|v| v.get_string("CurrentBuildNumber"));
+        build.is_ok_and(|build| build.parse().is_ok_and(|build: u32| build >= 22000))
+    }
+
     /// Whether this Windows has virtual cameras (Windows 11).
     pub fn possible() -> bool {
         let Some((_, supported)) = functions() else { return false };
@@ -94,13 +103,16 @@ impl Device {
     }
 
     /// Slow (up to seconds): not on the window's thread. Needs the DLL registered.
+    /// `most`: of [`Size::most`]. Microsoft's page wants all settings before the camera is
+    /// started, so another `most` needs another `Device`. An app that uses the camera would
+    /// lose it: wait until none does.
     /// `log` hears what Windows says of the camera: `start`, `stop` and the like. Only
     /// for trials; the pipe says the same.
     ///
     /// `E_NOTIMPL`: this Windows has no virtual cameras. `E_ACCESSDENIED`: Windows'
     /// privacy switch for the camera, or the rights of the DLL's folder.
     /// `REGDB_E_CLASSNOTREG`: the DLL is not registered.
-    pub fn make(pipe: &Address, log: Option<Hear>) -> Result<Device> {
+    pub fn make(pipe: &Address, most: Size, log: Option<Hear>) -> Result<Device> {
         let (create, _) = functions().ok_or_else(|| Error::from(E_NOTIMPL))?;
         // SAFETY: plain calls, each balanced by a `Drop` above; the texts outlive them.
         unsafe {
@@ -124,6 +136,7 @@ impl Device {
             let device = Device { camera, _foundation: foundation, _com: com };
             device.camera.SetString(&ATTR_PIPE, &HSTRING::from(&pipe.suffix))?;
             device.camera.SetString(&ATTR_OWNER, &HSTRING::from(&pipe.owner))?;
+            device.camera.SetUINT32(&ATTR_MOST, most.height() as u32)?;
             let callback = log.map(|log| IMFAsyncCallback::from(Told(log)));
             device.camera.Start(callback.as_ref())?;
             Ok(device)

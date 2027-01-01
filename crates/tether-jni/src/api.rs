@@ -12,7 +12,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 use serde::Serialize;
 use serde_json::json;
 use tether_link::client::{self, Closer, LinkError, PcRecord, Ways};
-use tether_link::types::{Battery, InputEvent, PhoneMedia};
+use tether_link::song::{Picture, Song};
+use tether_link::types::{Battery, InputEvent, InviteNow, PhoneMedia};
 use tether_link::{wol, Command, Identity, Session};
 
 type Sessions = Mutex<HashMap<i64, Arc<Mutex<Session>>>>;
@@ -22,7 +23,7 @@ fn sessions() -> &'static Sessions {
     SESSIONS.get_or_init(Default::default)
 }
 
-fn ok(value: impl Serialize) -> String {
+pub(crate) fn ok(value: impl Serialize) -> String {
     json!({ "ok": value }).to_string()
 }
 
@@ -93,7 +94,7 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 /// Run `what` on a session, and drop the session if the connection is gone.
-fn with<T: Serialize>(handle: i64, what: impl FnOnce(&mut Session) -> Result<T, LinkError>) -> String {
+pub(crate) fn with<T: Serialize>(handle: i64, what: impl FnOnce(&mut Session) -> Result<T, LinkError>) -> String {
     let Some(session) = lock(sessions()).get(&handle).cloned() else { return error("unreachable") };
     let result = what(&mut lock(&session));
     if matches!(result, Err(LinkError::Unreachable | LinkError::NotPaired | LinkError::Protocol)) {
@@ -152,22 +153,71 @@ pub fn wait_watching(handle: i64, secs: u32, seen: u64, paused: bool) -> String 
 
 /// Tell the PC what the phone's media is doing. `media` is
 /// `{"volume":40,"muted":false,"playing":true}`, with the battery in it if known:
-/// `"battery":{"percent":80,"charging":false}`. `ok` is `null`.
+/// `"battery":{"percent":80,"charging":false}`, and with what plays if the PC may know:
+/// `"song":{"title":…,"artist":…,…}` as in [`Song`]. `ok` is `null`.
 pub fn media_report(handle: i64, media: &str) -> String {
     #[derive(serde::Deserialize)]
     struct Report {
         battery: Option<Battery>,
+        song: Option<Song>,
     }
     let (Ok(sound), Ok(report)) = (serde_json::from_str::<PhoneMedia>(media), serde_json::from_str::<Report>(media))
     else {
         return error("invalid");
     };
-    with(handle, |s| s.report(sound, report.battery))
+    with(handle, |s| s.report_song(sound, report.battery, report.song))
+}
+
+/// Give the PC the picture of that song, a JPEG of at most 100,000 bytes. Only when it has
+/// asked for it with `song_picture`. `ok` is `null`.
+pub fn phone_picture(handle: i64, jpeg: &[u8]) -> String {
+    let Some(picture) = Picture::new(jpeg) else { return error("invalid") };
+    with(handle, |s| s.phone_picture(&picture))
+}
+
+/// Blocks up to `secs` seconds. `ok` is `{"rev":…,"song":{…}|null}` once the PC plays
+/// something other than what `seen` stands for, or `null` when nothing changed. Only for a PC
+/// whose state says `song`.
+pub fn song_wait(handle: i64, secs: u32, seen: u64) -> String {
+    with(handle, |s| s.song_wait(secs, seen))
+}
+
+/// The picture of that song as a JPEG. Empty: the PC has it no more, or cannot be reached,
+/// which the next call then says.
+pub fn song_picture(handle: i64, id: &str) -> Vec<u8> {
+    let mut jpeg = Vec::new();
+    with(handle, |s| {
+        jpeg = s.song_picture(id)?.map(|p| p.jpeg().to_vec()).unwrap_or_default();
+        Ok(())
+    });
+    jpeg
 }
 
 /// Blocks up to `secs` seconds. `ok` is a list such as `[{"do":"play_pause"}]`.
 pub fn media_wait(handle: i64, secs: u32) -> String {
     with(handle, |s| s.media_wait(secs))
+}
+
+/// `ok` is a code to add another device with, `{is: "shown", code, secs}`, or why there is
+/// none, `{is: "no", why}`. The code is a secret, and ends with this session.
+pub fn invite(handle: i64) -> String {
+    with(handle, |s| {
+        Ok(match s.invite()? {
+            Ok((code, secs)) => json!({ "is": "shown", "code": code.to_text(), "secs": secs }),
+            Err(why) => json!({ "is": "no", "why": why }),
+        })
+    })
+}
+
+/// Blocks up to `secs` seconds. `ok` is how that code stands: see [`InviteNow`].
+pub fn invite_wait(handle: i64, secs: u32) -> String {
+    with(handle, |s| s.invite_wait(secs))
+}
+
+/// Let the device of question `id` in, or not. `ok` is as for [`invite_wait`].
+pub fn invite_answer(handle: i64, id: i64, allow: bool) -> String {
+    let id = u64::try_from(id).unwrap_or(0);
+    with(handle, |s| -> Result<InviteNow, LinkError> { s.invite_answer(id, allow) })
 }
 
 /// Blocks up to `secs` seconds. `ok` is the PC's volume mixer once it differs from
@@ -190,10 +240,19 @@ pub fn app_icons(handle: i64, ids: &str) -> String {
     with(handle, |s| s.app_icons(ids))
 }
 
+/// `screen` as in the state of the picture, below 0 for the main one. `ok` is
+/// `{"sizes":[{"width":2560,"height":1440,"rate":240,"saved":true,"own":true}]}`, or
+/// `{"sizes":[],"why":"duplicated"}`. Only for a PC whose state says `pc_size`.
+pub fn screen_sizes(handle: i64, screen: i32) -> String {
+    with(handle, |s| s.screen_sizes(u32::try_from(screen).ok()))
+}
+
 pub fn close(handle: i64) {
     lock(sessions()).remove(&handle);
     lock(closers()).remove(&handle);
     crate::screen::forget(handle);
+    crate::pad::forget(handle);
+    crate::camera::forget(handle);
 }
 
 /// The session itself, when nothing else is using it, to make something else of. Its
@@ -203,11 +262,19 @@ pub(crate) fn take(handle: i64) -> Option<Session> {
     Arc::try_unwrap(session).ok().map(|s| s.into_inner().unwrap_or_else(|p| p.into_inner()))
 }
 
+/// Not closed yet, also when it has become something else.
+pub(crate) fn is_open(handle: i64) -> bool {
+    lock(closers()).contains_key(&handle)
+}
+
 /// As [`close`], but also from under a call that is still waiting for the PC: the
-/// connection is shut, so the PC knows at once that nobody is there.
+/// connection is shut, so the PC knows at once that nobody is there. A closed gamepad page
+/// says so itself, which must not be cut off.
 pub fn cut(handle: i64) {
-    if let Some(closer) = lock(closers()).get(&handle) {
-        closer.close();
+    if !crate::pad::left(handle) {
+        if let Some(closer) = lock(closers()).get(&handle) {
+            closer.close();
+        }
     }
     close(handle);
 }

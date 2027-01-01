@@ -12,7 +12,7 @@ use tether_core::{ClipboardSettings, Shortcut};
 use tether_win::winv;
 
 use crate::history::{limits, now_ms, Clip, Problem};
-use crate::phones::Phones;
+use crate::phones::{Phones, Seen};
 use crate::{commands, popup, sync, App};
 
 const DAY_MS: u64 = 86_400_000;
@@ -40,6 +40,10 @@ pub struct Row {
     /// The content is still on the phone.
     away: bool,
     transfer: Option<tether_sync::Transfer>,
+    /// The device that has it, where several are paired and it is known.
+    home: Option<String>,
+    /// That device is connected.
+    home_there: bool,
 }
 
 #[derive(Serialize)]
@@ -55,9 +59,13 @@ pub struct SyncView {
     on: bool,
     paired: bool,
     connected: bool,
+    /// More than one device is paired.
+    several: bool,
 }
 
-fn row(item: Item, s: &ClipboardSettings, now: u64) -> Row {
+/// `devices` is for the names, where there are several.
+fn row(item: Item, s: &ClipboardSettings, now: u64, devices: &[Seen]) -> Row {
+    let home = item.home.filter(|_| item.away).and_then(|id| devices.iter().find(|d| d.id == id));
     let masked = item.private && s.mask_private;
     let days = u64::from(limits(s).days(item.kind));
     let days_left = (!item.saved && days > 0)
@@ -85,6 +93,8 @@ fn row(item: Item, s: &ClipboardSettings, now: u64) -> Row {
         from_phone: item.from_phone,
         away: item.away,
         transfer: None,
+        home: home.map(|d| d.name.clone()),
+        home_there: home.is_some_and(|d| d.connected),
     }
 }
 
@@ -102,15 +112,21 @@ pub fn clip_list(
     let now = now_ms();
     let started = std::time::Instant::now();
     // Both asked before the history is locked.
-    let (paired, connected) = handle.try_state::<Phones>().map_or((false, false), |p| p.links());
-    let sync = SyncView { on: settings.sync, paired, connected };
+    let devices = handle.try_state::<Phones>().map(|p| p.seen()).unwrap_or_default();
+    let sync = SyncView {
+        on: settings.sync,
+        paired: !devices.is_empty(),
+        connected: devices.iter().any(|d| d.connected),
+        several: devices.len() > 1,
+    };
+    let named: &[Seen] = if sync.several { &devices } else { &[] };
     let transfers: HashMap<String, tether_sync::Transfer> = sync::transfers(&handle).into_iter().collect();
     let history = clip.history();
     let problem = history.problem.map(Problem::name);
     let Some(store) = &history.store else { return ListView { items: Vec::new(), total: 0, problem, sync } };
     let page = store.list(tab, &query, offset, limit.min(5000));
     let items = page.items.into_iter().map(|i| {
-        let mut row = row(i, &settings, now);
+        let mut row = row(i, &settings, now, named);
         row.transfer = transfers.get(&row.id).copied();
         row
     });

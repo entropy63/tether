@@ -154,7 +154,7 @@ pub fn after_checking(app: &App, why: &'static str, then: AudioEvent) {
     });
 }
 
-fn explorer(target: impl AsRef<std::ffi::OsStr>) -> Result<(), String> {
+pub(crate) fn explorer(target: impl AsRef<std::ffi::OsStr>) -> Result<(), String> {
     std::process::Command::new("explorer.exe")
         .arg(target)
         .spawn()

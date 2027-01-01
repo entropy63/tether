@@ -1,0 +1,167 @@
+# The camera and the PC's pages
+
+What the settings page (Phones, group "Camera") and the popup ask the app for, and what they get. The
+phone's side is in `camera.md`. Everything here goes through `invoke` as the other commands do. Names, ids
+and numbers in the examples are made up.
+
+## In short
+
+- One answer, the **camera view**, is all there is to show. `camera_state` gives it, every command below
+  gives the new one back, and `tray_state().camera` is the same one, so that the popup is drawn once.
+- One event, **`camera`**, to the settings window and the popup, without content: ask `camera_state` again.
+  It comes for everything but zoom and place.
+- The app decides, the page shows: what is not in the view is not offered.
+- A command that fails gives a sentence for the person, in plain English, as the other commands do. What
+  was there before still holds.
+
+## The camera view
+
+```json
+{
+  "possible": true,
+  "on": true,
+  "installed": true,
+  "busy": null,
+  "problem": null,
+  "note": null,
+  "using": true,
+  "sees": null,
+  "reopen": false,
+  "chosen": "5f0c…",
+  "devices": [
+    { "id": "5f0c…", "name": "My phone", "tablet": false, "stands": "on" },
+    { "id": "a91b…", "name": "My tablet", "tablet": true, "stands": "ready" }
+  ],
+  "controls": {
+    "front": false,
+    "sides": ["front", "back"],
+    "lenses": [
+      { "id": "2", "zoom": 60 }, { "id": "0", "zoom": 100 }, { "id": "3", "zoom": 300 }, { "id": "4", "zoom": 1000 }
+    ],
+    "lens": "0",
+    "qualities": [360, 540, 720, 1080, 1440, 2160],
+    "quality": 720,
+    "auto": false,
+    "zoom": { "now": 240, "least": 100, "most": 800 },
+    "moves": true,
+    "part": { "x": 120, "y": 200, "w": 417, "h": 417, "upright": false }
+  }
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `possible` | `false`: this Windows has no such cameras, or the build holds no camera part. Show nothing of the camera, in neither place. All else is then empty |
+| `on` | the switch "Use a phone or tablet as a webcam" |
+| `installed` | the camera part is in place. Also true with the switch off: then only "Remove the camera" is shown below it |
+| `busy` | `null`, `"installing"` or `"removing"`: Windows may be asking the person. Lock the switch and "Remove" |
+| `problem` | a sentence: the switch is on, but there is no camera for the PC's apps. `null`: all is well |
+| `note` | a sentence that is no fault, for example what stays after removing. Until the next command |
+| `using` | an app on the PC has the camera open, whether a picture comes or not |
+| `sees` | what that app shows **in place of the video** now ("Connecting to your phone", "Reconnecting..."). `null` while `using`: it has the video. Always `null` while not `using` |
+| `reopen` | a higher quality was chosen than the app was offered: "The app sees it after you open the camera again". Goes away by itself |
+| `chosen` | the id of the device that is the camera, or `null`: none yet |
+| `devices` | the paired ones that count, in the order of the page. One: nothing to choose. None: the switch may be on, and the page says what to do |
+| `controls` | what the chosen device can do. `null`: it has never said |
+
+`stands` of a device, for the dot and the line beside it:
+
+| | | |
+| --- | --- | --- |
+| `"on"` | green | its camera is used by an app |
+| `"ready"` | green | at home, its switch is on |
+| `"off"` | grey | at home, its own switch is off: "Off on the tablet" |
+| `"away"` | amber | "Not at home, or switched off" |
+| `"old"` | grey | its Tether does not know the camera yet: update it there |
+
+`controls`, always those of the device in `chosen`, also while it is away (they are kept and used when it is back):
+
+| | |
+| --- | --- |
+| `front`, `sides` | the side in use, and those that it has. One side only: no buttons for it |
+| `lenses` | of that side, the widest first. `zoom` in hundredths: 60 is "0.6x", 100 "1x". Fewer than two: no buttons |
+| `lens` | the one to mark. While the phone changes the lens by itself: the one its zoom is in now, so from 3x on the 3x lens |
+| `qualities`, `quality` | lines, only those that this lens has and this PC can show. 2160 is "4K" |
+| `auto` | "Switch lens by itself": on or off. `null`: this side cannot, so there is no switch |
+| `zoom` | `null` while no app uses the camera. Else what the person sees, the **total** in hundredths (a 3x lens zoomed 2x is 600): `now`, and the ends of the slider. `least` = `most`: it cannot zoom |
+| `moves` | the picture can be moved once it is zoomed in. `false` with `auto` false or `null`: "This phone zooms only into the middle". `false` with `auto` true: "Always the middle" |
+| `part` | `null` as `zoom`. Else which part is seen of all that the lens sees, in thousandths of its width and height, as the person sees it: left, top, width, height. `w` 1000: all of it. `upright`: the device stands upright, so the whole is 9:16 and not 16:9 |
+
+Nothing is mirrored: the picture is what the app on the PC gets.
+
+## Commands
+
+All give `Result<view, string>`. `device` is the `chosen` of the view the person saw: if another one is the
+camera by then, nothing is changed and the view comes back as it is now.
+
+| Command | |
+| --- | --- |
+| `camera_state()` | the view. Quick; asks nobody |
+| `camera_switch({ on, install })` | the switch. On while not `installed`: **ask first** ("Windows will ask you to allow this once", Continue, Cancel), then send `install: true`; without it nothing is done and the answer is an error. May take as long as the person looks at Windows' question; `busy` says so to both pages. Refused there: an error, and the switch stays off |
+| `camera_remove()` | switch off and take the camera part away. Ask first here too |
+| `camera_choose({ id })` | this device is the camera from now on |
+| `camera_side({ device, front })` | also for "Flip": `front: !controls.front`. It goes to the lens last used there |
+| `camera_lens({ device, lens })` | with `auto` on, this goes to the zoom of that lens, and `auto` stays on |
+| `camera_quality({ device, lines })` | for the lens in use; each keeps its own |
+| `camera_auto({ device, on })` | "Switch lens by itself". Kept for each device |
+| `camera_zoom({ device, total })` | hundredths as in `zoom.now`; kept within its ends. What is in the middle of the picture stays there |
+| `camera_move({ device, right, down, begin })` | the picture was dragged: see below |
+| `camera_middle({ device })` | "To the middle". The zoom stays |
+| `camera_picture({ after })` | the preview: see below |
+
+Zoom and place are forgotten when the last app lets go of the camera. They do nothing while none uses it.
+
+### Dragging and keys
+
+`right` and `down` are **all of the way since the pointer went down**, in parts of the width and height of
+the preview (0.25: a quarter of its width; less than 0: to the left, up). The first one of a drag has `begin: true`
+and may have a way already. The app does the rest: that the picture stays under the pointer also when the
+device stands upright, and that it stops at the edges.
+
+An arrow key is a drag of its own: `begin: true` with a way of 0.1. Arrow right shows what is further right,
+so it is `right: -0.1`.
+
+Have **one command in flight**: send the next place when the answer is there, and then only the newest. The
+order is kept that way, and the phone hears of at most 20 a second anyway. The same for the slider. The last
+one must always be sent.
+
+## The preview
+
+`camera_picture({ after })` gives bytes (an `ArrayBuffer`), not JSON:
+
+- 4 bytes, little-endian: the number of this picture. Ask with it the next time. The first time: 0.
+- then a JPEG of 640x360. Make a `Blob` of it, or `createImageBitmap`.
+- Or **nothing at all** (length 0): there was no new one for a second, or no app uses the camera.
+
+The command waits until there is one, and gives at most 10 a second by itself. So the page asks, draws, and asks
+again. Ask only while the camera view of the popup is open, the popup shows, and `using` is true; stop, and
+nothing more is made. Two pages at once are not needed.
+
+It is the picture that the app gets, with the words and black edges where it has them. So no words of `sees` are
+to be drawn on it. Nothing of it is saved or logged.
+
+## Example answers
+
+What is not shown is as in the full example above.
+
+| In the drawings | View |
+| --- | --- |
+| Off, as it is at first | `"on": false, "installed": false` |
+| First time on | the same: the question is the page's own, until Continue. Then `"busy": "installing"` |
+| Phone and tablet paired | `"on": true, "using": false`, devices `ready` and `off`, `controls.zoom` and `controls.part` `null` |
+| The chosen one is in use | `"using": true`, its `stands` `"on"`: here is "Flip" |
+| The tablet is chosen, but not at home | `"chosen"` is the tablet, its `stands` `"away"`, `controls` as it last said |
+| Only one paired | one entry in `devices`; `chosen` is its id as soon as its own switch is on, `null` before |
+| A tablet with one back lens | `"lenses": [{ "id": "0", "zoom": 100 }], "auto": null, "qualities": [360, 540, 720, 1080]` |
+| Switched off later | `"on": false, "installed": true` |
+| Popup: no Camera line | `on` is false, or no device `ready` or `on` |
+| Popup: not in use | "Ready · My phone". Opened: lens and quality only, since `zoom` is `null` |
+| Popup: in use | "On · My phone · 2.4x" from `zoom.now` |
+| Opened, at 1x | `"zoom": {"now": 100, "least": 100, "most": 800}`, `part` all of it: "Zoom in to move it" |
+| Zoomed in, and moved | the full example |
+| Switch lens by itself is on | `"auto": true, "moves": false, "lens": "3", "zoom": {"now": 420, "least": 60, "most": 3000}` |
+| A device that cannot move it | `"auto": null, "moves": false, "zoom": {"now": 200, "least": 100, "most": 400}` |
+| The Wi-Fi dropped | `"using": true, "sees": "Reconnecting..."`; the device stays `"on"` |
+| Higher quality during a call | `"reopen": true` |
+| Windows forbids cameras | `"problem": "Windows does not let apps use the camera. Check Settings > Privacy > Camera."` |
+| The camera part was removed by another program | `"on": true, "installed": false, "problem": "The camera part is missing. Turn the switch off and on again."` |

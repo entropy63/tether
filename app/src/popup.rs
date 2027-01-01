@@ -393,11 +393,16 @@ pub fn history_changed(app: &AppHandle) {
 
 /// Something the phone controls show changed.
 pub fn phone_changed(app: &AppHandle) {
+    tell_phone(app, "tray-changed");
+}
+
+/// Nothing is told while they do not show: the page asks for everything when it opens.
+pub fn tell_phone(app: &AppHandle, event: &str) {
     if app.try_state::<Popup>().is_some_and(|p| {
         let state = p.state();
         state.shown.is_some() && state.view == View::Phone
     }) {
-        let _ = app.emit_to(LABEL, "tray-changed", ());
+        let _ = app.emit_to(LABEL, event, ());
     }
 }
 

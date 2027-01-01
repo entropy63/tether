@@ -2,7 +2,7 @@
 
 use std::fs::{self, File};
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use tether_link::types::{TvNote, TvSettings};
@@ -82,16 +82,21 @@ impl SavedFile {
     }
 
     pub fn save(&self, saved: &Saved) -> std::io::Result<()> {
-        if let Some(dir) = self.path.parent() {
-            fs::create_dir_all(dir)?;
-        }
-        let tmp = self.path.with_extension("tmp");
-        let json = serde_json::to_vec_pretty(saved).map_err(std::io::Error::other)?;
-        {
-            let mut file = File::create(&tmp)?;
-            file.write_all(&json)?;
-            file.sync_all()?;
-        }
-        fs::rename(&tmp, &self.path)
+        write_whole(&self.path, saved)
     }
+}
+
+/// Either the old file or the whole new one is there, whatever happens meanwhile.
+pub fn write_whole(path: &Path, saved: &impl Serialize) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    let tmp = path.with_extension("tmp");
+    let json = serde_json::to_vec_pretty(saved).map_err(std::io::Error::other)?;
+    {
+        let mut file = File::create(&tmp)?;
+        file.write_all(&json)?;
+        file.sync_all()?;
+    }
+    fs::rename(&tmp, path)
 }

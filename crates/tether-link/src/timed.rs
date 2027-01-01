@@ -2,7 +2,7 @@
 //! with every byte, so a caller feeding one byte at a time would never time out.
 
 use std::io::{self, Read, Write};
-use std::net::TcpStream;
+use std::net::{Shutdown, TcpStream};
 use std::time::{Duration, Instant};
 
 pub struct Timed {
@@ -37,6 +37,24 @@ impl Timed {
     pub fn relax(&mut self, idle: Duration) -> io::Result<()> {
         self.until = None;
         self.sock.set_read_timeout(Some(idle))
+    }
+
+    /// Close so that the other side hears what was sent last: closing a socket with unread
+    /// bytes in it makes the other side forget what it has not read yet. So the rest is read
+    /// first, for at most `most`.
+    pub fn leave(&mut self, most: Duration) {
+        let until = Instant::now() + most;
+        let _ = self.sock.shutdown(Shutdown::Write);
+        let mut rest = [0; 4096];
+        loop {
+            let left = until.saturating_duration_since(Instant::now());
+            if left < Duration::from_millis(1) || self.sock.set_read_timeout(Some(left)).is_err() {
+                return;
+            }
+            if !matches!(self.sock.read(&mut rest), Ok(1..)) {
+                return;
+            }
+        }
     }
 
     fn left(&self) -> io::Result<Option<Duration>> {

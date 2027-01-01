@@ -225,8 +225,8 @@ mod tests {
     #[test]
     fn the_hash_is_a_sha256() {
         for bytes in [&b""[..], b"abc", &[7; 100_000]] {
-            let wanted = ring::digest::digest(&ring::digest::SHA256, bytes);
-            let wanted: String = wanted.as_ref().iter().map(|b| format!("{b:02x}")).collect();
+            let wanted = <sha2::Sha256 as sha2::Digest>::digest(bytes);
+            let wanted: String = wanted.iter().map(|b| format!("{b:02x}")).collect();
             assert_eq!(sha256(bytes).unwrap(), wanted);
         }
     }
