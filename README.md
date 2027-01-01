@@ -78,6 +78,7 @@ To try the built program against a pretend Tether, without touching an installed
 | `crates/tether-clip` | The clipboard history: encryption, store, cleaning, search. |
 | `crates/tether-sync` | Clipboard sync: what wins, the PC end and the phone end. |
 | `crates/tether-win` | Windows calls: Bluetooth audio, clipboard, shortcut, paste, Win+V. |
+| `crates/tether-wake` | A helper for a computer that stays at home: wakes the PC when the phone asks over Tailscale. Built by `ci/build-wake.sh`. |
 | `app` | The Tauri app: tray, popup, settings window, installer. |
 | `app/ui-test` | Checks of the pages in a browser, with the app part faked. |
 | `android` | The phone app. |

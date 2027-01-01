@@ -656,3 +656,32 @@ a screen reader calls, at the sizes of a phone and a tablet. Only a real device 
 - A real keyboard: Tab from box to box, the arrows and Delete.
 - Turning the device, split screen and DeX while editing: below 640 dp Home is one column, from there two, each
   with an arrangement of its own.
+
+## Tether Wake, for the computer that stays at home (1.1.0)
+
+The answers, the rules, the files and the order of the steps are tested, the packets only to
+receivers on the same machine, and the page against a pretend PC. The phone app's own requests are
+answered byte for byte as by the first published version. Making the file for a PC is tested with a
+real program and real network cards, but without its boxes. Only the real computers show:
+
+- The boxes of the program for everybody on the PC: "Make the file for this PC", the file beside it,
+  and what is said on Wi-Fi only, without a network card or without Tailscale.
+- Its "Remove" on the computer where Tether Wake is installed.
+- The update from the first version (27 December 2026) and from that of 28 December: tested with real
+  files and what the first one leaves, but with a pretend service and a pretend firewall.
+- The boxes in use. They were looked at on a desktop nobody sees, and no button was pressed; not with
+  Windows' text made larger, and not with a screen reader.
+- A PC whose home address is on a virtual switch (Hyper-V): it is told that no card was found.
+- Whether Windows or a virus scanner minds a program that is not signed and writes another one.
+- Installing, updating and removing: the boxes, Windows' question, the service under LocalService
+  with its one privilege, the firewall rule, and "Copy address".
+- That the PC wakes: from sleep and from hibernation, sent over the helper's Wi-Fi and by cable, and
+  with virtual network cards on the helper.
+- The service at Windows' start before Tailscale is up, after the helper itself slept, and when
+  Tailscale is switched off and on.
+- The page in Chrome and Samsung Internet on the phone, and its icon on the home screen. Over plain
+  http it is a shortcut, not an installed app.
+- That Windows' question comes to the front after Install, and the last box too: between the two
+  boxes the program has no window, so Windows may only blink in the taskbar.
+- Remove while Services or Task Manager shows the service, and Install right after it.
+- That nobody but devices on the owner's Tailscale network reaches the port.
