@@ -128,8 +128,10 @@ class Pcs(
         if (old != null) {
             leave(old)
             old.store.discard()
-            app.settings.giveWidgets(old.id, next.id)
-            list.replace(old.id, next.entry)
+            handOver {
+                app.settings.giveWidgets(old.id, next.id)
+                list.replace(old.id, next.entry)
+            }
             app.forgets(old.entry)
         }
         app.forgets(next.entry)
@@ -141,6 +143,12 @@ class Pcs(
         return Answer.Ok(Unit)
     }
 
+    /**
+     * The widgets and the list change as one for whoever draws: a widget of nobody in particular is tied to
+     * the only PC in the list when it is drawn, and that must not be the one that goes.
+     */
+    private inline fun handOver(change: () -> Unit) = synchronized(TetherWidget.drawing, change)
+
     /** "Remove this PC": forget it and this phone's key for it. */
     suspend fun remove(pc: Pc) {
         if (!uses(pc)) return
@@ -151,9 +159,11 @@ class Pcs(
         // Coming back to the app meanwhile started it once more.
         pc.repository.leave()
         pc.store.discard()
-        // First this: with nobody in the list any more, no later start knows whose they were.
-        if (list.now.pcs.size == 1) app.settings.giveWidgets(pc.id, null)
-        list.remove(pc.id)
+        handOver {
+            // First this: with nobody in the list any more, no later start knows whose they were.
+            if (list.now.pcs.size == 1) app.settings.giveWidgets(pc.id, null)
+            list.remove(pc.id)
+        }
         app.forgets(pc.entry)
         synchronized(this) { made.remove(pc.id) }
         if (pc === current.value) use(find(list.now.chosen ?: NOBODY)) else TetherWidget.update(app)

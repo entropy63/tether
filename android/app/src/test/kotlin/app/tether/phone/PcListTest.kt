@@ -126,7 +126,7 @@ class PcListTest {
         assertEquals(PcList.Now(), list().now)
         // A key from a pairing that was refused stays for the next one, as ever.
         PcStore(File(root, "pc"), FlipBox()).saveIdentity(byteArrayOf(1))
-        assertEquals(PcList.Now(), list().now)
+        repeat(2) { assertEquals(PcList.Now(), list().now) }
         assertFalse(file.exists())
         assertTrue(File(root, "pc/identity.bin").exists())
         assertEquals(PcEntry(a, "pc"), list().placeFor(a))
@@ -284,6 +284,37 @@ class PcListTest {
         assertEquals(list().now, list().now)
         // And has its widgets.
         assertEquals(listOf<Pair<String, String?>>(a to b), told)
+    }
+
+    @Test
+    fun ended_while_the_old_one_is_cleared_the_new_one_is_there_with_its_key() {
+        val files = listOf("pc.json", "identity.bin", "paired_at")
+        for (cleared in 1..files.size) {
+            root.listFiles().orEmpty().forEach { it.deleteRecursively() }
+            pair("aa", "pc")
+            list()
+            pair("bb", "pcs/$b")
+            files.take(cleared).forEach { assertTrue(File(root, "pc/$it").delete()) }
+            assertEquals("$cleared", PcList.Now(listOf(PcEntry(b, "pcs/$b")), b, b), list().now)
+            assertNotNull(PcStore(File(root, "pcs/$b"), FlipBox()).identity())
+            assertFalse(File(root, "pc").exists())
+        }
+    }
+
+    @Test
+    fun a_key_goes_only_with_a_pc_that_is_in_the_list_and_has_no_record() {
+        pair("aa", "pc")
+        list()
+        // It is there, and cannot be opened just now.
+        val record = File(root, "pc/pc.json")
+        val was = record.readBytes()
+        record.delete()
+        record.mkdirs()
+        assertEquals(a, list().now.pcs.single().id)
+        assertTrue(File(root, "pc/identity.bin").exists())
+        record.delete()
+        record.writeBytes(was)
+        assertEquals(a, list().now.pcs.single().id)
     }
 
     // The store of a PC that is gone.

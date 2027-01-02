@@ -2,10 +2,12 @@ package app.tether.phone
 
 import android.appwidget.AppWidgetManager
 import android.content.Context
+import android.content.SharedPreferences
 import android.os.Looper
 import app.tether.phone.data.PcEntry
 import app.tether.phone.data.PcList
 import app.tether.phone.data.PcStore
+import app.tether.phone.data.pcId
 import app.tether.phone.data.pcIdOfFingerprint
 import app.tether.phone.link.Answer
 import app.tether.phone.widget.OneWidget
@@ -24,8 +26,8 @@ import java.io.File
 
 /**
  * The app can end at any moment. Each test does one thing and keeps what was on the phone at every step of
- * it, then starts the app anew on each of these: the PCs are the ones from before or the ones from after,
- * each with its key, and no key is left of any other.
+ * it, then starts the app anew on each of these, and also lets that start end at every step of its own: the
+ * PCs are the ones from before or the ones from after, each with its key, and no key is left of any other.
  */
 @RunWith(RobolectricTestRunner::class)
 class CutShortTest {
@@ -40,6 +42,7 @@ class CutShortTest {
     /** Paired with these, the first is in use; each has a widget on the home screen, which is returned. */
     private fun paired(vararg pcs: Pair<String, String>): List<Int> {
         app.atHome()
+        put(Left(emptyMap(), emptyMap()))
         pcs.forEachIndexed { at, (finger, folder) ->
             PcStore(File(root, folder), FlipBox(), clock = { 100L - at }).run {
                 saveIdentity(finger.encodeToByteArray())
@@ -84,39 +87,56 @@ class CutShortTest {
         shadowOf(Looper.getMainLooper()).idle()
     }
 
-    /** What an app that ends at this step leaves: its files, and its settings. */
-    private data class Left(val files: Map<String, List<Byte>>, val settings: Map<String, Any?>)
+    /** What an app that ends at this step leaves: its files, `null` for a folder, and its settings. */
+    private data class Left(val files: Map<String, List<Byte>?>, val settings: Map<String, Any?>)
 
     private fun left() = Left(
-        root.walkTopDown().filter { it.isFile }.associate { it.relativeTo(root).path to it.readBytes().toList() },
+        root.walkTopDown().filter { it != root }
+            .associate { it.relativeTo(root).path to if (it.isFile) it.readBytes().toList() else null },
         HashMap(settings.all),
     )
 
-    /** Starts the app on everything that [work] leaves on its way, and has [look] look at it. */
-    private fun endedAnywhereIn(work: () -> Unit, look: (Pcs) -> Unit) {
+    private fun put(one: Left) {
+        root.listFiles().orEmpty().forEach { it.deleteRecursively() }
+        one.files.forEach { (path, bytes) ->
+            File(root, path).run { if (bytes == null) mkdirs() else writeBytes(bytes.toByteArray()) }
+        }
+        settings.edit().clear().apply {
+            one.settings.forEach { (key, value) -> if (value is String) putString(key, value) else putBoolean(key, value as Boolean) }
+        }.commit()
+    }
+
+    /** All that [work] leaves on its way, before and after each change of a file or of the settings. */
+    private fun stepsOf(work: () -> Unit): Set<Left> {
         val all = LinkedHashSet<Left>()
-        ReplacingAtomicFile.step = { synchronized(all) { all += left() } }
+        fun keep() = synchronized(all) { all += left() }
+        val changed = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> keep() }
+        settings.registerOnSharedPreferenceChangeListener(changed)
+        ReplacingAtomicFile.step = ::keep
         work()
-        ReplacingAtomicFile.step()
+        keep()
         ReplacingAtomicFile.step = {}
-        assertTrue("${all.size}", all.size > 4)
+        settings.unregisterOnSharedPreferenceChangeListener(changed)
+        return all
+    }
+
+    /** Starts the app on everything that [work] leaves, and that a start on it leaves, and has [look] look at it. */
+    private fun endedAnywhereIn(work: () -> Unit, look: (Pcs) -> Unit) {
+        val once = stepsOf(work)
+        assertTrue("${once.size}", once.size > 4)
+        val all = LinkedHashSet(once)
+        once.forEach {
+            put(it)
+            all += stepsOf { start() }
+        }
         all.forEachIndexed { at, one ->
-            root.listFiles().orEmpty().forEach { it.deleteRecursively() }
-            one.files.forEach { (path, bytes) ->
-                File(root, path).run {
-                    parentFile!!.mkdirs()
-                    writeBytes(bytes.toByteArray())
-                }
-            }
-            settings.edit().clear().apply {
-                one.settings.forEach { (key, value) -> if (value is String) putString(key, value) else putBoolean(key, value as Boolean) }
-            }.commit()
+            put(one)
             try {
                 val pcs = start()
                 SmallWidgets.updateAll(app)
                 val folders = PcList(root).now.pcs.onEach {
                     val store = PcStore(File(root, it.folder), FlipBox())
-                    assertNotNull("${it.folder} has its PC", store.record())
+                    assertEquals("${it.folder} has its PC", it.id, store.record()?.let(::pcId))
                     assertNotNull("${it.folder} has its key", store.identity())
                 }.map { it.folder }
                 val keys = root.walkTopDown().filter { it.name == "identity.bin" }
@@ -142,12 +162,27 @@ class CutShortTest {
 
     @Test
     fun while_the_only_pc_is_removed() {
-        val (widget) = paired("ab" to PcEntry.FIRST)
-        endedAnywhereIn({ remove(ab) }) { pcs ->
-            if (pcs.ids().isEmpty()) pair("cd")
-            SmallWidgets.updateAll(app)
-            assertEquals(pcs.ids().single(), app.settings.widgetPc(widget))
+        for (folder in listOf(PcEntry.FIRST, "pcs/$ab")) {
+            val (widget) = paired("ab" to folder)
+            endedAnywhereIn({ remove(ab) }) { pcs ->
+                if (pcs.ids().isEmpty()) pair("cd")
+                SmallWidgets.updateAll(app)
+                assertEquals(pcs.ids().single(), app.settings.widgetPc(widget))
+            }
         }
+    }
+
+    @Test
+    fun the_widgets_of_the_last_pc_are_free_before_the_list_is_written() {
+        val (widget) = paired("ab" to PcEntry.FIRST)
+        val seen = mutableListOf<String?>()
+        ReplacingAtomicFile.step = { if (!File(root, PcEntry.FIRST).exists()) seen += app.settings.widgetPc(widget) }
+        remove(ab)
+        ReplacingAtomicFile.step = {}
+        assertEquals(listOf(null), seen.distinct())
+        pair("cd")
+        SmallWidgets.updateAll(app)
+        assertEquals(cd, app.settings.widgetPc(widget))
     }
 
     @Test
@@ -163,7 +198,6 @@ class CutShortTest {
     @Test
     fun while_another_takes_the_place_of_one_of_two() {
         for (folder in listOf(PcEntry.FIRST, "pcs/$ab")) {
-            root.listFiles().orEmpty().forEach { it.deleteRecursively() }
             val (widget, other) = paired("ab" to folder, "cd" to "pcs/$cd")
             endedAnywhereIn({ pair("ef") }) { pcs ->
                 val now = pcs.current.value!!.id
@@ -178,7 +212,6 @@ class CutShortTest {
     @Test
     fun while_one_of_two_is_removed_its_widgets_do_not_become_the_others() {
         for (folder in listOf(PcEntry.FIRST, "pcs/$ab")) {
-            root.listFiles().orEmpty().forEach { it.deleteRecursively() }
             val (widget, other) = paired("ab" to folder, "cd" to "pcs/$cd")
             endedAnywhereIn({ remove(ab) }) { pcs ->
                 assertTrue(cd in pcs.ids())

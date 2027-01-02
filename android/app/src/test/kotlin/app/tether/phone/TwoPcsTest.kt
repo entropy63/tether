@@ -1,7 +1,9 @@
 package app.tether.phone
 
 import android.appwidget.AppWidgetManager
+import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
@@ -97,6 +99,7 @@ class TwoPcsTest {
 
     @After
     fun end() {
+        HeldHomeScreen.before = {}
         pcs.setVisible(false)
         engine?.serviceStopped()
         pretend.end()
@@ -563,6 +566,82 @@ class TwoPcsTest {
             repeat(500) { store.saveStatus(if (it % 2 == 0) Phase.Off else Phase.Online) }
         }
         together(changes(ab), changes(cd))
+    }
+
+    @Test
+    fun news_of_two_pcs_does_not_hold_up_the_one_who_changes_between_them() {
+        paired("ab", "cd")
+        app.settings.setWidgetPc(place(), ab)
+        app.settings.setWidgetPc(place(), cd)
+        val both = listOf(ab, cd).map { id ->
+            thread(isDaemon = true) {
+                repeat(500) { pcs.find(id)!!.store.saveStatus(if (it % 2 == 0) Phase.Off else Phase.Online) }
+            }
+        }
+        val watch = thread(isDaemon = true) {
+            val jvm = ManagementFactory.getThreadMXBean()
+            while (both.any { it.isAlive }) {
+                Thread.sleep(50)
+                val stuck = jvm.findDeadlockedThreads() ?: continue
+                System.err.println(jvm.getThreadInfo(stuck, 25).joinToString("\n"))
+                // The test's own thread is one of them, and there is no other way to end it.
+                Runtime.getRuntime().halt(7)
+            }
+        }
+        var chosen = 0
+        while (both.any { it.isAlive }) {
+            pcs.choose(pcs.find(if (chosen++ % 2 == 0) cd else ab)!!)
+            TetherWidget.update(app)
+            idle()
+        }
+        watch.join()
+        assertTrue("$chosen", chosen > 2)
+    }
+
+    /** Draws on another thread in the moment in which the widget [id] gets another PC or none; [new] is nobody's yet. */
+    private fun drawnWhenGiven(id: Int, new: Int? = null, work: () -> Unit) {
+        val settings = app.getSharedPreferences("settings", Context.MODE_PRIVATE)
+        val was = app.settings.widgetPc(id)
+        val drawn = mutableListOf<Thread>()
+        val given = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == "widget_pc_$id" && drawn.isEmpty() && app.settings.widgetPc(id) != was) {
+                new?.let { settings.edit().remove("widget_pc_$it").commit() }
+                // It may have to wait until the list is written too.
+                drawn += thread { TetherWidget.update(app) }.apply { join(1_000) }
+            }
+        }
+        settings.registerOnSharedPreferenceChangeListener(given)
+        work()
+        settings.unregisterOnSharedPreferenceChangeListener(given)
+        drawn.single().join()
+    }
+
+    @Test
+    fun a_drawing_while_the_last_pc_goes_does_not_give_it_its_widget_back() {
+        paired("ab")
+        val widget = place()
+        assertEquals(ab, app.settings.widgetPc(widget))
+        drawnWhenGiven(widget) {
+            app.removePc()
+            until("none") { pcs.current.value == null }
+        }
+        assertNull(app.settings.widgetPc(widget))
+        val next = pair("cd")
+        until("paired") { next() is Answer.Ok }
+        SmallWidgets.updateAll(app)
+        assertEquals(cd, app.settings.widgetPc(widget))
+    }
+
+    @Test
+    fun a_drawing_while_another_takes_its_place_does_not_give_the_old_pc_a_widget() {
+        paired("ab")
+        val widget = place()
+        val new = place()
+        drawnWhenGiven(widget, new) {
+            val answer = pair("cd")
+            until("replaced") { answer() is Answer.Ok }
+        }
+        assertEquals(listOf(cd, cd), listOf(widget, new).map(app.settings::widgetPc))
     }
 
     @Test
