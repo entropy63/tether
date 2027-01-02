@@ -33,7 +33,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.tether.phone.R
 import app.tether.phone.TetherApp
-import app.tether.phone.link.Answers
 import app.tether.phone.ui.Button
 import app.tether.phone.ui.Glyph
 import app.tether.phone.ui.Label
@@ -55,7 +54,7 @@ class CameraSignActivity : ComponentActivity() {
         setShowWhenLocked(true)
         setTurnScreenOn(true)
         CameraNotices(this).cancelSign()
-        val name = (application as TetherApp).store.record()?.let(Answers::pcName)
+        val name = (application as TetherApp).pcs.current.value?.name()
         setContent {
             val state by camera.state.collectAsStateWithLifecycle()
             LaunchedEffect(state.on) { if (!state.on) finish() }

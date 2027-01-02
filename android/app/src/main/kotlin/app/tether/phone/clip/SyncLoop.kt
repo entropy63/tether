@@ -1,5 +1,6 @@
 package app.tether.phone.clip
 
+import app.tether.phone.link.Link
 import java.io.File
 import java.util.Locale
 import java.util.concurrent.LinkedBlockingQueue
@@ -8,8 +9,15 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.thread
 
-/** The paired PC as sync needs it. [stamp] changes with every new pairing. */
-class Pairing(val identity: ByteArray, val record: String, val stamp: String) {
+/** The PC in use as sync needs it, and the [link] to just this one. [stamp] changes with every new pairing. */
+class Pairing(
+    val identity: ByteArray,
+    val record: String,
+    val stamp: String,
+    val link: Link? = null,
+    /** What to do with a new address of it. */
+    val keep: (record: String) -> Unit = {},
+) {
     override fun toString() = "Pairing"
 }
 
@@ -81,6 +89,31 @@ class SyncLoop(
 
     private class Run(val events: LinkedBlockingQueue<Event>) {
         @Volatile var stopped = false
+        private val open = mutableSetOf<Long>()
+        private var lanes = emptyList<FilesLane>()
+
+        /** `false`: it has been [hungUp] meanwhile, and the connection is not to be used. */
+        @Synchronized
+        fun opened(handle: Long) = !stopped.also { if (!it) open += handle }
+
+        @Synchronized
+        fun carries(now: List<FilesLane>) = !stopped.also { if (!it) lanes = now }
+
+        @Synchronized
+        fun closed() {
+            open.clear()
+            lanes = emptyList()
+        }
+
+        /** Shuts what is open, also from under a call that waits. */
+        fun hangUp(store: ClipStore) {
+            val (handles, files) = synchronized(this) {
+                stopped = true
+                (open.toList() to lanes).also { closed() }
+            }
+            files.forEach(FilesLane::close)
+            handles.forEach(store::disconnect)
+        }
     }
 
     private var run: Run? = null
@@ -107,6 +140,12 @@ class SyncLoop(
         old.events.put(Event.Stop)
         // The old thread may still be in a call: it must not take the new one's events.
         events = LinkedBlockingQueue()
+    }
+
+    /** As [stop], and every connection ends at once: another PC is used from now on. */
+    fun leave() {
+        val old = synchronized(this) { run.also { stop() } } ?: return
+        old.hangUp(store)
     }
 
     @Synchronized
@@ -232,12 +271,13 @@ class SyncLoop(
             val pairing = host.pairing() ?: return sleep(null)
             downloads.keys.forEach { id -> down = carry(down, false, id, pairing) }
             uploads.forEach { id -> up = carry(up, true, id, pairing) }
+            if (!run.carries(listOfNotNull(down, up))) return disconnect()
             sleep(null)
         }
 
         private fun carry(lane: FilesLane?, up: Boolean, id: String, pairing: Pairing): FilesLane {
             if (lane != null && lane.add(id)) return lane
-            return FilesLane(store, up, incoming, pairing.identity, record, if (up) upTurn else downTurn, ears).apply { add(id) }
+            return FilesLane(store, up, incoming, pairing, record, if (up) upTurn else downTurn, ears).apply { add(id) }
         }
 
         private val ears = object : LaneEars {
@@ -389,12 +429,17 @@ class SyncLoop(
             }
             show(SyncStatus.Connecting)
             // One after the other, each proving itself with a request before the next.
-            val first = store.connect(pairing.identity, pairing.record)
+            val first = store.connect(pairing.identity, pairing.record, pairing.link)
             if (first !is Reply.Ok) return failed((first as Reply.Failed).code, pairing)
-            val second = store.connect(pairing.identity, first.value.record)
+            if (!run.opened(first.value.handle)) return store.disconnect(first.value.handle)
+            val second = store.connect(pairing.identity, first.value.record, pairing.link)
             if (second !is Reply.Ok) {
                 store.disconnect(first.value.handle)
                 return failed((second as Reply.Failed).code, pairing)
+            }
+            if (!run.opened(second.value.handle)) {
+                store.disconnect(second.value.handle)
+                return store.disconnect(first.value.handle)
             }
             listen = first.value.handle
             work = second.value.handle
@@ -409,6 +454,8 @@ class SyncLoop(
         private fun failed(code: String, pairing: Pairing? = null) {
             val atOnce = proven && code == "unreachable"
             disconnect()
+            // Shut from outside: that says nothing of the PC.
+            if (run.stopped) return
             if (code == "not_paired") {
                 refused = (pairing ?: host.pairing())?.stamp
                 check = true
@@ -441,13 +488,15 @@ class SyncLoop(
             waiter?.interrupt()
             waiter = null
             listOfNotNull(work, listen).forEach(store::disconnect)
+            run.closed()
             work = null
             listen = null
             proven = false
         }
 
         private fun show(status: SyncStatus) {
-            if (status == shown) return
+            // What is over has nothing to say: another run may have begun.
+            if (status == shown || run.stopped) return
             shown = status
             pcOff = status == SyncStatus.OffOnPc
             host.status(status)

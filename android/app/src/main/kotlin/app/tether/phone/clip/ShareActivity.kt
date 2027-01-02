@@ -11,6 +11,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import app.tether.phone.Pc
 import app.tether.phone.R
 import app.tether.phone.TetherApp
 import app.tether.phone.link.DownloadLook
@@ -42,8 +43,9 @@ class ShareActivity : ComponentActivity() {
         // Recreated or without anything to keep: nothing to do a second time.
         if (engine == null || savedInstanceState != null) return finish()
         engine.ensureService()
-        val pc = app.repository.ui.value
-        val downloads = (pc.state ?: pc.lastState)?.downloads
+        // The PC in use now. What is asked in this window goes to it, also if that changes meanwhile.
+        val pc = app.pcs.current.value
+        val downloads = pc?.lastState()?.downloads
         // Stopped in the background, it is kept like everything else that is shared then.
         val stopped = app.settings.prefs.value.stopped
         if ((downloads != true || stopped) && intent.action != Intent.ACTION_VIEW) return toClipboard(engine, intent)
@@ -58,7 +60,7 @@ class ShareActivity : ComponentActivity() {
                 when {
                     what == null -> toClipboard(engine, intent)
                     left -> finish()
-                    else -> ask(app, engine, what, pc.pcName.ifBlank { "Your PC" }, downloads, stopped)
+                    else -> ask(app, engine, what, pc, downloads, stopped)
                 }
             }
         }
@@ -81,9 +83,10 @@ class ShareActivity : ComponentActivity() {
     }
 
     private fun ask(
-        app: TetherApp, engine: ClipboardEngine, what: ForDownload, pcName: String, downloads: Boolean?, stopped: Boolean,
+        app: TetherApp, engine: ClipboardEngine, what: ForDownload, pc: Pc?, downloads: Boolean?, stopped: Boolean,
     ) {
         asks = true
+        val pcName = pc?.repository?.ui?.value?.pcName.orEmpty().ifBlank { "Your PC" }
         val theme = app.settings.prefs.value.theme
         fun clipboard() {
             // Twice pressed is once meant.
@@ -94,7 +97,7 @@ class ShareActivity : ComponentActivity() {
                 // No pressing through something drawn on top of the question.
                 CompositionLocalProvider(LocalSheetGuarded provides true) {
                     var download by remember { mutableStateOf(false) }
-                    if (!download) {
+                    if (!download || pc == null) {
                         ShareSheet(
                             what, pcName, { download = true }.takeIf { downloads == true && !stopped },
                             clipboard = ::clipboard, close = ::finish,
@@ -106,7 +109,7 @@ class ShareActivity : ComponentActivity() {
                         )
                     } else {
                         AddDownloadSheet(
-                            pcName, app::downloadLook, begin = { begin(it, what) },
+                            pcName, pc::downloadLook, begin = { begin(it, what) },
                             link = (what as? ForDownload.Link)?.link.orEmpty(),
                             clipboard = ::clipboard,
                             added = { Toast.makeText(app, getString(R.string.download_added, pcName), Toast.LENGTH_SHORT).show() },

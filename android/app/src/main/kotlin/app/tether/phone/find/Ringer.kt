@@ -1,6 +1,7 @@
 package app.tether.phone.find
 
 import android.os.SystemClock
+import app.tether.phone.data.PcEntry
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -23,8 +24,11 @@ interface RingDevice {
 
 /** What has to survive the app being closed. */
 interface RingMemory {
-    /** The number of the last call the phone rang for. */
-    var seen: Long
+    /** The number of the last call the phone rang for. Each PC counts by its own clock. [pc]: see [PcEntry.suffix]. */
+    fun seen(pc: String): Long
+
+    /** 0: none, as for a PC that is new. */
+    fun setSeen(pc: String, number: Long)
     /** The alarm volume from before ringing, while it has not been put back. */
     var previousVolume: Int?
 }
@@ -43,17 +47,23 @@ class Ringer(
     /** When it started ringing lately, so no PC can keep it going. */
     private val recent = ArrayDeque<Long>()
 
-    val seen: Long
-        @Synchronized get() = memory.seen
+    /** The PC that called last, `null` for the first one. */
+    @get:Synchronized
+    var caller: PcEntry? = null
+        private set
 
-    /** `false` when the phone has rung for this call already. */
     @Synchronized
-    fun ring(number: Long): Boolean {
-        if (number == memory.seen) return false
-        memory.seen = number
+    fun seen(pc: PcEntry? = null): Long = memory.seen(pc?.suffix.orEmpty())
+
+    /** `false` when the phone has rung for this call of [pc] already. */
+    @Synchronized
+    fun ring(number: Long, pc: PcEntry? = null): Boolean {
+        if (number == seen(pc)) return false
+        memory.setSeen(pc?.suffix.orEmpty(), number)
         // By a clock that runs on while the phone sleeps.
         while (recent.isNotEmpty() && clock() - recent.first() >= RINGS_FORGOTTEN_MS) recent.removeFirst()
         if (quiet || (!_ringing.value && recent.size >= MOST_RINGS)) return false
+        caller = pc
         // A new call while ringing only starts the minute again.
         timeout?.invoke()
         timeout = device.after(RING_FOR_MS, ::stop)
@@ -119,11 +129,11 @@ class Ringer(
         if (device.volume() != max || before == max) memory.previousVolume = null
     }
 
-    /** Another PC, or none: its numbers have nothing to do with the old ones. */
+    /** Another PC in its place, or none: its numbers have nothing to do with the old ones. */
     @Synchronized
-    fun forget() {
+    fun forget(pc: PcEntry? = null) {
         stop()
-        memory.seen = 0
+        memory.setSeen(pc?.suffix.orEmpty(), 0)
     }
 
     companion object {

@@ -7,30 +7,21 @@ import app.tether.phone.link.PcApps
 import app.tether.phone.link.isIcon
 import java.io.File
 import java.io.IOException
-import java.security.MessageDigest
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.jsonObject
 
 /**
  * What the phone keeps of the PC's apps, in app-private files: the list and the pins in
- * [kept], the icons in [cache], where Android may clear them. A folder for each PC, and only
- * the paired one has any. Every call reads or writes files: never on the main thread.
+ * [kept], the icons in [cache], where Android may clear them. A folder for each PC, named by its
+ * `pcId`, and only [paired] ones have any. Every call reads or writes files: never on the main thread.
  * Nothing here is ever logged.
  */
 class AppShelf(
     private val kept: File,
     private val cache: File,
-    private val record: () -> String?,
-    /** In bytes. */
+    /** In bytes, for each PC. */
     private val mostIcons: Long = 8L * 1024 * 1024,
     private val clock: () -> Long = System::currentTimeMillis,
+    private val paired: () -> Collection<String>,
 ) {
-    /** The name of the paired PC's folder. */
-    fun pc(): String? = runCatching {
-        val key = Json.parseToJsonElement(record()!!).jsonObject.getValue("pc").toString()
-        MessageDigest.getInstance("SHA-256").digest(key.encodeToByteArray()).take(16).joinToString("") { "%02x".format(it) }
-    }.getOrNull()
-
     @Synchronized
     fun list(pc: String): PcApps? = read(listFile(pc))?.let(Answers::storedApps)
 
@@ -86,12 +77,12 @@ class AppShelf(
         }
     }
 
-    /** Only the PC that is paired now keeps anything. */
+    /** Only the PCs that are paired now keep anything. */
     @Synchronized
     fun tidy() {
-        val pc = pc()
+        val pcs = paired()
         for (folder in listOf(kept, cache)) {
-            folder.listFiles().orEmpty().filter { it.name != pc }.forEach { it.deleteRecursively() }
+            folder.listFiles().orEmpty().filter { it.name !in pcs }.forEach { it.deleteRecursively() }
         }
     }
 
@@ -100,7 +91,7 @@ class AppShelf(
 
     /** What still comes for a PC that was just removed is not written, and a full phone is no reason to stop. */
     private fun save(pc: String, write: () -> Unit) {
-        if (pc != pc()) return
+        if (pc !in paired()) return
         try {
             write()
         } catch (e: IOException) {

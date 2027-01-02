@@ -283,7 +283,7 @@ class CameraServiceTest {
 
     /** Of the PC's side nothing is there but what it said last. */
     private fun hooks(camera: Boolean?, tell: (Boolean) -> Boolean) =
-        CameraHooks(app, startService = { true }, tellSide = tell, pc = { PcState(camera = camera) })
+        CameraHooks(app, startService = { true }, tellSide = { tell }, pc = { PcState(camera = camera) })
 
     @Test
     fun the_side_is_told_and_then_it_is_the_pcs() {

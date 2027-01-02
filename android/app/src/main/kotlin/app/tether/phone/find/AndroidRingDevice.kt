@@ -28,9 +28,10 @@ import app.tether.phone.R
 class PrefsRingMemory(context: Context) : RingMemory {
     private val prefs = context.getSharedPreferences("find", Context.MODE_PRIVATE)
 
-    override var seen: Long
-        get() = prefs.getLong(SEEN, 0)
-        set(value) = prefs.edit { putLong(SEEN, value) }
+    override fun seen(pc: String) = prefs.getLong(SEEN + pc, 0)
+
+    override fun setSeen(pc: String, number: Long) =
+        prefs.edit { if (number == 0L && pc.isNotEmpty()) remove(SEEN + pc) else putLong(SEEN + pc, number) }
 
     override var previousVolume: Int?
         get() = prefs.getInt(VOLUME, -1).takeIf { it >= 0 }

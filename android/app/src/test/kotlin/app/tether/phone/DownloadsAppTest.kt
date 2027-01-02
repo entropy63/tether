@@ -25,8 +25,6 @@ import app.tether.phone.clip.ClipNative
 import app.tether.phone.clip.ClipboardEngine
 import app.tether.phone.clip.Notices
 import app.tether.phone.clip.ShareActivity
-import app.tether.phone.data.PcStore
-import app.tether.phone.link.Dialer
 import app.tether.phone.link.Link
 import app.tether.phone.link.LinkUi
 import app.tether.phone.link.Network
@@ -163,22 +161,15 @@ class DownloadsAppTest {
         override fun stopWatching() {}
     }
 
-    private fun put(what: String, value: Any) =
-        TetherApp::class.java.getDeclaredField("$what\$delegate").apply { isAccessible = true }.set(app, lazyOf(value))
-
     private lateinit var engine: ClipboardEngine
     private lateinit var files: CountingProvider
     private val shown = mutableListOf<ActivityController<out ComponentActivity>>()
 
     @Before
     fun paired() {
-        val store = PcStore(folder.newFolder("pc"), FlipBox())
-        store.saveIdentity(byteArrayOf(1, 2, 3))
-        store.savePaired("""{"pc":"ab","name":"My-PC"}""")
-        put("store", store)
-        put("link", Dialer(link, network))
-        engine = ClipboardEngine(app, FlipBox(), clip, store, network, link)
-        put("clipboard", engine)
+        app.pairedWith(core = link, identity = byteArrayOf(1, 2, 3))
+        engine = ClipboardEngine(app, FlipBox(), clip, network)
+        app.put("clipboard", engine)
         // Robolectric's own network has no abilities.
         val wires = app.getSystemService(ConnectivityManager::class.java)
         val able = NetworkCapabilities().also {

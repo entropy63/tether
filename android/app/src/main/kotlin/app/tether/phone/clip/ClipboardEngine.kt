@@ -1,5 +1,8 @@
 package app.tether.phone.clip
 
+import app.tether.phone.Pc
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.drop
 import android.app.KeyguardManager
 import android.app.ActivityManager
@@ -53,6 +56,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -78,24 +83,21 @@ enum class Read {
 }
 
 /**
- * The clipboard history, what gets into it, and its sync with the PC.
+ * The clipboard history, what gets into it, and its sync with the PC in use.
  * Nothing that was copied is ever logged, nor are names, keys or log lines.
  */
 class ClipboardEngine(
     private val app: TetherApp,
     box: SecretBox = KeystoreBox("tether.clipboard"),
     native: ClipNative? = null,
-    /** The pairing, shared with the rest of the app. */
-    private val pcs: PcStore = app.store,
     private val network: Network = AndroidNetwork(app),
-    link: Link = app.link,
     /** Waits for the PC's calls: "Find my phone", and more. */
     private val rings: PcWait = app.pcWait,
-    sound: SoundDevice = AndroidSoundDevice(app),
+    private val sound: SoundDevice = AndroidSoundDevice(app),
 ) : Clipboard, NoticedCopies {
     private val folder = File(app.noBackupFilesDir, "clip")
     private val store = ClipStore(
-        folder, box, native ?: DialledClipNative(link),
+        folder, box, native ?: RealClipNative,
         tablet = app.resources.configuration.smallestScreenWidthDp >= 600,
     ) { app.settings.prefs.value.sync }
     private val files = CopiedFiles(File(folder, "files"))
@@ -139,16 +141,24 @@ class ClipboardEngine(
     override val copyCheck: StateFlow<CopyCheck> = _copyCheck.asStateFlow()
 
     private val loop = SyncLoop(store, Host(), incoming)
-    private val targets = PcTargets(app, pcs, network)
-    /** Lets the PC control this phone's sound, for as long as the service runs. */
-    private val sounds = SoundLoop(
-        LinkSoundPort(link),
-        sound,
-        target = targets::sync,
-        stamp = targets::stamp,
-        allowed = { app.settings.prefs.value.let { it.sync && it.pcSound } },
-        songs = AndroidSongDevice(app) { app.settings.prefs.value.pcSong },
-    )
+    private val song = AndroidSongDevice(app) { app.settings.prefs.value.pcSong }
+
+    /** The PC in use; `null` while none is paired, and while one takes the place of another. */
+    @Volatile private var pc: Pc? = app.pcs.current.value
+    /** Lets it control this phone's sound, for as long as the service runs. */
+    @Volatile private var sounds: SoundLoop? = pc?.let(::soundsFor)
+
+    private fun soundsFor(pc: Pc): SoundLoop {
+        val targets = PcTargets(app, pc.store, network)
+        return SoundLoop(
+            LinkSoundPort(pc.link),
+            sound,
+            target = targets::sync,
+            stamp = targets::stamp,
+            allowed = { app.settings.prefs.value.let { it.sync && it.pcSound } },
+            songs = song,
+        )
+    }
 
     // The service's life and the log access, all on the main thread.
     private var serving = false
@@ -205,7 +215,7 @@ class ClipboardEngine(
             }
             loop.poke()
             rings.poke()
-            sounds.poke()
+            sounds?.poke()
             if (intent.action == Intent.ACTION_USER_PRESENT && _status.value == SyncStatus.Synced) lookAtAudio()
             // What a locked phone offers is not the same.
             showStatus()
@@ -219,7 +229,9 @@ class ClipboardEngine(
         // it, but its refusal is the log line that the watcher looks for.
         main.post { clipboard.addPrimaryClipChangedListener(listener) }
         app.scope.launch {
-            app.repository.ui.map { it.phase to it.pcName }.distinctUntilChanged().collect { pairingChanged() }
+            app.pcs.current.collectLatest { pc ->
+                pc?.repository?.ui?.map { it.phase to it.pcName }?.distinctUntilChanged()?.collect { pairingChanged() }
+            }
         }
         refreshAccess()
     }
@@ -483,6 +495,9 @@ class ClipboardEngine(
         }
     }
 
+    /** Nothing fetches them now; the PC offers them again when it is back. */
+    private fun failArriving() = arriving.keys.toList().forEach { arriving.remove(it); notices.cancelIncoming(it) }
+
     private fun failTransfers() = _transfers.update { all -> all.mapValues { it.value.copy(failed = true) } }
 
     // Capture.
@@ -700,11 +715,13 @@ class ClipboardEngine(
 
     /** Ask the PC about the phone's sound, so that the notification's button is right. */
     private fun lookAtAudio() {
-        app.scope.launch { app.switches.audio() }
+        val pc = pc?.id ?: return
+        app.scope.launch { app.switches.audio(pc = pc) }
     }
 
     private var audioWatch: Job? = null
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     fun serviceStarted() {
         // The service has just shown its own, also when it was already running.
         notice.started(_status.value, app.audioOn(), locked())
@@ -724,11 +741,12 @@ class ClipboardEngine(
         network.watch(::moved)
         loop.start()
         rings.hold(PcWait.User.Sync)
-        sounds.start()
+        sounds?.start()
         notices.cancelSyncOff()
         // The button follows what the PC says, from wherever that was learnt.
         audioWatch = app.scope.launch {
-            app.repository.ui.map { app.audioOn() }.distinctUntilChanged().drop(1).collect { showStatus() }
+            app.pcs.current.flatMapLatest { it?.repository?.ui ?: flowOf(null) }
+                .map { app.audioOn() }.distinctUntilChanged().drop(1).collect { showStatus() }
         }
         // In the background Android would say no unasked, and hold to that for a minute.
         when {
@@ -748,12 +766,11 @@ class ClipboardEngine(
         network.stopWatching()
         loop.stop()
         rings.release(PcWait.User.Sync)
-        sounds.stop()
+        sounds?.stop()
         logs.stop()
         notices.cancelResume()
         failTransfers()
-        // Nothing fetches them now; the PC offers them again when sync is back.
-        arriving.keys.toList().forEach { arriving.remove(it); notices.cancelIncoming(it) }
+        failArriving()
         refreshAccess()
         refreshStatus()
     }
@@ -773,7 +790,7 @@ class ClipboardEngine(
         readClipboard(explicit = false)
         loop.poke()
         rings.poke()
-        sounds.poke()
+        sounds?.poke()
         refreshStatus()
         tidy()
     }
@@ -806,14 +823,16 @@ class ClipboardEngine(
     private fun moved() {
         if (!serving) return
         loop.moved()
-        sounds.restart()
+        sounds?.restart()
     }
 
     override fun setPcSound(on: Boolean) {
-        if (!on) sounds.stop() else if (serving) sounds.start()
+        if (!on) sounds?.stop() else if (serving) sounds?.start()
     }
 
-    override fun songChanged() = sounds.songChanged()
+    override fun songChanged() {
+        sounds?.songChanged()
+    }
 
     // A wait that is out already asks for the old thing.
     override fun tellDownloadsChanged() = rings.restart()
@@ -823,9 +842,31 @@ class ClipboardEngine(
             paired()
             loop.poke()
             rings.pairingChanged()
-            sounds.pairingChanged()
+            sounds?.pairingChanged()
         }
         refreshStatus()
+    }
+
+    override fun leave() {
+        pc = null
+        loop.leave()
+        sounds?.stop()
+        sounds = null
+        failArriving()
+        _transfers.value = emptyMap()
+    }
+
+    override fun use() {
+        pc = app.pcs.current.value
+        sounds?.stop()
+        sounds = pc?.let(::soundsFor)
+        if (serving) {
+            loop.start()
+            sounds?.start()
+            // Its buttons are for the PC in use.
+            showStatus()
+        }
+        pairingChanged()
     }
 
     /** What to show while the loop is not running; it says the rest itself. */
@@ -834,7 +875,7 @@ class ClipboardEngine(
             val now = when {
                 !app.settings.prefs.value.sync -> SyncStatus.Off
                 !store.ensureOpen() -> SyncStatus.Locked
-                pcs.record() == null || pcs.forgotten -> SyncStatus.NotPaired
+                !isPaired() -> SyncStatus.NotPaired
                 !hasLocalNetwork(app) -> SyncStatus.NoLocalNetwork
                 else -> SyncStatus.Waiting
             }
@@ -848,25 +889,28 @@ class ClipboardEngine(
      * Which pairing this is: the PC and when it was paired. When it is not the one the
      * history last synced with, what sync remembered is forgotten.
      */
-    private fun pairingStamp(record: String?): String = synchronized(pairingLock) {
-        val stamp = record?.let {
-            val pc = runCatching { Json.parseToJsonElement(it).jsonObject["pc"].toString() }.getOrNull()
-            "$pc ${pcs.pairedAt()}"
-        }.orEmpty()
+    private fun settle(stamp: String) = synchronized(pairingLock) {
         val before = runCatching { pairedFile.readText() }.getOrDefault("")
         if (stamp != before && store.ensureOpen() && store.forget()) {
             _transfers.value = emptyMap()
             runCatching { pairedFile.writeText(stamp) }
         }
-        stamp
     }
 
+    private fun isPaired() = pc?.store?.let { it.record() != null && !it.forgotten } == true
+
     private fun paired(): Pairing? {
-        val record = pcs.record()
-        val stamp = pairingStamp(record)
-        if (record == null || pcs.forgotten) return null
-        val identity = runCatching { pcs.identity() }.getOrNull() ?: return null
-        return Pairing(identity, record, stamp)
+        // Between two PCs there is nothing to settle: the next one says which pairing it is.
+        val pc = pc ?: return null.also { if (app.pcs.current.value == null) settle("") }
+        val store = pc.store
+        val record = store.record()
+        val stamp = store.stamp().orEmpty()
+        if (pc !== this.pc) return null
+        settle(stamp)
+        if (record == null || store.forgotten) return null
+        val identity = runCatching { store.identity() }.getOrNull() ?: return null
+        // Its new address is kept with this PC, whoever is in use by then, and not over a pairing made meanwhile.
+        return Pairing(identity, record, stamp, pc.link) { if (store.stamp() == stamp) store.saveRecord(it) }
     }
 
     // Housekeeping.
@@ -910,7 +954,7 @@ class ClipboardEngine(
         override fun conditions() = Conditions(
             sync = app.settings.prefs.value.sync,
             historyOpen = store.ensureOpen(),
-            paired = pcs.record() != null && !pcs.forgotten,
+            paired = isPaired(),
             localNetwork = hasLocalNetwork(app),
             online = network.online(),
             interactive = app.getSystemService(PowerManager::class.java).isInteractive,
@@ -920,10 +964,7 @@ class ClipboardEngine(
 
         override fun metered() = network.metered()
 
-        override fun connected(pairing: Pairing, record: String) {
-            // Not over a pairing made meanwhile.
-            if (pairingStamp(pcs.record()) == pairing.stamp) pcs.saveRecord(record)
-        }
+        override fun connected(pairing: Pairing, record: String) = pairing.keep(record)
 
         override fun status(status: SyncStatus) {
             main.post {

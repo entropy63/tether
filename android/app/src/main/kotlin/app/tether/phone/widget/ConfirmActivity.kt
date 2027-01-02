@@ -16,8 +16,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import app.tether.phone.TetherApp
-import app.tether.phone.link.Answers
 import app.tether.phone.link.Command
+import app.tether.phone.pcOf
 import app.tether.phone.ui.ConfirmContent
 import app.tether.phone.ui.home.Confirmation
 import app.tether.phone.ui.home.confirmationFor
@@ -36,9 +36,10 @@ class ConfirmActivity : ComponentActivity() {
             WidgetButton.Restart -> Command.Restart
             else -> null
         }
-        val name = app.store.record()?.let(Answers::pcName)
+        val pc = app.pcs.find(pcOf(intent))
+        val name = pc?.name()
         val question = command?.let { confirmationFor(it, name ?: "the PC") }
-        if (button == null || question == null || name == null || lockedOut(this)) {
+        if (button == null || question == null || pc == null || name == null || lockedOut(this)) {
             finish()
             return
         }
@@ -48,7 +49,7 @@ class ConfirmActivity : ComponentActivity() {
         setContent {
             TetherTheme(theme.colors()) {
                 ConfirmCard(question, onCancel = ::finish) {
-                    sendBroadcast(actionIntent(this, button, widgetOf(intent)))
+                    sendBroadcast(actionIntent(this, button, widgetOf(intent), pc.id))
                     finish()
                 }
             }

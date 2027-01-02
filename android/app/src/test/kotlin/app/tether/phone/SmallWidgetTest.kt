@@ -195,7 +195,7 @@ class SmallWidgetTest {
     /** The whole way of a tap. Tailscale is not on here, so no laptop is reached. */
     @Test
     fun wake_away_from_home_goes_to_the_other_computer() {
-        app.store.savePaired("""{"pc":"ab","name":"My-PC","addresses":["192.168.77.10"]}""")
+        app.pairedWith("""{"pc":"ab","name":"My-PC","addresses":["192.168.77.10"]}""")
         val id = place(SmallKind.One)
         SmallWidgets.updateAll(app)
         app.sendBroadcast(actionIntent(app, WidgetButton.Wake, id))

@@ -114,10 +114,9 @@ class ClipNativeTest {
         other = Robolectric.buildContentProvider(FakeProvider::class.java).create("test.files").get()
     }
 
-    private fun engine(pcs: PcStore) = ClipboardEngine(
+    private fun engine() = ClipboardEngine(
         app,
         box = FlipBox(),
-        pcs = pcs,
         network = object : Network {
             override fun useWifi() = wifiUp
             override fun watch(onChange: () -> Unit) {}
@@ -184,7 +183,7 @@ class ClipNativeTest {
 
     @Test
     fun captures_stores_and_copies_through_the_real_core() {
-        val engine = engine(PcStore(folder.newFolder("pc"), FlipBox()))
+        val engine = engine()
         shadowOf(Looper.getMainLooper()).idle()
 
         // A copy in another app, seen while ours has the focus.
@@ -269,14 +268,12 @@ class ClipNativeTest {
         try {
             val qr = File(pcFolder, "qr.txt")
             until("the pretend PC started") { qr.length() > 0 }
-            val pcs = PcStore(folder.newFolder("phone"), FlipBox())
             val link = NativeLink()
             val identity = link.newIdentity()
             val paired = Answers.record(link.pair(identity, qr.readText(), "Test phone")) as Answer.Ok
-            pcs.saveIdentity(identity)
-            pcs.savePaired(paired.value)
+            app.pairedWith(paired.value, link, identity)
 
-            val sync = engine(pcs).also { engine = it }
+            val sync = engine().also { engine = it }
             sync.serviceStarted()
             until("synced") { sync.status.value == SyncStatus.Synced }
 
@@ -382,7 +379,7 @@ class ClipNativeTest {
             fun threads() = Thread.getAllStackTraces().keys
                 .filter { it.isAlive && it.name.startsWith("tether-") && it.name !in waits }.toSet()
             val before = threads()
-            val restarted = engine(pcs).also { engine = it }
+            val restarted = engine().also { engine = it }
             restarted.serviceStarted()
             val moved = File(app.cacheDir, "media/Download/Tether/late.bin")
             until("moved after the restart") { moved.length() == 50_000L }

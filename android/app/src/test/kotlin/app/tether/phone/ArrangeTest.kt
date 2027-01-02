@@ -702,7 +702,7 @@ class TurnedAppTest {
     @get:Rule val rules: RuleChain = RuleChain.outerRule(object : ExternalResource() {
         override fun before() {
             val app = RuntimeEnvironment.getApplication() as TetherApp
-            app.store.savePaired("""{"pc":"ab","name":"My-PC"}""")
+            app.pairedWith()
             shadowOf(app.getSystemService(ConnectivityManager::class.java)).setActiveNetworkInfo(null)
         }
     }).around(compose)

@@ -35,7 +35,7 @@ class MainActivity : ComponentActivity(), GivesVolumeKeys {
         app.opened = true
         if (savedInstanceState == null) {
             resumeAsked = Notices.asksToResume(intent)
-            if (Notices.asksForDownloads(intent)) app.downloadsAsked.value = true
+            lookForDownloads(intent)
         }
         // Without notifications or "appear on top" no screen comes up by itself when the
         // phone rings: opening Tether then shows the one with the Stop button.
@@ -67,13 +67,19 @@ class MainActivity : ComponentActivity(), GivesVolumeKeys {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         if (Notices.asksToResume(intent)) resumeAsked = true
-        if (Notices.asksForDownloads(intent)) app.downloadsAsked.value = true
+        lookForDownloads(intent)
+    }
+
+    /** The notice was tapped: only the page of the PC it was about is opened. */
+    private fun lookForDownloads(intent: Intent) {
+        if (!Notices.asksForDownloads(intent)) return
+        app.pcs.current.value?.let { if (app.pcs.find(pcOf(intent)) === it) app.downloadsAsked.value = true }
     }
 
     // The link lives exactly as long as the app can be seen.
     override fun onStart() {
         super.onStart()
-        app.repository.setVisible(true)
+        app.pcs.setVisible(true)
     }
 
     override fun onResume() {
@@ -100,7 +106,7 @@ class MainActivity : ComponentActivity(), GivesVolumeKeys {
     override fun onStop() {
         super.onStop()
         if (!isChangingConfigurations) {
-            app.repository.setVisible(false)
+            app.pcs.setVisible(false)
             app.historyLock.leftForeground()
         }
     }

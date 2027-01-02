@@ -11,9 +11,9 @@ import kotlinx.serialization.json.jsonPrimitive
 /**
  * Picks the way to the PC for every new connection: on the home Wi-Fi straight to it,
  * else (or if that fails) through Tailscale, on whatever network there is. Every connection is made here, and
- * there is one of these for the whole app, since which network sockets are made on is a
- * setting of the whole process. A connection that is open stays on the network it was
- * made on.
+ * there is one of these for each PC. All of them share one [NetworkGate], since which network
+ * sockets are made on is a setting of the whole process. A connection that is open stays on the
+ * network it was made on.
  */
 class Dialer(
     private val link: Link,
@@ -22,9 +22,8 @@ class Dialer(
     private val typed: () -> String = { "" },
     /** The app is on screen: then any Wi-Fi may be the home one. */
     private val inFront: () -> Boolean = { true },
+    private val gate: NetworkGate = NetworkGate(network),
 ) : Link by link {
-    private val gate = NetworkGate(network)
-
     /**
      * As [Link.open]. With no way to try at all it says so, without sending anything:
      * `no_network`, or `no_away` when only an away address could help and none is known.
@@ -126,7 +125,7 @@ fun isAwayAddress(text: String): Boolean {
  * Calls that need sockets on the Wi-Fi run together, and so do calls that need them on
  * the default network; the two kinds wait for each other.
  */
-private class NetworkGate(private val network: Network) {
+class NetworkGate(private val network: Network) {
     private val lock = ReentrantLock()
     private val free = lock.newCondition()
     private var users = 0

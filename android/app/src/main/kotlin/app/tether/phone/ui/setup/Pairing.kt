@@ -40,12 +40,17 @@ sealed interface PairState {
  * control characters and direction overrides go and the length is capped. `null` if
  * the code cannot be read at all.
  */
-fun pcNameInCode(code: String): String? = runCatching {
+fun pcNameInCode(code: String): String? = inCode(code, "n")?.let(::cleanName)
+
+/** Which PC the code is of, whatever it is called: the core talks to no other. */
+fun fingerprintInCode(code: String): String? = inCode(code, "f")
+
+private fun inCode(code: String, field: String): String? = runCatching {
     require(code.length <= MAX_CODE && code.startsWith(PAIR_PREFIX))
     val json = String(Base64.getUrlDecoder().decode(code.removePrefix(PAIR_PREFIX)), Charsets.UTF_8)
-    val name = (Json.parseToJsonElement(json) as JsonObject)["n"] as JsonPrimitive
-    require(name.isString)
-    cleanName(name.content)
+    val text = (Json.parseToJsonElement(json) as JsonObject)[field] as JsonPrimitive
+    require(text.isString)
+    text.content
 }.getOrNull()
 
 fun cleanName(raw: String): String {

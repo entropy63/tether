@@ -2,6 +2,7 @@ package app.tether.phone
 
 import app.tether.phone.apps.AppShelf
 import app.tether.phone.data.PcStore
+import app.tether.phone.data.pcId
 import app.tether.phone.link.PcApp
 import app.tether.phone.link.PcApps
 import java.io.File
@@ -24,7 +25,7 @@ class AppShelfTest {
     private val store by lazy { PcStore(folder.newFolder("pc"), FlipBox()) }
     private val kept by lazy { folder.newFolder("kept") }
     private val cache by lazy { folder.newFolder("cache") }
-    private val shelf by lazy { AppShelf(kept, cache, store::record, mostIcons = 1000) }
+    private val shelf by lazy { AppShelf(kept, cache, mostIcons = 1000) { listOfNotNull(store.record()?.let(::pcId)) } }
 
     private val music = PcApp("00000000000000a1", "Music", 5)
     private val browser = PcApp("00000000000000b2", "Browser", 6)
@@ -32,7 +33,7 @@ class AppShelfTest {
 
     private fun paired(pc: String): String {
         store.savePaired("""{"pc":"$pc","name":"My-PC"}""")
-        return shelf.pc()!!
+        return pcId(store.record()!!)!!
     }
 
     private fun files() = (kept.walk() + cache.walk()).filter { it.isFile }.map { it.name }.toList()
@@ -91,7 +92,6 @@ class AppShelfTest {
         shelf.savePins(other, listOf(music.id))
         shelf.saveIcons(other, mapOf(music to pngHead(96, 96)))
         assertEquals(emptyList<String>(), files())
-        assertNull(shelf.pc())
     }
 
     @Test

@@ -16,7 +16,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.tether.phone.TetherApp
-import app.tether.phone.link.Answers
 import app.tether.phone.ui.theme.LocalColors
 import app.tether.phone.ui.theme.TetherTheme
 import app.tether.phone.ui.theme.colors
@@ -34,7 +33,7 @@ class RingActivity : ComponentActivity() {
         setShowWhenLocked(true)
         setTurnScreenOn(true)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        val name = app.store.record()?.let(Answers::pcName)
+        val name = app.pcs.find(app.ringer.caller?.id)?.name()
         setContent {
             val prefs by app.settings.prefs.collectAsStateWithLifecycle()
             val colors = prefs.theme.colors()

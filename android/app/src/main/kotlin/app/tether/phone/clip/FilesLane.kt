@@ -25,7 +25,8 @@ class FilesLane(
     private val store: ClipStore,
     val up: Boolean,
     private val incoming: File,
-    private val identity: ByteArray,
+    /** Whose files they are, and where that PC is now. */
+    private val pairing: Pairing,
     private val record: String,
     /** Held while one of its kind is at work: two must never write to one file. */
     private val turn: Lock,
@@ -92,7 +93,7 @@ class FilesLane(
 
     /** Until nothing is left; otherwise why it broke off. */
     private fun carry(): String? {
-        val made = when (val answer = store.connect(identity, record)) {
+        val made = when (val answer = store.connect(pairing.identity, record, pairing.link)) {
             is Reply.Ok -> answer.value.handle
             is Reply.Failed -> return answer.code
         }

@@ -12,7 +12,6 @@ import app.tether.phone.clip.STORAGE
 import app.tether.phone.clip.SaveFolders
 import app.tether.phone.clip.SaveIn
 import app.tether.phone.clip.SyncStatus
-import app.tether.phone.data.PcStore
 import app.tether.phone.link.Answer
 import app.tether.phone.link.Answers
 import app.tether.phone.link.NativeLink
@@ -72,14 +71,12 @@ class SaveFolderNativeTest {
         try {
             val qr = File(pcFolder, "qr.txt")
             until("the pretend PC started") { qr.length() > 0 }
-            val pcs = PcStore(folder.newFolder("phone"), FlipBox())
             val link = NativeLink()
             val identity = link.newIdentity()
             val paired = Answers.record(link.pair(identity, qr.readText(), "Test phone")) as Answer.Ok
-            pcs.saveIdentity(identity)
-            pcs.savePaired(paired.value)
+            app.pairedWith(paired.value, link, identity)
             val sync = ClipboardEngine(
-                app, box = FlipBox(), pcs = pcs,
+                app, box = FlipBox(),
                 network = object : Network {
                     override fun useWifi() = true
                     override fun watch(onChange: () -> Unit) {}

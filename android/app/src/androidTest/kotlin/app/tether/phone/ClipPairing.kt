@@ -24,7 +24,7 @@ class ClipPairing {
         assumeTrue("no \"clipQr\" argument", !qr.isNullOrEmpty())
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as TetherApp
         val text = String(android.util.Base64.decode(qr, android.util.Base64.DEFAULT)).trim()
-        val answer = runBlocking { withContext(Dispatchers.Main) { app.repository.pair(text, "Emulator") } }
+        val answer = runBlocking { withContext(Dispatchers.Main) { app.pcs.pair(text, "Emulator") } }
         assertTrue("not paired: $answer", answer is Answer.Ok)
     }
 }

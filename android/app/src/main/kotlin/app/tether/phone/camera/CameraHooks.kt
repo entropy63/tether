@@ -11,15 +11,16 @@ import android.os.PowerManager
 import android.os.VibratorManager
 import android.provider.Settings
 import androidx.core.content.edit
+import app.tether.phone.Pc
 import app.tether.phone.TetherApp
 import app.tether.phone.data.CameraLocked
+import app.tether.phone.data.PcEntry
 import app.tether.phone.data.Prefs
 import app.tether.phone.find.CameraWait
 import app.tether.phone.find.PcWait
 import app.tether.phone.link.CameraCall
 import app.tether.phone.link.CameraReady
 import app.tether.phone.link.PcState
-import app.tether.phone.ui.hasLocalNetwork
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import java.io.File
@@ -27,13 +28,20 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 
-/** [build]: of Android. */
-internal class PrefsCameraMemory(context: Context, private val build: String = Build.FINGERPRINT) : CameraMemory {
+/** [build]: of Android. [pc]: whose calls [stopped] is about, see [PcEntry.suffix]; the rest is this phone's. */
+internal class PrefsCameraMemory(
+    context: Context,
+    private val build: String = Build.FINGERPRINT,
+    private val pc: String = "",
+) : CameraMemory {
     private val kept = context.getSharedPreferences("camera", Context.MODE_PRIVATE)
 
     override var stopped: Long
-        get() = kept.getLong("stopped", 0)
-        set(value) = kept.edit { putLong("stopped", value) }
+        get() = kept.getLong("stopped$pc", 0)
+        set(value) = kept.edit { putLong("stopped$pc", value) }
+
+    /** That PC is gone. */
+    fun forget() = kept.edit { remove("stopped$pc") }
 
     /** Chosen here, until the PC has heard of it: that is who keeps it. */
     var front: Boolean?
@@ -56,8 +64,9 @@ internal class PrefsCameraMemory(context: Context, private val build: String = B
 }
 
 /**
- * This phone as the PC's camera, for the rest of the app: Settings, Home, the service, the wait.
- * Everything goes through here. Nothing of it exists while the switch is off.
+ * This phone as the camera of the PC in use, for the rest of the app: Settings, Home, the service, the wait.
+ * Everything goes through here. Nothing of it exists while the switch is off. There is a runner for each PC:
+ * a picture, a photo or a "no" goes to the PC that called for it, or to nobody.
  *
  * Whoever changes [Prefs.camera], or what it depends on ("Stop Tether in the background"), calls
  * [switchChanged] after that; once too often does no harm.
@@ -66,9 +75,9 @@ class CameraHooks(
     private val app: TetherApp,
     private val runner: (CameraHooks) -> CameraRunner = { androidRunner(it) },
     private val startService: () -> Boolean = { CameraService.start(app) },
-    /** Blocks. */
-    private val tellSide: (Boolean) -> Boolean = { LinkCameraPort(app.link, app.store) { hasLocalNetwork(app) }.side(it) },
-    /** What the PC last said of itself. */
+    /** What tells the PC in use; it blocks. */
+    private val tellSide: () -> (Boolean) -> Boolean = { portOf(app)::side },
+    /** What the PC in use last said of itself. */
     private val pc: () -> PcState?,
 ) : CameraWait {
     private val memory = PrefsCameraMemory(app)
@@ -80,6 +89,8 @@ class CameraHooks(
     val state: StateFlow<CameraState> = shown
 
     private var running: CameraRunner? = null
+    /** The PC that was in use is gone, and the next one is not there yet. */
+    private var between = false
     @Volatile private var service = false
     /** It has the microphone too. */
     @Volatile private var ears = false
@@ -121,9 +132,11 @@ class CameraHooks(
         memory.front = front
         chosen.value = front
         if (pc()?.camera == null) return
+        val tell = tellSide()
+        val to = app.pcs.current.value
         aside.execute {
-            val now = memory.front ?: return@execute
-            if (runCatching { tellSide(now) }.getOrDefault(false)) sideTold(now)
+            val now = memory.front?.takeIf { uses(to) } ?: return@execute
+            if (runCatching { tell(now) }.getOrDefault(false) && uses(to)) sideTold(now)
         }
     }
 
@@ -238,11 +251,57 @@ class CameraHooks(
         if (state.value.on) notices.show(state.value, service)
     }
 
-    /** Another PC, or none: what the last one wanted is over. */
+    /** Paired once more: what was wanted before is over. */
     fun pairingChanged() {
         memory.front = null
         chosen.value = null
         called(CameraCall(0))
+    }
+
+    /** The PC in use is no longer: what it wanted is over, and its video ends at once. */
+    fun leave() {
+        memory.front = null
+        chosen.value = null
+        val old = synchronized(this) {
+            between = true
+            seen = 0
+            running.also { running = null }
+        } ?: return
+        old.called(CameraCall(0))
+        old.off()
+    }
+
+    /** There is another, or none. */
+    fun use() {
+        // One that was asked for in between is still the old PC's.
+        synchronized(this) {
+            between = false
+            running.also { running = null }
+        }?.off()
+        if (!switchedOn) return
+        ensure().run { if (service) started() else lost() }
+    }
+
+    private fun uses(pc: Pc?) = synchronized(this) { !between && app.pcs.current.value === pc }
+
+    /** That PC is not paired any more. */
+    fun forget(pc: PcEntry) = PrefsCameraMemory(app, pc = pc.suffix).forget()
+
+    /** For the wait for [pc]: once another is used, nothing of it counts, and it is told nothing. */
+    fun waitOf(pc: Pc): CameraWait = object : CameraWait {
+        override fun ready() = if (uses(pc)) this@CameraHooks.ready() else null
+        override fun pressed() = if (uses(pc)) this@CameraHooks.pressed() else 0
+        override fun side() = if (uses(pc)) this@CameraHooks.side() else null
+
+        override fun told(press: Long) {
+            if (uses(pc)) this@CameraHooks.told(press)
+        }
+
+        override fun sideTold(front: Boolean) {
+            if (uses(pc)) this@CameraHooks.sideTold(front)
+        }
+
+        override fun called(call: CameraCall) = this@CameraHooks.called(call, pc)
     }
 
     // Android.
@@ -326,15 +385,22 @@ class CameraHooks(
         main.post(letGo)
     }
 
-    override fun called(call: CameraCall) {
+    override fun called(call: CameraCall) = called(call, app.pcs.current.value)
+
+    private fun called(call: CameraCall, pc: Pc?) {
         if (!switchedOn) return
-        seen = call.call
+        // The one of this PC: should another be used from here on, this one is off already.
+        val runner = synchronized(this) {
+            if (!uses(pc)) return
+            seen = call.call
+            ensure()
+        }
         if (call.call != 0L) {
             // Until the camera's own: between two steps the phone must not fall asleep again.
             app.getSystemService(PowerManager::class.java)
                 .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "tether:camera-call").acquire(CALL_MS)
         }
-        ensure().called(call)
+        runner.called(call)
     }
 
     // What the rows in Settings have to know.
@@ -347,7 +413,6 @@ class CameraHooks(
     fun mayHear() = prefs().cameraSound && hearingAllowed()
     fun hearingAllowed() = app.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
-    internal fun memory(): CameraMemory = memory
     internal fun prefs(): Prefs = app.settings.prefs.value
 
     private companion object {
@@ -356,11 +421,17 @@ class CameraHooks(
         const val CALL_MS = 3_000L
         const val STATE_MS = 10_000L
 
+        fun portOf(app: TetherApp): CameraPort = app.pcs.current.value?.cameraPort() ?: NoCameraPort
+
         fun androidRunner(hooks: CameraHooks): CameraRunner {
             val app = hooks.app
             return CameraRunner(
-                LinkCameraPort(app.link, app.store) { hasLocalNetwork(app) },
-                CameraDesk(hooks::lenses, { hooks.prefs().cameraLocked == CameraLocked.Ask }, hooks.memory()),
+                portOf(app),
+                CameraDesk(
+                    hooks::lenses,
+                    { hooks.prefs().cameraLocked == CameraLocked.Ask },
+                    PrefsCameraMemory(app, pc = app.pcs.current.value?.entry?.suffix.orEmpty()),
+                ),
                 hooks.record,
                 eye = { handler, events ->
                     CuttingEye(handler, events, { CameraEye(app, handler, it) }, { GlCutter(handler, it) }, hooks::middleOnly)

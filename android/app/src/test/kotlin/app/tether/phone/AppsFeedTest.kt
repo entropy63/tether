@@ -6,6 +6,7 @@ import app.tether.phone.apps.AppsFeed
 import app.tether.phone.apps.AppsPort
 import app.tether.phone.apps.Said
 import app.tether.phone.data.PcStore
+import app.tether.phone.data.pcIdOfFingerprint
 import app.tether.phone.link.Answer
 import app.tether.phone.link.LinkCode
 import app.tether.phone.link.PcApp
@@ -99,10 +100,11 @@ class AppsFeedTest {
     private val store by lazy {
         PcStore(folder.newFolder("pc"), FlipBox()).apply { savePaired("""{"pc":"ab","name":"My-PC"}""") }
     }
-    private val shelf by lazy { AppShelf(folder.newFolder("kept"), folder.newFolder("cache"), store::record) }
+    private val shelf by lazy { AppShelf(folder.newFolder("kept"), folder.newFolder("cache")) { listOf(id) } }
+    private val id = pcIdOfFingerprint("ab")
 
     private fun TestScope.feed() = AppsFeed(
-        pc, shelf, scope = backgroundScope, io = StandardTestDispatcher(testScheduler),
+        pc, shelf, id, scope = backgroundScope, io = StandardTestDispatcher(testScheduler),
         clock = { testScheduler.currentTime }, decode = { ImageBitmap(1, 1) },
     )
 
@@ -152,7 +154,7 @@ class AppsFeedTest {
             override fun cut(handle: Long) = cut.countDown()
         }
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        val feed = AppsFeed(silent, shelf, scope, Dispatchers.IO, { 0 }, { null })
+        val feed = AppsFeed(silent, shelf, id, scope, Dispatchers.IO, { 0 }, { null })
         feed.start(online = true)
         assertTrue(asked.await(10, TimeUnit.SECONDS))
         feed.stop()
@@ -162,8 +164,8 @@ class AppsFeedTest {
 
     @Test
     fun the_kept_list_comes_first_and_the_pc_is_asked_for_what_changed() = runTest {
-        shelf.saveList(shelf.pc()!!, pc.apps)
-        shelf.saveIcons(shelf.pc()!!, mapOf(app(1) to app(1).png))
+        shelf.saveList(id, pc.apps)
+        shelf.saveIcons(id, mapOf(app(1) to app(1).png))
         val feed = feed()
         // The PC is not reached: what the phone has, and no connection.
         feed.want(ids(1..2))
@@ -189,7 +191,7 @@ class AppsFeedTest {
         assertEquals(ids(1..1), pc.batches.last())
         assertEquals(2L, feed.ui.value.icons[app(1).id]?.stamp)
         assertTrue(old[app(2).id] === feed.ui.value.icons[app(2).id])
-        assertEquals(pc.apps, shelf.list(shelf.pc()!!))
+        assertEquals(pc.apps, shelf.list(id))
     }
 
     @Test
@@ -294,7 +296,7 @@ class AppsFeedTest {
                 if (ids.any { it in stuck }) Answer.Error(LinkCode.Unreachable) else pc.icons(handle, ids)
         }
         val feed = AppsFeed(
-            port, shelf, backgroundScope, StandardTestDispatcher(testScheduler),
+            port, shelf, id, backgroundScope, StandardTestDispatcher(testScheduler),
             { testScheduler.currentTime }, { ImageBitmap(1, 1) },
         )
         feed.want(ids(1..16))
@@ -482,7 +484,7 @@ class AppsFeedTest {
 
     @Test
     fun closed_before_there_was_a_connection_nothing_is_sent_and_nothing_said() = runTest {
-        shelf.saveList(shelf.pc()!!, pc.apps)
+        shelf.saveList(id, pc.apps)
         lateinit var feed: AppsFeed
         val port = object : AppsPort by pc {
             override fun open(): Answer<Long> {
@@ -492,7 +494,7 @@ class AppsFeedTest {
             }
         }
         feed = AppsFeed(
-            port, shelf, backgroundScope, StandardTestDispatcher(testScheduler),
+            port, shelf, id, backgroundScope, StandardTestDispatcher(testScheduler),
             { testScheduler.currentTime }, { ImageBitmap(1, 1) },
         )
         feed.start(online = true)
@@ -518,7 +520,7 @@ class AppsFeedTest {
             }
         }
         val feed = AppsFeed(
-            port, shelf, backgroundScope, Dispatchers.IO, { testScheduler.currentTime }, { ImageBitmap(1, 1) },
+            port, shelf, id, backgroundScope, Dispatchers.IO, { testScheduler.currentTime }, { ImageBitmap(1, 1) },
         )
         feed.start(online = true)
         until { feed.ui.value.apps != null }
@@ -603,7 +605,7 @@ class AppsFeedTest {
         assertEquals(listOf(5, 2, 9).map { app(it).id }, next.ui.value.pins)
         next.pin(app(2).id, false)
         runCurrent()
-        assertEquals(listOf(5, 9).map { app(it).id }, shelf.pins(shelf.pc()!!))
+        assertEquals(listOf(5, 9).map { app(it).id }, shelf.pins(id))
     }
 
     @Test

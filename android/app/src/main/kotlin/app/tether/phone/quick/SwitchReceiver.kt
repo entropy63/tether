@@ -7,6 +7,7 @@ import android.content.Intent
 import android.widget.Toast
 import app.tether.phone.TetherApp
 import app.tether.phone.clip.Notices
+import app.tether.phone.pcOf
 import app.tether.phone.ui.sayStopped
 import kotlinx.coroutines.launch
 
@@ -39,10 +40,12 @@ class SwitchReceiver : BroadcastReceiver() {
                 notices.syncOff(app.audioOn())
             }
             AUDIO_ON, AUDIO_OFF -> {
+                // The PC that the button spoke of.
+                val pc = app.pcs.find(pcOf(intent))
                 val pending = goAsync()
                 app.scope.launch {
                     try {
-                        val now = app.switches.audio(intent.action == AUDIO_ON)
+                        val now = if (pc == null) Audio.Away else app.switches.audio(intent.action == AUDIO_ON, pc.id)
                         if (now == Audio.Away) {
                             Toast.makeText(app, "Cannot reach the PC", Toast.LENGTH_SHORT).show()
                         }

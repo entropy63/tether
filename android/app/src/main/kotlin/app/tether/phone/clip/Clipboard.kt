@@ -78,6 +78,12 @@ interface Clipboard {
     /** The paired PC changed or was removed. */
     fun pairingChanged()
 
+    /** The PC in use is no longer: its connections end at once. */
+    fun leave() {}
+
+    /** There is another, or none. The history stays the same one. */
+    fun use() {}
+
     /** The network or the way to the PC changed: connect afresh. */
     fun networkChanged() {}
 

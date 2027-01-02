@@ -108,7 +108,7 @@ sealed interface OnceResult {
 }
 
 /**
- * The one place that talks to the PC. At most one session, held only while the app is
+ * The one place that talks to this PC. At most one session, held only while the app is
  * visible and on a network; [once] makes a short connection for the widget.
  */
 class PcRepository(
@@ -189,6 +189,17 @@ class PcRepository(
             network.stopWatching()
             scope.launch { mutex.withLock { if (!visible) drop() } }
         }
+    }
+
+    /**
+     * Another PC is used from now on. The session ends at once, also under a command that is on its
+     * way, and one that is just being made ends as soon as it is there.
+     */
+    fun leave() {
+        later?.cancel()
+        wakingUntil = null
+        setVisible(false)
+        handle?.let(link::cut)
     }
 
     /** Look again at once, for example after a permission was given. */

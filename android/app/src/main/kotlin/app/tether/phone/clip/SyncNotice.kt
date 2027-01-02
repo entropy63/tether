@@ -27,7 +27,11 @@ class SyncNotice(private val notices: Notices) {
     }
 
     /** What there is to say. */
-    private data class Said(val status: SyncStatus, val audioOn: Boolean?, val locked: Boolean)
+    private data class Said(
+        val status: SyncStatus, val audioOn: Boolean?, val locked: Boolean,
+        /** Whose sound the button is for. */
+        val pc: String? = null,
+    )
 
     private val main = Handler(Looper.getMainLooper())
     private var state = State.Off
@@ -125,7 +129,7 @@ class SyncNotice(private val notices: Notices) {
 
     private fun note(status: SyncStatus, audioOn: Boolean?, locked: Boolean) {
         // Without the PC there is no button for the sound.
-        said = Said(status, audioOn.takeIf { Notices.connected(status) }, locked)
+        said = Said(status, audioOn.takeIf { Notices.connected(status) }, locked, notices.pc())
     }
 
     private fun become(next: State) {

@@ -9,3 +9,5 @@
 # Histories as older versions left them: every byte counts.
 crates/tether-clip/tests/history-0.14/** -text
 crates/tether-clip/tests/history-0.21/** -text
+# The phone's own files as an older version left them.
+android/app/src/test/resources/phone-0.18/** -text

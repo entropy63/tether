@@ -969,3 +969,14 @@ are gone when the process is killed. **No real monitor was black.** Only the rea
 - Sleep, lock, sign-out, a monitor plugged in and switched off, and "Match phone" while black: each was only a
   message sent to the windows.
 - On phone and tablet: that the button follows within three seconds when the PC shows its screens by itself.
+
+## One PC as an object of its own (phone, after 0.18.0)
+
+Pretend PCs and a pretend phone show that what was asked of one PC never reaches another, that the files of
+phone 0.18.0 are found, and that one PC costs as many connections and threads as before. What they cannot show:
+
+- The update on a real phone: paired as before, the history as before, widgets that were on the home screen.
+- Removing the PC, pairing it again, and pairing another PC in its place, on real devices. The other PC gets a
+  key of its own: paired with the first one again later, its list may show the phone twice.
+- Going back to phone 0.18.0 after the update. It finds the pairing as long as no other PC took the first one's
+  place; after that it finds none.

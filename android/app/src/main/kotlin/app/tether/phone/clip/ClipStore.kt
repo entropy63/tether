@@ -49,11 +49,6 @@ open class CoreClipNative : ClipNative {
 
 object RealClipNative : CoreClipNative()
 
-/** The core, with connections made through [link], which picks the way to the PC. */
-class DialledClipNative(private val link: Link) : CoreClipNative() {
-    override fun open(identity: ByteArray, record: String) = link.open(identity, record)
-}
-
 /** An answer of the core. */
 sealed interface Reply<out T> {
     data class Ok<T>(val value: T) : Reply<T>
@@ -303,12 +298,14 @@ class ClipStore(
 
     // The link. Two sessions are used: one only waits, the other does the rest.
 
-    fun connect(identity: ByteArray, record: String): Reply<Connected> = answer(native.open(identity, record)) { ok ->
-        Connected(
-            ok.jsonObject.getValue("handle").jsonPrimitive.long,
-            ok.jsonObject.getValue("record").toString(),
-        )
-    }
+    /** Through [link], which picks the way to its PC; `null`: straight to the home addresses. */
+    fun connect(identity: ByteArray, record: String, link: Link? = null): Reply<Connected> =
+        answer(link?.open(identity, record) ?: native.open(identity, record)) { ok ->
+            Connected(
+                ok.jsonObject.getValue("handle").jsonPrimitive.long,
+                ok.jsonObject.getValue("record").toString(),
+            )
+        }
 
     fun disconnect(handle: Long) = native.close(handle)
 

@@ -102,7 +102,24 @@ class Settings(context: Context) {
     fun setSmallWidget(id: Int, buttons: List<WidgetButton>) =
         save { putString(SMALL + id, WidgetButtons.encode(buttons)) }
 
-    fun forgetWidget(id: Int) = save { remove(SMALL + id) }
+    fun forgetWidget(id: Int) = save {
+        remove(SMALL + id)
+        remove(WIDGET_PC + id)
+    }
+
+    /** The PC that a widget of any kind is for; `null`: it is from before there were several. */
+    fun widgetPc(id: Int): String? = store.getString(WIDGET_PC + id, null)
+
+    fun setWidgetPc(id: Int, pc: String) = store.edit().putString(WIDGET_PC + id, pc).apply()
+
+    /** The widgets of one PC are another's from now on; `null`: nobody's in particular. */
+    @Synchronized
+    fun giveWidgets(was: String, now: String?) {
+        val theirs = store.all.filter { (key, value) -> key.startsWith(WIDGET_PC) && value == was }.keys
+        if (theirs.isEmpty()) return
+        // Written at once: the list of the PCs is next, and does not come back to this.
+        store.edit().apply { theirs.forEach { if (now == null) remove(it) else putString(it, now) } }.commit()
+    }
 
     fun setSetupSeen() = save { putBoolean(SETUP, true) }
 
@@ -160,6 +177,7 @@ class Settings(context: Context) {
         const val THEME = "theme"
         const val WIDGET = "widget_buttons"
         const val SMALL = "small_widget_"
+        const val WIDGET_PC = "widget_pc_"
         const val SETUP = "setup_seen"
         const val SYNC = "clip_sync"
         const val STOPPED = "background_stopped"

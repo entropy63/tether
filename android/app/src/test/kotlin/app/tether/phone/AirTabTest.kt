@@ -1053,7 +1053,7 @@ class AirAppTest {
         for (type in listOf(Sensor.TYPE_GYROSCOPE, Sensor.TYPE_GRAVITY)) {
             sensors.addSensor(SensorBuilder.newBuilder().setType(type).build())
         }
-        app.store.savePaired("""{"pc":"ab","name":"My-PC"}""")
+        app.pairedWith()
         compose.setContent { TetherTheme(dark = true) { AppRoot(app, FakeClipboard(), FakeCheck(available = false)) } }
         compose.waitForIdle()
         compose.onNodeWithText("Keys").performClick()

@@ -162,7 +162,7 @@ class GamepadHomeTest {
     @Test
     fun removed_on_the_pc_the_phone_goes_home_and_says_so() {
         val app = RuntimeEnvironment.getApplication() as TetherApp
-        app.store.savePaired("""{"pc":"ab","name":"My-PC"}""")
+        app.pairedWith()
         compose.setContent { TetherTheme(dark = true) { AppRoot(app, FakeClipboard(status = SyncStatus.Off), FakeCheck(false)) } }
         compose.waitForIdle()
         says(both)
@@ -189,7 +189,7 @@ class GamepadHomeTest {
     @Test
     fun it_opens_the_page_which_gives_everything_back_when_it_is_left() {
         val app = RuntimeEnvironment.getApplication() as TetherApp
-        app.store.savePaired("""{"pc":"ab","name":"My-PC"}""")
+        app.pairedWith()
         val restoration = StateRestorationTester(compose)
         restoration.setContent { TetherTheme(dark = true) { AppRoot(app, FakeClipboard(status = SyncStatus.Off), FakeCheck(false)) } }
         compose.waitForIdle()

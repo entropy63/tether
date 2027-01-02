@@ -32,7 +32,7 @@ class QuickSwitchTest {
     private fun switches(paused: Boolean?, away: Boolean = false, refuses: Boolean = false) = QuickSwitches(
         syncOn = { true },
         setSync = {},
-        once = { pick ->
+        once = { _, pick ->
             if (away) {
                 OnceResult.Unreachable
             } else {

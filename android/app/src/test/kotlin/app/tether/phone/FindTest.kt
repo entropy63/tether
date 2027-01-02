@@ -73,7 +73,11 @@ private class FakeDevice : RingDevice {
 }
 
 private class Memory : RingMemory {
-    override var seen = 0L
+    private val seen = HashMap<String, Long>()
+    override fun seen(pc: String) = seen[pc] ?: 0
+    override fun setSeen(pc: String, number: Long) {
+        seen[pc] = number
+    }
     override var previousVolume: Int? = null
 }
 
@@ -192,7 +196,7 @@ class RingerTest {
         ringer.forget()
         assertFalse(ringer.ringing.value)
         assertEquals(3, device.level)
-        assertEquals(0, ringer.seen)
+        assertEquals(0, ringer.seen())
     }
 
     @Test

@@ -15,7 +15,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 
 /**
- * What the phone keeps about its PC, all in app-private files: the identity (sealed),
+ * What the phone keeps about one PC, all in app-private files: the identity (sealed),
  * the PC record from the core, and the last seen status for the widget.
  * Nothing here is ever logged.
  */
@@ -35,6 +35,7 @@ class PcStore(
     private val awayFile = AtomicFile(File(folder, "away"))
     private val helperFile = AtomicFile(File(folder, "wake_through"))
     private val forgottenFile = File(folder, "forgotten")
+    @Volatile private var gone = false
 
     @Synchronized
     fun identity(): ByteArray? = read(identityFile)?.let(box::open)
@@ -67,21 +68,33 @@ class PcStore(
     fun awayByHand(): String = read(awayFile)?.decodeToString().orEmpty()
 
     @Synchronized
-    fun saveAwayByHand(address: String) = write(awayFile, address.trim().encodeToByteArray())
+    fun saveAwayByHand(address: String) {
+        if (!gone) write(awayFile, address.trim().encodeToByteArray())
+    }
 
     /** The address of the other computer that can wake the PC, or empty. */
     @Synchronized
     fun wakeHelper(): String = read(helperFile)?.decodeToString().orEmpty()
 
     @Synchronized
-    fun saveWakeHelper(address: String) = write(helperFile, address.trim().encodeToByteArray())
+    fun saveWakeHelper(address: String) {
+        if (!gone) write(helperFile, address.trim().encodeToByteArray())
+    }
 
     @Synchronized
     fun pairedAt(): Long? = read(pairedFile)?.decodeToString()?.toLongOrNull()
 
+    /** Which pairing this is: the PC and when it was paired. `null` without one. */
+    @Synchronized
+    fun stamp(): String? = record()?.let {
+        val pc = runCatching { Json.parseToJsonElement(it).jsonObject["pc"].toString() }.getOrNull()
+        "$pc ${pairedAt()}"
+    }
+
     var forgotten: Boolean
-        get() = forgottenFile.exists()
+        get() = !gone && forgottenFile.exists()
         set(value) {
+            if (gone) return
             if (value) {
                 folder.mkdirs()
                 // On a full phone the PC simply says it again next time.
@@ -142,8 +155,22 @@ class PcStore(
         onStatusChanged()
     }
 
+    /**
+     * This PC is no longer paired, and the folder may be another's next. Whoever still holds this object
+     * finds nothing in it from now on, and writes nothing.
+     */
+    @Synchronized
+    fun discard() {
+        if (gone) return
+        onStatusChanged = {}
+        clear()
+        gone = true
+        // Not if there is anything else in it.
+        folder.delete()
+    }
+
     private fun read(file: AtomicFile): ByteArray? = try {
-        file.readFully()
+        if (gone) null else file.readFully()
     } catch (e: IOException) {
         null
     }
@@ -160,6 +187,7 @@ class PcStore(
     }
 
     private fun write(file: AtomicFile, bytes: ByteArray) {
+        if (gone) throw IOException("No longer paired")
         folder.mkdirs()
         val out = file.startWrite()
         try {

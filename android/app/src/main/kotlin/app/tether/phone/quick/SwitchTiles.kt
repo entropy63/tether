@@ -91,6 +91,8 @@ class SyncTileService : SwitchTileService() {
 
 class AudioTileService : SwitchTileService() {
     private var shown: Audio? = null
+    /** The PC that [shown] is about: a press is meant for that one. */
+    private var of: String? = null
     private var asking: Job? = null
 
     // Looking at the panel is no reason to ask the PC then.
@@ -103,14 +105,16 @@ class AudioTileService : SwitchTileService() {
             Audio.Off -> true
             else -> return
         }
-        unlocked { ask(turn) }
+        val pc = of
+        unlocked { ask(turn, pc) }
     }
 
-    private fun ask(turn: Boolean?) {
+    private fun ask(turn: Boolean?, pc: String? = app.pcs.current.value?.id) {
         // A switch under way is not cut off by the panel being looked at again.
         if (asking?.isActive == true && turn == null) return
         put(null)
-        asking = app.scope.launch { put(app.switches.audio(turn)) }
+        of = pc
+        asking = app.scope.launch { put(app.switches.audio(turn, pc)) }
     }
 
     private fun put(audio: Audio?) {

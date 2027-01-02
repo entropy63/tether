@@ -15,6 +15,7 @@ import app.tether.phone.camera.Lens
 import app.tether.phone.camera.LensKind
 import app.tether.phone.camera.Lenses
 import app.tether.phone.camera.Notice
+import app.tether.phone.camera.PrefsCameraMemory
 import app.tether.phone.camera.VideoSize
 import app.tether.phone.clip.BootReceiver
 import app.tether.phone.find.PcWait
@@ -60,7 +61,7 @@ class CameraStopTest {
             runner = { hooks ->
                 val front = Lens("1", true, LensKind.Front, 1f, VideoSize.STEPS, "1", sensor = 270)
                 CameraRunner(
-                    port, CameraDesk({ Lenses(listOf(front)) }, { false }, hooks.memory()),
+                    port, CameraDesk({ Lenses(listOf(front)) }, { false }, PrefsCameraMemory(app)),
                     CameraRecord(File(folder.root, "record.txt")),
                     eye = { _, events -> eye.also { it.events = events } },
                     encoder = { _, events -> encoder.also { it.events = events } },

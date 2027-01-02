@@ -1,0 +1,3 @@
+Boolean setup_seen=true
+String small_widget_12=ShutDown
+String widget_buttons=Wake,Lock

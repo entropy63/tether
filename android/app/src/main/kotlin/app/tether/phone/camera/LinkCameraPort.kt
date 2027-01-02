@@ -25,6 +25,14 @@ interface CameraPort {
     fun photo(ask: PhotoAsk, jpeg: ByteArray): Boolean
 }
 
+/** While no PC is paired. */
+object NoCameraPort : CameraPort {
+    override fun open(call: Long) = Answer.Error(LinkCode.NotPaired)
+    override fun sayNo(call: Long, why: CameraNo) = false
+    override fun side(front: Boolean) = false
+    override fun photo(ask: PhotoAsk, jpeg: ByteArray) = false
+}
+
 /** One connection that carries the video. */
 interface CameraLine {
     val info: CameraInfo

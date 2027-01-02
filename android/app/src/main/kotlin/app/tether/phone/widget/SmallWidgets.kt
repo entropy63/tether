@@ -11,10 +11,13 @@ import android.net.Uri
 import android.util.SizeF
 import android.view.View
 import android.widget.RemoteViews
+import app.tether.phone.EXTRA_PC
 import app.tether.phone.MainActivity
+import app.tether.phone.Pc
 import app.tether.phone.R
 import app.tether.phone.TetherApp
 import app.tether.phone.link.Phase
+import app.tether.phone.pcOf
 import app.tether.phone.ui.theme.TetherColors
 import androidx.compose.ui.graphics.toArgb
 
@@ -27,8 +30,12 @@ enum class SmallKind(val holds: Int, val provider: Class<out SmallWidget>, val d
 /** Not exported: only Android's widget service draws through them. */
 abstract class SmallWidget(private val kind: SmallKind) : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
-        keepSyncing(context.applicationContext as TetherApp)
-        ids.forEach { SmallWidgets.draw(context.applicationContext as TetherApp, it, kind) }
+        val app = context.applicationContext as TetherApp
+        keepSyncing(app)
+        ids.forEach {
+            bindWidget(app, it)
+            SmallWidgets.draw(app, it, kind)
+        }
     }
 
     override fun onDeleted(context: Context, ids: IntArray) {
@@ -129,7 +136,7 @@ fun smallViews(context: Context, model: WidgetModel, kind: SmallKind, id: Int, r
         colour(labels[i], "setTextColor") { it.text }
         views.setViewVisibility(labels[i], if (room == SmallRoom.Icons) View.GONE else View.VISIBLE)
         val said = listOfNotNull(button.label, "on".takeIf { on }, model.note ?: trouble).joinToString(", ")
-        val press = if (model.paired) tap(context, button, id) else open
+        val press = if (model.paired) tap(context, button, id, model.pc) else open
         views.setContentDescription(slots[i], said)
         views.setOnClickPendingIntent(slots[i], press)
         // All of a 1×1 is its button.
@@ -160,7 +167,7 @@ object SmallWidgets {
 
     fun draw(app: TetherApp, id: Int, kind: SmallKind, note: String? = null) {
         val manager = manager(app) ?: return
-        val model = TetherWidget.model(app).copy(buttons = buttons(app, id, kind), note = note)
+        val model = TetherWidget.model(app, widgetPc(app, id)).copy(buttons = buttons(app, id, kind), note = note)
         // The home screen picks the largest of these that fits.
         val sizes = SmallRoom.entries.associate { it.size(kind) to smallViews(app, model, kind, id, it) }
         manager.updateAppWidget(id, RemoteViews(sizes))
@@ -173,9 +180,10 @@ object SmallWidgets {
 
     fun updateAll(app: TetherApp) = placed(app).forEach { draw(app, it.id, it.kind) }
 
-    /** A choice made for a widget. */
-    fun choose(app: TetherApp, id: Int, buttons: List<WidgetButton>) {
+    /** A choice made for a widget, which is for [pc] if it is a new one. */
+    fun choose(app: TetherApp, id: Int, buttons: List<WidgetButton>, pc: Pc? = app.pcs.current.value) {
         val kind = kindOf(app, id) ?: return
+        bindWidget(app, id, pc)
         app.settings.setSmallWidget(id, buttons.take(kind.holds))
         draw(app, id, kind)
     }
@@ -186,13 +194,15 @@ object SmallWidgets {
      */
     fun request(context: Context, kind: SmallKind, buttons: List<WidgetButton>): Boolean = runCatching {
         val manager = manager(context)
+        val pc = (context.applicationContext as TetherApp).pcs.current.value?.id
         // Android adds the new widget's id, so this one may be written into. It names
         // its receiver, which is not exported.
         val done = PendingIntent.getBroadcast(
             context, kind.ordinal,
             Intent(context, PinnedReceiver::class.java)
-                .setData(Uri.parse("tether-pin://${kind.name}"))
-                .putExtra(EXTRA_CHOSEN, WidgetButtons.encode(buttons)),
+                .setData(Uri.parse("tether-pin://${kind.name}/${pc.orEmpty()}"))
+                .putExtra(EXTRA_CHOSEN, WidgetButtons.encode(buttons))
+                .putExtra(EXTRA_PC, pc),
             PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         manager != null && manager.isRequestPinAppWidgetSupported &&
@@ -207,6 +217,7 @@ class PinnedReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val id = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
         val chosen = intent.getStringExtra(EXTRA_CHOSEN) ?: return
-        SmallWidgets.choose(context.applicationContext as TetherApp, id, WidgetButtons.read(chosen))
+        val app = context.applicationContext as TetherApp
+        SmallWidgets.choose(app, id, WidgetButtons.read(chosen), app.pcs.find(pcOf(intent)))
     }
 }

@@ -26,6 +26,7 @@ import app.tether.phone.clip.KeptClips
 import app.tether.phone.clip.SyncStatus
 import app.tether.phone.data.Settings
 import app.tether.phone.apps.AppShelf
+import app.tether.phone.data.pcIdOfFingerprint
 import app.tether.phone.link.LinkUi
 import app.tether.phone.link.PcApps
 import app.tether.phone.link.PcRepository
@@ -67,7 +68,7 @@ class AppRootTest {
 
     @Before
     fun paired() {
-        app.store.savePaired("""{"pc":"ab","name":"My-PC"}""")
+        app.pairedWith()
         compose.setContent { TetherTheme(dark = true) { AppRoot(app, clipboard, check) } }
         compose.waitForIdle()
     }
@@ -165,9 +166,10 @@ class AppRootTest {
 
     @Test
     fun the_apps_are_a_page_of_home_and_go_with_the_pc() {
-        val shelf = AppShelf(File(app.noBackupFilesDir, "apps"), File(app.cacheDir, "apps"), app.store::record)
-        shelf.saveList(shelf.pc()!!, PcApps(1, SampleApps))
-        shelf.savePins(shelf.pc()!!, listOf(sample("Music").id))
+        val shelf = AppShelf(File(app.noBackupFilesDir, "apps"), File(app.cacheDir, "apps"), paired = app.pcs::ids)
+        val pc = pcIdOfFingerprint("ab")
+        shelf.saveList(pc, PcApps(1, SampleApps))
+        shelf.savePins(pc, listOf(sample("Music").id))
         says(SampleState.copy(apps = true))
         fun row() = compose.onNodeWithTag("open an app")
         // To the end: only there is it clear of the bar.
@@ -269,7 +271,9 @@ class AppRootTest {
         compose.runOnUiThread { app.removePc() }
         compose.waitForIdle()
         compose.onNodeWithText("Edit Home").assertDoesNotExist()
-        compose.runOnUiThread { app.store.savePaired("""{"pc":"ab","name":"My-PC"}""") }
+        compose.runOnUiThread { app.pairsWith("ab") }
+        until("paired") { app.pcs.current.value != null }
+        compose.waitForIdle()
         says(SampleState)
         compose.onNodeWithTag("bottom bar").assertExists()
     }

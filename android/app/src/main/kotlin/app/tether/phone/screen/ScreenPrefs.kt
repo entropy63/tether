@@ -1,9 +1,10 @@
 package app.tether.phone.screen
 
 import android.content.Context
+import app.tether.phone.data.PcEntry
 
-/** The preview's own choices. Off until turned on. */
-class ScreenPrefs(context: Context) {
+/** The preview's own choices, for every PC alike but for [match]. Off until turned on. [pc]: see [PcEntry.suffix]. */
+class ScreenPrefs(context: Context, private val pc: String = "") {
     private val prefs = context.getSharedPreferences("screen", Context.MODE_PRIVATE)
 
     var on: Boolean
@@ -15,10 +16,16 @@ class ScreenPrefs(context: Context) {
         get() = prefs.getBoolean("touch", false)
         set(value) = prefs.edit().putBoolean("touch", value).apply()
 
-    /** In full screen the PC's monitor takes the phone's shape. Was "fill" before, which is no wish for that. */
+    /**
+     * In full screen the PC's monitor takes the phone's shape. Was "fill" before, which is no wish for that.
+     * A monitor may not take it, so this is each PC's own, and begins as it was with the first one.
+     */
     var match: Boolean
-        get() = prefs.getBoolean("match", false)
-        set(value) = prefs.edit().putBoolean("match", value).apply()
+        get() = prefs.getBoolean("match$pc", prefs.getBoolean("match", false))
+        set(value) = prefs.edit().putBoolean("match$pc", value).apply()
+
+    /** That PC is gone. */
+    fun forget() = prefs.edit().remove("match$pc").apply()
 
     /** Kept apart for networks that count bytes, so mobile data stays frugal. */
     fun quality(metered: Boolean): Quality {

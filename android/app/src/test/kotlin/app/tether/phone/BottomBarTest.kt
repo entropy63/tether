@@ -3,6 +3,7 @@ package app.tether.phone
 import androidx.activity.ComponentActivity
 import org.junit.Assert.assertFalse
 import android.net.ConnectivityManager
+import android.os.Looper
 import android.view.ViewGroup
 import org.robolectric.Shadows.shadowOf
 import androidx.compose.foundation.layout.WindowInsets
@@ -231,7 +232,7 @@ class BottomBarTest {
 
     private fun app(show: (@Composable () -> Unit) -> Unit = { compose.setContent(it) }) {
         val app = RuntimeEnvironment.getApplication() as TetherApp
-        app.store.savePaired("""{"pc":"ab","name":"My-PC"}""")
+        app.pairedWith()
         show { TetherTheme(dark = true) { AppRoot(app, FakeClipboard(history = many), FakeCheck(available = false)) } }
         compose.waitForIdle()
     }
@@ -296,12 +297,16 @@ class BottomBarTest {
         arrange()
         val app = RuntimeEnvironment.getApplication() as TetherApp
         compose.runOnUiThread { app.removePc() }
-        compose.waitUntil(5_000) { app.repository.ui.value.phase == Phase.NotPaired }
+        compose.waitUntil(5_000) { app.pcs.current.value == null }
         compose.waitForIdle()
         compose.onNodeWithText("Done").assertDoesNotExist()
-        // With a network, this PC would be asked for the key it does not have.
+        compose.runOnUiThread { app.pairsWith("ab") }
+        compose.waitUntil(5_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            app.pcs.current.value != null
+        }
+        // With a network, this PC would be looked for.
         shadowOf(app.getSystemService(ConnectivityManager::class.java)).setActiveNetworkInfo(null)
-        app.store.savePaired("""{"pc":"ab","name":"My-PC"}""")
         compose.runOnUiThread { app.repository.setVisible(true) }
         compose.waitUntil(5_000) {
             compose.onAllNodesWithTag("bottom bar").fetchSemanticsNodes().isNotEmpty()
@@ -369,7 +374,7 @@ class BottomBarTest {
     @Test
     fun with_the_keyboard_up_there_is_no_bar_and_the_page_ends_above_it() {
         val app = RuntimeEnvironment.getApplication() as TetherApp
-        app.store.savePaired("""{"pc":"ab","name":"My-PC"}""")
+        app.pairedWith()
         val fake = FakeClipboard(history = many)
         compose.setContent { TetherTheme(dark = true) { AppRoot(app, fake, FakeCheck(available = false)) } }
         compose.onNodeWithText("Clipboard").performClick()
@@ -386,7 +391,7 @@ class BottomBarTest {
     @Test
     fun while_the_keyboard_slides_nothing_is_composed() {
         val app = RuntimeEnvironment.getApplication() as TetherApp
-        app.store.savePaired("""{"pc":"ab","name":"My-PC"}""")
+        app.pairedWith()
         compose.setContent { TetherTheme(dark = true) { AppRoot(app, FakeClipboard(history = many), FakeCheck(available = false)) } }
         for (page in listOf("Keys", "Clipboard")) {
             compose.onNodeWithTag("bottom bar").assertExists()

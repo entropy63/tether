@@ -113,6 +113,8 @@ data class AppsUi(
 class AppsFeed(
     private val port: AppsPort,
     private val shelf: AppShelf,
+    /** What [port]'s PC is called on the [shelf]. */
+    private val pc: String,
     /** Outlives the page: a tap and a pin count also when it closes right after. */
     private val scope: CoroutineScope,
     private val io: CoroutineDispatcher,
@@ -124,7 +126,6 @@ class AppsFeed(
 
     private var job: Job? = null
     private var line: Line? = null
-    private var pc: String? = null
     private var rev = 0L
     /** The list is to be asked for. */
     private var stale = false
@@ -148,15 +149,13 @@ class AppsFeed(
         if (job != null) return
         val line = if (online) Line(port, io, clock).also { line = it } else null
         job = scope.launch {
-            val pc = pc ?: withContext(io) { shelf.pc() } ?: return@launch
-            this@AppsFeed.pc = pc
             if (!_ui.value.looked) {
                 val (list, pins) = withContext(io) { shelf.list(pc) to shelf.pins(pc) }
                 rev = list?.rev ?: 0
                 _ui.update { it.copy(apps = list?.apps, pins = pins, looked = true) }
             }
-            launch { lookOnPhone(pc) }
-            if (line != null) askPc(pc, line)
+            launch { lookOnPhone() }
+            if (line != null) askPc(line)
         }
     }
 
@@ -191,7 +190,8 @@ class AppsFeed(
     }
 
     fun pin(id: String, on: Boolean) {
-        val pc = pc ?: return
+        // What is kept would be lost.
+        if (!_ui.value.looked) return
         _ui.update { it.copy(pins = if (!on) it.pins - id else if (id in it.pins) it.pins else it.pins + id) }
         scope.launch {
             saving.withLock { withContext(io) { shelf.savePins(pc, _ui.value.pins) } }
@@ -244,7 +244,7 @@ class AppsFeed(
             .take(PcApps.ICONS_AT_ONCE).toList()
     }
 
-    private suspend fun lookOnPhone(pc: String) {
+    private suspend fun lookOnPhone() {
         while (true) {
             val apps = due { it !in notKept }
             if (apps.isEmpty()) {
@@ -258,7 +258,7 @@ class AppsFeed(
         }
     }
 
-    private suspend fun askPc(pc: String, line: Line) {
+    private suspend fun askPc(line: Line) {
         stale = true
         tries.clear()
         var failures = 0
@@ -271,7 +271,7 @@ class AppsFeed(
             }
             val used = line.isOpen
             stale = false
-            val done = if (list) askList(pc, line) else askIcons(pc, line, icons)
+            val done = if (list) askList(line) else askIcons(line, icons)
             if (done) {
                 failures = 0
                 _ui.update { it.copy(lost = false) }
@@ -287,7 +287,7 @@ class AppsFeed(
         }
     }
 
-    private suspend fun askList(pc: String, line: Line): Boolean {
+    private suspend fun askList(line: Line): Boolean {
         val answer = line.ask { port.list(it, rev) }
         if (answer !is Answer.Ok) return false
         val list = answer.value ?: return true
@@ -301,7 +301,7 @@ class AppsFeed(
         return true
     }
 
-    private suspend fun askIcons(pc: String, line: Line, apps: List<PcApp>): Boolean {
+    private suspend fun askIcons(line: Line, apps: List<PcApp>): Boolean {
         val byId = apps.associateBy { it.id }
         val answer = line.ask { port.icons(it, byId.keys.toList()) }
         if (answer !is Answer.Ok) return false

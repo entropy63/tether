@@ -470,7 +470,7 @@ class AppsScreenTest {
         private val store = PcStore(folder.newFolder("pc"), FlipBox())
             .apply { savePaired("""{"pc":"ab","name":"My-PC"}""") }
         private val feed = AppsFeed(
-            this, AppShelf(folder.newFolder("kept"), folder.newFolder("cache"), store::record),
+            this, AppShelf(folder.newFolder("kept"), folder.newFolder("cache"), paired = { listOf("ab") }), "ab",
             CoroutineScope(SupervisorJob() + Dispatchers.Unconfined), Dispatchers.Unconfined, { now }, { null },
         )
 

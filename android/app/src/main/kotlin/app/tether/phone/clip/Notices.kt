@@ -12,18 +12,23 @@ import android.view.View
 import android.widget.RemoteViews
 import app.tether.phone.MainActivity
 import app.tether.phone.R
+import app.tether.phone.TetherApp
+import app.tether.phone.ofPc
 import app.tether.phone.quick.SwitchReceiver
 
 /** The quiet notifications. They never carry anything that was copied. */
 class Notices(private val context: Context) {
     private val manager = context.getSystemService(NotificationManager::class.java)
 
-    private fun open(action: String? = null): PendingIntent = PendingIntent.getActivity(
+    /** The PC in use: what a notice says of a PC is of this one, and so are its buttons, for good. */
+    fun pc(): String? = (context.applicationContext as TetherApp).pcs.current.value?.id
+
+    private fun open(action: String? = null, pc: String? = null): PendingIntent = PendingIntent.getActivity(
         context,
         0,
         // With an action of its own it is a PendingIntent of its own, and the one tap
         // reaches the screen that is already there.
-        Intent(context, MainActivity::class.java).setAction(action)
+        Intent(context, MainActivity::class.java).setAction(action).ofPc(pc)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
         PendingIntent.FLAG_IMMUTABLE,
     )
@@ -95,7 +100,7 @@ class Notices(private val context: Context) {
             setContentDescription(R.id.notice_sound, context.getString(name))
         }
         val turn = if (sound == true) SwitchReceiver.AUDIO_OFF else SwitchReceiver.AUDIO_ON
-        setOnClickPendingIntent(R.id.notice_sound, tell(turn, icon = true))
+        setOnClickPendingIntent(R.id.notice_sound, tell(turn, icon = true, pc()))
         setOnClickPendingIntent(R.id.notice_sync, tell(SwitchReceiver.SYNC_OFF, icon = true))
         setOnClickPendingIntent(R.id.notice_hide, tell(SwitchReceiver.HIDE))
     }
@@ -140,23 +145,26 @@ class Notices(private val context: Context) {
     fun cancelSyncOff() = manager.cancel(OFF_ID)
 
     private fun audioButton(on: Boolean?) = when (on) {
-        true -> button(R.drawable.ic_headphones, R.string.quick_audio_off, SwitchReceiver.AUDIO_OFF)
-        false -> button(R.drawable.ic_headphones, R.string.quick_audio_on, SwitchReceiver.AUDIO_ON)
+        true -> button(R.drawable.ic_headphones, R.string.quick_audio_off, SwitchReceiver.AUDIO_OFF, pc = pc())
+        false -> button(R.drawable.ic_headphones, R.string.quick_audio_on, SwitchReceiver.AUDIO_ON, pc = pc())
         null -> null
     }
 
     /** Asks for the phone to be unlocked first, unless [unlock] says it need not be. */
-    private fun button(icon: Int, label: Int, what: String, unlock: Boolean = true) = Notification.Action.Builder(
+    private fun button(
+        icon: Int, label: Int, what: String, unlock: Boolean = true, pc: String? = null,
+    ) = Notification.Action.Builder(
         Icon.createWithResource(context, icon),
         context.getString(label),
-        tell(what),
+        tell(what, pc = pc),
     ).setAuthenticationRequired(unlock).build()
 
     /** One from an [icon] is another one to Android, also by its number: what is put in it does not count. */
-    private fun tell(what: String, icon: Boolean = false) = PendingIntent.getBroadcast(
+    private fun tell(what: String, icon: Boolean = false, pc: String? = null) = PendingIntent.getBroadcast(
         context,
         if (icon) 1 else 0,
-        Intent(context, SwitchReceiver::class.java).setAction(what).putExtra(SwitchReceiver.EXTRA_ICON, icon),
+        Intent(context, SwitchReceiver::class.java).setAction(what).putExtra(SwitchReceiver.EXTRA_ICON, icon)
+            .ofPc(pc),
         PendingIntent.FLAG_IMMUTABLE,
     )
 
@@ -241,8 +249,8 @@ class Notices(private val context: Context) {
             .build(),
     )
 
-    /** Downloads on the PC have finished. None is named; a later notice takes the place of this one. */
-    fun downloads(count: Int, pcName: String) {
+    /** Downloads on the PC [of] that id have finished. None is named; a later notice takes the place of this one. */
+    fun downloads(count: Int, pcName: String, of: String? = null) {
         manager.createNotificationChannel(
             NotificationChannel(
                 DOWNLOADS_CHANNEL, context.getString(R.string.downloads_channel), NotificationManager.IMPORTANCE_DEFAULT,
@@ -257,7 +265,7 @@ class Notices(private val context: Context) {
                     if (count == 1) context.getString(R.string.downloads_one, pc)
                     else context.getString(R.string.downloads_many, count, pc),
                 )
-                .setContentIntent(open(ACTION_DOWNLOADS))
+                .setContentIntent(open(ACTION_DOWNLOADS, of))
                 .setAutoCancel(true)
                 .build(),
         )

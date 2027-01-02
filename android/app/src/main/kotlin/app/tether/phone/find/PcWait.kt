@@ -14,7 +14,8 @@ import java.util.EnumSet
 
 /**
  * The one connection that waits for the PC's calls, for everyone who needs it: it is there from
- * the first [hold] to the last [release], and so is the watch over the network.
+ * the first [hold] to the last [release], and so is the watch over the network. Another PC gets a
+ * loop of its own, and the one before it ends first.
  */
 class PcWait(
     private val network: Network,
@@ -22,19 +23,21 @@ class PcWait(
     private val sync: () -> RingTarget?,
     private val camera: () -> RingTarget?,
     private val later: (Long, () -> Unit) -> Unit = ::onMain,
-    loop: (PcWait) -> RingLoop,
+    /** For the PC in use; `null` while none is paired. */
+    private val make: (PcWait) -> RingLoop?,
 ) {
     enum class User { Sync, Camera }
 
     private val users = EnumSet.noneOf(User::class.java)
-    private val loop = loop(this)
+    @Volatile private var loop = make(this)
 
     /** Somebody needs it. */
     val held: Boolean get() = synchronized(users) { users.isNotEmpty() }
 
     fun holds(user: User): Boolean = synchronized(users) { user in users }
 
-    fun target(): RingTarget? = when {
+    /** Where a loop waits whose PC is at [sync], and for the camera alone at [camera]. */
+    fun target(sync: () -> RingTarget? = this.sync, camera: () -> RingTarget? = this.camera): RingTarget? = when {
         holds(User.Sync) -> sync()
         holds(User.Camera) -> camera()
         else -> null
@@ -45,12 +48,12 @@ class PcWait(
         if (!synchronized(users) { users.add(user) }) return
         if (users.size == 1) {
             network.watch(::moved)
-            loop.start()
+            loop?.start()
         } else if (user == User.Sync) {
             // The wait that is out says nothing yet of the pause and the downloads.
-            loop.restart()
+            loop?.restart()
         } else {
-            loop.poke()
+            loop?.poke()
         }
     }
 
@@ -59,24 +62,45 @@ class PcWait(
         if (!synchronized(users) { users.remove(user) }) return
         if (!held) {
             network.stopWatching()
-            loop.stop()
+            loop?.stop()
         } else if (target() == null) {
             // Sync also waits away from home, the camera does not.
-            loop.restart()
+            loop?.restart()
         }
     }
 
+    /** The PC in use is no longer: its connection ends at once. */
+    @Synchronized
+    fun leave() {
+        loop?.stop()
+        loop = null
+    }
+
+    /** There is another, or none. */
+    @Synchronized
+    fun use() {
+        loop?.stop()
+        loop = make(this)
+        if (held) loop?.start()
+    }
+
     /** Conditions may have changed: look again without waiting out a pause. */
-    fun poke() = loop.poke()
+    fun poke() {
+        loop?.poke()
+    }
 
-    fun restart() = loop.restart()
+    fun restart() {
+        loop?.restart()
+    }
 
-    fun pairingChanged() = loop.pairingChanged()
+    fun pairingChanged() {
+        loop?.pairingChanged()
+    }
 
     private fun moved() {
-        loop.restart()
+        loop?.restart()
         // A Wi-Fi that has just come may not have its address yet.
-        later(SETTLED_MS) { loop.poke() }
+        later(SETTLED_MS) { loop?.poke() }
     }
 
     private companion object {
@@ -87,15 +111,10 @@ class PcWait(
     }
 }
 
-/** The paired PC, when it may be waited for. */
+/** One PC, when it may be waited for. */
 class PcTargets(private val app: TetherApp, private val pcs: PcStore, private val network: Network) {
     /** Changes with every new pairing; `null` without one. */
-    fun stamp(): String? {
-        val record = pcs.record() ?: return null
-        if (pcs.forgotten) return null
-        val pc = runCatching { Json.parseToJsonElement(record).jsonObject["pc"].toString() }.getOrNull()
-        return "$pc ${pcs.pairedAt()}"
-    }
+    fun stamp(): String? = if (pcs.forgotten) null else pcs.stamp()
 
     /** As for sync itself, except that the screen may be off: that is when a phone gets lost. */
     fun sync(): RingTarget? {

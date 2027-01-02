@@ -19,17 +19,17 @@ enum class Audio {
 class QuickSwitches(
     val syncOn: () -> Boolean,
     val setSync: (Boolean) -> Unit,
-    /** One short connection to the PC, as for the widget. */
-    private val once: suspend ((PcState) -> Command?) -> OnceResult,
+    /** One short connection to the PC of this id, as for the widget; `null` is the one in use. */
+    private val once: suspend (pc: String?, (PcState) -> Command?) -> OnceResult,
 ) {
     /**
      * Ask the PC, and with [turn] also switch. [turn] says what it should become, never
      * "the other way", so that a button that is out of date cannot do the opposite.
      */
-    suspend fun audio(turn: Boolean? = null): Audio {
+    suspend fun audio(turn: Boolean? = null, pc: String? = null): Audio {
         var asked = false
         var paused: Boolean? = null
-        val result = once { state ->
+        val result = once(pc) { state ->
             asked = true
             paused = state.phoneAudioPaused
             if (turn == null || paused == null) null else Command.SetPhoneAudioPaused(!turn)

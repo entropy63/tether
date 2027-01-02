@@ -6,8 +6,8 @@ import android.content.Context
 import android.content.Intent
 import android.widget.Toast
 import app.tether.phone.TetherApp
-import app.tether.phone.link.Answers
 import app.tether.phone.link.OnceResult
+import app.tether.phone.pcOf
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -22,19 +22,21 @@ class WidgetActionReceiver : BroadcastReceiver() {
         // everything a tap comes to is also written on the widget itself.
         // A small widget has its own line; the large one has one for all its buttons.
         val widget = widgetOf(intent)
+        // Settled before anything is sent: a press never goes to another PC than the widget showed.
+        val pc = app.pcs.find(pcOf(intent))
         fun say(note: String?) =
-            if (widget == null) TetherWidget.update(app, note) else SmallWidgets.update(app, widget, note)
+            if (widget == null) TetherWidget.update(app, note, pc) else SmallWidgets.update(app, widget, note)
         if (lockedOut(context)) return say(if (widget == null) "Unlock the phone first" else "Unlock first")
         say(if (widget == null) "Sending…" else "Sending")
         val pending = goAsync()
         finishWithin(app.scope, BROADCAST_MS, pending::finish) {
-            val name = app.store.record()?.let(Answers::pcName) ?: "the PC"
+            val name = pc?.name() ?: "the PC"
             var note: String? = "That did not work"
             try {
-                val result = if (button == WidgetButton.Wake) {
-                    app.repository.wakeOnce()
-                } else {
-                    app.repository.once { WidgetButtons.command(button, it) }
+                val result = when {
+                    pc == null -> OnceResult.NotPaired
+                    button == WidgetButton.Wake -> pc.repository.wakeOnce()
+                    else -> pc.repository.once { WidgetButtons.command(button, it) }
                 }
                 widgetMessage(button, result, name)?.let { Toast.makeText(app, it, Toast.LENGTH_SHORT).show() }
                 note = if (widget == null) widgetNote(button, result) else smallNote(button, result)

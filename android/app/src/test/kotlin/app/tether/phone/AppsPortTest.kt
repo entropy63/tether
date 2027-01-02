@@ -141,7 +141,7 @@ class AppsPortTest {
         val home = PcRepository(pc, store, network, scope, Dispatchers.IO, { 0 }) { true }
         val feed = AppsFeed(
             LinkAppsPort(pc, store, network) { true },
-            AppShelf(folder.newFolder("kept"), folder.newFolder("cache"), store::record), scope, Dispatchers.IO, { 0 },
+            AppShelf(folder.newFolder("kept"), folder.newFolder("cache"), paired = { listOf("ab") }), "ab", scope, Dispatchers.IO, { 0 },
         )
         withTimeout(15_000) {
             home.setVisible(true)

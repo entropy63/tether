@@ -86,6 +86,8 @@ class SoundLoop(
         @Volatile var stamp: String? = null
         /** The connection a wait is held on. */
         @Volatile var held: Long? = null
+        /** And the one that reports go over. */
+        @Volatile var telling: Long? = null
         val poked = Semaphore(0)
         val changed = Semaphore(0)
         private var told: PhoneMedia? = null
@@ -129,7 +131,7 @@ class SoundLoop(
         old.changed.release()
         device.stopWatching()
         // Said to the PC by hanging up, so that it stops offering the controls.
-        old.held?.let { runCatching { port.cut(it) } }
+        listOfNotNull(old.held, old.telling).forEach { runCatching { port.cut(it) } }
     }
 
     /** Start over, if running: the connection is dead, or for another PC. */
@@ -278,14 +280,21 @@ class SoundLoop(
         fun close() {
             handle?.let { runCatching { port.close(it) } }
             handle = null
+            mine.telling = null
         }
 
         fun send(what: (Long) -> Answer<Unit>): Boolean {
             val to = target() ?: return false
             // A connection that has sat idle may be dead: one more try on a new one.
             repeat(2) {
+                if (mine.stopped) return false
                 val on = handle ?: (port.open(to.identity, to.record) as? Answer.Ok)?.value?.handle
-                    ?.also { handle = it } ?: return false
+                    ?.also {
+                        handle = it
+                        // Before the next look at `stopped`, as above.
+                        mine.telling = it
+                    } ?: return false
+                if (mine.stopped) return false
                 if (what(on) is Answer.Ok) return true
                 close()
             }
