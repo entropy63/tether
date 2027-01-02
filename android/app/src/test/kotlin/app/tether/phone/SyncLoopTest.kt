@@ -11,6 +11,7 @@ import app.tether.phone.clip.Transfer
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -20,6 +21,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
@@ -103,6 +105,8 @@ private class FakeHost : SyncHost {
     val notes = CopyOnWriteArrayList<String>()
     /** On mobile data. */
     @Volatile var data = false
+    /** Called after each word of a transfer. */
+    @Volatile var told: (Transfer?) -> Unit = {}
 
     override fun conditions() = now
     override fun metered() = data
@@ -115,6 +119,7 @@ private class FakeHost : SyncHost {
     override fun newest(id: String) = Unit
     override fun transfer(id: String, transfer: Transfer?) {
         transfers += id to transfer
+        told(transfer)
     }
     override fun downloaded(id: String) {
         downloaded += id
@@ -161,6 +166,41 @@ class SyncLoopTest {
         until("sent") { native.count("sync") > before }
         native.news.put("""{"ok":{"changes":true,"wanted":[]}}""")
         until("received") { native.count("sync") > before + 1 }
+    }
+
+    @Test
+    fun what_waits_when_the_pc_is_left_says_nothing_more_of_its_files() {
+        native.own = true
+        loop.start()
+        until("synced") { status() == SyncStatus.Synced }
+        // The loop is held up at these two.
+        val busy = List(2) { CountDownLatch(1) }
+        val goOn = List(2) { CountDownLatch(1) }
+        host.told = {
+            val at = listOf(Transfer(1, 10), Transfer(2, 10)).indexOf(it)
+            if (at >= 0) {
+                busy[at].countDown()
+                goOn[at].await()
+            }
+        }
+        native.news.put(offer)
+        native.steps.put("""{"ok":[${going("a", 1)}]}""")
+        busy[0].await()
+        // While the first is being shown, more of it comes, and another file.
+        val before = native.count("files_fetch")
+        native.steps.put("""{"ok":[${going("a", 2)}]}""")
+        native.steps.put("""{"ok":[${going("a", 3)}]}""")
+        native.news.put(offer.replace("\"a\"", "\"b\""))
+        until("all wait") { native.steps.isEmpty() && native.news.isEmpty() && native.count("files_fetch") > before + 3 }
+        goOn[0].countDown()
+        busy[1].await()
+        val worker = Thread.getAllStackTraces().keys.single { it.name == "tether-clip-sync" && it.isAlive }
+        loop.leave()
+        host.transfers.clear()
+        goOn[1].countDown()
+        worker.join(10_000)
+        assertFalse(worker.isAlive)
+        assertEquals(emptyList<Any>(), host.transfers.toList())
     }
 
     private val offer = """{"ok":{"changes":false,"wanted":[],"offered":["a"]}}"""

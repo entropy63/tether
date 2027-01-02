@@ -23,8 +23,11 @@ class PcStore(
     private val folder: File,
     private val box: SecretBox,
     private val clock: () -> Long = System::currentTimeMillis,
-    /** The widget shows what is stored here, so it hears about every change. */
-    var onStatusChanged: () -> Unit = {},
+    /**
+     * The widget shows what is stored here, so it hears about every change. Never called under this
+     * store's lock: a widget looks into the stores of other PCs too.
+     */
+    private val onStatusChanged: () -> Unit = {},
 ) {
     private val identityFile = AtomicFile(File(folder, "identity.bin"))
     private val recordFile = AtomicFile(File(folder, "pc.json"))
@@ -37,6 +40,11 @@ class PcStore(
     private val forgottenFile = File(folder, "forgotten")
     @Volatile private var gone = false
 
+    /** Does [work], and tells of it afterwards if there is something to tell. */
+    private inline fun changes(work: () -> Boolean) {
+        if (synchronized(this) { work() }) onStatusChanged()
+    }
+
     @Synchronized
     fun identity(): ByteArray? = read(identityFile)?.let(box::open)
 
@@ -46,21 +54,16 @@ class PcStore(
     @Synchronized
     fun record(): String? = read(recordFile)?.decodeToString()
 
-    @Synchronized
-    fun saveRecord(record: String) {
-        if (record == record()) return
-        if (rebuildable(recordFile, record)) onStatusChanged()
-    }
+    fun saveRecord(record: String) = changes { record != record() && rebuildable(recordFile, record) }
 
-    @Synchronized
-    fun savePaired(record: String) {
+    fun savePaired(record: String) = changes {
         forgottenFile.delete()
         stateFile.delete()
         outputsFile.delete()
         statusFile.delete()
         write(pairedFile, clock().toString().encodeToByteArray())
         write(recordFile, record.encodeToByteArray())
-        onStatusChanged()
+        true
     }
 
     /** The away address entered by hand in Settings, or empty. */
@@ -107,13 +110,11 @@ class PcStore(
     @Synchronized
     fun lastState(): PcState? = read(stateFile)?.decodeToString()?.let(Answers::storedState)
 
-    @Synchronized
-    fun saveLastState(state: PcState) {
+    fun saveLastState(state: PcState) = changes {
         // The countdown changes on every poll and a call is over in a minute; only the
         // rest is worth writing.
         val json = state.copy(timer = null, ring = null).toJson()
-        if (json == read(stateFile)?.decodeToString()) return
-        if (rebuildable(stateFile, json)) onStatusChanged()
+        json != read(stateFile)?.decodeToString() && rebuildable(stateFile, json)
     }
 
     /** Which sound outputs this PC used last. */
@@ -140,19 +141,19 @@ class PcStore(
         Phase.entries.firstOrNull { it.name == name }
     }
 
-    @Synchronized
-    fun saveStatus(phase: Phase) {
-        if (phase == status()) return
-        if (rebuildable(statusFile, phase.name)) onStatusChanged()
+    fun saveStatus(phase: Phase) = changes { phase != status() && rebuildable(statusFile, phase.name) }
+
+    fun clear() = changes {
+        empty()
+        true
     }
 
-    @Synchronized
-    fun clear() {
+    /** The record first: ended in here, what is left is the remains of a PC, and not a PC without its key. */
+    private fun empty() {
         listOf(
-            identityFile, recordFile, stateFile, outputsFile, statusFile, pairedFile, awayFile, helperFile,
+            recordFile, identityFile, stateFile, outputsFile, statusFile, pairedFile, awayFile, helperFile,
         ).forEach { it.delete() }
         forgottenFile.delete()
-        onStatusChanged()
     }
 
     /**
@@ -162,8 +163,7 @@ class PcStore(
     @Synchronized
     fun discard() {
         if (gone) return
-        onStatusChanged = {}
-        clear()
+        empty()
         gone = true
         // Not if there is anything else in it.
         folder.delete()

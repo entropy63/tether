@@ -33,6 +33,7 @@ import app.tether.phone.ui.home.homeUi
 import app.tether.phone.ui.setup.PairingController
 import app.tether.phone.ui.setup.PairingFlow
 import app.tether.phone.ui.setup.Permission
+import app.tether.phone.ui.theme.DarkColors
 import app.tether.phone.ui.theme.TetherTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -125,7 +126,7 @@ class LinkInstrumentedTest {
             // Pair the way a person does, with the camera's part done by hand.
             compose.setContent {
                 val ui by repository.ui.collectAsState()
-                TetherTheme(dark = true) {
+                TetherTheme(DarkColors) {
                     if (ui.phase == Phase.NotPaired) {
                         PairingFlow(pairing, null, Permission.Allowed, Permission.Allowed, {}, {})
                     } else {

@@ -979,4 +979,8 @@ phone 0.18.0 are found, and that one PC costs as many connections and threads as
 - Removing the PC, pairing it again, and pairing another PC in its place, on real devices. The other PC gets a
   key of its own: paired with the first one again later, its list may show the phone twice.
 - Going back to phone 0.18.0 after the update. It finds the pairing as long as no other PC took the first one's
-  place; after that it finds none.
+  place; after that it finds none, until the last PC was removed and one was paired anew. A PC that is paired
+  in 0.18.0 meanwhile comes to the others with the next update, and is the one in use.
+- Android ending the app while a PC is replaced or removed. The tests start the app on what is on the phone after
+  each step of it, but end no real app.
+- Two PCs with news in the same moment, with widgets of both on a real home screen.

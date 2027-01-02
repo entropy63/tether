@@ -3,6 +3,9 @@ package app.tether.phone
 import android.appwidget.AppWidgetManager
 import android.content.Intent
 import android.os.Looper
+import android.view.View
+import android.view.ViewGroup
+import android.widget.TextView
 import app.tether.phone.camera.PrefsCameraMemory
 import app.tether.phone.clip.ClipboardEngine
 import app.tether.phone.clip.Notices
@@ -31,6 +34,7 @@ import kotlinx.coroutines.launch
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
@@ -43,6 +47,11 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import java.io.File
+import java.lang.management.ManagementFactory
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 
 /**
  * With two pretend PCs: what was meant for one never reaches the other, whatever happens in between, and
@@ -526,6 +535,65 @@ class TwoPcsTest {
         assertEquals(listOf(ab, cd, cd), listOf(one, other, large).map(app.settings::widgetPc))
         assertEquals("PC ab", TetherWidget.model(app, pcs.find(app.settings.widgetPc(one))).pcName)
         assertEquals(2, SmallWidgets.placed(app).count { it.kind == SmallKind.One })
+    }
+
+    /** Each of these at the same time as the others, until all are done. */
+    private fun together(vararg what: () -> Unit) {
+        val wrong = CopyOnWriteArrayList<Throwable>()
+        val threads = what.map { thread(isDaemon = true) { runCatching(it).onFailure(wrong::add) } }
+        val jvm = ManagementFactory.getThreadMXBean()
+        val end = System.currentTimeMillis() + 60_000
+        while (threads.any { it.isAlive }) {
+            threads.forEach { it.join(20) }
+            val stuck = jvm.findDeadlockedThreads()?.let { jvm.getThreadInfo(it, 12).joinToString("\n") }
+            assertNull(stuck, stuck)
+            check(System.currentTimeMillis() < end) { "not done" }
+        }
+        assertEquals(emptyList<Throwable>(), wrong)
+    }
+
+    @Test
+    fun news_of_two_pcs_at_once_does_not_hold_up_either() {
+        paired("ab", "cd")
+        app.settings.setWidgetPc(place(), ab)
+        app.settings.setWidgetPc(place(), cd)
+        // Each change draws the widgets of both.
+        fun changes(id: String): () -> Unit = {
+            val store = pcs.find(id)!!.store
+            repeat(500) { store.saveStatus(if (it % 2 == 0) Phase.Off else Phase.Online) }
+        }
+        together(changes(ab), changes(cd))
+    }
+
+    @Test
+    fun of_two_changes_at_once_the_widget_shows_the_last() {
+        paired("ab")
+        val manager = shadowOf(app.getSystemService(AppWidgetManager::class.java))
+        val id = manager.createWidget(TetherWidget::class.java, R.layout.widget)
+        fun texts(view: View): List<String> = when (view) {
+            is TextView -> listOf(view.text.toString())
+            is ViewGroup -> (0 until view.childCount).flatMap { texts(view.getChildAt(it)) }
+            else -> emptyList()
+        }
+        val store = app.store
+        val drawing = CountDownLatch(1)
+        val second = CountDownLatch(1)
+        // The first has looked, and is held up until the second is through, should that overtake it.
+        HeldHomeScreen.before = {
+            HeldHomeScreen.before = {}
+            drawing.countDown()
+            second.await(500, TimeUnit.MILLISECONDS)
+        }
+        together({ store.saveStatus(Phase.NoNetwork) }, {
+            drawing.await()
+            store.saveStatus(Phase.Online)
+            second.countDown()
+        })
+        val shown = texts(manager.getViewFor(id))
+        TetherWidget.update(app)
+        assertEquals(texts(manager.getViewFor(id)), shown)
+        store.saveStatus(Phase.NoNetwork)
+        assertNotEquals("the two look different", texts(manager.getViewFor(id)), shown)
     }
 
     @Test

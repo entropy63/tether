@@ -151,8 +151,9 @@ class Pcs(
         // Coming back to the app meanwhile started it once more.
         pc.repository.leave()
         pc.store.discard()
+        // First this: with nobody in the list any more, no later start knows whose they were.
+        if (list.now.pcs.size == 1) app.settings.giveWidgets(pc.id, null)
         list.remove(pc.id)
-        if (list.now.pcs.isEmpty()) app.settings.giveWidgets(pc.id, null)
         app.forgets(pc.entry)
         synchronized(this) { made.remove(pc.id) }
         if (pc === current.value) use(find(list.now.chosen ?: NOBODY)) else TetherWidget.update(app)

@@ -192,8 +192,10 @@ class TetherWidget : AppWidgetProvider() {
         val app = context.applicationContext as TetherApp
         keepSyncing(app)
         ids.forEach { bindWidget(app, it) }
-        ids.groupBy { widgetPc(app, it) }.forEach { (pc, its) ->
-            manager.updateAppWidget(its.toIntArray(), widgetViews(context, model(app, pc)))
+        synchronized(drawing) {
+            ids.groupBy { widgetPc(app, it) }.forEach { (pc, its) ->
+                manager.updateAppWidget(its.toIntArray(), widgetViews(context, model(app, pc)))
+            }
         }
     }
 
@@ -202,6 +204,12 @@ class TetherWidget : AppWidgetProvider() {
     }
 
     companion object {
+        /**
+         * Held from looking at what is stored until it is drawn: of two changes at once, the later look is
+         * drawn last. Nobody who draws may hold the lock of a store or of [Pcs][app.tether.phone.Pcs].
+         */
+        internal val drawing = Any()
+
         fun model(app: TetherApp, pc: Pc?): WidgetModel {
             val record = pc?.store?.record()
             val prefs = app.settings.prefs.value
@@ -225,9 +233,11 @@ class TetherWidget : AppWidgetProvider() {
             if (note == null) SmallWidgets.updateAll(app)
             val manager = app.getSystemService(AppWidgetManager::class.java) ?: return
             val ids = manager.getAppWidgetIds(ComponentName(app, TetherWidget::class.java))
-            ids.groupBy { widgetPc(app, it) }.forEach { (of, its) ->
-                if (note != null && of !== pc) return@forEach
-                manager.updateAppWidget(its.toIntArray(), widgetViews(app, model(app, of).copy(note = note)))
+            synchronized(drawing) {
+                ids.groupBy { widgetPc(app, it) }.forEach { (of, its) ->
+                    if (note != null && of !== pc) return@forEach
+                    manager.updateAppWidget(its.toIntArray(), widgetViews(app, model(app, of).copy(note = note)))
+                }
             }
         }
     }

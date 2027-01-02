@@ -218,19 +218,20 @@ class PcListTest {
 
         // A second one leaves them where they are.
         add("cc", c)
-        assertEquals(PcList.Now(listOf(other, PcEntry(c, "pc")), c, b), list.now)
+        assertEquals(PcList.Now(listOf(other, PcEntry(c, "pcs/$c")), c, b), list.now)
         list.choose(b)
         list.choose(a)
         assertEquals(b, list().now.chosen)
 
         PcStore(File(root, other.folder), FlipBox()).discard()
         list.remove(b)
-        assertEquals(PcList.Now(listOf(PcEntry(c, "pc")), c, null), list.now)
+        assertEquals(PcList.Now(listOf(PcEntry(c, "pcs/$c")), c, null), list.now)
         assertEquals(list.now, list().now)
-        PcStore(File(root, "pc"), FlipBox()).discard()
+        PcStore(File(root, "pcs/$c"), FlipBox()).discard()
         list.remove(c)
         assertEquals(PcList.Now(), list().now)
-        add("aa", a)
+        // Nobody is left: the next one is where an older app looks.
+        assertEquals(PcEntry(a, "pc"), add("aa", a))
         assertEquals(a, list.now.first)
     }
 
@@ -281,19 +282,19 @@ class PcListTest {
         PcStore(File(root, "pc"), FlipBox()).discard()
         assertEquals(PcList.Now(listOf(PcEntry(b, "pcs/$b")), b, b), list().now)
         assertEquals(list().now, list().now)
-        // Its widgets are the first PC's again.
-        assertEquals(listOf<Pair<String, String?>>(a to null), told)
+        // And has its widgets.
+        assertEquals(listOf<Pair<String, String?>>(a to b), told)
     }
 
     // The store of a PC that is gone.
 
     @Test
     fun whoever_still_holds_the_store_of_a_pc_that_is_gone_finds_and_changes_nothing() {
-        val store = PcStore(File(root, "pc"), FlipBox())
+        var heard = 0
+        val store = PcStore(File(root, "pc"), FlipBox(), onStatusChanged = { heard++ })
         store.saveIdentity(byteArrayOf(1))
         store.savePaired(recordOf("aa"))
-        var heard = 0
-        store.onStatusChanged = { heard++ }
+        assertEquals(1, heard)
         store.discard()
         assertFalse(File(root, "pc").exists())
         pair("bb", "pc")
@@ -313,7 +314,7 @@ class PcListTest {
         assertThrows(IOException::class.java) { store.savePaired(recordOf("aa")) }
         store.discard()
         assertEquals(other, contents(root))
-        assertEquals(0, heard)
+        assertEquals(1, heard)
         assertNotNull(PcStore(File(root, "pc"), FlipBox()).record())
     }
 }

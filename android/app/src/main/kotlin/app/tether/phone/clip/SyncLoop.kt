@@ -346,6 +346,8 @@ class SyncLoop(
         }
 
         private fun take(event: Event) {
+            // What still waits when the run is over is of no account.
+            if (run.stopped) return
             when (event) {
                 Event.Changed -> {
                     needSync = true
@@ -413,7 +415,7 @@ class SyncLoop(
                 }
                 // The item itself comes with the next sync, which goes first.
                 needSync = true
-                host.receiving(id, Transfer(0, 0))
+                progress(id, Transfer(0, 0))
             }
             news.wanted.forEach { id ->
                 val last = sent[id]
@@ -603,8 +605,11 @@ class SyncLoop(
             }
         }
 
-        private fun progress(id: String, transfer: Transfer) =
+        /** How far it is. Once the run is over nobody would take the notice away again. */
+        private fun progress(id: String, transfer: Transfer) {
+            if (run.stopped) return
             if (id in offered) host.receiving(id, transfer) else host.transfer(id, transfer)
+        }
 
         private fun refuseStep() {
             val handle = work ?: return

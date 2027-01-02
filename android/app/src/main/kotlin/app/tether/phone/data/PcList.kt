@@ -52,8 +52,9 @@ data class PcEntry(
 }
 
 /**
- * Which PCs are paired, in `pcs.json`. What belongs to one of them is in its own folder: `pc` for the
- * first, where the app that knew one PC only kept it and still finds it, and `pcs/<id>` for others.
+ * Which PCs are paired, in `pcs.json`. What belongs to one of them is in its own folder: `pc` for one
+ * that is paired while there is no other, where the app that knew one PC only kept it and still finds it,
+ * and `pcs/<id>` for the rest.
  * Without the file, or with one that cannot be read, the folders say which there are.
  */
 class PcList(
@@ -80,10 +81,13 @@ class PcList(
     var now: Now = load()
         private set
 
-    /** Where a PC that is not in the list would be kept. */
+    /**
+     * Where a PC that is not in the list would be kept. In the folder `pc` only while there is no other:
+     * one that is found there without being in the list was paired by an older app, and is not taken for
+     * one that was about to take another's place.
+     */
     @Synchronized
-    fun placeFor(id: String): PcEntry =
-        PcEntry(id, if (now.pcs.none { it.folder == PcEntry.FIRST }) PcEntry.FIRST else "$OTHERS/$id")
+    fun placeFor(id: String): PcEntry = PcEntry(id, if (now.pcs.isEmpty()) PcEntry.FIRST else "$OTHERS/$id")
 
     /**
      * [entry] is paired now, and in use. A phone with no room left keeps the list it had; only the
@@ -103,7 +107,7 @@ class PcList(
 
     /**
      * [entry] is paired in the place of [old], whose folder is cleared already. Ended before this, or with
-     * no room left, the next start finds the one folder that there is.
+     * no room left, the next start finds one folder empty and another that is not in the list.
      */
     @Synchronized
     fun replace(old: String, entry: PcEntry) {
@@ -157,7 +161,6 @@ class PcList(
 
     private fun load(): Now {
         val kept = read()
-        // Nobody left of those in the list: then perhaps one that had just taken another's place.
         val now = kept?.let(::asInFolders)?.takeIf { it.pcs.isNotEmpty() } ?: fromFolders()
         if (now != kept && (kept != null || now.pcs.isNotEmpty())) runCatching { write(now) }
         // Of a PC that was being paired or removed when the app ended.
@@ -210,14 +213,16 @@ class PcList(
     }
 
     private fun fromFolders(): Now {
-        val others = File(root, OTHERS).list().orEmpty().sorted().filter { look("$OTHERS/$it") == Found.Pc(it) }
         val first = (look(PcEntry.FIRST) as? Found.Pc)?.id
-        val pcs = listOfNotNull(first?.let { PcEntry(it, PcEntry.FIRST) }) +
-            others.filter { it != first }.map { PcEntry(it, "$OTHERS/$it") }
+        val pcs = listOfNotNull(first?.let { PcEntry(it, PcEntry.FIRST) }) + inOthers().filter { it.id != first }
         // The one that was paired last is most likely the one in use.
         val chosen = pcs.maxByOrNull { pairedAt(it.folder) }?.id
         return Now(pcs, chosen, first ?: pcs.singleOrNull()?.id)
     }
+
+    /** Those with a folder of their own, whether they are in the list or not. */
+    private fun inOthers(): List<PcEntry> = File(root, OTHERS).list().orEmpty().sorted()
+        .filter { look("$OTHERS/$it") == Found.Pc(it) }.map { PcEntry(it, "$OTHERS/$it") }
 
     private fun pairedAt(folder: String): Long = try {
         AtomicFile(File(File(root, folder), "paired_at")).readFully().decodeToString().toLongOrNull() ?: 0
@@ -227,23 +232,30 @@ class PcList(
 
     /** An older app knows only the folder `pc`, and may have paired or removed a PC there since. */
     private fun asInFolders(kept: Now): Now {
-        var pcs = kept.pcs.filter { it.folder == PcEntry.FIRST || look(it.folder) != Found.Nothing }
+        var pcs = kept.pcs
         var chosen = kept.chosen
         var first = kept.first
         val entry = pcs.firstOrNull { it.folder == PcEntry.FIRST }
-        when (val found = look(PcEntry.FIRST)) {
-            Found.Unreadable -> Unit
-            Found.Nothing -> if (entry != null) {
-                changedOutside(entry.id, null)
-                pcs = pcs - entry
+        val found = look(PcEntry.FIRST)
+        if (found is Found.Pc && entry?.id != found.id) {
+            entry?.let { changedOutside(it.id, found.id) }
+            // The same PC twice: the older app's pairing is the later one.
+            pcs = listOf(PcEntry(found.id, PcEntry.FIRST)) + pcs.filter { it != entry && it.id != found.id }
+            chosen = found.id
+            first = found.id
+        }
+        for (old in pcs.filter { look(it.folder) == Found.Nothing }) {
+            // Cleared for one that has said yes and is not in the list yet: the app ended in between.
+            val next = inOthers().firstOrNull { new -> pcs.none { it.id == new.id } }
+            pcs = if (next == null) pcs - old else pcs.map { if (it == old) next else it }
+            if (next != null) {
+                chosen = next.id
+                if (first == old.id) first = next.id
             }
-            is Found.Pc -> if (entry?.id != found.id) {
-                entry?.let { changedOutside(it.id, found.id) }
-                // The same PC twice: the older app's pairing is the later one.
-                pcs = listOf(PcEntry(found.id, PcEntry.FIRST)) + pcs.filter { it != entry && it.id != found.id }
-                chosen = found.id
-                first = found.id
-            }
+            // With others left, its widgets do nothing.
+            if (next != null || pcs.isEmpty()) changedOutside(old.id, next?.id)
+            // Its key may still be there, if the app ended while this was cleared.
+            if (old.folder == PcEntry.FIRST) File(root, PcEntry.FIRST).deleteRecursively()
         }
         if (pcs.none { it.id == chosen }) chosen = pcs.firstOrNull()?.id
         if (pcs.none { it.id == first }) first = null

@@ -165,7 +165,7 @@ object SmallWidgets {
     fun buttons(app: TetherApp, id: Int, kind: SmallKind): List<WidgetButton> =
         app.settings.prefs.value.smallWidgets[id]?.take(kind.holds) ?: kind.default
 
-    fun draw(app: TetherApp, id: Int, kind: SmallKind, note: String? = null) {
+    fun draw(app: TetherApp, id: Int, kind: SmallKind, note: String? = null): Unit = synchronized(TetherWidget.drawing) {
         val manager = manager(app) ?: return
         val model = TetherWidget.model(app, widgetPc(app, id)).copy(buttons = buttons(app, id, kind), note = note)
         // The home screen picks the largest of these that fits.
