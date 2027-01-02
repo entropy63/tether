@@ -397,7 +397,7 @@ class PcResolutionTest {
         can = false
         until { there("PC resolution") }
         compose.onNodeWithText(OWN.words).assertIsNotEnabled()
-        assertTrue(there("Turn on “Let phones change the screen's size while they watch” in Tether on the PC first."))
+        assertTrue(there("Turn on “Let phones and tablets change the screen's size while they watch” in Tether on the PC first."))
         compose.waitForIdle()
         assertTrue(listed.isEmpty())
         assertEquals(1, port.asked.size)

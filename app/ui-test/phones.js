@@ -912,11 +912,11 @@ test("without a monitor that can, nothing is said about shapes", {}, async (page
   assert.ok(!(await shows(page, "ph-shape-row")) && !(await shows(page, "ph-shapes-row")));
 });
 
-test("one switch lets phones change the screen's size, in words for both ways", { shape: false }, async (page) => {
+test("one switch lets phones and tablets change the screen's size, in words for all ways", { shape: false }, async (page) => {
   await go(page);
   const words = await page.textContent("#l-shape");
-  assert.match(words, /^Let phones change the screen\u2019s size while they watch/);
-  assert.match(words, /PC resolution.*Match phone/);
+  assert.match(words, /^Let phones and tablets change the screen\u2019s size while they watch/);
+  assert.match(words, /PC resolution.*Match phone.*Match tablet/);
 });
 
 test("what Windows did not put back stands here until it is closed", {

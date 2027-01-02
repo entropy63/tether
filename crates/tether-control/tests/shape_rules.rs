@@ -10,8 +10,8 @@ use tether_link::screen::{PcSize, PhoneShape, ScreenAsk};
 use tether_link::types::Command;
 use tether_link::CommandError;
 
-const SHAPE: Option<PhoneShape> = Some(PhoneShape { width: 3088, height: 1440 });
-const ASK: ScreenAsk = ScreenAsk { screen: None, height: 720, fps: 30, shape: SHAPE, size: None };
+const SHAPE: Option<PhoneShape> = Some(PhoneShape { width: 3088, height: 1440, upright: false });
+const ASK: ScreenAsk = ScreenAsk { screen: None, height: 720, fps: 30, shape: SHAPE, size: None, over: None };
 
 fn rig_that(can: Option<bool>) -> Rig {
     let rig = rig();
@@ -115,4 +115,37 @@ fn the_phones_shape_comes_before_a_size() {
     assert_eq!(asked_size(&rig, SHAPE), (None, SIZE), "the shape is not to be had here");
     *rig.app.shape.lock().unwrap() = Some(true);
     assert_eq!(asked_size(&rig, SHAPE), (SHAPE, None));
+}
+
+/// A tablet that stands has a word of its own in the state, with the same switch.
+#[test]
+fn the_shape_of_a_standing_tablet_is_to_be_had_only_where_the_pc_says_so() {
+    let stands = SHAPE.map(|s| PhoneShape { upright: true, ..s });
+    let asked = |rig: &Rig| {
+        assert!(rig.connect().watch(ScreenAsk { shape: stands, ..ASK }).unwrap().is_err());
+        rig.app.watched.lock().unwrap().pop().unwrap().shape
+    };
+    let said = |rig: &mut Rig| {
+        let state = rig.session.state().unwrap();
+        (state.match_shape, state.match_upright)
+    };
+    // As this PC is without it, and as every older one.
+    let mut rig = rig_that(Some(true));
+    assert_eq!((said(&mut rig), asked(&rig)), ((Some(true), None), None));
+    rig.app.upright.store(true, Ordering::SeqCst);
+    assert_eq!((said(&mut rig), asked(&rig)), ((Some(true), Some(true)), stands));
+    *rig.app.shape.lock().unwrap() = Some(false);
+    assert_eq!((said(&mut rig), asked(&rig)), ((Some(false), Some(false)), None));
+    *rig.app.shape.lock().unwrap() = None;
+    assert_eq!((said(&mut rig), asked(&rig)), ((None, None), None));
+}
+
+#[test]
+fn what_the_gamepad_says_of_the_shape_reaches_the_pc() {
+    let rig = rig_that(Some(true));
+    for over in [None, Some(false), Some(true)] {
+        assert!(rig.connect().watch(ScreenAsk { over, ..ASK }).unwrap().is_err());
+        let asked = rig.app.watched.lock().unwrap().pop().unwrap();
+        assert_eq!((asked.shape, asked.over), (SHAPE, over));
+    }
 }

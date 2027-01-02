@@ -787,6 +787,9 @@ pub struct State {
     /// screen ([`crate::screen::ScreenAsk::shape`]): `None` when it cannot, as from an
     /// older PC, `Some(false)` while the switch on the PC is off.
     pub match_shape: Option<bool>,
+    /// The same for a tablet that stands ([`crate::screen::PhoneShape::upright`]): `None` also
+    /// from a PC that can only take the shape of one that lies.
+    pub match_upright: Option<bool>,
     /// Whether the phone may give the PC's screen another size while it watches it
     /// ([`Request::ScreenSizes`], [`crate::screen::ScreenAsk::size`]): as `match_shape`, and
     /// with the same switch, but on any graphics card.

@@ -687,7 +687,9 @@ fn the_microphone_goes_over_under_these_names() {
         assert_eq!(sent["mic"], said);
         assert_eq!(serde_json::from_value::<State>(sent).unwrap(), state);
     }
-    // An older PC does not speak of it.
+    // An older PC does not speak of it, nor of the shape of a tablet that stands.
+    let older = r#"{"volume":50,"match_shape":true}"#;
+    assert_eq!(serde_json::from_str::<State>(older).unwrap().match_upright, None);
     assert_eq!(serde_json::from_str::<State>(r#"{"volume":50}"#).unwrap().mic, None);
     assert!(Command::SetMicVolume { percent: 100 }.is_valid());
     assert!(!Command::SetMicVolume { percent: 101 }.is_valid());
@@ -856,7 +858,7 @@ fn the_screen_is_sent_as_fast_as_the_phone_shows_it() {
     let rig = rig();
     let phone = Identity::generate().unwrap();
     let record = client::pair(&phone, &rig.code().to_text(), "Phone").unwrap();
-    let ask = ScreenAsk { screen: None, height: 720, fps: 30, shape: None, size: None };
+    let ask = ScreenAsk { screen: None, height: 720, fps: 30, shape: None, size: None, over: None };
 
     let off = Session::open(&phone, &record).unwrap().watch(ScreenAsk { height: 1080, ..ask }).unwrap();
     assert!(matches!(off, Err(ScreenNo::Off)));
@@ -905,7 +907,7 @@ fn a_phone_that_leaves_ends_the_capture() {
     let rig = rig();
     let phone = Identity::generate().unwrap();
     let record = client::pair(&phone, &rig.code().to_text(), "Phone").unwrap();
-    let ask = ScreenAsk { screen: None, height: 720, fps: 30, shape: None, size: None };
+    let ask = ScreenAsk { screen: None, height: 720, fps: 30, shape: None, size: None, over: None };
     let video = Session::open(&phone, &record).unwrap().watch(ask).unwrap().ok().unwrap();
     drop(video);
     for _ in 0..200 {
@@ -1056,6 +1058,8 @@ fn the_sizes_of_a_screen_go_over_under_these_names() {
         assert_eq!(serde_json::to_value(Response::ScreenSizes { list: list.clone() }).unwrap(), said);
         assert!(serde_json::from_value::<Response>(said).unwrap() == Response::ScreenSizes { list });
     }
-    // An older PC does not speak of it.
+    // An older PC does not speak of it, nor of the shape of a tablet that stands.
+    let older = r#"{"volume":50,"match_shape":true}"#;
+    assert_eq!(serde_json::from_str::<State>(older).unwrap().match_upright, None);
     assert_eq!(serde_json::from_str::<State>(r#"{"volume":50}"#).unwrap().pc_size, None);
 }

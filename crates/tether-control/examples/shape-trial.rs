@@ -10,12 +10,15 @@
 //!   resolution" on the phone sets it. Only one that fits the monitor's signal as it is.
 //! * `shape-trial <monitor> --part2`: only if part 1 was good. Adds the size of a phone of
 //!   3088x1440 to the driver's list, uses it for 5 seconds, goes back and removes it.
-//! * `shape-trial <monitor> --remove`: takes that size off the driver's list again, should part
-//!   2 have left it there.
+//! * `shape-trial <monitor> --tablet`: the shape of a tablet of 2800x1752 that stands, 8 seconds
+//!   and back, and then that of one that lies, the same. Each size is added for it and removed
+//!   again, unless it is there already.
+//! * `shape-trial <monitor> --remove`: takes those sizes off the driver's list again, should part
+//!   2 or the tablet have left one there.
 //!
 //! The monitor is named as the program names it when it only reads. The main one is refused.
 //! Before anything changes a second process is there: when the test ends, however it ends, or
-//! after 20 seconds, it puts back whatever is left.
+//! after 25 seconds, it puts back whatever is left.
 
 #[cfg(windows)]
 fn main() {
@@ -29,19 +32,26 @@ use std::io::Write;
 use std::time::Duration;
 
 use tether_control::shape::{
-    alike, changed, exactly, is_kept, plan, put_back, size, standing, with_size, Display, Held, Layout, Monitor,
-    Outcome, Size, Sizes, Spent,
+    alike, changed, exactly, is_kept, plan_for, put_back, size_for, standing, with_size, Display, Filled, Held, Layout,
+    Monitor, Outcome, Size, Sizes, Spent,
 };
+use tether_link::screen::PhoneShape;
 
 /// The phone the design was made for, lying down.
-const PHONE: (u32, u32) = (3088, 1440);
+const PHONE: PhoneShape = PhoneShape { width: 3088, height: 1440, upright: false };
+/// And the tablet. The one that stands is the one nobody has seen on a monitor yet.
+const LIES: PhoneShape = PhoneShape { width: 2800, height: 1752, upright: false };
+const STANDS: PhoneShape = PhoneShape { upright: true, ..LIES };
 /// Listed by the driver already.
 const LISTED: (i32, i32) = (1920, 1200);
 /// The second process waits this long for the end of the test.
-const GUARD: Duration = Duration::from_secs(20);
+const GUARD: Duration = Duration::from_secs(25);
 /// No change is begun later than this, so that the second process is never in its way.
 const BEGIN_WITHIN: Duration = Duration::from_secs(12);
 const SETTLE: Duration = Duration::from_secs(1);
+/// So long is each shape of the tablet shown.
+const TABLET: Duration = Duration::from_secs(8);
+
 /// Whether what Windows has saved is as before. Not if it does not tell.
 fn is_told_kept(display: &dyn Display, held: &Held) -> bool {
     display.saved().is_some_and(|saved| is_kept(Some(&saved), held))
@@ -52,12 +62,15 @@ fn is_told_kept(display: &dyn Display, held: &Held) -> bool {
 const TRIES: u32 = 5;
 /// The part that only removes.
 const REMOVE: u8 = 3;
+/// And the one that shows the shape of a tablet.
+const SHAPED: u8 = 4;
 
 #[derive(Debug, PartialEq)]
 enum Asked {
     Plan,
     Part(u8, String),
     Size((i32, i32), String),
+    Tablet(String),
     Guard,
 }
 
@@ -68,13 +81,14 @@ fn asked(args: &[String]) -> Result<Asked, String> {
         ["--guard"] => Ok(Asked::Guard),
         [name, "--part1"] | ["--part1", name] if !name.starts_with("--") => Ok(Asked::Part(1, name.to_string())),
         [name, "--part2"] | ["--part2", name] if !name.starts_with("--") => Ok(Asked::Part(2, name.to_string())),
+        [name, "--tablet"] | ["--tablet", name] if !name.starts_with("--") => Ok(Asked::Tablet(name.to_string())),
         [name, "--remove"] | ["--remove", name] if !name.starts_with("--") => Ok(Asked::Part(REMOVE, name.to_string())),
         [name, "--size", listed] | ["--size", listed, name] if !name.starts_with("--") => {
             let sides = listed.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)));
             sides.map(|sides| Asked::Size(sides, name.to_string())).ok_or("Say the size as 1920x1080.".into())
         }
         _ => {
-            Err("Say `shape-trial`, or `shape-trial <monitor>` with --part1, --size 1920x1080, --part2 or --remove."
+            Err("Say `shape-trial`, or `shape-trial <monitor>` with --part1, --size 1920x1080, --part2, --tablet or --remove."
                 .into())
         }
     }
@@ -106,11 +120,18 @@ fn part1(now: &Layout, m: &Monitor) -> Option<Layout> {
     changed(now, &Monitor { width: LISTED.0, height: LISTED.1, region, ..m.clone() })
 }
 
-/// The size part 2 adds. Reckoned from the signal, so that it is the same one whatever the
-/// desktop is like by now.
-fn new_size(m: &Monitor) -> Option<Size> {
-    let (width, height) = size(PHONE, m.signal)?;
+/// The size that is added for a shape. Reckoned from the signal, so that it is the same one
+/// whatever the desktop is like by now.
+fn new_size(m: &Monitor, shape: &PhoneShape) -> Option<Size> {
+    let (width, height) = size_for(shape, m.signal)?;
     Some(Size { key: m.key.clone(), width, height })
+}
+
+/// The same, unless Windows would take it already: then it is not this test's to remove, nor the
+/// second process's.
+fn to_add(display: &dyn Display, m: &Monitor, shape: &PhoneShape) -> Option<Size> {
+    let there = || Some(display.takes(&plan_for(&display.now()?, &m.key, shape)?));
+    new_size(m, shape).filter(|_| there() == Some(false))
 }
 
 /// What everything goes back to.
@@ -172,7 +193,7 @@ impl Trial<'_> {
     /// Everything as it was saved and nothing in full screen, or no test.
     fn before(&self) -> Option<Layout> {
         let now = self.display.now()?;
-        if self.display.full_screen() {
+        if self.display.full_screen() != Filled::No {
             self.say("STOP: something is in full screen. Nothing was changed.");
             return None;
         }
@@ -266,13 +287,22 @@ impl Trial<'_> {
     }
 
     fn second(&self, m: &Monitor) -> bool {
+        self.shaped(m, &PHONE, Duration::from_secs(5))
+    }
+
+    /// As "Match phone" and "Match tablet" do it.
+    fn shaped(&self, m: &Monitor, shape: &PhoneShape, how_long: Duration) -> bool {
         let Some(before) = self.before() else { return false };
-        let new = new_size(m).filter(|_| (m.width, m.height) == m.signal);
-        let (Some(new), Some(to)) = (new, plan(&before, &m.key, PHONE)) else {
+        let new = new_size(m, shape).filter(|_| (m.width, m.height) == m.signal);
+        let (Some(new), Some(to)) = (new, plan_for(&before, &m.key, shape)) else {
             self.say("STOP: this monitor has no such size. Nothing was changed.");
             return false;
         };
         let (width, height) = (new.width, new.height);
+        if self.display.takes(&to) {
+            self.say(format!("{width}x{height} is there already: it is used as it is, and stays in the list"));
+            return self.show(&m.key, &before, &to, how_long);
+        }
         let list = match (self.list)(&m.key) {
             Ok(list) => list,
             Err(why) => {
@@ -281,10 +311,6 @@ impl Trial<'_> {
             }
         };
         self.say(format!("the driver's list before:\n{list}"));
-        if self.display.takes(&to) {
-            self.say(format!("STOP: {width}x{height} is there already. Nothing was changed."));
-            return false;
-        }
         if !(self.go)() {
             self.say("STOP: the second process is gone. Nothing was changed.");
             return false;
@@ -312,7 +338,7 @@ impl Trial<'_> {
             if !still {
                 self.say("STOP: adding the size changed something by itself.");
             }
-            good = listed && still && self.show(&m.key, &before, &to, Duration::from_secs(5));
+            good = listed && still && self.show(&m.key, &before, &to, how_long);
         }
         // Also when adding said no: it may be there all the same.
         let back = self.back(&mut held);
@@ -332,9 +358,12 @@ impl Trial<'_> {
 
     fn remove(&self, m: &Monitor) -> bool {
         let Some(before) = self.before() else { return false };
-        let Some(new) = new_size(m) else { return false };
         let mut held = as_it_is(self.display, &before);
-        let gone = self.gone(&new);
+        let all = [PHONE, LIES, STANDS].iter().filter_map(|shape| new_size(m, shape));
+        // What the driver does not say is tried.
+        let there = all.filter(|new| self.sizes.listed(new).unwrap_or(true));
+        // One that stays does not keep the others.
+        let gone = there.filter(|new| !self.gone(new)).count() == 0;
         let kept = self.saved(&held);
         self.back(&mut held) && gone && kept
     }
@@ -406,14 +435,22 @@ mod real {
             }
             Ok(Asked::Guard) => guard(),
             Ok(Asked::Part(part, name)) => match choose(&named_monitors(), &name) {
-                Ok(m) => i32::from(!test(part, None, &m)),
+                Ok(m) => i32::from(!test(part, None, &PHONE, &m)),
                 Err(why) => {
                     tell(&format!("{why} Nothing was changed."));
                     2
                 }
             },
             Ok(Asked::Size(size, name)) => match choose(&named_monitors(), &name) {
-                Ok(m) => i32::from(!test(1, Some(size), &m)),
+                Ok(m) => i32::from(!test(1, Some(size), &PHONE, &m)),
+                Err(why) => {
+                    tell(&format!("{why} Nothing was changed."));
+                    2
+                }
+            },
+            // Each with a second process of its own, and the other only if the first was good.
+            Ok(Asked::Tablet(name)) => match choose(&named_monitors(), &name) {
+                Ok(m) => i32::from(![STANDS, LIES].iter().all(|shape| test(SHAPED, None, shape, &m))),
                 Err(why) => {
                     tell(&format!("{why} Nothing was changed."));
                     2
@@ -449,24 +486,33 @@ mod real {
             }
             let first = part1(&now, &m).is_some_and(|to| Screens.takes(&to));
             tell(&format!("  part 1: Windows would take 1920x1200 in the middle: {}", yes(first)));
-            if let (Some((width, height)), Some(to)) = (size(PHONE, (m.width, m.height)), plan(&now, &m.key, PHONE)) {
-                tell(&format!("  part 2: {width}x{height}, listed already: {}", yes(Screens.takes(&to))));
+            for (what, shape) in [("part 2", PHONE), ("tablet, standing", STANDS), ("tablet, lying", LIES)] {
+                if let (Some(new), Some(to)) = (new_size(&m, &shape), plan_for(&now, &m.key, &shape)) {
+                    let there = yes(Screens.takes(&to));
+                    tell(&format!("  {what}: {}x{}, listed already: {there}", new.width, new.height));
+                }
             }
         }
         tell(&format!("as Windows has saved them: {}", yes(alike(&now, &saved))));
-        tell(&format!("something is in full screen: {}", yes(Screens.full_screen())));
+        tell(&format!("something is in full screen: {}", yes(Screens.full_screen() != Filled::No)));
         tell("");
         tell("The plan, each part only when it is asked for, with a second process first that puts");
-        tell("everything back at the end or after 20 seconds:");
+        tell("everything back at the end or after 25 seconds:");
         tell("  shape-trial <monitor> --part1   1920x1200 in the middle of the same signal, 6 s, and back");
         tell("  shape-trial <monitor> --size 1920x1080   the same with a size Windows lists");
         tell("  shape-trial <monitor> --part2   add the phone's size, use it 5 s, go back, remove it");
-        tell("  shape-trial <monitor> --remove  only if part 2 left the size in the driver's list");
+        tell("  shape-trial <monitor> --tablet  add a standing tablet's size, use it 8 s, go back, remove it;");
+        tell("                                  then the same with that of a lying one");
+        tell("  shape-trial <monitor> --remove  only if one of those was left in the driver's list");
     }
 
     /// `listed`: that size, in place of the one of part 1.
-    fn test(part: u8, listed: Option<(i32, i32)>, m: &Monitor) -> bool {
-        let new = new_size(m).filter(|_| part > 1);
+    fn test(part: u8, listed: Option<(i32, i32)>, shape: &PhoneShape, m: &Monitor) -> bool {
+        let new = match part {
+            1 => None,
+            REMOVE => new_size(m, shape),
+            _ => to_add(&Screens, m, shape),
+        };
         let begun = Instant::now();
         let guard = match start_guard(&new) {
             Ok(guard) => std::cell::RefCell::new(guard),
@@ -490,6 +536,7 @@ mod real {
             (_, Some(size)) => trial.listed(m, size),
             (1, _) => trial.first(m),
             (2, _) => trial.second(m),
+            (SHAPED, _) => trial.shaped(m, shape, TABLET),
             _ => trial.remove(m),
         };
         let mut guard = guard.into_inner();
@@ -504,6 +551,7 @@ mod real {
         let what = match listed {
             Some((width, height)) => format!("{width}x{height}"),
             None if part == REMOVE => "removing".into(),
+            None if part == SHAPED => format!("tablet, {}", if shape.upright { "standing" } else { "lying" }),
             None => format!("part {part}"),
         };
         tell(&format!("{} {what}", if good { "PASS" } else { "FAIL" }));
@@ -630,7 +678,9 @@ mod tests {
             Some(self.saved.lock().unwrap().clone())
         }
         fn takes(&self, layout: &Layout) -> bool {
-            layout.iter().all(|m| m.height != 1194 || (*self.listed.lock().unwrap() && !self.deaf))
+            const ADDED: [(i32, i32); 3] = [(2560, 1194), (902, 1440), (2302, 1440)];
+            let listed = *self.listed.lock().unwrap() && !self.deaf;
+            layout.iter().all(|m| listed || !ADDED.contains(&(m.width, m.height)))
         }
         fn set(&self, layout: &Layout, saved: bool) -> Result<(), i32> {
             let m = layout.iter().find(|m| m.key == "left").unwrap();
@@ -664,8 +714,12 @@ mod tests {
         fn driver(&self) -> u64 {
             1
         }
-        fn full_screen(&self) -> bool {
-            self.game
+        fn full_screen(&self) -> Filled {
+            if self.game {
+                Filled::Window
+            } else {
+                Filled::No
+            }
         }
         fn windows(&self) -> Vec<Placed> {
             Vec::new()
@@ -733,6 +787,7 @@ mod tests {
         assert_eq!(ask("Two --part1"), Ok(Asked::Part(1, "Two".into())));
         assert_eq!(ask("--part2 Two"), Ok(Asked::Part(2, "Two".into())));
         assert_eq!(ask("Two --remove"), Ok(Asked::Part(REMOVE, "Two".into())));
+        assert_eq!(ask("Two --tablet"), Ok(Asked::Tablet("Two".into())));
         assert_eq!(ask("Two --size 1920x1080"), Ok(Asked::Size((1920, 1080), "Two".into())));
         for no in [
             "Two --size",
@@ -743,6 +798,8 @@ mod tests {
             "--part1",
             "--remove",
             "--remove --part1",
+            "--tablet",
+            "Two --tablet --part1",
             "--part1 --part2",
             "Two --part1 --part2",
             "Two --part3",
@@ -893,5 +950,87 @@ mod tests {
         assert!(run(&pc, REMOVE, 9).0);
         assert_eq!(pc.done(), ["remove"]);
         assert!(!*pc.listed.lock().unwrap());
+    }
+
+    /// A driver's list with a phone's size that does not go, and those of the tablet, that do.
+    struct Stubborn(Mutex<Vec<i32>>);
+
+    impl Sizes for Stubborn {
+        fn listed(&self, size: &Size) -> Result<bool, Refused> {
+            Ok(self.0.lock().unwrap().contains(&size.height) || self.0.lock().unwrap().contains(&size.width))
+        }
+        fn add(&self, _: &Size) -> Result<(), Refused> {
+            unreachable!("removing adds nothing")
+        }
+        fn remove(&self, size: &Size) -> bool {
+            self.0.lock().unwrap().retain(|side| *side != size.width);
+            !self.listed(size).unwrap()
+        }
+    }
+
+    #[test]
+    fn a_size_that_does_not_go_does_not_keep_the_others() {
+        let (pc, sizes) = (Pretend::default(), Stubborn(Mutex::new(vec![1194, 2302, 902])));
+        let (good, said) = run_with(&pc, 9, &|trial, m| Trial { sizes: &sizes, ..*trial }.remove(m));
+        assert!(!good, "{said}");
+        assert_eq!(*sizes.0.lock().unwrap(), [1194], "{said}");
+    }
+
+    /// The one that stands and the one that lies.
+    const TABLETS: [(PhoneShape, &str, &str); 2] =
+        [(STANDS, "902x1440", "set 902x1440 at -902"), (LIES, "2302x1440", "set 2302x1440 at -2302")];
+
+    #[test]
+    fn each_shape_of_the_tablet_is_added_shown_for_eight_seconds_and_removed() {
+        for (shape, size, set) in TABLETS {
+            let pc = Pretend::default();
+            let (good, said) = run_with(&pc, 9, &|trial, m| trial.shaped(m, &shape, TABLET));
+            assert!(good, "{said}");
+            assert_eq!(pc.done(), [&format!("add {size}"), set, "set saved", "remove"]);
+            assert_eq!(pc.now(), pc.saved());
+        }
+        // The second process does not come between, however late it was begun.
+        assert!(BEGIN_WITHIN + TABLET + SETTLE * 2 < GUARD);
+    }
+
+    /// Tether has added it before, and the person has kept it.
+    #[test]
+    fn a_shape_that_is_there_already_is_shown_and_stays_in_the_list() {
+        for (shape, _, set) in TABLETS {
+            let pc = Pretend::default();
+            assert!(to_add(&pc, &monitor("left", -2560), &shape).is_some());
+            *pc.listed.lock().unwrap() = true;
+            assert_eq!(to_add(&pc, &monitor("left", -2560), &shape), None, "so the second process leaves it as well");
+            let (good, said) = run_with(&pc, 9, &|trial, m| trial.shaped(m, &shape, TABLET));
+            assert!(good, "{said}");
+            assert_eq!(pc.done(), [set, "set saved"]);
+            assert!(*pc.listed.lock().unwrap());
+        }
+    }
+
+    #[test]
+    fn a_tablets_shape_is_put_back_and_removed_when_the_test_is_killed() {
+        for (shape, ..) in TABLETS {
+            let pc = Pretend::default();
+            let left = monitor("left", -2560);
+            let mut held = as_it_is(&pc, &pc.now().unwrap());
+            let new = to_add(&pc, &left, &shape).unwrap();
+            pc.add(&new).unwrap();
+            pc.set(&plan_for(&pc.now().unwrap(), "left", &shape).unwrap(), false).unwrap();
+            let said = clean_up(&pc, &pc, &mut held, Some(&new), Duration::ZERO, &|_| {});
+            assert!(said.starts_with("all monitors as before: yes") && said.contains("gone: yes"), "{said}");
+            assert_eq!(pc.now(), pc.saved());
+            assert!(!*pc.listed.lock().unwrap());
+        }
+    }
+
+    #[test]
+    fn a_tablets_shape_is_not_begun_in_a_game_or_too_late() {
+        let game = Pretend { game: true, ..Pretend::default() };
+        let late = Pretend::default();
+        for (pc, goes) in [(&game, 9), (&late, 0)] {
+            assert!(!run_with(pc, goes, &|trial, m| trial.shaped(m, &STANDS, TABLET)).0);
+            assert!(pc.done().is_empty(), "{:?}", pc.done());
+        }
     }
 }

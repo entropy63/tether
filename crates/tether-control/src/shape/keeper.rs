@@ -16,9 +16,9 @@ use tether_link::screen::{ListedSize, ScreenSizes, ShapeNow, MAX_SIZES};
 
 use super::hold::{
     alike, as_they_stood, chosen_since, find, has_others, insist, is_ours, is_right, left_over, put_back, rest,
-    standing, take_away, Display, Held, Left, Look, Order, Outcome, Placed, Said, Size, Sizes, Spent, Word,
+    standing, take_away, Display, Filled, Held, Left, Look, Order, Outcome, Placed, Said, Size, Sizes, Spent, Word,
 };
-use super::place::{plan, with_size};
+use super::place::{plan_for, with_size};
 use super::{Layout, Mode, Monitor, Wish};
 use crate::saved::write_whole;
 
@@ -241,7 +241,8 @@ struct Hold {
     back_at: Option<Instant>,
     /// It is to go back, and the second process sees to that as soon as it can.
     leaving: bool,
-    /// Why it cannot yet: another program has changed the monitor for a while.
+    /// Why it cannot yet: another program has changed the monitor for a while. In the words for
+    /// the gamepad; see [`for_phone`].
     passing: Option<ShapeNow>,
     /// Its size goes from the driver's list as well: nobody has kept it.
     forget: bool,
@@ -306,6 +307,17 @@ pub struct Shaper(Arc<Inner>);
 pub struct Lease {
     inner: Arc<Inner>,
     id: u64,
+    /// Its phone tells a game from a program without borders.
+    over: bool,
+}
+
+/// A phone that does not ask from the gamepad knows one word for both, and an older one would not
+/// understand the other.
+fn for_phone(now: ShapeNow, over: bool) -> ShapeNow {
+    match now {
+        ShapeNow::Owned if !over => ShapeNow::Busy,
+        now => now,
+    }
 }
 
 /// Two screens that show the same have one size together, and a turned one has its sides the
@@ -400,7 +412,14 @@ impl Shaper {
     /// Windows lists for it, for as long as the lease is there. `None`: nothing had to be
     /// changed, or could be.
     pub fn want(&self, at: (i32, i32), wish: impl Into<Wish>) -> (ShapeNow, Option<Lease>) {
+        self.ask(at, wish, None)
+    }
+
+    /// The same with what [`tether_link::screen::ScreenAsk::over`] says, which counts for a shape
+    /// only.
+    pub fn ask(&self, at: (i32, i32), wish: impl Into<Wish>, over: Option<bool>) -> (ShapeNow, Option<Lease>) {
         let wish = wish.into();
+        let over = over.filter(|_| matches!(wish, Wish::Phone(_)));
         let mut state = self.0.state();
         state.asks += 1;
         let mine = state.asks;
@@ -437,12 +456,12 @@ impl Shaper {
             // An older phone that asks for its shape does not know the other word.
             return (if matches!(wish, Wish::Size(_)) { ShapeNow::Waiting } else { ShapeNow::Failed }, None);
         }
-        match self.0.want(&mut state, at, wish) {
+        match self.0.want(&mut state, at, wish, over) {
             Ok(id) => {
                 let now = state.hold.as_ref().map_or(ShapeNow::Failed, Hold::shape);
-                (now, id.map(|id| Lease { inner: self.0.clone(), id }))
+                (now, id.map(|id| Lease { inner: self.0.clone(), id, over: over.is_some() }))
             }
-            Err(now) => (now, None),
+            Err(now) => (for_phone(now, over.is_some()), None),
         }
     }
 
@@ -561,6 +580,11 @@ impl Shaper {
     /// [`Self::look_again`] is to hear of it.
     pub fn waits(&self) -> bool {
         self.0.away.load(Ordering::SeqCst)
+    }
+
+    /// Whether a game owns the screen now. Asks Windows only, and waits for nobody.
+    pub fn is_owned(&self) -> bool {
+        self.0.display.full_screen() == Filled::Owned
     }
 
     /// Which monitor has the size a phone set, if there are more than one.
@@ -683,7 +707,7 @@ impl Lease {
         let state = self.inner.state();
         let hold = state.hold.as_ref().filter(|h| h.id == self.id)?;
         if hold.leaving {
-            hold.passing
+            hold.passing.map(|why| for_phone(why, self.over))
         } else {
             Some(hold.shape())
         }
@@ -791,7 +815,7 @@ impl Inner {
             let now = self.display.now().filter(|now| state.hold.is_some() || is_ours(now, held))?;
             find(&now, &held.key).map(|m| (held.mark, (m.x, m.y)))
         });
-        let game = |h: &Hold| h.passing == Some(ShapeNow::Busy);
+        let game = |h: &Hold| matches!(h.passing, Some(ShapeNow::Busy | ShapeNow::Owned));
         (self.told)(match &state.hold {
             // Nothing is put in front of a game.
             Some(hold) if !hold.leaving || game(hold) => hold.told(),
@@ -800,6 +824,15 @@ impl Inner {
             None if state.here == Some(false) && !self.enough.load(Ordering::SeqCst) => Told::Stuck,
             None => Told::Own,
         });
+    }
+
+    /// What has the screen for itself now, as the gamepad hears it.
+    fn filled_by(&self) -> Option<ShapeNow> {
+        match self.display.full_screen() {
+            Filled::No => None,
+            Filled::Window => Some(ShapeNow::Busy),
+            Filled::Owned => Some(ShapeNow::Owned),
+        }
     }
 
     /// See [`Held::scale`]; `own` is asked with the state in hand.
@@ -895,7 +928,13 @@ impl Inner {
         with_size(before, key, size).filter(|to| offered && self.display.takes(to)).ok_or(ShapeNow::Failed)
     }
 
-    fn want(self: &Arc<Self>, state: &mut State, at: (i32, i32), wish: Wish) -> Result<Option<u64>, ShapeNow> {
+    fn want(
+        self: &Arc<Self>,
+        state: &mut State,
+        at: (i32, i32),
+        wish: Wish,
+        over: Option<bool>,
+    ) -> Result<Option<u64>, ShapeNow> {
         let failed = |why: &str| {
             log::warn!("shape: the monitor keeps its own: {why}");
             ShapeNow::Failed
@@ -903,27 +942,36 @@ impl Inner {
         let now = self.display.now().ok_or_else(|| failed("Windows does not tell the screens"))?;
         let key =
             now.iter().find(|m| (m.x, m.y) == at).map(|m| m.key.clone()).ok_or_else(|| failed("no such monitor"))?;
+        let tapped = over == Some(true);
+        if let Some(hold) = state.hold.as_mut().filter(|h| tapped && h.passing.is_some()) {
+            // The preview's, which waits for what fills the screen. Only a game is still waited for.
+            (hold.held.over, hold.leaving, hold.passing) = (true, false, None);
+            self.back(state, false);
+        }
         if let Some(hold) = state.hold.as_mut().filter(|h| !h.leaving) {
             let held = &hold.held;
             let same = held.key == key
                 && match wish {
                     Wish::Phone(phone) => {
-                        !held.listed
-                            && plan(&held.before, &key, (phone.width, phone.height)).as_ref() == Some(&held.ours)
+                        !held.listed && plan_for(&held.before, &key, &phone).as_ref() == Some(&held.ours)
                     }
                     Wish::Size(size) => held.is_of(size),
                 };
             if same && is_ours(&now, &hold.held) {
                 hold.watching += 1;
                 hold.back_at = None;
+                hold.held.over = over.is_some();
                 return Ok(Some(hold.id));
             }
             // The latest viewing decides.
+            hold.held.over |= tapped;
             self.back(state, false);
         }
-        if state.hold.is_none() && self.display.full_screen() {
-            log::info!("shape: something is in full screen, so the monitor keeps its own");
-            return Err(ShapeNow::Busy);
+        if state.hold.is_none() {
+            if let Some(why) = self.filled_by().filter(|why| *why == ShapeNow::Owned || !tapped) {
+                log::info!("shape: something is in full screen, so the monitor keeps its own");
+                return Err(why);
+            }
         }
         if let Some(mut left) = state.left.take() {
             if has_others(&*self.display, &left) {
@@ -936,7 +984,8 @@ impl Inner {
         }
         self.settle(state);
         if state.hold.is_some() || state.here.is_some() || state.left.is_some() {
-            let why = state.hold.as_ref().and_then(|h| h.passing);
+            // It may be a game by now, or a game no more.
+            let why = state.hold.as_ref().and_then(|h| h.passing).map(|why| self.filled_by().unwrap_or(why));
             let not_yet = failed("another one is not back yet");
             // An older phone that asks for its shape does not know the word.
             return Err(why.unwrap_or(if matches!(wish, Wish::Size(_)) { ShapeNow::Waiting } else { not_yet }));
@@ -951,9 +1000,7 @@ impl Inner {
             return Err(ShapeNow::Borrowed);
         };
         let ours = match wish {
-            Wish::Phone(phone) => {
-                plan(&before, &key, (phone.width, phone.height)).ok_or_else(|| failed("it cannot"))?
-            }
+            Wish::Phone(phone) => plan_for(&before, &key, &phone).ok_or_else(|| failed("it cannot"))?,
             Wish::Size(size) => self
                 .sized(state, &before, &key, (size.width as i32, size.height as i32))
                 .inspect_err(|why| log::warn!("shape: the monitor keeps its own size: {why:?}"))?,
@@ -962,6 +1009,7 @@ impl Inner {
             return Err(ShapeNow::Matched);
         }
         let mut held = Held { key, before, stored, ours, looks: self.display.looks(), mark: mark(), ..Held::default() };
+        held.over = over.is_some();
         let size = held.size().ok_or_else(|| failed("no such monitor"))?;
         held.listed = matches!(wish, Wish::Size(_));
         if held.listed {
@@ -1296,14 +1344,13 @@ impl Inner {
         // Tether's own, and nobody has said that it looks right.
         hold.forget |= hold.trial.is_some() && hold.held.added;
         (hold.trial, hold.back_at) = (None, None);
-        hold.guard.tell(&Order::Back { asked, forget: hold.forget });
+        hold.guard.tell(&Order::Back { asked, forget: hold.forget, over: hold.held.over });
         match hold.guard.words.recv_timeout(most) {
             // It has heard, and sees to it when Tether is gone.
             Err(RecvTimeoutError::Timeout) if closing => hold.leaving = true,
             Ok(Word::Waiting { passing }) => {
                 hold.leaving = true;
-                let why = if self.display.full_screen() { ShapeNow::Busy } else { ShapeNow::Borrowed };
-                hold.passing = passing.then_some(why);
+                hold.passing = passing.then(|| self.filled_by().unwrap_or(ShapeNow::Borrowed));
                 log_put_back(if passing { Outcome::Passing } else { Outcome::Failed });
                 self.tell(state);
             }
@@ -1323,7 +1370,7 @@ impl Inner {
         log_put_back(outcome);
         // Whoever has asked for it meanwhile has not asked for the next one.
         self.asked.store(false, Ordering::SeqCst);
-        held.old = true;
+        (held.old, held.over) = (true, false);
         if let Some((size, false)) = size {
             state.file.forget(&size);
         }

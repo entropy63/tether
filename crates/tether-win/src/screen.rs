@@ -173,6 +173,7 @@ fn ask_from(args: &[String]) -> Option<ScreenAsk> {
         // Done by then, by the process that starts this one.
         shape: None,
         size: None,
+        over: None,
     };
     ask.is_valid().then_some(ask)
 }
@@ -575,7 +576,7 @@ pub fn seen_brightness() -> Vec<(&'static str, std::result::Result<u8, String>)>
 /// as the app goes, to nobody. Nothing is written anywhere. `bare`: without the way of
 /// looking that draws a border on the screen.
 pub fn probe(height: u16, fps: u8, bare: bool, say: &mut impl FnMut(String)) -> i32 {
-    let ask = ScreenAsk { screen: None, height, fps, shape: None, size: None };
+    let ask = ScreenAsk { screen: None, height, fps, shape: None, size: None, over: None };
     if let Err(e) = prepare() {
         say(format!("FAIL start: {e}"));
         return 1;

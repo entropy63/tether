@@ -89,6 +89,27 @@ trial and its second process in the same moment, and nobody puts the monitor bac
 - On a phone: that it fills the glass beside the camera, how long the picture takes to come, and
   that closing the preview in every way really ends the viewing.
 
+## Match tablet, and Match behind the gamepad
+
+All of it ran against pretend monitors only, with real processes that were killed. No real monitor has had a
+tablet's shape, and no app asks for one that stands, or from the gamepad, yet. The messages are in
+`docs/match-shape.md`.
+
+`shape-trial.exe <monitor> --tablet` shows the shape of a standing tablet of 2800 x 1752 for 8 seconds, goes
+back, and then does the same with a lying one. On a monitor of 2560 x 1440 these are 902 x 1440 and 2302 x 1440. It is never
+the main monitor, and the rules above for starting it hold here too. Still open:
+
+- Whether the driver adds a size so much narrower than the signal, whether Windows takes it, and whether the
+  monitor shows it in the middle with black at the sides. If not, `UPRIGHT` in `app/src/shape.rs` turns it off.
+- Whether Windows' settings and ordinary programs can be used at 902 columns, and which display scale Windows
+  chooses. Tether's bar is made no wider than the screen; that was tried in its page, not on a narrow screen.
+- How long the screen is black when the tablet is turned: the old shape goes back first.
+- Which answer Windows gives for a real game: one that owns the screen, or a program as large as the screen.
+  Many games that say "full screen" are the second. It is not told for each monitor either.
+- What a game without borders does when the screen changes its size under it, there and back.
+- That three seconds without the game are enough to tell its end from a short look at the desktop.
+- Whether a game's protection against cheating minds.
+
 ## PC resolution
 
 The phone chooses one of the sizes Windows lists for the screen it shows, for as long as the

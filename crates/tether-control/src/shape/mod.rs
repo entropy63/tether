@@ -12,11 +12,11 @@ use tether_link::screen::{PcSize, PhoneShape};
 #[cfg(windows)]
 pub(crate) use hold::near;
 pub use hold::{
-    alike, exactly, guard, is_kept, put_back, standing, Display, Held, Left, Look, Outcome, Placed, Refused, Size,
-    Sizes, Spent, Waits,
+    alike, exactly, guard, is_kept, put_back, standing, Display, Filled, Held, Left, Look, Outcome, Placed, Refused,
+    Size, Sizes, Spent, Waits,
 };
 pub use keeper::{leave, Lease, Leftover, Options, Shaper, Told};
-pub use place::{changed, plan, size, with_size};
+pub use place::{changed, plan, plan_for, size, size_for, with_size};
 
 /// One monitor in use, as Windows drives it.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]

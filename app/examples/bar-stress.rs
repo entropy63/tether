@@ -46,6 +46,9 @@ mod shape {
         false
     }
     pub fn look_again(_: &AppHandle) {}
+    pub fn is_owned(_: &AppHandle) -> bool {
+        false
+    }
 }
 
 #[cfg(windows)]
@@ -210,7 +213,7 @@ mod stress {
 
     fn watch(app: &AppHandle, wait: u32, time: u32) {
         std::thread::sleep(Duration::from_millis(wait.into()));
-        let ask = ScreenAsk { screen: None, height: 720, fps: 60, shape: None, size: None };
+        let ask = ScreenAsk { screen: None, height: 720, fps: 60, shape: None, size: None, over: None };
         let mut source = match screen::open(app, Fingerprint::of(b"a device"), &ask) {
             Ok(source) => source,
             Err(why) => return println!("not shown: {why:?}"),

@@ -1553,6 +1553,19 @@ test("without a phone the bar only says that the screen is not back, and offers 
     assert.equal(await page.locator(".words").textContent(), "Your phone or tablet is viewing this screen");
   });
 
+// A screen of 1920 x 1080 with the shape of a tablet that stands, at a display scale of 150%.
+for (const [watched, buttons] of [[true, ["back", "stop"]], [false, ["back", "open", "leave"]]]) {
+  test(`on a very narrow screen the sharing bar keeps its buttons${watched ? "" : ", also without a phone"}`, "screenbar.html",
+    { config: { phones: { shaped: true, watched, note: watched ? null : "The screen is not as it was before" } },
+      viewport: { width: 450, height: 48 } }, async (page) => {
+      await page.waitForSelector("#back:visible");
+      for (const id of buttons) {
+        const box = await page.locator("#" + id).boundingBox();
+        assert.ok(box && box.x >= 0 && box.x + box.width <= 450 && box.height < 40, id + " " + JSON.stringify(box));
+      }
+    });
+}
+
 const KEPT = "Windows kept 120 Hz on this screen. You can change it in Windows\u2019 display settings.";
 const LONG = "Windows kept a display scale of 150% on the screen \u201cGeneric PnP Monitor\u201d. "
   + "You can change it in Windows\u2019 display settings.";

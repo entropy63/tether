@@ -114,7 +114,7 @@ fn told(rig: &Rig) -> (Vec<u16>, Vec<u16>) {
 /// A phone asks to watch the main screen in another size.
 fn watch(rig: &Rig) {
     let size = Some(PcSize { width: 1920, height: 1080 });
-    let ask = ScreenAsk { screen: None, height: 720, fps: 30, shape: None, size };
+    let ask = ScreenAsk { screen: None, height: 720, fps: 30, shape: None, size, over: None };
     assert!(rig.connect().watch(ask).unwrap().is_err());
 }
 

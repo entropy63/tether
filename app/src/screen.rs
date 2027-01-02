@@ -106,9 +106,15 @@ pub fn open(app: &AppHandle, phone: Fingerprint, ask: &ScreenAsk) -> Result<Box<
         info.width,
         info.height
     );
+    let shape = Shape { outcome, lease };
+    let mut game = UntilOver::default();
+    game.told(shape.now(), Instant::now());
     Ok(Box::new(Watched {
+        app: app.clone(),
         source,
-        shape: Shape { outcome, lease },
+        info,
+        shape,
+        game,
         bar,
         held: None,
         device,
@@ -136,8 +142,12 @@ impl Shape {
 }
 
 struct Watched {
+    app: AppHandle,
     source: ChildSource,
+    /// The last that the screen process has said of the pictures.
+    info: ScreenInfo,
     shape: Shape,
+    game: UntilOver,
     bar: Viewing<TheWindow>,
     /// A picture that has to wait for the bar.
     held: Option<Packet>,
@@ -170,6 +180,11 @@ impl ScreenSource for Watched {
             Sign::Waiting => return None,
             Sign::Never => return self.ends("the bar could not be shown", End::Failed),
         }
+        if self.game.is_over(Instant::now(), || shape::is_owned(&self.app)) {
+            // The pictures are as they were: this only has the phone ask again.
+            self.shape.outcome = None;
+            return Some(Packet::Info(ScreenInfo { shape: None, trial_left: None, ..self.info.clone() }));
+        }
         match self.held.take().or_else(|| self.source.next(wait)) {
             Some(Packet::Notice(Notice::Fallback)) => {
                 FELL_BACK.store(true, Ordering::SeqCst);
@@ -180,7 +195,10 @@ impl ScreenSource for Watched {
                 if let Some(lease) = &self.shape.lease {
                     lease.look();
                 }
-                Some(Packet::Info(self.shape.told(info)))
+                self.info = info.clone();
+                let info = self.shape.told(info);
+                self.game.told(info.shape, Instant::now());
+                Some(Packet::Info(info))
             }
             // Looked at again: it was waited for, and the bar may have gone meanwhile.
             Some(picture @ Packet::Video { .. }) => {
@@ -220,6 +238,46 @@ impl Drop for Watched {
             self.pictures,
             self.end.unwrap_or("the answer did not reach the device")
         );
+    }
+}
+
+/// From when a game owns the screen until it does not any more: then the phone is to ask again.
+/// Looks once a second, and only after an answer that said [`ShapeNow::Owned`].
+#[derive(Default)]
+struct UntilOver {
+    next: Option<Instant>,
+    /// So many looks in a row have found no game.
+    free: u8,
+    /// It was said, and is said once.
+    said: bool,
+}
+
+/// Out of a game and back again is no end of it.
+const LOOKS: u8 = 3;
+const EVERY: Duration = Duration::from_secs(1);
+
+impl UntilOver {
+    /// What the phone is told now.
+    fn told(&mut self, shape: Option<ShapeNow>, now: Instant) {
+        if shape != Some(ShapeNow::Owned) || self.said {
+            self.next = None;
+        } else if self.next.is_none() {
+            (self.next, self.free) = (Some(now + EVERY), 0);
+        }
+    }
+
+    /// Whether to say now that it is over.
+    fn is_over(&mut self, now: Instant, owned: impl FnOnce() -> bool) -> bool {
+        if self.next.is_none_or(|next| now < next) {
+            return false;
+        }
+        self.next = Some(now + EVERY);
+        self.free = if owned() { 0 } else { self.free + 1 };
+        self.said = self.free == LOOKS;
+        if self.said {
+            self.next = None;
+        }
+        self.said
     }
 }
 
@@ -310,6 +368,14 @@ fn changed() {
     });
 }
 
+/// The bar on a screen so wide, in pixels, at this display scale: no wider than that, or the
+/// button that puts a narrow screen back would be beside it. Its width before scaling, and how
+/// far from the left it begins.
+fn fitted(wide: f64, screen: u32, scale: f64) -> (f64, i32) {
+    let wide = wide.min(f64::from(screen) / scale);
+    (wide, (screen as i32 - (wide * scale) as i32) / 2)
+}
+
 /// In the middle of the top of the main screen, as wide as its words need.
 fn place(bar: &WebviewWindow) {
     let noted = !watched() && lock(&LEFT).is_some();
@@ -322,12 +388,14 @@ fn place(bar: &WebviewWindow) {
         None if shaped() => BAR_WIDE,
         None => BAR_WIDTH,
     };
-    let _ = bar.set_size(LogicalSize::new(wide, if noted { BAR_HIGH } else { BAR_HEIGHT }));
-    if let Ok(Some(monitor)) = bar.primary_monitor() {
-        let width = (wide * monitor.scale_factor()) as i32;
-        let x = monitor.position().x + (monitor.size().width as i32 - width) / 2;
-        let _ = bar.set_position(PhysicalPosition::new(x, monitor.position().y + 8));
-    }
+    let high = if noted { BAR_HIGH } else { BAR_HEIGHT };
+    let Ok(Some(monitor)) = bar.primary_monitor() else {
+        let _ = bar.set_size(LogicalSize::new(wide, high));
+        return;
+    };
+    let (wide, x) = fitted(wide, monitor.size().width, monitor.scale_factor());
+    let _ = bar.set_size(LogicalSize::new(wide, high));
+    let _ = bar.set_position(PhysicalPosition::new(monitor.position().x + x, monitor.position().y + 8));
 }
 
 fn the_bar(app: &AppHandle) -> std::io::Result<&'static Bar<TheWindow>> {
@@ -467,4 +535,79 @@ fn build(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     }
     theme::paint(&bar);
     Ok(bar)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The screen of a tablet that stands, on a usual monitor at the usual scales.
+    #[test]
+    fn the_bar_is_never_wider_than_the_screen() {
+        assert_eq!(fitted(BAR_WIDE, 2560, 1.0), (BAR_WIDE, 1000));
+        assert_eq!(fitted(BAR_WIDE, 2560, 1.5), (BAR_WIDE, 860));
+        assert_eq!(fitted(BAR_WIDE, 902, 1.5), (BAR_WIDE, 31));
+        assert_eq!(fitted(BAR_WIDE, 676, 1.25), (676.0 / 1.25, 0));
+        assert_eq!(fitted(BAR_STUCK, 676, 1.5), (676.0 / 1.5, 0));
+    }
+
+    /// Every 8 ms for that many seconds, as the link does it. What `game` says at each look, and
+    /// when it was said to be over, in whole seconds.
+    fn watch(of: &mut UntilOver, from: Instant, seconds: u64, game: impl Fn(u64) -> bool) -> (Vec<u64>, Vec<u64>) {
+        let (mut looks, mut said) = (Vec::new(), Vec::new());
+        for millis in (0..seconds * 1000).step_by(8) {
+            let now = from + Duration::from_millis(millis);
+            let over = of.is_over(now, || {
+                looks.push(millis / 1000);
+                game(millis / 1000)
+            });
+            if over {
+                said.push(millis / 1000);
+            }
+        }
+        (looks, said)
+    }
+
+    #[test]
+    fn three_looks_without_the_game_say_once_that_it_is_over() {
+        let (mut of, from) = (UntilOver::default(), Instant::now());
+        of.told(Some(ShapeNow::Owned), from);
+        let (looks, said) = watch(&mut of, from, 20, |second| second < 5);
+        assert_eq!(looks, [1, 2, 3, 4, 5, 6, 7], "once a second, and none after that");
+        assert_eq!(said, [7]);
+    }
+
+    #[test]
+    fn out_of_the_game_for_a_moment_says_nothing() {
+        let (mut of, from) = (UntilOver::default(), Instant::now());
+        of.told(Some(ShapeNow::Owned), from);
+        let (looks, said) = watch(&mut of, from, 20, |second| second % 3 == 0);
+        assert_eq!((looks.len(), said.len()), (19, 0));
+    }
+
+    #[test]
+    fn without_that_word_nothing_is_looked_at() {
+        for shape in [None, Some(ShapeNow::Matched), Some(ShapeNow::Trial), Some(ShapeNow::Busy)] {
+            let (mut of, from) = (UntilOver::default(), Instant::now());
+            of.told(shape, from);
+            assert_eq!(watch(&mut of, from, 20, |_| false), (vec![], vec![]), "{shape:?}");
+        }
+    }
+
+    /// The screen changes meanwhile, and the phone is told how it is: each of these may begin or
+    /// end the looking, but the end of a game is said only once in a viewing.
+    #[test]
+    fn what_the_phone_is_told_meanwhile_decides() {
+        let (mut of, from) = (UntilOver::default(), Instant::now());
+        of.told(Some(ShapeNow::Owned), from);
+        of.told(None, from);
+        assert_eq!(watch(&mut of, from, 9, |_| false), (vec![], vec![]), "it has gone back already");
+        of.told(Some(ShapeNow::Owned), from);
+        assert_eq!(watch(&mut of, from, 2, |_| false).0, [1]);
+        // Told the same again, for another size of the picture: it goes on from there.
+        of.told(Some(ShapeNow::Owned), from + Duration::from_secs(2));
+        assert_eq!(watch(&mut of, from + Duration::from_secs(2), 9, |_| false).1.len(), 1);
+        of.told(Some(ShapeNow::Owned), from);
+        assert_eq!(watch(&mut of, from, 20, |_| false), (vec![], vec![]));
+    }
 }

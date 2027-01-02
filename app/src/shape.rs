@@ -18,6 +18,10 @@ pub const LEAVE_FLAG: &str = "--forget-shapes";
 /// In the folder of everything that is for this PC only.
 const NOTE: &str = "phone-shape.json";
 
+/// Tablets that stand may have their shape too. `false`, should monitors not show desktops that
+/// narrow: then they are not told of it, and get the picture as it is.
+pub const UPRIGHT: bool = true;
+
 /// The switch, as saved. Off until the person turns it on.
 static ALLOWED: AtomicBool = AtomicBool::new(false);
 
@@ -117,13 +121,18 @@ pub fn take(app: &AppHandle, ask: &ScreenAsk) -> (Option<ShapeNow>, Option<Lease
     let (Some(wish), Some(shaper)) = (wish, app.try_state::<Shaper>()) else {
         return (None, None);
     };
-    let (now, lease) = shaper.want(corner(ask.screen), wish);
+    let (now, lease) = shaper.ask(corner(ask.screen), wish, ask.over);
     // It can take seconds, and the switch may have been turned off meanwhile.
     if !allowed() {
         shaper.back();
         return (None, None);
     }
     (Some(now), lease)
+}
+
+/// Whether a game owns the screen now. Asks Windows only.
+pub fn is_owned(app: &AppHandle) -> bool {
+    app.try_state::<Shaper>().is_some_and(|s| s.is_owned())
 }
 
 /// The viewing that has given the screen at that corner another shape or size.

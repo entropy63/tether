@@ -676,6 +676,7 @@ fn main() {
         mic: Some(Mic { volume: 70, muted: false }),
         apps: true,
         match_shape: None,
+        match_upright: None,
         pc_size: Some(true),
         gamepad: true,
         admin_windows: std::env::args().any(|a| a == "--admin"),

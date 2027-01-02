@@ -18,9 +18,10 @@ One app for the PC and the phone. This repository holds both.
   (`docs/phone-apps.md`).
 - The phone is an air mouse too: turned in the hand, it moves the PC's pointer. Its preview of
   the PC's screen goes up to 1440p.
-- While the phone shows the PC's screen, it can also give that screen another resolution, or the
-  phone's own shape in full screen. The PC goes back to its own when the preview closes, and also
-  before Tether lets it sleep, restart or shut down. Off until you allow it in Tether on the PC.
+- While a phone or tablet shows the PC's screen, it can also give that screen another resolution, or
+  its own shape in full screen (`docs/match-shape.md`). The PC goes back to its own when the preview
+  closes, and also before Tether lets it sleep, restart or shut down. Off until you allow it in Tether
+  on the PC.
 - "Black screens" in the phone's Power box: all monitors show only black while you go on using the PC
   from the phone. Press it again, or Esc on the PC, to go back. The monitors stay on. The pointer, the
   Start menu, notifications and Windows' own questions can still be seen on them.

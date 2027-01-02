@@ -11,13 +11,13 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use tether_control::shape::{
-    guard, leave, Display, Layout, Lease, Left, Leftover, Look, Mode, Monitor, Options, Placed, Refused, Shaper, Size,
-    Sizes, Told, Waits, Wish,
+    guard, leave, Display, Filled, Layout, Lease, Left, Leftover, Look, Mode, Monitor, Options, Placed, Refused,
+    Shaper, Size, Sizes, Told, Waits, Wish,
 };
 use tether_link::screen::{PcSize, PhoneShape, ScreenAsk, ScreenNo, ScreenSource, ShapeNow};
 use tether_link::Handler;
 
-const PHONE: PhoneShape = PhoneShape { width: 3088, height: 1440 };
+const PHONE: PhoneShape = PhoneShape { width: 3088, height: 1440, upright: false };
 const MAIN: (i32, i32) = (0, 0);
 const LEFT: (i32, i32) = (-2560, 0);
 const SIZE: PcSize = PcSize { width: 1920, height: 1080 };
@@ -57,7 +57,10 @@ struct World {
     takes_none: bool,
     fails_early: bool,
     driver: u64,
+    /// A game owns the screen.
     full_screen: bool,
+    /// A program without borders is as large as the screen.
+    window: bool,
     windows: Vec<Placed>,
     /// Windows refuses this many changes.
     refuses: u32,
@@ -283,8 +286,12 @@ impl Display for Pretend {
     fn name(&self, key: &str) -> Option<String> {
         Some(format!("The {key} one"))
     }
-    fn full_screen(&self) -> bool {
-        self.world(|w| w.full_screen)
+    fn full_screen(&self) -> Filled {
+        self.world(|w| match (w.full_screen, w.window) {
+            (true, _) => Filled::Owned,
+            (_, true) => Filled::Window,
+            _ => Filled::No,
+        })
     }
     fn windows(&self) -> Vec<Placed> {
         self.world(|w| w.windows.clone())
@@ -378,8 +385,10 @@ fn another_process() {
     // Tether itself, holding a monitor until it is killed.
     let shaper = shaper(&dir, "tether", options(Arc::new(Instant::now)), |_| {});
     let size = role == "tether with a size";
-    let (now, lease) = shaper.want(MAIN, if size { Wish::Size(SIZE) } else { PHONE.into() });
-    let is = if size { ShapeNow::Matched } else { ShapeNow::Trial };
+    let over = (role == "tether for the gamepad").then_some(true);
+    let shape = if role == "tether for a standing tablet" { STANDS } else { PHONE };
+    let (now, lease) = shaper.ask(MAIN, if size { Wish::Size(SIZE) } else { shape.into() }, over);
+    let is = if size || over.is_some() { ShapeNow::Matched } else { ShapeNow::Trial };
     assert_eq!((now, lease.is_some()), (is, true));
     println!("held");
     std::io::stdout().flush().unwrap();
@@ -435,6 +444,7 @@ fn rig_with(change: impl FnOnce(&mut World)) -> Rig {
         fails_early: false,
         driver: 1,
         full_screen: false,
+        window: false,
         windows: vec![],
         refuses: 0,
         hangs: false,
@@ -640,7 +650,7 @@ fn a_new_quality_or_a_turn_of_the_phone_does_not_flicker() {
     rig.pass(10_000);
     assert!(rig.matched());
     // The next one may come before the last one is over, and the phone may be held upright.
-    let upright = PhoneShape { width: 1440, height: 3088 };
+    let upright = PhoneShape { width: 1440, height: 3088, upright: false };
     let third = rig.shaper.want(MAIN, upright).1.unwrap();
     drop(second);
     rig.pass(10_000);
@@ -729,11 +739,16 @@ fn a_size_dropped_by_the_driver_is_added_again_and_on_trial() {
 }
 
 fn tether_that_holds(rig: &Rig) -> Child {
-    let mut tether = process("tether", rig.dir.path()).stdout(Stdio::piped()).spawn().unwrap();
+    let tether = tether_as("tether", rig);
+    assert!(rig.matched());
+    tether
+}
+
+fn tether_as(role: &str, rig: &Rig) -> Child {
+    let mut tether = process(role, rig.dir.path()).stdout(Stdio::piped()).spawn().unwrap();
     let out = tether.stdout.take().unwrap();
     let lines = std::io::BufRead::lines(std::io::BufReader::new(out));
     assert!(lines.map_while(Result::ok).any(|l| l.ends_with("held")));
-    assert!(rig.matched());
     tether
 }
 
@@ -1089,11 +1104,11 @@ fn windows_go_back_where_they_were_unless_someone_moved_them() {
 #[test]
 fn a_monitor_that_has_the_shape_or_cannot_take_it_is_not_touched() {
     let rig = rig();
-    let same = PhoneShape { width: 1920, height: 1080 };
+    let same = PhoneShape { width: 1920, height: 1080, upright: false };
     let (now, lease) = rig.shaper.want(MAIN, same);
     assert_eq!((now, lease.is_none()), (ShapeNow::Matched, true));
     assert_eq!(rig.shaper.want((5, 5), PHONE).0, ShapeNow::Failed);
-    assert_eq!(rig.shaper.want(MAIN, PhoneShape { width: 100, height: 100 }).0, ShapeNow::Failed);
+    assert_eq!(rig.shaper.want(MAIN, PhoneShape { width: 100, height: 100, upright: false }).0, ShapeNow::Failed);
     rig.screens.world(|w| w.now[1].able = false);
     assert_eq!(rig.shaper.want(MAIN, PHONE).0, ShapeNow::Failed);
     assert_eq!((rig.done().len(), rig.launches()), (0, 0));
@@ -1157,7 +1172,7 @@ fn a_driver_that_changes_the_monitor_when_a_size_goes_does_not_keep_it() {
     assert_eq!(all_of_it(&rig), before, "{:?}", rig.done());
     // One too many: the oldest makes room first.
     for width in [2000, 2100, 2200, 2300, 2400] {
-        let lease = rig.shaper.want(MAIN, PhoneShape { width, height: 1000 }).1.unwrap();
+        let lease = rig.shaper.want(MAIN, PhoneShape { width, height: 1000, upright: false }).1.unwrap();
         assert!(rig.shaper.keep(true));
         drop(lease);
         rig.pass(3_000);
@@ -1235,7 +1250,10 @@ fn however_the_preview_is_closed_everything_is_as_before() {
         // and a call all end the viewing on the phone: see MatchPhoneTest there.
         ("the viewing ends", 3_000, |_, lease| drop(lease)),
         ("another screen is chosen that has the phone's shape already", 0, |rig, lease| {
-            assert_eq!(rig.shaper.want(LEFT, PhoneShape { width: 1920, height: 1080 }).0, ShapeNow::Matched);
+            assert_eq!(
+                rig.shaper.want(LEFT, PhoneShape { width: 1920, height: 1080, upright: false }).0,
+                ShapeNow::Matched
+            );
             drop(lease);
         }),
         ("another screen is chosen", 0, |rig, lease| {
@@ -1804,7 +1822,7 @@ fn a_size_someone_else_has_added_is_never_tethers_to_remove() {
 #[test]
 fn no_more_than_four_sizes_are_added_for_a_monitor_and_the_oldest_goes_first() {
     let rig = rig();
-    let phone = |width| PhoneShape { width, height: 1000 };
+    let phone = |width| PhoneShape { width, height: 1000, upright: false };
     let keep = |width| {
         let lease = rig.shaper.want(MAIN, phone(width)).1.unwrap();
         rig.shaper.keep(true);
@@ -3506,7 +3524,7 @@ impl App {
     }
     fn asks(&self, pc: &Pc, at: (i32, i32)) {
         *self.at.lock().unwrap() = at;
-        let ask = ScreenAsk { screen: None, height: 720, fps: 30, shape: None, size: Some(SIZE) };
+        let ask = ScreenAsk { screen: None, height: 720, fps: 30, shape: None, size: Some(SIZE), over: None };
         assert!(pc.screen(tether_link::Fingerprint([1; 32]), &ask).is_err());
     }
 }
@@ -3788,4 +3806,449 @@ fn a_scale_that_ends_during_a_later_try_does_not_come_back() {
         }
     }
     assert!(wrong.is_empty(), "150% was to stay. {wrong:?}");
+}
+
+const TABLET: PhoneShape = PhoneShape { width: 2800, height: 1752, upright: false };
+
+/// The same shape but for two columns: the answer is the one a shape that is there gets.
+#[test]
+fn a_monitor_that_has_nearly_the_tablets_shape_is_not_touched() {
+    let like_it = |m: &mut Monitor| {
+        (m.height, m.signal, m.region) = (1600, (2560, 1600), [0, 0, 2560, 1600]);
+    };
+    let rig = rig_with(|w| {
+        like_it(&mut w.now[1]);
+        like_it(&mut w.saved[1]);
+    });
+    let (now, lease) = rig.shaper.want(MAIN, TABLET);
+    assert_eq!((now, lease.is_none()), (ShapeNow::Matched, true));
+    assert_eq!((rig.done().len(), rig.launches(), rig.shaper.has_sizes()), (0, 0, false));
+}
+
+#[test]
+fn a_lying_tablet_has_its_shape_and_everything_goes_back() {
+    let rig = rig();
+    let before = all_of_it(&rig);
+    let (now, lease) = rig.shaper.want(MAIN, TABLET);
+    assert_eq!((now, rig.size("main")), (ShapeNow::Trial, (2302, 1440)));
+    drop(lease);
+    rig.pass(3_000);
+    rig.until("back", || all_of_it(&rig) == before);
+    rig.until_back();
+}
+
+/// From the gamepad: what the person has said of a program that fills the screen.
+const NOT_YET: Option<bool> = Some(false);
+const MATCH_NOW: Option<bool> = Some(true);
+
+/// Long enough for the second process to have looked a few times more.
+fn a_while() {
+    std::thread::sleep(Duration::from_millis(200));
+}
+
+/// Nothing was changed, nothing was added and no second process was begun.
+fn assert_untouched(rig: &Rig) {
+    assert_eq!((rig.done().len(), rig.launches(), rig.shaper.has_sizes()), (0, 0, false));
+}
+
+#[test]
+fn an_older_phone_hears_the_same_of_a_game_and_of_a_program_without_borders() {
+    for game in [false, true] {
+        let rig = rig_with(|w| (w.full_screen, w.window) = (game, !game));
+        for (now, lease) in [rig.shaper.want(MAIN, PHONE), rig.shaper.ask(MAIN, PHONE, None)] {
+            assert_eq!((now, lease.is_none()), (ShapeNow::Busy, true));
+        }
+        assert_untouched(&rig);
+    }
+}
+
+#[test]
+fn the_gamepad_hears_which_of_the_two_it_is_and_nothing_is_touched() {
+    for (game, is) in [(false, ShapeNow::Busy), (true, ShapeNow::Owned)] {
+        let rig = rig_with(|w| (w.full_screen, w.window) = (game, !game));
+        let (now, lease) = rig.shaper.ask(MAIN, PHONE, NOT_YET);
+        assert_eq!((now, lease.is_none()), (is, true));
+        assert_untouched(&rig);
+    }
+    // With nothing there it needs no tap.
+    let rig = rig();
+    assert_eq!(rig.shaper.ask(MAIN, PHONE, NOT_YET).0, ShapeNow::Trial);
+}
+
+#[test]
+fn a_person_can_have_the_shape_under_a_program_without_borders_and_never_under_a_game() {
+    let rig = rig_with(|w| w.window = true);
+    let (now, lease) = rig.shaper.ask(MAIN, PHONE, MATCH_NOW);
+    assert_eq!((now, lease.is_some(), rig.matched()), (ShapeNow::Trial, true, true));
+    let rig = rig_with(|w| w.full_screen = true);
+    let (now, lease) = rig.shaper.ask(MAIN, PHONE, MATCH_NOW);
+    assert_eq!((now, lease.is_none()), (ShapeNow::Owned, true));
+    assert_untouched(&rig);
+}
+
+/// One of Windows' sizes has no such question.
+#[test]
+fn a_size_comes_under_nothing_and_does_not_hear_the_new_word() {
+    for game in [false, true] {
+        let rig = sized_rig(|w| (w.full_screen, w.window) = (game, !game));
+        let (now, lease) = rig.shaper.ask(MAIN, SIZE, MATCH_NOW);
+        assert_eq!((now, lease.is_none()), (ShapeNow::Busy, true));
+        assert_untouched(&rig);
+    }
+}
+
+#[test]
+fn after_the_gamepad_the_screen_goes_back_under_a_program_without_borders() {
+    for over in [NOT_YET, MATCH_NOW] {
+        let rig = kept_rig();
+        let before = all_of_it(&rig);
+        let lease = rig.shaper.ask(MAIN, PHONE, over).1.unwrap();
+        rig.screens.world(|w| w.window = true);
+        drop(lease);
+        a_while();
+        assert!(rig.matched(), "not before its time");
+        rig.pass(3_000);
+        rig.until("back", || all_of_it(&rig) == before);
+        rig.until_back();
+    }
+}
+
+#[test]
+fn after_the_gamepad_the_screen_waits_for_a_game_that_owns_it() {
+    let rig = kept_rig();
+    let before = all_of_it(&rig);
+    let lease = rig.shaper.ask(MAIN, PHONE, MATCH_NOW).1.unwrap();
+    rig.screens.world(|w| w.full_screen = true);
+    drop(lease);
+    rig.pass(3_000);
+    a_while();
+    assert!(rig.matched());
+    // Out of the game for a moment, with its window still as large as the screen.
+    rig.screens.world(|w| (w.full_screen, w.window) = (false, true));
+    rig.until("back", || all_of_it(&rig) == before);
+    rig.until_back();
+}
+
+#[test]
+fn after_the_preview_the_screen_still_waits_for_a_program_without_borders() {
+    let rig = kept_rig();
+    let lease = rig.want();
+    rig.screens.world(|w| w.window = true);
+    drop(lease);
+    rig.pass(3_000);
+    a_while();
+    assert!(rig.matched());
+    rig.screens.world(|w| w.window = false);
+    rig.until_back();
+}
+
+/// The preview is closed, and its monitor waits for the program. Then the gamepad is opened.
+#[test]
+fn a_tap_ends_the_waiting_that_the_preview_has_left() {
+    let rig = kept_rig();
+    let before = all_of_it(&rig);
+    drop(rig.want());
+    rig.screens.world(|w| w.window = true);
+    rig.pass(3_000);
+    let waits = rig.done();
+    for (game, over, is) in [
+        (false, None, ShapeNow::Busy),
+        (false, NOT_YET, ShapeNow::Busy),
+        (true, None, ShapeNow::Busy),
+        (true, NOT_YET, ShapeNow::Owned),
+        (true, MATCH_NOW, ShapeNow::Owned),
+    ] {
+        rig.screens.world(|w| w.full_screen = game);
+        let (now, lease) = rig.shaper.ask(MAIN, PHONE, over);
+        assert_eq!((now, lease.is_none(), rig.done()), (is, true, waits.clone()), "{game} {over:?}");
+    }
+    rig.screens.world(|w| w.full_screen = false);
+    let (now, lease) = rig.shaper.ask(MAIN, PHONE, MATCH_NOW);
+    assert_eq!((now, rig.matched()), (ShapeNow::Matched, true), "{:?}", rig.done());
+    drop(lease);
+    rig.pass(3_000);
+    rig.until("back", || all_of_it(&rig) == before);
+    rig.until_back();
+}
+
+#[test]
+fn the_last_viewing_says_whether_the_way_back_waits() {
+    for (first, last, waits) in [(None, NOT_YET, false), (MATCH_NOW, None, true)] {
+        let rig = kept_rig();
+        let one = rig.shaper.ask(MAIN, PHONE, first).1.unwrap();
+        let two = rig.shaper.ask(MAIN, PHONE, last).1.unwrap();
+        rig.screens.world(|w| w.window = true);
+        drop((one, two));
+        rig.pass(3_000);
+        a_while();
+        assert_eq!(rig.matched(), waits, "{first:?} {last:?}");
+        rig.screens.world(|w| w.window = false);
+        rig.until_back();
+    }
+}
+
+#[test]
+fn from_the_preview_to_the_gamepad_is_one_change_if_it_is_quick_and_two_if_not() {
+    for (passes, times) in [(2_000, 1), (3_000, 2)] {
+        let rig = kept_rig();
+        drop(rig.want());
+        rig.pass(passes);
+        if times == 2 {
+            rig.until_back();
+        }
+        let (now, lease) = rig.shaper.ask(MAIN, PHONE, NOT_YET);
+        assert_eq!((now, lease.is_some()), (ShapeNow::Matched, true));
+        let set = rig.done().iter().filter(|d| d.contains("1194")).count();
+        assert_eq!(set, times, "{:?}", rig.done());
+    }
+}
+
+/// Nothing of the gamepad is noted: whoever has only the note, or nobody to ask, is careful.
+#[test]
+fn if_tether_is_killed_during_the_gamepad_the_screen_waits_as_it_always_has() {
+    let rig = kept_rig();
+    let mut tether = tether_as("tether for the gamepad", &rig);
+    assert!(rig.matched());
+    rig.screens.world(|w| w.window = true);
+    tether.kill().unwrap();
+    tether.wait().unwrap();
+    a_while();
+    assert!(rig.matched());
+    rig.screens.world(|w| w.window = false);
+    rig.until("back", || !rig.matched());
+    rig.until("the second process gone", || !rig.alive(rig.guard()));
+    assert!(!rig.record().contains("over"), "{}", rig.record());
+}
+
+#[test]
+fn if_the_second_process_is_killed_during_the_gamepad_tether_puts_the_screen_back() {
+    let rig = kept_rig();
+    let before = all_of_it(&rig);
+    let lease = rig.shaper.ask(MAIN, PHONE, MATCH_NOW).1.unwrap();
+    rig.until_noted();
+    rig.screens.world(|w| w.window = true);
+    kill(rig.guard());
+    rig.until("back", || all_of_it(&rig) == before);
+    rig.until_back();
+    assert_eq!(lease.shape(), None);
+}
+
+#[test]
+fn sleep_and_closing_tether_do_not_wait_for_a_program_without_borders_after_the_gamepad() {
+    for sleep in [true, false] {
+        let rig = kept_rig();
+        let before = all_of_it(&rig);
+        let _lease = rig.shaper.ask(MAIN, PHONE, MATCH_NOW).1.unwrap();
+        rig.screens.world(|w| w.window = true);
+        if sleep {
+            rig.shaper.before_power();
+        } else {
+            rig.shaper.close();
+        }
+        rig.until("back", || all_of_it(&rig) == before);
+        rig.until_back();
+    }
+}
+
+/// The game sets a size of its own over the one the gamepad has: each hears it in its own words.
+#[test]
+fn a_game_that_takes_the_screen_during_the_gamepad_is_named_until_it_is_over() {
+    let rig = kept_rig();
+    let preview = rig.want();
+    let gamepad = rig.shaper.ask(MAIN, PHONE, NOT_YET).1.unwrap();
+    let ours = for_a_while(&rig);
+    rig.screens.world(|w| w.full_screen = true);
+    gamepad.look();
+    assert_eq!((gamepad.shape(), preview.shape()), (Some(ShapeNow::Owned), Some(ShapeNow::Busy)));
+    assert_eq!(rig.bar(), Told::Shaped, "nothing new is put in front of the game");
+    a_while();
+    assert_eq!(rig.size("main"), (1920, 1080));
+    rig.screens.world(|w| (w.full_screen, w.now) = (false, ours));
+    rig.until_back();
+    assert_eq!(gamepad.shape(), None);
+}
+
+/// What is left over from before keeps its own careful rule, whoever asks.
+#[test]
+fn what_is_left_over_waits_for_a_program_without_borders_also_when_the_gamepad_asks() {
+    let rig = kept_rig();
+    let before = all_of_it(&rig);
+    given_up(&rig);
+    rig.screens.world(|w| w.window = true);
+    let is = (all_of_it(&rig), rig.done());
+    assert_eq!(rig.shaper.ask(MAIN, PHONE, MATCH_NOW).0, ShapeNow::Borrowed);
+    assert_eq!((all_of_it(&rig), rig.done()), is);
+    rig.screens.world(|w| w.window = false);
+    rig.pass(600_000);
+    rig.until("back", || all_of_it(&rig) == before);
+    rig.until_back();
+}
+
+/// The same tablet, standing.
+const STANDS: PhoneShape = PhoneShape { upright: true, ..TABLET };
+const NARROW: (i32, i32) = (902, 1440);
+
+/// With scales, HDR and windows, so that everything Windows can change with the size is there.
+fn standing_rig() -> (Rig, (Layout, Layout, Vec<Look>, Vec<Placed>)) {
+    let window = |window, process, place| Placed { window, process, place };
+    let rig = rig_with(|w| {
+        w.windows = vec![window(1, 10, [1800, 200, 2500, 1400]), window(2, 20, [-2000, 100, -1000, 900])];
+    });
+    let before = all_of_it(&rig);
+    (rig, before)
+}
+
+impl Rig {
+    /// Everything as before, nothing left running, and no size that nobody kept.
+    fn until_all_is(&self, before: &(Layout, Layout, Vec<Look>, Vec<Placed>)) {
+        self.until("back", || all_of_it(self) == *before);
+        self.until_back();
+    }
+}
+
+#[test]
+fn a_standing_tablet_is_asked_for_fifteen_seconds_and_then_everything_goes_back() {
+    for (at, key) in [(MAIN, "main"), (LEFT, "left")] {
+        let (rig, before) = standing_rig();
+        let (now, lease) = rig.shaper.want(at, STANDS);
+        assert_eq!((now, rig.size(key)), (ShapeNow::Trial, NARROW));
+        rig.pass(14_000);
+        assert_eq!(rig.size(key), NARROW);
+        rig.pass(1_000);
+        rig.until_all_is(&before);
+        assert_eq!(lease.unwrap().shape(), None);
+        assert!(!rig.shaper.has_sizes(), "nobody has kept it");
+    }
+}
+
+/// Turned, it asks again. Each way it is held is on trial for itself, and once.
+#[test]
+fn lying_and_standing_are_two_shapes_and_each_is_asked_about_once() {
+    let (rig, before) = standing_rig();
+    let mut last = None;
+    for (shape, is) in [(TABLET, (2302, 1440)), (STANDS, NARROW), (PHONE, (2560, 1194))] {
+        let (now, lease) = rig.shaper.want(MAIN, shape);
+        assert_eq!((now, rig.size("main")), (ShapeNow::Trial, is));
+        assert!(rig.shaper.keep(true));
+        last = lease;
+    }
+    for (shape, is) in [(TABLET, (2302, 1440)), (STANDS, NARROW), (PHONE, (2560, 1194))] {
+        let (now, lease) = rig.shaper.want(MAIN, shape);
+        assert_eq!((now, rig.size("main")), (ShapeNow::Matched, is), "the sizes of all three are kept");
+        last = lease;
+    }
+    drop(last);
+    rig.pass(3_000);
+    rig.until_all_is(&before);
+}
+
+#[test]
+fn however_a_standing_tablet_leaves_everything_is_as_before() {
+    type Way = (&'static str, fn(&Rig, Lease));
+    let ways: [Way; 7] = [
+        ("closed, or the link lost", |rig, lease| {
+            drop(lease);
+            rig.pass(3_000);
+        }),
+        ("Back on the tablet", |rig, _lease| assert!(rig.shaper.keep(false))),
+        ("Put the screen back", |rig, _lease| rig.shaper.back()),
+        ("sleep", |rig, _lease| rig.shaper.before_power()),
+        ("Tether closed", |rig, lease| {
+            rig.shaper.close();
+            drop(lease);
+        }),
+        ("the second process killed", |rig, _lease| kill(rig.guard())),
+        ("a game over it, on trial", |rig, lease| {
+            rig.screens.world(|w| w.full_screen = true);
+            drop(lease);
+            rig.pass(3_000);
+        }),
+    ];
+    for (way, leaves) in ways {
+        let (rig, before) = standing_rig();
+        let lease = rig.shaper.want(MAIN, STANDS).1.unwrap();
+        assert_eq!(rig.size("main"), NARROW);
+        rig.until_noted();
+        leaves(&rig, lease);
+        rig.until(way, || all_of_it(&rig) == before);
+        rig.until_back();
+    }
+}
+
+#[test]
+fn a_standing_shape_goes_back_when_tether_or_both_processes_are_killed() {
+    for both in [false, true] {
+        let (rig, before) = standing_rig();
+        let mut tether = tether_as("tether for a standing tablet", &rig);
+        assert_eq!(rig.size("main"), NARROW);
+        rig.until_noted();
+        if both {
+            rig.screens.world(|w| w.refuses = u32::MAX);
+            kill(rig.guard());
+        }
+        tether.kill().unwrap();
+        tether.wait().unwrap();
+        if both {
+            a_while();
+            rig.screens.world(|w| w.refuses = 0);
+            assert_eq!(rig.size("main"), NARROW, "nobody is left to put it back");
+            let next = shaper(rig.dir.path(), "next", options(Arc::new(Instant::now)), |_| {});
+            rig.until("back", || all_of_it(&rig) == before && next.runs() == (false, 0));
+        }
+        rig.until("back", || all_of_it(&rig) == before);
+    }
+}
+
+#[test]
+fn a_monitor_that_goes_off_with_a_standing_shape_has_its_own_when_it_returns() {
+    let rig = rig();
+    let before = all_of_it(&rig);
+    let lease = rig.shaper.want(MAIN, STANDS).1.unwrap();
+    rig.until_noted();
+    unplug(&rig);
+    lease.look();
+    drop(lease);
+    rig.pass(3_000);
+    rig.until_quiet();
+    plug_in(&rig);
+    rig.shaper.look_again();
+    rig.until("back", || all_of_it(&rig) == before);
+    rig.until_quiet();
+    // One that is changed at the PC meanwhile stays as the person has set it.
+    let lease = rig.shaper.want(MAIN, STANDS).1.unwrap();
+    rig.until_noted();
+    rig.screens.world(|w| {
+        w.now[1] = monitor("main", 0, 1080);
+        w.saved = w.now.clone();
+    });
+    lease.look();
+    rig.until_quiet();
+    assert_eq!((rig.size("main"), lease.shape()), ((2560, 1080), None));
+}
+
+/// Narrower than the driver or Windows will have it.
+#[test]
+fn a_standing_shape_that_is_refused_leaves_nothing_behind() {
+    let refusals: [fn(&mut World); 5] = [
+        |w| w.unlisted = true,
+        |w| w.takes_none = true,
+        |w| w.lands_on = Some((1024, 768)),
+        |w| w.hangs_on_set = true,
+        |w| w.refuses = 1,
+    ];
+    for refuses in refusals {
+        let (rig, before) = standing_rig();
+        rig.screens.world(refuses);
+        let clock: Arc<dyn Fn() -> Instant + Send + Sync> = Arc::new(Instant::now);
+        let shaper = shaper(rig.dir.path(), "tether", Options { answer: AT_ONCE, ..options(clock) }, |_| {});
+        let (now, lease) = shaper.want(MAIN, STANDS);
+        assert_eq!((now, lease.is_none()), (ShapeNow::Failed, true));
+        rig.screens.world(|w| w.lands_on = None);
+        rig.until("as before", || {
+            let (now, saved, ..) = all_of_it(&rig);
+            (now, saved) == (before.0.clone(), before.1.clone())
+        });
+        rig.until("quiet", || shaper.runs() == (false, 0));
+        assert!(!shaper.has_sizes(), "{:?}", rig.done());
+    }
 }

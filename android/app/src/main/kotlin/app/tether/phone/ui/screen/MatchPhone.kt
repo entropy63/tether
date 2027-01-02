@@ -83,7 +83,7 @@ data class MatchUi(
 
 /** The switch at the PC is off, for this and for the PC's resolution. */
 internal const val SWITCH_FIRST =
-    "Turn on “Let phones change the screen's size while they watch” in Tether on the PC first."
+    "Turn on “Let phones and tablets change the screen's size while they watch” in Tether on the PC first."
 
 /** As long as the PC waits for an answer (tether-control keeper.rs), if it does not say. */
 internal const val TRIAL_SECONDS = 15

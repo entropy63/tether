@@ -93,6 +93,10 @@ impl Hooks for AppHooks {
         shape::option(&self.0)
     }
 
+    fn match_upright(&self) -> bool {
+        shape::UPRIGHT
+    }
+
     fn pc_size(&self) -> Option<bool> {
         shape::size_option(&self.0)
     }
@@ -1234,7 +1238,7 @@ pub fn phones_set_screen(app: AppHandle, on: bool) -> Result<PhonesView, String>
     Ok(app.state::<Phones>().view(false))
 }
 
-/// The switch "Let phones change the screen's size while they watch".
+/// The switch "Let phones and tablets change the screen's size while they watch".
 #[tauri::command(async)]
 pub fn phones_set_shape(app: AppHandle, on: bool) -> Result<PhonesView, String> {
     app.state::<App>()

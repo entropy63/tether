@@ -1,6 +1,8 @@
 //! How large the desktop becomes, where on the monitor it is drawn, and where the
 //! monitors beside it go: plain arithmetic.
 
+use tether_link::screen::PhoneShape;
+
 use super::{Layout, Monitor};
 
 /// Two monitors that had to be moved together share at least this much of an edge, so
@@ -10,19 +12,31 @@ const EDGE: i32 = 100;
 /// The size with the phone's shape that keeps the monitor's full width, or its height for
 /// a phone that is squarer than the monitor. `None` for a shape no phone has.
 pub fn size(phone: (u32, u32), monitor: (i32, i32)) -> Option<(i32, i32)> {
-    let (long, short) = (i64::from(phone.0.max(phone.1)), i64::from(phone.0.min(phone.1)));
+    size_for(&lying(phone), monitor)
+}
+
+fn lying((width, height): (u32, u32)) -> PhoneShape {
+    PhoneShape { width, height, upright: false }
+}
+
+/// The same for a phone or a tablet as it is held. One that stands keeps the height of any
+/// monitor that is not as narrow itself.
+pub fn size_for(shape: &PhoneShape, monitor: (i32, i32)) -> Option<(i32, i32)> {
+    let sides = (i64::from(shape.width), i64::from(shape.height));
+    let (long, short) = (sides.0.max(sides.1), sides.0.min(sides.1));
     let (width, height) = (i64::from(monitor.0), i64::from(monitor.1));
     // 1.2 to 3.0.
     let phone_like = short > 0 && long * 10 >= short * 12 && long <= short * 3;
     if !phone_like || width <= 0 || height <= 0 {
         return None;
     }
+    let (across, down) = if shape.upright { (short, long) } else { (long, short) };
     // Video has only even sizes: the nearest one.
     let even = |side: i64, of: i64, to: i64| 2 * ((side * of + to) / (2 * to));
-    let (width, height) = if long * height >= short * width {
-        (width, even(width, short, long))
+    let (width, height) = if across * height >= down * width {
+        (width, even(width, down, across))
     } else {
-        (even(height, long, short), height)
+        (even(height, across, down), height)
     };
     Some((i32::try_from(width).ok()?, i32::try_from(height).ok()?))
 }
@@ -40,11 +54,25 @@ fn region(old: &Monitor, new: (i32, i32)) -> [i32; 4] {
     [left, top, right, bottom]
 }
 
+/// Less than a hundredth of every side: nobody sees that, and everybody sees a screen go black.
+fn nearly(new: (i32, i32), old: (i32, i32)) -> bool {
+    let near = |new: i32, old: i32| i64::from(new.abs_diff(old)) * 100 < i64::from(old);
+    near(new.0, old.0) && near(new.1, old.1)
+}
+
 /// The desktop with the monitor `key` in the shape of `phone` and every other one still
-/// beside it. The same layout: it has that shape already. `None`: it cannot.
+/// beside it. The same layout: it has that shape already, or nearly. `None`: it cannot.
 pub fn plan(now: &Layout, key: &str, phone: (u32, u32)) -> Option<Layout> {
+    plan_for(now, key, &lying(phone))
+}
+
+/// The same for a phone or a tablet as it is held.
+pub fn plan_for(now: &Layout, key: &str, shape: &PhoneShape) -> Option<Layout> {
     let monitor = now.iter().find(|m| m.key == key).filter(|m| m.able)?;
-    let (width, height) = size(phone, (monitor.width, monitor.height))?;
+    let (width, height) = size_for(shape, (monitor.width, monitor.height))?;
+    if nearly((width, height), (monitor.width, monitor.height)) {
+        return Some(now.clone());
+    }
     let region = region(monitor, (width, height));
     changed(now, &Monitor { width, height, region, ..monitor.clone() })
 }
@@ -228,6 +256,96 @@ mod tests {
             assert_eq!(size(no, (2560, 1440)), None, "{no:?}");
         }
         assert_eq!(size(PHONE, (0, 0)), None);
+    }
+
+    /// The sizes of the design, by tablet and by monitor.
+    #[test]
+    fn a_lying_tablet_keeps_the_height_of_every_usual_monitor() {
+        const MONITORS: [(i32, i32); 4] = [(2560, 1440), (1920, 1080), (3840, 2160), (2560, 1600)];
+        for (tablet, widths) in [
+            ((2800, 1752), [2302, 1726, 3452, 2558]),
+            ((2560, 1600), [2304, 1728, 3456, 2560]),
+            ((2048, 1536), [1920, 1440, 2880, 2134]),
+        ] {
+            for (monitor, width) in MONITORS.into_iter().zip(widths) {
+                assert_eq!(size(tablet, monitor), Some((width, monitor.1)), "{tablet:?} on {monitor:?}");
+            }
+        }
+    }
+
+    const fn standing(width: u32, height: u32) -> PhoneShape {
+        PhoneShape { width, height, upright: true }
+    }
+
+    #[test]
+    fn a_standing_tablet_keeps_the_height_and_is_far_narrower() {
+        const MONITORS: [(i32, i32); 4] = [(2560, 1440), (1920, 1080), (3840, 2160), (2560, 1600)];
+        for ((long, short), widths) in [
+            ((2800, 1752), [902, 676, 1352, 1002]),
+            ((2560, 1600), [900, 676, 1350, 1000]),
+            ((2048, 1536), [1080, 810, 1620, 1200]),
+        ] {
+            for (monitor, width) in MONITORS.into_iter().zip(widths) {
+                let is = size_for(&standing(long, short), monitor);
+                assert_eq!(is, Some((width, monitor.1)), "{long}x{short} on {monitor:?}");
+                // Whichever side it names first.
+                assert_eq!(size_for(&standing(short, long), monitor), is);
+            }
+        }
+        // One that lies is as it always was, and no other shape is taken either way.
+        let lying = PhoneShape { upright: false, ..standing(2800, 1752) };
+        assert_eq!(size_for(&lying, (2560, 1440)), size((2800, 1752), (2560, 1440)));
+        assert_eq!(size_for(&standing(1199, 1000), (2560, 1440)), None);
+        assert_eq!(size_for(&standing(3001, 1000), (2560, 1440)), None);
+        assert_eq!(size_for(&standing(0, 0), (2560, 1440)), None);
+    }
+
+    /// Also on a monitor that is narrow itself.
+    #[test]
+    fn a_standing_shape_is_even_and_never_larger_than_the_monitor() {
+        for monitor in [(1080, 1920), (1200, 1000), (1366, 768), (2560, 1440), (5120, 1440)] {
+            for long in 1200..=3000u32 {
+                let (w, h) = size_for(&standing(long, 1000), monitor).unwrap();
+                assert!(w % 2 == 0 && h % 2 == 0 && w <= monitor.0 && h <= monitor.1, "{long} on {monitor:?}: {w}x{h}");
+                assert!(w == monitor.0 || h == monitor.1);
+                let off = f64::from(h) * 1000.0 / f64::from(long) - f64::from(w);
+                assert!(off.abs() <= 1.01, "{long} on {monitor:?}: {w}x{h}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_standing_shape_is_drawn_in_the_middle_and_the_others_come_to_it() {
+        let now = vec![monitor("main", 0, 0, 2560, 1440), monitor("left", -2560, 0, 2560, 1440)];
+        let next = plan_for(&now, "main", &standing(2800, 1752)).unwrap();
+        assert_eq!((at(&next, "main"), at(&next, "left")), ((0, 0, 902, 1440), (-2560, 0, 2560, 1440)));
+        assert_eq!((next[0].signal, next[0].region), ((2560, 1440), [829, 0, 1731, 1440]));
+        let next = plan_for(&now, "left", &standing(2800, 1752)).unwrap();
+        assert_eq!((at(&next, "main"), at(&next, "left")), ((0, 0, 2560, 1440), (-902, 0, 902, 1440)));
+        for along in (-1000..2500).step_by(70) {
+            for (x, y) in [(2560, along), (-1920, along), (along, 1440), (along, -1080)] {
+                let now = vec![monitor("a", 0, 0, 2560, 1440), monitor("b", x, y, 1920, 1080)];
+                if now[0].touches(&now[1]) {
+                    let next = plan_for(&now, "a", &standing(2800, 1752)).unwrap();
+                    assert!(!next[0].covers(&next[1]) && next[0].touches(&next[1]), "{now:?}");
+                }
+            }
+        }
+    }
+
+    /// For two columns nobody is to see the screen go black.
+    #[test]
+    fn a_shape_within_a_hundredth_of_the_monitors_own_changes_nothing() {
+        let now = vec![monitor("a", 0, 0, 2560, 1600), monitor("b", 2560, 0, 1920, 1080)];
+        assert_eq!(plan(&now, "a", (2800, 1752)).as_ref(), Some(&now));
+        assert_eq!(plan(&now, "a", (2560, 1600)).as_ref(), Some(&now));
+        // 24 columns are less, 26 are more.
+        assert_eq!(size((2536, 1600), (2560, 1600)), Some((2536, 1600)));
+        assert_eq!(plan(&now, "a", (2536, 1600)).as_ref(), Some(&now));
+        assert_eq!(plan(&now, "a", (2534, 1600)).unwrap()[0].width, 2534);
+        // And so for lines.
+        assert_eq!(plan(&now, "a", (2560, 1586)).as_ref(), Some(&now));
+        assert_eq!(plan(&now, "a", (2560, 1584)).unwrap()[0].height, 1584);
     }
 
     #[test]

@@ -41,6 +41,16 @@ pub struct Look {
     pub hdr: Option<bool>,
 }
 
+/// Whether a program has a whole screen for itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Filled {
+    No,
+    /// It is only as large as the screen: a film, a presentation, a game without borders.
+    Window,
+    /// A game owns the screen.
+    Owned,
+}
+
 /// The screens of the PC. The tests have a pretend one.
 pub trait Display: Send + Sync + 'static {
     /// The monitors in use, by key; `None` when Windows does not tell.
@@ -58,8 +68,7 @@ pub trait Display: Send + Sync + 'static {
     fn looks(&self) -> Vec<Look>;
     fn set_percent(&self, key: &str, percent: u16) -> bool;
     fn set_hdr(&self, key: &str, on: bool) -> bool;
-    /// Whether a game, or anything else, has a whole screen for itself.
-    fn full_screen(&self) -> bool;
+    fn full_screen(&self) -> Filled;
     /// The windows that can be moved.
     fn windows(&self) -> Vec<Placed>;
     fn move_window(&self, to: &Placed);
@@ -154,6 +163,11 @@ pub struct Held {
     /// The same for the scale alone of the monitor itself.
     #[serde(skip)]
     pub unclear_scale: bool,
+    /// The last viewing is the gamepad's: only a game that owns the screen is waited for. Not in
+    /// the note, nor known to the second process before it is told to go back: if Tether itself
+    /// dies, whatever fills the screen is waited for.
+    #[serde(skip)]
+    pub over: bool,
     /// To find this note again in the file.
     pub mark: u64,
     /// The windows before the change; then, once Windows had moved what no longer fitted,
@@ -316,6 +330,15 @@ enum Stands {
     Passing,
 }
 
+/// Whether what has the screen for itself keeps the monitor as it is until it ends.
+fn is_waited_for(display: &dyn Display, held: &Held) -> bool {
+    match display.full_screen() {
+        Filled::No => false,
+        Filled::Window => !held.over,
+        Filled::Owned => true,
+    }
+}
+
 fn stands(display: &dyn Display, now: &Layout, saved: Option<&Layout>, held: &Held) -> Stands {
     let Some(mine) = find(now, &held.key) else { return Stands::Away };
     let entry = saved.and_then(|s| find(s, &held.key));
@@ -326,7 +349,7 @@ fn stands(display: &dyn Display, now: &Layout, saved: Option<&Layout>, held: &He
         return match ours_is_saved && !held.added && !held.listed {
             true => Stands::Theirs,
             // A game may use it as it is. Not while it is on trial: the monitor may be black.
-            false if display.full_screen() && !held.trial => Stands::Passing,
+            false if is_waited_for(display, held) && !held.trial => Stands::Passing,
             false => Stands::Ours,
         };
     }
@@ -336,7 +359,7 @@ fn stands(display: &dyn Display, now: &Layout, saved: Option<&Layout>, held: &He
         return Stands::Theirs;
     }
     // A game may have the monitor's own size as well, and give ours back at its end.
-    if told(mine) == told(entry) && !display.full_screen() {
+    if told(mine) == told(entry) && !is_waited_for(display, held) {
         Stands::Settled
     } else {
         Stands::Passing
@@ -452,7 +475,7 @@ pub(super) fn has_others(display: &dyn Display, held: &Held) -> bool {
         return false;
     }
     let now = display.now();
-    if display.full_screen() {
+    if display.full_screen() != Filled::No {
         // Nobody has said that it looks right: the monitor may be black, also under a game.
         let on_trial = held.trial && held.last.is_none() && now.is_some_and(|now| is_ours(&now, held));
         return !on_trial;
@@ -794,10 +817,13 @@ pub(super) enum Order {
         note: PathBuf,
     },
     Go,
-    /// `asked`: now, whatever another program is doing. `forget`: the size goes as well.
+    /// `asked`: now, whatever another program is doing. `forget`: the size goes as well. `over`:
+    /// see [`Held::over`].
     Back {
         asked: bool,
         forget: bool,
+        #[serde(default)]
+        over: bool,
     },
     /// A person leaves the screen as it is.
     Leave,
@@ -1084,7 +1110,10 @@ pub fn guard(
     };
     // Asked to, or Tether is gone.
     let (asked, mut forget) = match next {
-        Ok(Order::Back { asked, forget }) => (asked, forget),
+        Ok(Order::Back { asked, forget, over }) => {
+            held.over = over;
+            (asked, forget)
+        }
         _ => (false, false),
     };
     let (mut told, mut leave) = (false, false);
@@ -1094,8 +1123,8 @@ pub fn guard(
             say(Word::Waiting { passing: outcome == Outcome::Passing });
         }
         match orders.recv_timeout(wait) {
-            Ok(Order::Back { asked, forget: also }) => {
-                (told, forget) = (false, forget || also);
+            Ok(Order::Back { asked, forget: also, over }) => {
+                (told, forget, held.over) = (false, forget || also, over);
                 return if asked { Said::Back } else { Said::Nothing };
             }
             Ok(Order::Scaled { percent, own }) => held.scale(percent, own),

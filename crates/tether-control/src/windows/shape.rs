@@ -12,7 +12,8 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
 use windows::Win32::UI::Shell::{
-    DefSubclassProc, SHQueryUserNotificationState, SetWindowSubclass, QUNS_BUSY, QUNS_RUNNING_D3D_FULL_SCREEN,
+    DefSubclassProc, SHQueryUserNotificationState, SetWindowSubclass, QUERY_USER_NOTIFICATION_STATE, QUNS_BUSY,
+    QUNS_RUNNING_D3D_FULL_SCREEN,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DispatchMessageW, EnumWindows, GetMessageW, GetWindowLongW, GetWindowRect,
@@ -23,7 +24,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use super::display::{query, Query};
 use super::{adlx, scale};
-use crate::shape::{guard, leave, near, Display, Layout, Look, Mode, Monitor, Placed, Waits};
+use crate::shape::{guard, leave, near, Display, Filled, Layout, Look, Mode, Monitor, Placed, Waits};
 
 /// The path has a desktop drawn on a part of its signal.
 const VIRTUAL: u32 = 8;
@@ -256,6 +257,16 @@ fn supply_with(layout: &Layout, how: SET_DISPLAY_CONFIG_FLAGS, signals: bool) ->
     }
 }
 
+/// Only a game drawn by Direct3D alone owns the screen; one in a window as large as the screen
+/// looks like any other program that does that.
+fn filled(state: QUERY_USER_NOTIFICATION_STATE) -> Filled {
+    match state {
+        QUNS_RUNNING_D3D_FULL_SCREEN => Filled::Owned,
+        QUNS_BUSY => Filled::Window,
+        _ => Filled::No,
+    }
+}
+
 impl Display for Screens {
     fn now(&self) -> Option<Layout> {
         Some(monitors(&in_use()?, true)?.into_iter().map(|(_, m)| m).collect())
@@ -355,11 +366,9 @@ impl Display for Screens {
         changed.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs())
     }
 
-    fn full_screen(&self) -> bool {
-        // SAFETY: a plain question. Only a game drawn by Direct3D alone is told apart; one
-        // in a window as large as the screen looks like any other program that does that.
-        unsafe { SHQueryUserNotificationState() }
-            .is_ok_and(|state| state == QUNS_RUNNING_D3D_FULL_SCREEN || state == QUNS_BUSY)
+    fn full_screen(&self) -> Filled {
+        // SAFETY: a plain question.
+        unsafe { SHQueryUserNotificationState() }.map_or(Filled::No, filled)
     }
 
     fn windows(&self) -> Vec<Placed> {
@@ -509,8 +518,19 @@ pub fn serve() -> i32 {
 
 #[cfg(test)]
 mod tests {
+    use windows::Win32::UI::Shell::{QUNS_ACCEPTS_NOTIFICATIONS, QUNS_NOT_PRESENT, QUNS_PRESENTATION_MODE};
+
     use super::*;
     use crate::shape::with_size;
+
+    #[test]
+    fn a_game_that_owns_the_screen_is_told_from_what_is_only_as_large() {
+        assert_eq!(filled(QUNS_RUNNING_D3D_FULL_SCREEN), Filled::Owned);
+        assert_eq!(filled(QUNS_BUSY), Filled::Window);
+        for other in [QUNS_ACCEPTS_NOTIFICATIONS, QUNS_NOT_PRESENT, QUNS_PRESENTATION_MODE] {
+            assert_eq!(filled(other), Filled::No);
+        }
+    }
 
     /// Only looks, and asks Windows whether it would take each size that fits the signal there
     /// is. Changes nothing.

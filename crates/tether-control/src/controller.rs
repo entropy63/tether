@@ -13,7 +13,7 @@ use tether_link::camera::{CameraInfo, CameraNo, CameraSink, NoCamera};
 use tether_link::downloads::{DownloadsAnswer, DownloadsAsk, DownloadsCard, DownloadsNow};
 use tether_link::pad::{PadReply, PadSeat, PadState};
 use tether_link::photo::PhotoSink;
-use tether_link::screen::{ScreenAsk, ScreenNo, ScreenSizes, ScreenSource};
+use tether_link::screen::{PhoneShape, ScreenAsk, ScreenNo, ScreenSizes, ScreenSource};
 use tether_link::server::{FileWork, Paired, WaitAsk, Woken};
 use tether_link::song::{Picture, Song, SongNow};
 use tether_link::types::{
@@ -88,6 +88,10 @@ pub trait Hooks: Send + Sync + 'static {
     /// Whether a monitor may take the phone's shape; `None` when this PC cannot do that.
     fn match_shape(&self) -> Option<bool> {
         None
+    }
+    /// Whether this PC takes the shape of a tablet that stands as well.
+    fn match_upright(&self) -> bool {
+        false
     }
     /// Whether a screen may be given another size while a phone watches it; `None` when this
     /// PC cannot do that.
@@ -704,6 +708,11 @@ impl<M: Machine> Controller<M> {
         self.may_scale().ok().and_then(|()| self.inner.hooks.match_shape())
     }
 
+    /// The same for a tablet that stands.
+    fn match_upright(&self) -> Option<bool> {
+        self.match_shape().filter(|_| self.inner.hooks.match_upright())
+    }
+
     /// And another size for the screen, with the same switch.
     fn pc_size(&self) -> Option<bool> {
         self.may_scale().ok().and_then(|()| self.inner.hooks.pc_size())
@@ -1063,6 +1072,7 @@ impl<M: Machine> Handler for Controller<M> {
             mic: machine.mic(),
             apps: self.inner.may_open(),
             match_shape: screen.and_then(|_| self.match_shape()),
+            match_upright: screen.and_then(|_| self.match_upright()),
             pc_size: screen.and_then(|_| self.pc_size()),
             gamepad: input,
             admin_windows: input && machine.admin_windows(),
@@ -1082,7 +1092,8 @@ impl<M: Machine> Handler for Controller<M> {
 
     fn screen(&self, phone: Fingerprint, ask: &ScreenAsk) -> Result<Box<dyn ScreenSource>, ScreenNo> {
         // Not allowed any more: the picture still comes, of the monitor as it is.
-        let shape = ask.shape.filter(|_| self.match_shape() == Some(true));
+        let may = |shape: &PhoneShape| if shape.upright { self.match_upright() } else { self.match_shape() };
+        let shape = ask.shape.filter(|shape| may(shape) == Some(true));
         let size = ask.size.filter(|_| shape.is_none() && self.pc_size() == Some(true));
         let open = || self.inner.hooks.screen_for(phone, &ScreenAsk { shape, size, ..*ask });
         if shape.is_some() || size.is_some() {

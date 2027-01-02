@@ -715,6 +715,8 @@ pub struct FakeApp {
     /// Whether a monitor may take the phone's shape; what phones asked to watch, and what
     /// they answered to a trial.
     pub shape: Arc<Mutex<Option<bool>>>,
+    /// That of a tablet that stands as well.
+    pub upright: Arc<AtomicBool>,
     /// Whether a screen may get another size.
     pub size: Arc<Mutex<Option<bool>>>,
     pub watched: Arc<Mutex<Vec<ScreenAsk>>>,
@@ -763,6 +765,9 @@ impl Hooks for FakeApp {
     }
     fn match_shape(&self) -> Option<bool> {
         *self.shape.lock().unwrap()
+    }
+    fn match_upright(&self) -> bool {
+        self.upright.load(Ordering::SeqCst)
     }
     fn pc_size(&self) -> Option<bool> {
         *self.size.lock().unwrap()

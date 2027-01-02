@@ -39,11 +39,17 @@ pub const SILENCE: Duration = Duration::from_secs(12);
 pub const HEIGHTS: [u16; 4] = [540, 720, 1080, 1440];
 pub const RATES: [u8; 4] = [10, 15, 30, 60];
 
-/// The phone's whole screen, lying down, in pixels.
+/// The phone's whole screen, lying down, in pixels: the long side is the width, also when
+/// `upright`.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PhoneShape {
     pub width: u32,
     pub height: u32,
+    /// It stands, and the monitor is to be as narrow as that. Only from a tablet, and only to a
+    /// PC whose [`crate::State::match_upright`] is true: an older one does not look at it, and
+    /// would give the shape of one that lies.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub upright: bool,
 }
 
 /// A size of the PC's desktop, in pixels: one of [`ScreenSizes::sizes`].
@@ -89,8 +95,12 @@ pub enum ShapeNow {
     /// The same, for the first time: it goes back by itself unless
     /// [`crate::Command::KeepShape`] follows.
     Trial,
-    /// Something is in full screen on the PC, such as a game: nothing was changed.
+    /// Something is in full screen on the PC, such as a game: nothing was changed. To an ask
+    /// with [`ScreenAsk::over`] only a program that fills the screen and does not own it.
     Busy,
+    /// A game owns the screen, and nothing changes that. Only to an ask with
+    /// [`ScreenAsk::over`]: an older phone does not know the word.
+    Owned,
     /// Another program has changed the PC's screens for a while: they stay so.
     Borrowed,
     Failed,
@@ -120,6 +130,12 @@ pub struct ScreenAsk {
     /// is true.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size: Option<PcSize>,
+    /// Whether the shape may also come under a program that fills the screen and does not own
+    /// it. `None`, as from an older phone: no, and [`ShapeNow::Busy`] stands for a game as well.
+    /// `Some(false)`: no, and the two are told apart. `Some(true)`: a person has said so. Only
+    /// looked at beside a `shape`; an older PC does not look at it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub over: Option<bool>,
 }
 
 impl ScreenAsk {
@@ -558,10 +574,10 @@ mod tests {
             height: u32,
             fps: u8,
         }
-        let ask = ScreenAsk { screen: Some(1), height: 720, fps: 30, shape: None, size: None };
+        let ask = ScreenAsk { screen: Some(1), height: 720, fps: 30, shape: None, size: None, over: None };
         assert_eq!(serde_json::to_string(&ask).unwrap(), r#"{"screen":1,"height":720,"fps":30}"#);
         assert_eq!(serde_json::from_str::<ScreenAsk>(r#"{"screen":1,"height":720,"fps":30}"#).unwrap(), ask);
-        let shaped = ScreenAsk { shape: Some(PhoneShape { width: 3088, height: 1440 }), ..ask };
+        let shaped = ScreenAsk { shape: Some(PhoneShape { width: 3088, height: 1440, upright: false }), ..ask };
         let json = serde_json::to_string(&shaped).unwrap();
         assert_eq!(json, r#"{"screen":1,"height":720,"fps":30,"shape":{"width":3088,"height":1440}}"#);
         assert_eq!(serde_json::from_str::<ScreenAsk>(&json).unwrap(), shaped);
@@ -574,6 +590,30 @@ mod tests {
         assert_eq!(serde_json::from_str::<ScreenAsk>(&json).unwrap(), sized);
         let old: OldAsk = serde_json::from_str(&json).unwrap();
         assert_eq!(old, OldAsk { screen: Some(1), height: 720, fps: 30 });
+
+        // A tablet that stands. An older PC takes it for one that lies.
+        #[derive(Serialize, Deserialize, Debug, PartialEq)]
+        struct OldShape {
+            width: u32,
+            height: u32,
+        }
+        let stands = PhoneShape { width: 2800, height: 1752, upright: true };
+        let json = serde_json::to_string(&stands).unwrap();
+        assert_eq!(json, r#"{"width":2800,"height":1752,"upright":true}"#);
+        assert_eq!(serde_json::from_str::<PhoneShape>(&json).unwrap(), stands);
+        assert_eq!(serde_json::from_str::<OldShape>(&json).unwrap(), OldShape { width: 2800, height: 1752 });
+
+        // From the gamepad.
+        for (over, says) in [(false, "false"), (true, "true")] {
+            let of_pad = ScreenAsk { over: Some(over), ..shaped };
+            let json = serde_json::to_string(&of_pad).unwrap();
+            let asks = r#"{"screen":1,"height":720,"fps":30,"shape":{"width":3088,"height":1440},"over":"#;
+            assert_eq!(json, format!("{asks}{says}}}"));
+            assert_eq!(serde_json::from_str::<ScreenAsk>(&json).unwrap(), of_pad);
+            let old: OldAsk = serde_json::from_str(&json).unwrap();
+            assert_eq!(old, OldAsk { screen: Some(1), height: 720, fps: 30 });
+        }
+        assert_eq!(serde_json::to_string(&ShapeNow::Owned).unwrap(), r#""owned""#);
 
         let info = ScreenInfo {
             screens: vec![],
@@ -601,7 +641,8 @@ mod tests {
     #[test]
     fn data_per_hour_stays_within_the_plan() {
         let gb = |height, fps| {
-            f64::from(ScreenAsk { screen: None, height, fps, shape: None, size: None }.bitrate()) * 3600.0 / 8e9
+            f64::from(ScreenAsk { screen: None, height, fps, shape: None, size: None, over: None }.bitrate()) * 3600.0
+                / 8e9
         };
         assert!(gb(540, 10) < 0.25);
         assert!(gb(720, 15) < 0.7);
@@ -616,16 +657,17 @@ mod tests {
     #[test]
     fn every_choice_fits_its_packets() {
         for (height, fps) in HEIGHTS.into_iter().flat_map(|h| RATES.map(|f| (h, f))) {
-            let most = ScreenAsk { screen: None, height, fps, shape: None, size: None }.bitrate() as usize / 8;
+            let most =
+                ScreenAsk { screen: None, height, fps, shape: None, size: None, over: None }.bitrate() as usize / 8;
             assert!(most < MAX_PACKET / 2, "{height}p at {fps}");
         }
     }
 
     #[test]
     fn only_listed_choices_are_valid() {
-        assert!(ScreenAsk { screen: None, height: 720, fps: 30, shape: None, size: None }.is_valid());
-        assert!(ScreenAsk { screen: None, height: 1440, fps: 60, shape: None, size: None }.is_valid());
-        assert!(!ScreenAsk { screen: None, height: 721, fps: 30, shape: None, size: None }.is_valid());
-        assert!(!ScreenAsk { screen: None, height: 720, fps: 0, shape: None, size: None }.is_valid());
+        assert!(ScreenAsk { screen: None, height: 720, fps: 30, shape: None, size: None, over: None }.is_valid());
+        assert!(ScreenAsk { screen: None, height: 1440, fps: 60, shape: None, size: None, over: None }.is_valid());
+        assert!(!ScreenAsk { screen: None, height: 721, fps: 30, shape: None, size: None, over: None }.is_valid());
+        assert!(!ScreenAsk { screen: None, height: 720, fps: 0, shape: None, size: None, over: None }.is_valid());
     }
 }
