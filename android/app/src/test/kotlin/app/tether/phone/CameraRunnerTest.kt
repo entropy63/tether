@@ -14,6 +14,7 @@ import app.tether.phone.camera.LensKind
 import app.tether.phone.camera.Lenses
 import app.tether.phone.camera.Notice
 import app.tether.phone.camera.Rate
+import app.tether.phone.camera.Shot
 import app.tether.phone.camera.Video
 import app.tether.phone.camera.VideoSize
 import app.tether.phone.link.Answer
@@ -21,9 +22,11 @@ import app.tether.phone.link.CameraCall
 import app.tether.phone.link.CameraNo
 import app.tether.phone.link.CameraView
 import app.tether.phone.link.LinkCode
+import app.tether.phone.link.PhotoAsk
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -55,6 +58,8 @@ class CameraRunnerTest {
     private val forgotten = CopyOnWriteArrayList<Long>()
     private val slow = CopyOnWriteArrayList<String>()
     private val line = FakeLine()
+    private val ears = FakeEars()
+    private var mayHear = true
     private val main = shadowOf(Looper.getMainLooper())
     private lateinit var runner: CameraRunner
 
@@ -68,6 +73,7 @@ class CameraRunnerTest {
             encoder = { _, events -> encoder.also { it.events = events } },
             body = { _, events -> body.also { it.events = events } },
             show = states::add, forget = forgotten::add, cannotHold = slow::add, looper = Looper.getMainLooper(),
+            mayHear = { mayHear }, microphone = { ears.listen(it) },
         )
     }
 
@@ -102,6 +108,7 @@ class CameraRunnerTest {
         assertFalse(eye.open)
         assertFalse(encoder.running)
         assertFalse(body.feels)
+        until { ears.open == 0 }
     }
 
     @Test
@@ -506,5 +513,262 @@ class CameraRunnerTest {
         assertEquals(listOf(7L to CameraNo.Touch), port.no.toList())
         assertEquals(Notice.Tap, states.last().notice)
         assertTrue(eye.opened.isEmpty())
+    }
+
+    private val jpeg = byteArrayOf(-1, 0xd8.toByte(), -1, 9)
+
+    /** The PC asks for this photo, and the phone has heard of it. */
+    private fun press(photo: Long, call: Long = 7) {
+        line.photo = PhotoAsk(photo, call)
+        line.says = "f"
+        until { line.photo == null }
+        main.idle()
+    }
+
+    @Test
+    fun a_photo_goes_its_own_way() {
+        live()
+        body.quarter = 90
+        port.photoWaits = CountDownLatch(1)
+        press(3)
+        until { eye.photos.isNotEmpty() }
+        assertEquals("upright as it is held", listOf(2), eye.photos.toList())
+        // A second press, while it is taken and while it is on its way.
+        press(4)
+        until { line.noPhotos().size == 1 }
+        eye.shoot(Shot(jpeg, "beside 4000x3000"))
+        press(5)
+        until { line.noPhotos().size == 2 }
+        assertEquals(listOf(4L to 'b', 5L to 'b'), line.noPhotos())
+        // The video goes on meanwhile.
+        val sent = line.kinds().size
+        encoder.give(key = false)
+        until { line.kinds().size > sent }
+        port.photoWaits!!.countDown()
+        until { port.photos.size == 1 }
+        assertEquals(PhotoAsk(3, 7), port.photos.single().first)
+        assertSame(jpeg, port.photos.single().second)
+
+        // The next one, which does not get there.
+        port.photoWaits = null
+        port.photoArrives = false
+        until { press(6); eye.photos.size == 2 }
+        val before = line.noPhotos().size
+        eye.shoot(Shot(jpeg, "alone 4000x3000"))
+        until { line.noPhotos().size > before }
+        assertEquals(6L to 'l', line.noPhotos().last())
+        assertEquals(1, eye.opened.size)
+        assertTrue(eye.open && body.awake)
+    }
+
+    @Test
+    fun a_photo_that_does_not_work_leaves_the_video() {
+        live()
+        press(3)
+        until { eye.photos.size == 1 }
+        eye.shoot(Shot(null, "alone SESSION_REFUSED"))
+        until { line.noPhotos().isNotEmpty() }
+        assertEquals(listOf(3L to 'f'), line.noPhotos())
+        encoder.give(key = false)
+        main.idleFor(Duration.ofSeconds(10))
+        assertEquals(1, eye.opened.size)
+        press(4, call = 6)
+        until { line.noPhotos().size == 2 }
+        assertEquals("of another call", 4L to 'f', line.noPhotos().last())
+        assertEquals(1, eye.photos.size)
+        // The camera goes off with one that is being taken: all is let go of.
+        press(5)
+        until { eye.photos.size == 2 }
+        runner.stopPressed()
+        letGo()
+        assertEquals(0, port.photos.size)
+    }
+
+    @Test
+    fun without_a_picture_after_the_photo_the_same_lens_is_opened_anew() {
+        fast()
+        encoder.give(key = true)
+        press(3)
+        until { eye.photos.size == 1 }
+        eye.shoot(Shot(jpeg, "alone 4000x3000"))
+        until { port.photos.size == 1 }
+        val opened = eye.opened.size
+        main.idleFor(Duration.ofMillis(2_900))
+        assertEquals(opened, eye.opened.size)
+        main.idleFor(Duration.ofMillis(200))
+        assertEquals(opened + 1, eye.opened.size)
+        assertEquals("that says nothing of 60", 60, eye.videos.last().fps)
+        assertEquals(emptyList<String>(), slow.toList())
+    }
+
+    @Test
+    fun a_photo_does_not_count_against_sixty() {
+        fast()
+        give(3_000, 17)
+        press(3)
+        until { eye.photos.size == 1 }
+        // It stands still, or goes on slowly.
+        give(1_500, 100)
+        eye.shoot(Shot(jpeg, "beside 4000x3000"))
+        give(6_000, 17)
+        assertEquals(60, eye.videos.last().fps)
+        assertEquals(2, eye.videos.size)
+        assertEquals(emptyList<String>(), slow.toList())
+    }
+
+    @Test
+    fun a_photo_and_another_lens() {
+        live()
+        // While it is taken: it ends.
+        press(3)
+        until { eye.photos.size == 1 }
+        line.wanted = line.info.copy(lens = "0")
+        line.says = "u"
+        until { eye.opened.size == 2 }
+        until { line.noPhotos().isNotEmpty() }
+        assertEquals(listOf(3L to 'f'), line.noPhotos())
+        // Before the new one gives a picture: then with that one.
+        press(4)
+        main.idle()
+        assertEquals(1, eye.photos.size)
+        encoder.give(key = true)
+        until { eye.photos.size == 2 }
+        assertEquals("the back one's turn", 1, eye.photos.last())
+        eye.shoot(Shot(jpeg, "beside 4000x3000"))
+        until { port.photos.size == 1 }
+        assertEquals(1, line.noPhotos().size)
+    }
+
+    @Test
+    fun each_picture_has_its_time_when_the_pc_wants_it() {
+        live()
+        encoder.give(key = false, time = 5)
+        until { line.kinds().size == 3 }
+        assertEquals("an older PC", listOf(3, 2, 1), line.kinds())
+        line.wanted = line.info.copy(times = true)
+        line.says = "v"
+        until { line.asked == 1 }
+        main.idle()
+        encoder.give(key = false, time = 1_000_000)
+        until { line.kinds().size == 5 }
+        assertEquals(listOf(6, 1), line.kinds().takeLast(2))
+        assertEquals(listOf(0, 0, 0, 0, 0, 15, 66, 64), line.got.last { it.kind == 6 }.data.map { it.toInt() })
+        assertEquals("nothing else changes", 1, eye.opened.size)
+    }
+
+    // Sound.
+
+    private fun say(sound: Boolean) {
+        val asked = line.asked
+        line.wanted = line.wanted.copy(sound = sound)
+        line.says = "v"
+        until { line.asked > asked }
+        main.idle()
+    }
+
+    private fun sounds() = line.got.filter { it.kind == 7 }.map { it.data }
+    private fun time(body: ByteArray) = java.nio.ByteBuffer.wrap(body).getLong()
+    /** What was last said of it. */
+    private fun none() = sounds().lastOrNull()?.size == 8
+
+    @Test
+    fun the_microphone_is_on_only_while_the_pc_wants_it() {
+        live()
+        main.idle()
+        assertEquals("nobody asked", 0, ears.mics.size + ears.coders.size)
+        say(sound = true)
+        until { sounds().size > 5 && states.last().sound }
+        assertTrue(sounds().all { it.size == 348 })
+        assertEquals("of now", System.nanoTime() / 1_000.0, time(sounds().last()).toDouble(), 2_000_000.0)
+        assertTrue(sounds().zipWithNext().all { (a, b) -> time(b) > time(a) })
+        encoder.give(key = false)
+        until { line.kinds().count { it == 1 } == 1 }
+        say(sound = true)
+        assertEquals("said twice, and still the same one", 1, ears.mics.size)
+        say(sound = false)
+        until { ears.open == 0 }
+        assertFalse(states.last().sound)
+        assertEquals("the video has not noticed", 1, eye.opened.size)
+        val had = sounds().size
+        runner.soundChanged()
+        main.idle()
+        assertEquals(had, sounds().size)
+        assertEquals(1, ears.mics.size)
+    }
+
+    @Test
+    fun not_allowed_the_pc_is_told_and_gets_the_video() {
+        mayHear = false
+        live()
+        say(sound = true)
+        until { none() }
+        assertEquals(0, ears.mics.size)
+        assertFalse(states.any { it.sound })
+        encoder.give(key = false)
+        until { 1 in line.kinds() }
+        // Allowed while it goes on, and taken back.
+        mayHear = true
+        runner.soundChanged()
+        until { sounds().last().size > 8 && states.last().sound }
+        mayHear = false
+        runner.soundChanged()
+        until { ears.open == 0 && none() }
+        until { !states.last().sound }
+        assertTrue(eye.open && encoder.running)
+    }
+
+    @Test
+    fun whatever_becomes_of_the_microphone_the_video_goes_on() {
+        live()
+        say(sound = true)
+        for (fault in listOf<() -> Unit>(
+            { ears.mics.last().dead = true },
+            { ears.coders.last().dead = true },
+            { ears.mics.last().run { muted = true } },
+        )) {
+            until { sounds().isNotEmpty() && !none() && states.last().sound }
+            val before = sounds().size
+            fault()
+            until { sounds().drop(before).any { it.size == 8 } }
+            until { !states.last().sound || sounds().last().size > 8 }
+            val pictures = line.kinds().count { it == 1 }
+            encoder.give(key = false)
+            until { line.kinds().count { it == 1 } > pictures }
+            ears.mics.last().muted = false
+        }
+        assertEquals(Notice.On, states.last().notice)
+        assertEquals(1, eye.opened.size)
+        runner.stopPressed()
+        letGo()
+    }
+
+    @Test
+    fun every_end_lets_go_of_the_microphone() {
+        for (end in listOf<() -> Unit>({ line.says = "s" }, { runner.called(CameraCall(0)) }, { runner.stopPressed() })) {
+            line.wanted = line.info
+            live(call = 7L + ears.mics.size)
+            say(sound = true)
+            until { ears.open == 2 }
+            end()
+            letGo()
+            line.cutsForgotten()
+        }
+    }
+
+    @Test
+    fun a_connection_that_comes_back_has_sound_at_once() {
+        val second = FakeLine(line.info.copy(sound = true))
+        port.answers.clear()
+        port.answers.addAll(listOf(Answer.Ok(line), Answer.Ok(second)))
+        live()
+        say(sound = true)
+        until { ears.mics.size == 1 }
+        line.broken = true
+        until {
+            main.idleFor(Duration.ofMillis(100))
+            second.got.any { it.kind == 7 && it.data.size > 8 }
+        }
+        until { ears.open == 2 }
+        assertEquals(2, ears.mics.size)
     }
 }

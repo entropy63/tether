@@ -6,14 +6,15 @@ import android.media.MediaCodecList
 import android.media.MediaFormat
 import android.os.Bundle
 import android.os.Handler
+import android.os.SystemClock
 import android.view.Surface
 import java.nio.ByteBuffer
 
 /** Makes H.264 of what is drawn on its surface. All of it on one thread, and its news too. */
 interface Encoder {
     interface Events {
-        /** [data] is only good during the call. */
-        fun picture(key: Boolean, data: ByteBuffer, size: Int)
+        /** [data] is only good during the call. [time]: when it was taken, in microseconds of [System.nanoTime]. */
+        fun picture(key: Boolean, data: ByteBuffer, size: Int, time: Long)
         fun failed(error: String)
     }
 
@@ -69,6 +70,7 @@ class VideoEncoder(private val handler: Handler, private val events: Encoder.Eve
     private var surface: Surface? = null
     /** SPS and PPS, when the encoder does not put them in front of key pictures itself. */
     private var ownHeader = false
+    private val stamps = Stamps()
     private var header: ByteArray = ByteArray(0)
 
     private val callback = object : MediaCodec.Callback() {
@@ -103,12 +105,13 @@ class VideoEncoder(private val handler: Handler, private val events: Encoder.Eve
             return
         }
         val key = info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0
+        val time = stamps.of(info.presentationTimeUs * 1_000, System.nanoTime(), SystemClock.elapsedRealtimeNanos()) / 1_000
         if (key && ownHeader) {
             val whole = ByteBuffer.allocate(header.size + info.size).put(header).put(data)
             whole.flip()
-            events.picture(true, whole, whole.remaining())
+            events.picture(true, whole, whole.remaining(), time)
         } else {
-            events.picture(key, data, info.size)
+            events.picture(key, data, info.size, time)
         }
     }
 

@@ -152,12 +152,25 @@ class CutTest {
                 val taken = first + i * 33_000_000L
                 // Those behind a late one are drawn at once after it.
                 now = maxOf(now + 1_000_000, taken + if (i == 0) 200_000_000 else 60_000_000 + i % 3 * 1_000_000)
-                val stamp = stamps.of(taken + clock, now)
+                val stamp = stamps.of(taken + clock, now, now)
                 assertTrue("$clock, $i", stamp in (last + 1)..now)
                 last = stamp
             }
             // The next one comes from the camera itself again, and is later than all of these.
             assertTrue(last <= first + 49 * 33_000_000L + 62_000_000)
+        }
+    }
+
+    @Test
+    fun the_time_of_a_picture_is_when_it_was_taken() {
+        val slept = 9_000_000_000_000L
+        for (clock in listOf(0L, slept)) {
+            val stamps = Stamps()
+            for (i in 0L until 50) {
+                val taken = 100_000_000_000L + i * 33_000_000
+                val now = taken + 40_000_000 + i % 5 * 9_000_000
+                assertEquals("$clock, $i", taken, stamps.of(taken + clock, now, now + slept))
+            }
         }
     }
 

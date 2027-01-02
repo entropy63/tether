@@ -85,7 +85,7 @@ class CameraServiceTest {
         assertEquals(CameraNotices.SERVICE_ID, shadowOf(service).lastForegroundNotificationId)
         until { hooks.state.value.notice == Notice.Ready }
         assertTrue(app.pcWait.holds(PcWait.User.Camera))
-        assertEquals(CameraReady(true, 0), hooks.ready())
+        assertEquals(ready(true, 0), hooks.ready())
     }
 
     @Test
@@ -94,7 +94,7 @@ class CameraServiceTest {
         val service = service().startCommand(0, 1)
         hooks.told(hooks.pressed())
         hooks.setOn(false)
-        assertEquals(CameraReady(false, 0), hooks.ready())
+        assertEquals(ready(false, 0), hooks.ready())
         assertTrue(hooks.pressed() > 0)
         assertTrue(app.pcWait.holds(PcWait.User.Camera))
         service.destroy()
@@ -171,7 +171,7 @@ class CameraServiceTest {
         )
         assertNull(tap()!!.fullScreenIntent)
         // Not named again over the wait.
-        assertEquals(CameraReady(true, 7), hooks.ready())
+        assertEquals(ready(true, 7), hooks.ready())
         hooks.called(CameraCall(0))
         until { tap()?.title() == "PC camera needs a tap" }
     }
@@ -243,6 +243,9 @@ class CameraServiceTest {
             says(CameraState(Notice.On, Heat.Warm, Video(VideoSize(960, 540), 30, 1))),
         )
         assertEquals("Hot: fewer pictures", says(CameraState(Notice.On, Heat.Hot)).second)
+        assertEquals(
+            Triple("Camera and microphone are on", null, listOf("Stop", "Flip")), says(CameraState(Notice.On, sound = true)),
+        )
         assertEquals(Triple("PC camera is on", "Reconnecting to the PC", listOf("Stop")), says(CameraState(Notice.Reconnecting)))
         assertEquals(emptyList<String>(), says(CameraState(Notice.Stopped)).third)
         assertEquals(listOf("Stop"), says(CameraState(Notice.Busy)).third)
@@ -329,10 +332,10 @@ class CameraServiceTest {
         hooks.setOn(true)
         hooks.told(hooks.pressed())
         hooks.called(CameraCall(7))
-        assertEquals(CameraReady(true, 7), hooks.ready())
+        assertEquals(ready(true, 7), hooks.ready())
         hooks.choose()
         assertTrue(hooks.pressed() != 0L)
-        assertEquals("a call that stands is heard again", CameraReady(true, 0), hooks.ready())
+        assertEquals("a call that stands is heard again", ready(true, 0), hooks.ready())
     }
 
     @Test
@@ -347,5 +350,89 @@ class CameraServiceTest {
         assertEquals(app.settings.prefs.value, kept)
         assertTrue(kept.cameraLight && kept.cameraVibrate)
         assertEquals(CameraLocked.Ask, kept.cameraLocked)
+    }
+
+    private fun ready(on: Boolean, seen: Long, sound: Boolean = false) =
+        CameraReady(on, seen, photo = true, times = true, sound = sound, mute = !sound)
+
+    // The microphone.
+
+    private fun allowMicrophone() = shadowOf(app).grantPermissions(Manifest.permission.RECORD_AUDIO)
+
+    private fun types(service: CameraService) = service.foregroundServiceType
+
+    @Test
+    fun the_service_has_the_microphone_only_when_wanted_and_allowed() {
+        hooks.setOn(true)
+        val service = service().startCommand(0, 1)
+        assertEquals(CAMERA, types(service.get()))
+        // Wanted, and not allowed: Android would end Tether for that.
+        hooks.setSound(true)
+        assertNotNull("once more", started())
+        service.startCommand(0, 2)
+        assertEquals(CAMERA, types(service.get()))
+        assertEquals(ready(true, 0), hooks.ready())
+        allowMicrophone()
+        assertEquals(ready(true, 0, sound = true), hooks.ready())
+        service.startCommand(0, 3)
+        assertEquals(CAMERA or MICROPHONE, types(service.get()))
+        hooks.setSound(false)
+        service.startCommand(0, 4)
+        assertEquals(CAMERA, types(service.get()))
+        assertEquals(ready(true, 0), hooks.ready())
+    }
+
+    @Test
+    fun a_microphone_that_android_refuses_does_not_cost_the_camera() {
+        val asked = mutableListOf<Int>()
+        fun got(mayHear: Boolean, vararg allowed: Int): Int {
+            asked.clear()
+            return CameraService.typesGot(mayHear) { asked.add(it); it in allowed }
+        }
+        assertEquals(CAMERA or MICROPHONE, got(true, CAMERA, CAMERA or MICROPHONE))
+        assertEquals("only once", 1, asked.size)
+        assertEquals(CAMERA, got(true, CAMERA))
+        assertEquals(CAMERA, got(false, CAMERA, CAMERA or MICROPHONE))
+        assertEquals("never named", listOf(CAMERA), asked)
+        assertEquals(0, got(true))
+    }
+
+    /** As the camera: the permission may come or go in Android's settings while Tether is not on the screen. */
+    @Test
+    fun opening_tether_sees_what_was_allowed_meanwhile() {
+        app.settings.setCameraSound(true)
+        hooks.setOn(true)
+        val service = service().startCommand(0, 1)
+        until { hooks.state.value.notice == Notice.Ready }
+        generateSequence { started() }.count()
+        hooks.appShown()
+        assertNull("nothing is new", started())
+        allowMicrophone()
+        hooks.appShown()
+        assertNotNull(started())
+        service.startCommand(0, 2)
+        assertEquals(CAMERA or MICROPHONE, types(service.get()))
+        hooks.appShown()
+        assertNull(started())
+        shadowOf(app).denyPermissions(Manifest.permission.RECORD_AUDIO)
+        hooks.appShown()
+        assertNotNull(started())
+        service.startCommand(0, 3)
+        assertEquals(CAMERA, types(service.get()))
+    }
+
+    @Test
+    fun switched_off_the_choice_is_only_kept() {
+        assertFalse(app.settings.prefs.value.cameraSound)
+        generateSequence { started() }.count()
+        hooks.setSound(true)
+        assertNull(started())
+        assertTrue(Settings(app).prefs.value.cameraSound)
+        assertFalse(app.pcWait.held)
+    }
+
+    private companion object {
+        const val CAMERA = android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
+        const val MICROPHONE = android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
     }
 }

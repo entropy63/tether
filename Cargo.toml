@@ -6,7 +6,7 @@ members = ["crates/tether-actions", "crates/tether-mcp", "crates/tether-camera",
 default-members = ["crates/tether-actions", "crates/tether-mcp", "crates/tether-core", "crates/tether-clip", "crates/tether-control", "crates/tether-frames", "crates/tether-link", "crates/tether-jni", "crates/tether-sync", "crates/tether-win"]
 
 [workspace.package]
-version = "0.20.0"
+version = "0.21.0"
 edition = "2021"
 license = "UNLICENSED"
 publish = false

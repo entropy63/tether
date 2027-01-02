@@ -13,6 +13,8 @@ val keystorePasswordFile: String? = System.getenv("TETHER_KEYSTORE_PASSWORD_FILE
 // CI only: run the instrumented test against the minified release build, the one that
 // gets installed. It is then signed with the throwaway debug key.
 val testRelease = providers.gradleProperty("testRelease").map { it.toBoolean() }.getOrElse(false)
+// A small test of photos with the phone's camera, as an app of its own beside Tether: docs/camera.md.
+val photoTrial = providers.gradleProperty("photoTrial").map { it.toBoolean() }.getOrElse(false)
 
 android {
     namespace = "app.tether.phone"
@@ -27,8 +29,8 @@ android {
         applicationId = "app.tether.phone"
         minSdk = 31
         targetSdk = 37
-        versionCode = 29
-        versionName = "0.17.0"
+        versionCode = 30
+        versionName = "0.18.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
             abiFilters += "arm64-v8a"
@@ -70,6 +72,15 @@ android {
         defaultConfig.testProguardFile("proguard-test-apk.pro")
         // The empty activity UI tests draw into, not exported.
         sourceSets.getByName("release").manifest.srcFile("src/debug/AndroidManifest.xml")
+    }
+
+    if (photoTrial) {
+        buildTypes.getByName("debug").applicationIdSuffix = ".phototest"
+        sourceSets.getByName("debug").apply {
+            manifest.srcFile("src/trial/AndroidManifest.xml")
+            kotlin.directories.add("src/trial/kotlin")
+        }
+        sourceSets.getByName("test").kotlin.directories.add("src/testTrial/kotlin")
     }
 
     buildFeatures {

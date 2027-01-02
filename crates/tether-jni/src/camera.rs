@@ -5,7 +5,10 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use serde_json::json;
-use tether_link::camera::{self, CameraNo, CameraReady, CameraStream, Lens, NoCamera, Packet, MAX_PICTURE};
+use tether_link::camera::{
+    self, CameraNo, CameraReady, CameraStream, Can, Lens, NoCamera, Packet, PhotoAsk, MAX_PICTURE,
+};
+use tether_link::photo::{NotKept, PhotoRefused, MAX_PHOTO};
 
 use crate::api;
 
@@ -23,10 +26,10 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// As [`api::wait`], for all that the PC calls a phone for. `paused`: 0 no, 1 yes, below 0 not
 /// said. `downloads`: the last `mark`, 0 for none, below 0 not said. `ready`: below 0 not said,
-/// else 1 if the switch of its camera is on, and 2 more if it is a tablet. `camera_seen` is the
-/// last call it knows, 0 for none. `lenses`: a JSON list of [`Lens`]. `ok` is `{"ring":…,
-/// "paused":…,"downloads":{"mark":…,"count":1},"camera":{"call":7,"width":1280,"height":720,
-/// "fps":30,"lens":"0"}}`, each null when it was not that; `call` 0: none any more. With
+/// else 1 if the switch of its camera is on, 2 more if it is a tablet, and for what it [`Can`] 4 more for
+/// photos, 8 for times, 16 for sound and 32 for a microphone that is not allowed. `camera_seen` is the last
+/// call it knows, 0 for none. `lenses`: a JSON list of [`Lens`]. `ok` is `{"ring":…,"paused":…,
+/// "downloads":{"mark":…,"count":1},"camera":{"call":7,"width":1280,"height":720,"fps":30,"lens":"0"}}`, each null when it was not that; `call` 0: none any more. With
 /// `"steady":true` the lens is to be held at `fps`.
 #[allow(clippy::too_many_arguments)]
 pub fn wait_all(
@@ -45,8 +48,10 @@ pub fn wait_all(
     } else {
         // Checked here, so that a fault is not taken for a PC that hangs up.
         let Ok(lenses) = serde_json::from_str::<Vec<Lens>>(lenses) else { return api::error("invalid") };
-        let (on, tablet) = (ready & 1 != 0, ready & 2 != 0);
-        Some(CameraReady { on, seen: camera_seen.max(0) as u64, tablet, lenses: camera::clean(lenses) })
+        let has = |bit: i32| ready & bit != 0;
+        let can = Can { photo: has(4), times: has(8), sound: has(16), mute: has(32) };
+        let (on, tablet, seen) = (has(1), has(2), camera_seen.max(0) as u64);
+        Some(CameraReady { on, seen, tablet, lenses: camera::clean(lenses), can })
     };
     api::with(handle, |s| {
         s.wait_all(secs, seen, said(paused), u64::try_from(downloads).ok(), camera)
@@ -110,6 +115,35 @@ pub fn using(handle: i64) -> String {
         Some(stream) => api::ok(lock(&stream).info()),
         None => api::error("unreachable"),
     }
+}
+
+/// The photo that the PC has asked for, once: `{"photo":3,"call":7}`, or null. To be asked after it has said `f`.
+pub fn photo(handle: i64) -> String {
+    match lock(streams()).get(&handle).cloned() {
+        Some(stream) => api::ok(lock(&stream).photo()),
+        None => api::error("unreachable"),
+    }
+}
+
+/// Send the photo `photo` of call `call` over the session `handle`, which is made for it and gone after it.
+/// Returns once the PC has kept it: `ok` is null. Errors: as of [`start`], `photo_space` or `photo_disk` when the
+/// PC could not keep it, `unreachable` when it broke off.
+pub fn send_photo(handle: i64, call: i64, photo: i64, jpeg: &[u8]) -> String {
+    let Some(session) = api::take(handle) else { return api::error("unreachable") };
+    let answer = match (u64::try_from(call), u64::try_from(photo)) {
+        (Ok(call), Ok(photo)) if jpeg.len() as u64 <= MAX_PHOTO => {
+            match session.camera_photo(PhotoAsk { photo, call }, jpeg) {
+                Ok(Ok(())) => api::ok(()),
+                Ok(Err(PhotoRefused::Camera(no))) => api::error(code(no)),
+                Ok(Err(PhotoRefused::Disk(NotKept::Space))) => api::error("photo_space"),
+                Ok(Err(PhotoRefused::Disk(NotKept::Disk))) => api::error("photo_disk"),
+                Err(e) => api::error(e.code()),
+            }
+        }
+        _ => api::error("invalid"),
+    };
+    api::close(handle);
+    answer
 }
 
 /// The person chose the front or the back camera on the phone. `ok` is the state after that.

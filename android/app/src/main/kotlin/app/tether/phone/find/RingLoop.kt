@@ -88,11 +88,14 @@ class LinkRingPort(private val link: Link) : RingPort {
                 handle, secs, seen,
                 paused = if (paused == null) -1 else if (paused) 1 else 0,
                 downloads = mark ?: -1,
-                camera = if (camera == null) -1 else (if (camera.on) 1 else 0) + if (camera.tablet) 2 else 0,
+                camera = camera?.run {
+                    bit(on, 1) + bit(tablet, 2) + bit(photo, 4) + bit(times, 8) + bit(sound, 16) + bit(mute, 32)
+                } ?: -1,
                 cameraSeen = camera?.seen ?: 0,
                 lenses = camera?.lenses ?: "[]",
             ),
         )
+    private fun bit(set: Boolean, value: Int) = if (set) value else 0
     override fun side(handle: Long, front: Boolean) = Answers.state(link.cameraSide(handle, front)) is Answer.Ok
     override fun close(handle: Long) = link.close(handle)
     override fun cut(handle: Long) = link.cut(handle)

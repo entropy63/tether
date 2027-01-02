@@ -5,11 +5,11 @@ use std::io::{self, Write};
 use std::os::windows::io::{AsHandle, AsRawHandle, IntoRawHandle, OwnedHandle};
 use std::os::windows::process::CommandExt;
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicU16, Ordering};
+use std::sync::atomic::{AtomicU16, AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use tether_frames::Say;
+use tether_frames::{Ask, Say, Size};
 use tether_link::camera::Packet;
 use windows::Win32::Foundation::{DuplicateHandle, DUPLICATE_CLOSE_SOURCE, DUPLICATE_SAME_ACCESS, HANDLE};
 use windows::Win32::System::Threading::{GetCurrentProcess, TerminateProcess, CREATE_NO_WINDOW};
@@ -48,8 +48,9 @@ struct Seen {
 
 #[derive(Default)]
 struct Preview {
-    /// 0: none came yet.
+    /// Never that of another process: a page asks for what is newer than what it has.
     number: u32,
+    /// Empty: none came yet.
     jpeg: Vec<u8>,
     /// The second process has gone.
     over: bool,
@@ -84,7 +85,27 @@ impl Child {
     /// `command`: this program, so that it calls [`super::serve_camera`]. `asks`: it needs a picture
     /// that stands on its own. `ended`: it has gone, after so long; `true`: as it should, because the
     /// app let go. Both come from threads of their own.
-    pub fn start(mut command: Command, used: Used, asks: Asks, ended: Ended) -> io::Result<Child> {
+    pub fn start(command: Command, used: Used, asks: Asks, ended: Ended) -> io::Result<Child> {
+        let ask = used.ask;
+        let first = |process: &OwnedHandle| Ok(Order::Start { pipe: give(used.pipe, process)?, ask });
+        Self::with(command, first, asks, ended)
+    }
+
+    /// One that makes previews and nothing else, for [`Child::preview`]. It ends by itself two seconds after the
+    /// last question.
+    pub fn watch(command: Command, asks: Asks, ended: Ended) -> io::Result<Child> {
+        // A preview is no larger.
+        let ask = Ask { size: Size::P360, fps: 60 };
+        Self::with(command, |_| Ok(Order::Watch(ask)), asks, ended)
+    }
+
+    fn with(
+        mut command: Command,
+        first: impl FnOnce(&OwnedHandle) -> io::Result<Order>,
+        asks: Asks,
+        ended: Ended,
+    ) -> io::Result<Child> {
+        static COUNT: AtomicU32 = AtomicU32::new(0);
         let begun = Instant::now();
         command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
         let mut child = command.creation_flags(CREATE_NO_WINDOW.0).spawn()?;
@@ -94,9 +115,10 @@ impl Child {
         let line = Arc::new(Line { orders: Mutex::default(), changed: Condvar::new(), process });
         // From here on it ends whatever happens.
         let seen = Arc::new(Seen::default());
+        // Room for hours at 60 a second.
+        seen.last().number = (COUNT.fetch_add(1, Ordering::Relaxed) % 0xFFF + 1) << 20;
         let this = Child { line: line.clone(), seen: seen.clone() };
-        let pipe = give(used.pipe, &line.process)?;
-        line.put(Order::Start { pipe, ask: used.ask }.to_bytes(), false);
+        line.put(first(&line.process)?.to_bytes(), false);
         std::thread::Builder::new().name("camera-to".into()).spawn(move || {
             while let Some(order) = line.next() {
                 if input.write_all(&order).is_err() {
@@ -146,7 +168,7 @@ impl Child {
         // For 0 whatever was there before is old: looked up before it is asked.
         let had = if after == 0 { self.seen.last().number } else { after };
         self.line.put(Order::Peek { again: after == 0 }.to_bytes(), false);
-        let fresh = |last: &Preview| last.number != 0 && last.number != had;
+        let fresh = |last: &Preview| !last.jpeg.is_empty() && last.number != had;
         let waited = self.seen.came.wait_timeout_while(self.seen.last(), NO_NEWS, |last| !fresh(last) && !last.over);
         let last = waited.unwrap_or_else(|p| p.into_inner()).0;
         fresh(&last).then(|| (last.number, last.jpeg.clone()))

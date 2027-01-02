@@ -8,11 +8,14 @@ import app.tether.phone.camera.Encoder
 import app.tether.phone.camera.Eye
 import app.tether.phone.camera.Heat
 import app.tether.phone.camera.Lens
+import app.tether.phone.camera.Shot
 import app.tether.phone.camera.Video
+import app.tether.phone.camera.VideoSize
 import app.tether.phone.link.Answer
 import app.tether.phone.link.CameraInfo
 import app.tether.phone.link.CameraNo
 import app.tether.phone.link.CameraView
+import app.tether.phone.link.PhotoAsk
 import java.nio.ByteBuffer
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
@@ -51,7 +54,19 @@ internal class FakeEye : Eye {
         }
     }
 
+    /** The turn of every photo that was asked for. It is done when the test says so, or with the camera. */
+    val photos = CopyOnWriteArrayList<Int>()
+    private var shot: ((Shot) -> Unit)? = null
+
+    override fun photo(turn: Int, drawn: VideoSize?, done: (Shot) -> Unit) {
+        photos.add(turn)
+        shot = done
+    }
+
+    fun shoot(shot: Shot) = this.shot?.also { this.shot = null }?.invoke(shot)
+
     override fun close() {
+        shoot(Shot(null, "CLOSED"))
         open = false
     }
 
@@ -86,7 +101,8 @@ internal class FakeEncoder(private val surface: Surface) : Encoder {
         running = false
     }
 
-    fun give(key: Boolean, size: Int = 10) = events.picture(key, ByteBuffer.wrap(ByteArray(size) { 7 }), size)
+    fun give(key: Boolean, size: Int = 10, time: Long = 1) =
+        events.picture(key, ByteBuffer.wrap(ByteArray(size) { 7 }), size, time)
 }
 
 internal class FakeBody : CameraBody {
@@ -131,6 +147,13 @@ internal class FakeLine(override val info: CameraInfo = CameraInfo("1", 1280, 72
     @Volatile var asked = 0
     override fun use() = wanted.also { asked++ }
 
+    /** After its "f". */
+    @Volatile var photo: PhotoAsk? = null
+    override fun photo() = photo.also { photo = null }
+
+    /** Number and reason of each photo that there is not. */
+    fun noPhotos() = got.filter { it.kind == 8 }.map { ByteBuffer.wrap(it.data).run { getLong() to get().toInt().toChar() } }
+
     fun kinds() = got.map { it.kind }.filter { it != 4 }
 
     override fun swap(kind: Int, data: ByteArray, size: Int): ByteArray? {
@@ -144,6 +167,13 @@ internal class FakeLine(override val info: CameraInfo = CameraInfo("1", 1280, 72
 
     override fun cut() {
         cuts++
+    }
+
+    /** It is used for another connection. */
+    fun cutsForgotten() {
+        cuts = 0
+        says = ""
+        got.clear()
     }
 
     override fun close() {
@@ -160,6 +190,17 @@ internal class FakeCameraPort : CameraPort {
     override fun open(call: Long): Answer<CameraLine> {
         opened.add(call)
         return if (answers.size > 1) answers.removeAt(0) else answers.first()
+    }
+
+    val photos = CopyOnWriteArrayList<Pair<PhotoAsk, ByteArray>>()
+    /** Holds up the next photo on its way; and whether the PC hears what becomes of it. */
+    @Volatile var photoWaits: CountDownLatch? = null
+    @Volatile var photoArrives = true
+
+    override fun photo(ask: PhotoAsk, jpeg: ByteArray): Boolean {
+        photoWaits?.await()
+        photos.add(ask to jpeg)
+        return photoArrives
     }
 
     val sides = CopyOnWriteArrayList<Boolean>()

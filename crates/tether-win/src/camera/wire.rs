@@ -6,10 +6,11 @@ use std::io::{self, Read};
 use tether_frames::{Ask, Say, Words, HELLO};
 use tether_link::camera::{Packet, MAX_PICTURE};
 
-// Bodies of these kinds go in; the phone's packets are 1 to 5.
-const SAY: u8 = 6;
-const START: u8 = 7;
-const PEEK: u8 = 8;
+// Bodies of these kinds go in. The phone's packets count from 1, and get more with time.
+const SAY: u8 = 100;
+const START: u8 = 101;
+const PEEK: u8 = 102;
+const WATCH: u8 = 103;
 // And these come out: the kind, 4 bytes of length, the body.
 pub const KEY_PLEASE: u8 = b'k';
 /// A JPEG of what the app gets.
@@ -25,6 +26,8 @@ pub enum Order {
         pipe: u64,
         ask: Ask,
     },
+    /// In its place: nobody but the pages is to see the video.
+    Watch(Ask),
     Say(Option<Say>),
     /// A [`PREVIEW`] of each picture for the next second, and of the words that stand there if none was
     /// made of them yet. `again`: also if it was.
@@ -43,6 +46,7 @@ impl Order {
                 (SAY, vec![words, tablet])
             }
             Order::Peek { again } => (PEEK, vec![u8::from(*again)]),
+            Order::Watch(ask) => (WATCH, ask.to_bytes().to_vec()),
             Order::Start { pipe, ask } => (START, [&pipe.to_le_bytes()[..], &ask.to_bytes()].concat()),
         };
         let mut out = (body.len() as u32).to_be_bytes().to_vec();
@@ -64,6 +68,7 @@ impl Order {
             SAY => length == 2,
             START => length == 8 + HELLO,
             PEEK => length == 1,
+            WATCH => length == HELLO,
             _ => length <= MAX_PICTURE,
         };
         if !fits {
@@ -77,6 +82,7 @@ impl Order {
                 Words::from_byte(words).map(|words| Order::Say(Some(Say { words, tablet: tablet == 1 })))
             }
             (PEEK, &[again @ 0..=1]) => Some(Order::Peek { again: again == 1 }),
+            (WATCH, body) => body.try_into().ok().and_then(Ask::from_bytes).map(Order::Watch),
             (START, body) => {
                 let (pipe, ask) = body.split_at(8);
                 let pipe = pipe.try_into().map(u64::from_le_bytes).ok();
@@ -99,6 +105,7 @@ mod tests {
     fn orders_come_over_and_odd_ones_do_not() {
         let all = [
             Order::Start { pipe: 0x1234, ask: Ask { size: Size::P2160, fps: FPS } },
+            Order::Watch(Ask { size: Size::P360, fps: 60 }),
             Order::Say(None),
             Order::Peek { again: true },
             Order::Say(Some(Say { words: Words::Broken, tablet: true })),
@@ -117,6 +124,7 @@ mod tests {
             vec![0, 0, 0, 1, SAY, 1],
             vec![0, 0, 0, 20, START, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
             vec![0, 0, 0, 1, PEEK, 2],
+            vec![0, 0, 0, 1, WATCH, 2],
             vec![0, 0, 0, 1, 9, 1],
             vec![1, 0, 0, 0, 2],
             vec![0, 0],

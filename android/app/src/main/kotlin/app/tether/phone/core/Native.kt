@@ -33,8 +33,9 @@ object Native {
     /**
      * For all that a PC calls a phone for; only for a PC whose state has `downloads` or `camera`. [paused],
      * [downloads] and [camera] are -1 for "not said", and have to be for a PC that does not know of them.
-     * [paused] is 1 or 0, [downloads] the last mark of docs/downloads.md, [camera] the phone's switch, 2 and 3
-     * on a tablet, [cameraSeen] the last call it heard of, and [lenses] what it can send.
+     * [paused] is 1 or 0, [downloads] the last mark of docs/downloads.md, [camera] the phone's switch, and 2 more
+     * on a tablet, 4 if it can take photos, 8 if it can say the time of its pictures and 16 if it can send sound,
+     * [cameraSeen] the last call it heard of, and [lenses] what it can send.
      */
     external fun waitAll(
         handle: Long, secs: Int, seen: Long, paused: Int, downloads: Long, camera: Int, cameraSeen: Long, lenses: String,
@@ -50,6 +51,12 @@ object Native {
 
     /** What the PC wants sent now, after its `u` or `v`. Asks nobody and answers at once. */
     external fun cameraUse(handle: Long): String
+
+    /** Which photo the PC wants, after its `f`: once. Asks nobody and answers at once. */
+    external fun cameraPhoto(handle: Long): String
+
+    /** Sends the [photo] that the PC asked for in [call]. Not on the video's handle; this one is gone after it. */
+    external fun cameraSendPhoto(handle: Long, call: Long, photo: Long, jpeg: ByteArray): String
 
     /** The front camera or the back one, chosen on the phone. Gives the state after that. */
     external fun cameraSide(handle: Long, front: Boolean): String

@@ -13,20 +13,25 @@ use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
 use std::sync::mpsc::{channel, Receiver};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use common::clip;
 use control::{rig_built, wait_until, FakeMachine, Rig};
-use tether_control::camera::{CameraPart, Feed, Host, Place, SetupNo, Times};
+use tether_control::camera::{
+    Asks, CameraPart, Chosen, Ended, Feed, Folder, Heard, Hears, Host, Microphone, Place, Reel, SetupNo, Source, Space,
+    Studio, Times, Wishes, PHONE_LATE, PICTURE_LATE, RATE,
+};
+use tether_control::film::ThisPc;
 use tether_frames::{test_picture, Ask, Offer, Say, Size, Words, FAST, FPS};
 use tether_link::camera::{
-    bitrate, CameraKept, CameraNo, CameraReady, CameraStream, Lens, LensId, LensKind, Packet, SHOWN,
+    bitrate, CameraKept, CameraNo, CameraReady, CameraStream, Can, Lens, LensId, LensKind, Packet, SHOWN,
 };
 use tether_link::Session;
 use tether_win::camera::{
-    draw_words, serve_camera, Address, Child, Listener, Used, Who, ATTR_MOST, ATTR_OWNER, ATTR_PIPE, ATTR_RATE, CLSID,
+    draw_words, serve_camera, Address, Child, Hearing, Listener, Used, Who, ATTR_MOST, ATTR_OWNER, ATTR_PIPE,
+    ATTR_RATE, CLSID,
 };
 use windows::core::{IUnknown, Interface, GUID, HSTRING};
 use windows::Win32::Foundation::FILETIME;
@@ -80,6 +85,100 @@ struct Windows {
     /// Second processes that were started, and that have ended.
     begun: Arc<AtomicU32>,
     over: Arc<AtomicU32>,
+    folder: Arc<Temporary>,
+    sound: Arc<Mutex<Source>>,
+    /// Of the pretend microphone, while it is open.
+    hears: Arc<Mutex<Option<Hears>>>,
+    disk: Arc<Disk>,
+}
+
+/// Nothing gets to it while it stands still.
+#[derive(Default)]
+struct Disk(Mutex<bool>, Condvar);
+
+impl Disk {
+    fn stands(&self, still: bool) {
+        *self.0.lock().unwrap() = still;
+        self.1.notify_all();
+    }
+}
+
+struct File(Arc<Disk>, Box<dyn Reel>);
+
+impl Reel for File {
+    fn add(&mut self, data: &[u8]) -> std::io::Result<()> {
+        drop(self.0 .1.wait_while(self.0 .0.lock().unwrap(), |still| *still).unwrap());
+        self.1.add(data)
+    }
+    fn sync(&mut self) -> std::io::Result<()> {
+        self.1.sync()
+    }
+    fn patch(&mut self, at: u64, data: &[u8]) -> std::io::Result<()> {
+        self.1.patch(at, data)
+    }
+    fn cut(&mut self, length: u64) -> std::io::Result<()> {
+        self.1.cut(length)
+    }
+}
+
+/// This PC, but for its disk.
+struct Shop(Arc<Disk>);
+
+impl Studio for Shop {
+    fn space(&self, folder: &std::path::Path) -> Option<Space> {
+        ThisPc.space(folder)
+    }
+    fn awake(&self, _: Box<dyn Fn() + Send + Sync>) -> Box<dyn std::any::Any> {
+        Box::new(())
+    }
+    fn create(&self, path: &std::path::Path) -> std::io::Result<Box<dyn Reel>> {
+        Ok(Box::new(File(self.0.clone(), ThisPc.create(path)?)))
+    }
+}
+
+struct Listens(Arc<Mutex<Option<Hears>>>);
+
+impl Microphone for Listens {
+    fn shift(&self, _: i64) {}
+}
+
+impl Drop for Listens {
+    fn drop(&mut self) {
+        *self.0.lock().unwrap() = None;
+    }
+}
+
+/// For recordings.
+struct Temporary(tempfile::TempDir);
+
+impl Default for Temporary {
+    fn default() -> Self {
+        Self(tempfile::tempdir().unwrap())
+    }
+}
+
+impl Temporary {
+    fn path(&self) -> &std::path::Path {
+        self.0.path()
+    }
+}
+
+fn second_process() -> std::io::Result<Command> {
+    let mut command = Command::new(std::env::current_exe()?);
+    command.args(["--exact", "the_second_process", "--nocapture", "--quiet"]).env(ROLE, "1");
+    Ok(command)
+}
+
+impl Windows {
+    /// One more second process, until `ended` is called.
+    fn counts(&self, ended: Ended) -> Ended {
+        self.begun.fetch_add(1, SeqCst);
+        let over = self.over.clone();
+        Box::new(move |well, lived| {
+            over.fetch_add(1, SeqCst);
+            ended(well, lived);
+        })
+    }
 }
 
 struct Pipe(Listener, Arc<Mutex<Option<u32>>>);
@@ -106,16 +205,8 @@ impl Place for Windows {
         let (host, count) = (Arc::downgrade(host), self.clone());
         let used = move |used: Used| {
             let Some(host) = host.upgrade() else { return };
-            let over = count.over.clone();
             host.used(used.ask, |asks, ended| {
-                let mut command = Command::new(std::env::current_exe()?);
-                command.args(["--exact", "the_second_process", "--nocapture", "--quiet"]).env(ROLE, "1");
-                count.begun.fetch_add(1, SeqCst);
-                let ended = Box::new(move |well, lived| {
-                    over.fetch_add(1, SeqCst);
-                    ended(well, lived);
-                });
-                Child::start(command, used, asks, ended).map(Second)
+                Child::start(second_process()?, used, asks, count.counts(ended)).map(Second)
             });
         };
         let (listener, address) = Listener::start(Who::Me, Box::new(used)).map_err(|e| e.to_string())?;
@@ -130,6 +221,23 @@ impl Place for Windows {
     }
     fn keep(&self, _kept: &CameraKept) {}
     fn changed(&self) {}
+    fn watch(&self, asks: Asks, ended: Ended) -> std::io::Result<Arc<dyn Feed>> {
+        Ok(Arc::new(Second(Child::watch(second_process()?, asks, self.counts(ended))?)))
+    }
+    fn wishes(&self) -> Wishes {
+        let usual = self.folder.path().join("Tether");
+        Wishes { videos: Folder { chosen: None, usual }, sound: *self.sound.lock().unwrap(), ..Wishes::default() }
+    }
+    fn studio(&self) -> Arc<dyn Studio> {
+        Arc::new(Shop(self.disk.clone()))
+    }
+    fn microphone(&self, hears: Hears) -> Box<dyn Microphone> {
+        *self.hears.lock().unwrap() = Some(hears);
+        Box::new(Listens(self.hears.clone()))
+    }
+    fn chosen_microphone(&self) -> Chosen {
+        Chosen::default()
+    }
 }
 
 struct Pc {
@@ -188,7 +296,8 @@ fn ready() -> CameraReady {
         sizes: vec![720],
         rates: Vec::new(),
     };
-    CameraReady { on: true, seen: 0, tablet: false, lenses: vec![lens] }
+    let can = Can { times: true, sound: true, ..Can::default() };
+    CameraReady { on: true, lenses: vec![lens], can, ..CameraReady::default() }
 }
 
 fn called(session: &mut Session, seen: u64) -> u64 {
@@ -327,6 +436,269 @@ fn which(size: Size, picture: &[u8], most: u32) -> Option<u32> {
     };
     let best = (0..most).min_by(|a, b| far(*a).total_cmp(&far(*b)))?;
     (far(best) < 4.0).then_some(best)
+}
+
+// ---- Turned on by hand
+
+/// How it is to be turned, and each picture with its time.
+type Film = (u32, Vec<(Duration, Vec<u8>)>);
+
+/// A film as Windows' own player reads it.
+fn film(path: &std::path::Path) -> windows::core::Result<Film> {
+    // SAFETY: plain calls of Media Foundation, in the order Microsoft gives.
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        MFStartup(MF_VERSION, MFSTARTUP_FULL)?;
+        let reader = MFCreateSourceReaderFromURL(&HSTRING::from(path), None)?;
+        let stream = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
+        let turn = reader.GetNativeMediaType(stream, 0)?.GetUINT32(&MF_MT_VIDEO_ROTATION).unwrap_or(0);
+        let wanted = MFCreateMediaType()?;
+        wanted.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
+        wanted.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_NV12)?;
+        reader.SetCurrentMediaType(stream, None, &wanted)?;
+        let mut all = Vec::new();
+        loop {
+            let (mut flags, mut time, mut sample) = (0, 0, None);
+            reader.ReadSample(stream, 0, None, Some(&mut flags), Some(&mut time), Some(&mut sample))?;
+            if let Some(sample) = sample {
+                let buffer = sample.ConvertToContiguousBuffer()?;
+                let (mut from, mut length) = (std::ptr::null_mut(), 0);
+                buffer.Lock(&mut from, None, Some(&mut length))?;
+                let picture = std::slice::from_raw_parts(from, length as usize).to_vec();
+                buffer.Unlock()?;
+                all.push((Duration::from_nanos(time as u64 * 100), picture));
+            }
+            if flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 != 0 {
+                return Ok((turn, all));
+            }
+        }
+    }
+}
+
+/// When its sound becomes loud, as Windows' own player hears it. `None`: it has no sound.
+fn beep(path: &std::path::Path) -> Option<Duration> {
+    // SAFETY: as for the pictures.
+    let read = || unsafe {
+        let reader = MFCreateSourceReaderFromURL(&HSTRING::from(path), None)?;
+        let stream = MF_SOURCE_READER_FIRST_AUDIO_STREAM.0 as u32;
+        let wanted = MFCreateMediaType()?;
+        wanted.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio)?;
+        wanted.SetGUID(&MF_MT_SUBTYPE, &MFAudioFormat_PCM)?;
+        wanted.SetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE, 16)?;
+        reader.SetCurrentMediaType(stream, None, &wanted)?;
+        loop {
+            let (mut flags, mut time, mut sample) = (0, 0, None);
+            reader.ReadSample(stream, 0, None, Some(&mut flags), Some(&mut time), Some(&mut sample))?;
+            if let Some(sample) = sample {
+                let buffer = sample.ConvertToContiguousBuffer()?;
+                let (mut from, mut length) = (std::ptr::null_mut(), 0);
+                buffer.Lock(&mut from, None, Some(&mut length))?;
+                let samples = std::slice::from_raw_parts(from.cast::<i16>(), length as usize / 2);
+                let loud = samples.iter().position(|s| s.unsigned_abs() > 4000);
+                buffer.Unlock()?;
+                if let Some(at) = loud {
+                    let time = Duration::from_nanos(time as u64 * 100);
+                    return Ok(time + Duration::from_secs(1) * at as u32 / RATE as u32);
+                }
+            }
+            assert!(flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 == 0, "nothing is to be heard");
+        }
+    };
+    let read: windows::core::Result<Duration> = read();
+    read.ok()
+}
+
+/// Where the boxes of a file end.
+fn boxes(file: &[u8]) -> Vec<(usize, [u8; 4])> {
+    let (mut at, mut ends) = (0, Vec::new());
+    while let Some(head) = file.get(at..at + 8) {
+        at += u32::from_be_bytes(head[..4].try_into().unwrap()) as usize;
+        ends.push((at, head[4..].try_into().unwrap()));
+    }
+    ends
+}
+
+/// No app has the camera open. Words are all there is to see, but the way is the whole one.
+#[test]
+fn by_hand_the_pages_see_it_and_nothing_stays_when_they_do_not_look() {
+    let mut pc = Pc::new();
+    let mut waits = pc.phone();
+    pc.host.by_hand(true).unwrap();
+    let call = called(&mut waits, 0);
+    let _stream = pc.rig.connect().camera(call).unwrap().unwrap();
+    assert_eq!(pc.seconds(), 0, "nobody looks");
+    let (mut number, jpeg) = pc.host.preview(0).expect("no preview");
+    assert!(jpeg.starts_with(&[0xFF, 0xD8]));
+    // The words may come twice at the beginning.
+    if let Some((again, same)) = pc.host.preview(number) {
+        assert!(same == jpeg);
+        number = again;
+    }
+    assert!(pc.host.preview(number).is_none());
+    assert_eq!(pc.seconds(), 1);
+    wait_until(|| pc.seconds() == 0);
+    assert!(pc.host.room.using() && pc.host.preview(number).is_some());
+    pc.host.by_hand(false).unwrap();
+    assert!(pc.host.preview(0).is_none());
+    assert_eq!(called(&mut waits, call), 0, "the phone hears of it");
+}
+
+#[test]
+#[ignore = "decodes video: only when the PC is free"]
+fn what_is_recorded_plays_in_windows() {
+    let mut pc = Pc::new();
+    let mut waits = pc.phone();
+    pc.host.record(true).unwrap();
+    let call = called(&mut waits, 0);
+    let mut stream = pc.rig.connect().camera(call).unwrap().unwrap();
+    stream.swap(&Packet::Look { turn: 1, front: false, warm: 0 }).unwrap();
+    // Two films after each other, as if the phone had been asked for a picture that stands on its own.
+    const HALF: u32 = 50;
+    let video = [0, HALF].map(|from| clip(SIZE, 8_000_000, (from..from + HALF).map(|n| test_picture(SIZE, n))));
+    let start = Instant::now();
+    for (i, data) in video.iter().flatten().enumerate() {
+        // By the phone's clock they are even, whenever they come.
+        stream.swap(&Packet::Time(7_000_000 + i as u64 * 33_333)).unwrap();
+        stream.swap(&Packet::Picture { key: (i as u32).is_multiple_of(HALF), data: data.clone() }).unwrap();
+        std::thread::sleep((Duration::from_secs(1) * (i as u32 + 1) / 30).saturating_sub(start.elapsed()));
+    }
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(pc.seconds(), 0, "nothing is decoded for it");
+    let folder = pc.windows.folder.path().join("Tether");
+    let part = std::fs::read_dir(&folder).unwrap().next().unwrap().unwrap().path();
+    let grew = std::fs::read(part).unwrap();
+    pc.host.record(false).unwrap();
+
+    let whole = pc.host.path(1).unwrap();
+    let (turn, pictures) = film(&whole).unwrap();
+    assert_eq!((turn, pictures.len() as u32), (90, 2 * HALF));
+    for (i, (time, picture)) in (0..).zip(&pictures) {
+        let apart = common::apart(picture, &test_picture(SIZE, i), SIZE);
+        assert!(apart < 4.0, "{i}: {apart}");
+        let due = Duration::from_secs(1) * i / 30;
+        assert!(time.abs_diff(due) < Duration::from_millis(1), "{i}: {time:?}");
+    }
+
+    // The power failed: at the end of each box, and in the middle of the next one. Without Tether having
+    // looked at it, it plays as far as it is whole.
+    let ends = boxes(&grew);
+    let cut = folder.join("cut.mp4");
+    let mut last = 0;
+    for (i, (end, name)) in ends.iter().enumerate().skip(4) {
+        for end in [*end, ends.get(i + 1).map_or(*end, |(next, _)| (end + next) / 2)] {
+            std::fs::write(&cut, &grew[..end]).unwrap();
+            let played = film(&cut).map(|(_, pictures)| pictures.len());
+            println!("cut at {end}, after {}: {played:?}", String::from_utf8_lossy(name));
+            let many = played.unwrap();
+            assert!(many >= last && many > 0);
+            last = many;
+        }
+    }
+    assert!(last as u32 >= 2 * HALF - 30, "{last}");
+}
+
+/// Something flashes and beeps at the same moment, before the phone and in the room of the PC.
+#[test]
+#[ignore = "decodes video: only when the PC is free"]
+fn a_beep_and_a_flash_come_together() {
+    const MANY: u32 = 90;
+    const FLASH: u32 = 45;
+    const TICK: Duration = Duration::from_millis(10);
+    let grey = |light: u8| {
+        let mut picture = vec![128; SIZE.width() * SIZE.height() * 3 / 2];
+        picture[..SIZE.width() * SIZE.height()].fill(light);
+        picture
+    };
+    let video = clip(SIZE, 4_000_000, (0..MANY).map(|n| grey(if (FLASH..FLASH + 3).contains(&n) { 235 } else { 16 })));
+    let taken = |n: u32| Duration::from_secs(1) * n / 30;
+    let way = Duration::from_micros(PICTURE_LATE as u64);
+    for source in [Source::Phone, Source::Pc, Source::None] {
+        let mut pc = Pc::new();
+        *pc.windows.sound.lock().unwrap() = source;
+        let mut waits = pc.phone();
+        pc.host.record(true).unwrap();
+        let call = called(&mut waits, 0);
+        let mut stream = pc.rig.connect().camera(call).unwrap().unwrap();
+        assert_eq!(stream.info().sound, source == Source::Phone);
+        // The same encoder for both. The phone's is late, and its clock another one.
+        let mut hearing = Hearing::new().unwrap();
+        let begun = Instant::now() + Duration::from_millis(50);
+        let by_phone = |at: Duration| 7_000_000 + at.as_micros() as u64;
+        let late = Duration::from_micros(PHONE_LATE as u64 * 1_000_000 / RATE);
+        let mut next = 0;
+        for tick in 0.. {
+            let now = TICK * tick;
+            std::thread::sleep((begun + now).saturating_duration_since(Instant::now()));
+            // Sound is here after 50 ms, pictures not before twice that.
+            if let Some(heard) = now.checked_sub(Duration::from_millis(50)) {
+                let first = heard.as_micros() as u64 * RATE / 1_000_000;
+                let beeps = (taken(FLASH)..taken(FLASH + 3)).contains(&heard);
+                let tone = |i: u64| if beeps { ((i as f64 * 0.13).sin() * 12_000.0) as i16 } else { 0 };
+                let samples: Vec<i16> = (first..first + RATE / 100).map(tone).collect();
+                for sound in hearing.hears(&samples, begun + heard, 0).unwrap() {
+                    if let Some(hears) = &*pc.windows.hears.lock().unwrap() {
+                        hears(Ok(Heard { at: sound.at, shifted: 0, data: sound.data.clone() }));
+                    }
+                    let time = by_phone(sound.at - begun + late);
+                    stream.swap(&Packet::Sound { time, data: sound.data }).unwrap();
+                }
+            }
+            // Wi-Fi: some are later.
+            if now >= taken(next) + way + Duration::from_millis(u64::from(next % 4) * 8) {
+                stream.swap(&Packet::Time(by_phone(taken(next)))).unwrap();
+                stream.swap(&Packet::Picture { key: next == 0, data: video[next as usize].clone() }).unwrap();
+                next += 1;
+            }
+            if next == MANY {
+                break;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(200));
+        let folder = pc.windows.folder.path().join("Tether");
+        let part = std::fs::read_dir(&folder).unwrap().next().unwrap().unwrap().path();
+        let grew = std::fs::read(part).unwrap();
+        pc.host.record(false).unwrap();
+        assert!(pc.windows.hears.lock().unwrap().is_none());
+
+        // The whole one, and one that was cut off when the power failed.
+        let cut = folder.join("cut.mp4");
+        std::fs::write(&cut, &grew).unwrap();
+        for path in [pc.host.path(1).unwrap(), cut] {
+            let (_, pictures) = film(&path).unwrap();
+            let flash = pictures.iter().find(|(_, picture)| picture[SIZE.width() * 300] > 120).expect("no flash").0;
+            let beep = beep(&path);
+            println!("{source:?}: {} pictures, the flash at {flash:?}, the beep at {beep:?}", pictures.len());
+            assert!(flash.abs_diff(taken(FLASH)) < Duration::from_millis(1));
+            assert_eq!(beep.is_some(), source != Source::None);
+            assert!(beep.is_none_or(|beep| beep.abs_diff(flash) < Duration::from_millis(40)));
+        }
+    }
+}
+
+#[test]
+#[ignore = "decodes video: only when the PC is free"]
+fn a_call_goes_on_beside_a_disk_that_stands_still() {
+    let mut pc = Pc::new();
+    let clip = video(SIZE, 90);
+    let mut phone = pc.phone();
+    let app = pc.app();
+    app.says(Words::Starting);
+    let call = called(&mut phone, 0);
+    let mut stream = pc.rig.connect().camera(call).unwrap().unwrap();
+    pc.windows.disk.stands(true);
+    pc.host.record(true).unwrap();
+    let sending = std::thread::spawn(move || (play(&mut stream, &clip, FPS), stream));
+    let (mut late, _stream) = lateness(&app, sending, 90);
+    late.sort_by_key(|(_, late)| *late);
+    println!("nine of ten within {:?}", late[late.len() * 9 / 10].1);
+    assert!(late.len() > 75 && late[late.len() * 9 / 10].1 < Duration::from_millis(200), "{}", late.len());
+    // Nothing of it was written. Now it goes again, and all of it is there.
+    let part = std::fs::read_dir(pc.windows.folder.path().join("Tether")).unwrap().next().unwrap().unwrap();
+    assert_eq!(part.metadata().unwrap().len(), 0);
+    pc.windows.disk.stands(false);
+    pc.host.record(false).unwrap();
+    let many = film(&pc.host.path(1).unwrap()).unwrap().1.len();
+    assert!(many > 75, "{many}");
 }
 
 // ---- Without video

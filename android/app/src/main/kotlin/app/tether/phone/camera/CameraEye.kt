@@ -9,9 +9,13 @@ import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
+import android.hardware.camera2.CaptureFailure
 import android.hardware.camera2.CaptureRequest
+import android.hardware.camera2.CaptureResult
+import android.hardware.camera2.TotalCaptureResult
 import android.hardware.camera2.params.OutputConfiguration
 import android.hardware.camera2.params.SessionConfiguration
+import android.media.ImageReader
 import android.media.MediaCodec
 import android.os.Build
 import android.os.Handler
@@ -37,6 +41,13 @@ interface Eye {
 
     /** Another part of the picture from now on, while it runs or is still opening. */
     fun look(view: CameraView)
+
+    /**
+     * A photo of the part that is seen now, and after it the video goes on as before. [turn]: quarter turns to the
+     * right that make it upright. [done] comes once, at the latest with [close]. Until the camera is open it waits.
+     * [drawn]: the camera draws this size now, for Tether to cut from.
+     */
+    fun photo(turn: Int, drawn: VideoSize? = null, done: (Shot) -> Unit)
     fun close()
     fun watch(on: Boolean)
 }
@@ -50,7 +61,41 @@ fun bestRange(ranges: List<Range<Int>>, fps: Int, steady: Boolean): Range<Int>? 
         ?: ranges.filter { it.upper == fps }.minByOrNull { it.lower }
         ?: ranges.minWithOrNull(compareBy({ abs(it.upper - fps) }, { it.lower }))
 
-class CameraEye(context: Context, private val handler: Handler, private val events: Eye.Events) : SwitchEye {
+/** What the camera draws on besides the video, for a photo. */
+class Sheet(val surface: Surface, val close: () -> Unit)
+
+/** What only a real camera answers as it will: apart, so that the tests can answer otherwise. */
+open class CameraDoors {
+    open fun session(camera: CameraDevice, asked: SessionConfiguration) = camera.createCaptureSession(asked)
+
+    /** Android's word on whether it would work. Many cameras have none, which is an exception. */
+    open fun promises(camera: CameraDevice, asked: SessionConfiguration) = camera.isSessionConfigurationSupported(asked)
+
+    open fun jpeg(size: VideoSize, handler: Handler, got: (ByteArray) -> Unit): Sheet {
+        val reader = ImageReader.newInstance(size.width, size.height, ImageFormat.JPEG, 1)
+        reader.setOnImageAvailableListener({
+            // Closed in the meantime.
+            runCatching { reader.acquireNextImage() }.getOrNull()?.use { image ->
+                got(image.planes[0].buffer.let { from -> ByteArray(from.remaining()).also(from::get) })
+            }
+        }, handler)
+        return Sheet(reader.surface, reader::close)
+    }
+
+    /** Nobody looks at it. It has to be taken away all the same, or the camera waits for room. */
+    open fun unseen(size: VideoSize, handler: Handler): Sheet {
+        val reader = ImageReader.newInstance(size.width, size.height, ImageFormat.YUV_420_888, 2)
+        reader.setOnImageAvailableListener({ runCatching { reader.acquireLatestImage()?.close() } }, handler)
+        return Sheet(reader.surface, reader::close)
+    }
+}
+
+class CameraEye(
+    context: Context,
+    private val handler: Handler,
+    private val events: Eye.Events,
+    private val doors: CameraDoors = CameraDoors(),
+) : SwitchEye {
     private val manager = context.getSystemService(CameraManager::class.java)
     /** Counts up with every [open] and [close]: news of an earlier camera is thrown away. */
     private var turn = 0
@@ -67,12 +112,19 @@ class CameraEye(context: Context, private val handler: Handler, private val even
     /** Counts the sessions: only the last one that was asked for has a say. */
     private var round = 0
     private var switched: (() -> Unit)? = null
+    private var video: Video? = null
+    /** What the camera draws on for the video. */
+    private var target: Surface? = null
+    private var taking: Taking? = null
+    /** Of photos that are done: the camera may still draw on them. */
+    private val old = ArrayList<Sheet>()
 
     // Asked for before the service that holds the camera is started.
     @SuppressLint("MissingPermission")
     override fun open(lens: Lens, video: Video, view: CameraView, target: Surface) {
         close()
         this.lens = lens
+        this.video = video
         this.view = view
         val mine = turn
         try {
@@ -87,12 +139,15 @@ class CameraEye(context: Context, private val handler: Handler, private val even
 
                 override fun onDisconnected(camera: CameraDevice) {
                     camera.close()
-                    if (mine == turn) events.taken()
+                    if (mine != turn) return
+                    endPhoto()
+                    events.taken()
                 }
 
                 override fun onError(camera: CameraDevice, error: Int) {
                     camera.close()
                     if (mine != turn) return
+                    endPhoto()
                     when (error) {
                         ERROR_CAMERA_IN_USE, ERROR_MAX_CAMERAS_IN_USE -> events.taken()
                         ERROR_CAMERA_DISABLED -> events.failed("ERROR_CAMERA_DISABLED")
@@ -113,20 +168,11 @@ class CameraEye(context: Context, private val handler: Handler, private val even
     }
 
     private fun start(camera: CameraDevice, lens: Lens, video: Video, target: Surface, mine: Int) {
-        val output = OutputConfiguration(target)
-        lens.behind?.let(output::setPhysicalCameraId)
-        // Writing held up to the front camera is to be read by the others.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            output.mirrorMode = OutputConfiguration.MIRROR_MODE_NONE
-        }
+        this.target = target
         val facts = manager.getCameraCharacteristics(lens.camera)
         sensor = manager.getCameraCharacteristics(lens.behind ?: lens.camera)
             .get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
-        val asked = if (lens.behind != null && lens.most > ZOOM_UNIT) {
-            camera.createCaptureRequest(CameraDevice.TEMPLATE_RECORD, setOf(lens.behind))
-        } else {
-            camera.createCaptureRequest(CameraDevice.TEMPLATE_RECORD)
-        }
+        val asked = ask(camera, lens, CameraDevice.TEMPLATE_RECORD)
         asked.apply {
             addTarget(target)
             facts.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
@@ -146,17 +192,35 @@ class CameraEye(context: Context, private val handler: Handler, private val even
                 session = made
                 switched?.also { switched = null }?.invoke()
                 trying(mine, ::ask)
+                val photo = taking
+                if (photo?.shot != null) endPhoto()
+                else if (photo != null && session === made) step(photo) { prepare(photo) }
+                clear()
             }
 
             override fun onConfigureFailed(made: CameraCaptureSession) {
-                if (mine == turn && now == round) events.failed(SESSION_REFUSED)
+                if (mine != turn || now != round) return
+                endPhoto()
+                events.failed(SESSION_REFUSED)
             }
         }
-        camera.createCaptureSession(
-            SessionConfiguration(SessionConfiguration.SESSION_REGULAR, listOf(output), handler::post, told)
+        doors.session(
+            camera,
+            SessionConfiguration(SessionConfiguration.SESSION_REGULAR, listOf(output(lens, target)), handler::post, told)
                 .apply { sessionParameters = asked.build() },
         )
     }
+
+    private fun output(lens: Lens, surface: Surface) = OutputConfiguration(surface).apply {
+        // A photo too: without this it would be of another lens.
+        lens.behind?.let(::setPhysicalCameraId)
+        // Writing held up to the front camera is to be read by the others.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) mirrorMode = OutputConfiguration.MIRROR_MODE_NONE
+    }
+
+    private fun ask(camera: CameraDevice, lens: Lens, template: Int): CaptureRequest.Builder =
+        if (lens.behind != null && lens.most > ZOOM_UNIT) camera.createCaptureRequest(template, setOf(lens.behind))
+        else camera.createCaptureRequest(template)
 
     /**
      * One lens is zoomed by cutting its picture: the ratio of zoom could bring another lens, and is for the
@@ -189,6 +253,7 @@ class CameraEye(context: Context, private val handler: Handler, private val even
     /** Android ends the session before, and with it the drawing on its surface, before the new one is ready. */
     override fun switch(target: Surface, view: CameraView, done: () -> Unit) {
         val again = again ?: return
+        endPhoto()
         this.view = view
         session = null
         switched = done
@@ -204,9 +269,13 @@ class CameraEye(context: Context, private val handler: Handler, private val even
         try {
             what()
         } catch (e: CameraAccessException) {
-            if (mine == turn) refused(e)
+            if (mine != turn) return
+            endPhoto()
+            refused(e)
         } catch (e: RuntimeException) {
-            if (mine == turn) events.failed(e.javaClass.simpleName)
+            if (mine != turn) return
+            endPhoto()
+            events.failed(e.javaClass.simpleName)
         }
     }
 
@@ -217,7 +286,176 @@ class CameraEye(context: Context, private val handler: Handler, private val even
         else -> events.failed("CAMERA_ERROR")
     }
 
+    /** A photo from when it is asked for until the camera draws for the video again. */
+    private inner class Taking(val turn: Int, val drawn: VideoSize?, val done: (Shot) -> Unit) {
+        val ways = ArrayDeque<PhotoWay>()
+        /** `null`: the camera is not open yet, and nothing of it has begun. */
+        var way: PhotoWay? = null
+        var photo: Sheet? = null
+        var small: Sheet? = null
+        /** It is over, and the video is on its way back. */
+        var shot: Shot? = null
+        /** Takes it now, settled or not. Once for each way. */
+        var shoot: Runnable? = null
+        val late = Runnable { late(this) }
+    }
+
+    override fun photo(turn: Int, drawn: VideoSize?, done: (Shot) -> Unit) {
+        if (lens == null || taking != null) return done(Shot(null, "NO_CAMERA"))
+        val mine = Taking(turn, drawn, done)
+        taking = mine
+        handler.postDelayed(mine.late, PHOTO_MS)
+        if (session != null) step(mine) { prepare(mine) }
+    }
+
+    /** What goes wrong here is the end of this way of taking it, not of the camera. */
+    private fun step(mine: Taking, what: () -> Unit) {
+        if (taking !== mine || mine.shot != null) return
+        try {
+            what()
+        } catch (e: CameraAccessException) {
+            back(mine, Shot(null, "CAMERA_ACCESS_${e.reason}"))
+        } catch (e: RuntimeException) {
+            otherWay(mine, e.javaClass.simpleName)
+        }
+    }
+
+    private fun prepare(mine: Taking) {
+        val (lens, video) = (lens ?: return) to (video ?: return)
+        val map = manager.getCameraCharacteristics(lens.behind ?: lens.camera)
+            .get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+        fun sizes(format: Int) = map?.getOutputSizes(format).orEmpty().map { VideoSize(it.width, it.height) }
+        // The largest may be among those that are too slow for a row of them.
+        val large = map?.getHighResolutionOutputSizes(ImageFormat.JPEG).orEmpty().map { VideoSize(it.width, it.height) }
+        val size = photoSize(sizes(ImageFormat.JPEG) + large) ?: return back(mine, Shot(null, "NO_PHOTO_SIZE"))
+        mine.photo = doors.jpeg(size, handler) { step(mine) { back(mine, Shot(it, "${mine.way?.word} $size")) } }
+        mine.small = smallSize(sizes(ImageFormat.YUV_420_888))?.let { doors.unseen(it, handler) }
+        mine.ways += photoWays(mine.drawn ?: video.size, video.fps, mine.drawn != null, lens.behind != null) { beside(mine) }
+        begin(mine)
+    }
+
+    /** What Android says of video and photo together. Many say nothing. */
+    private fun beside(mine: Taking): Boolean = runCatching {
+        val outputs = listOfNotNull(target, mine.photo?.surface).map { output(lens!!, it) }
+        val none = object : CameraCaptureSession.StateCallback() {
+            override fun onConfigured(made: CameraCaptureSession) = Unit
+            override fun onConfigureFailed(made: CameraCaptureSession) = Unit
+        }
+        val asked = SessionConfiguration(SessionConfiguration.SESSION_REGULAR, outputs, handler::post, none)
+        request?.let { asked.sessionParameters = it.build() }
+        doors.promises(device!!, asked)
+    }.getOrDefault(false)
+
+    private fun otherWay(mine: Taking, error: String) {
+        mine.shoot?.let(handler::removeCallbacks)
+        if (mine.ways.isEmpty()) back(mine, Shot(null, "${mine.way?.word} $error")) else step(mine) { begin(mine) }
+    }
+
+    private fun begin(mine: Taking) {
+        val (camera, lens) = (device ?: return) to (lens ?: return)
+        val way = mine.ways.removeFirst()
+        mine.way = way
+        val photo = mine.photo?.surface ?: return
+        val shown = if (way == PhotoWay.Beside) target else mine.small?.surface
+        val asked = if (way == PhotoWay.Beside) request else ask(camera, lens, CameraDevice.TEMPLATE_PREVIEW).also {
+            shown?.let(it::addTarget)
+            focus(it, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
+            aim(it)
+        }
+        if (asked == null || shown == null) return otherWay(mine, "NO_SMALL_SIZE")
+        session = null
+        val now = ++round
+        val told = object : CameraCaptureSession.StateCallback() {
+            override fun onConfigured(made: CameraCaptureSession) {
+                if (now == round) step(mine) { settle(mine, made, asked, photo) }
+            }
+
+            override fun onConfigureFailed(made: CameraCaptureSession) {
+                if (now == round) step(mine) { otherWay(mine, SESSION_REFUSED) }
+            }
+        }
+        doors.session(
+            camera,
+            SessionConfiguration(
+                SessionConfiguration.SESSION_REGULAR, listOf(output(lens, shown), output(lens, photo)), handler::post, told,
+            ).apply { sessionParameters = asked.build() },
+        )
+    }
+
+    private fun focus(request: CaptureRequest.Builder, mode: Int) {
+        val can = manager.getCameraCharacteristics((lens ?: return).camera)
+            .get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES) ?: return
+        if (mode in can) request.set(CaptureRequest.CONTROL_AF_MODE, mode)
+    }
+
+    /** A new session looks for light and focus anew, for a moment. */
+    private fun settle(mine: Taking, made: CameraCaptureSession, asked: CaptureRequest.Builder, photo: Surface) {
+        var seen = 0
+        val shoot = object : Runnable {
+            override fun run() {
+                if (mine.shoot !== this) return
+                mine.shoot = null
+                step(mine) { shoot(mine, made, asked, photo) }
+            }
+        }
+        mine.shoot = shoot
+        handler.postDelayed(shoot, LIGHT_MS)
+        made.setRepeatingRequest(asked.build(), object : CameraCaptureSession.CaptureCallback() {
+            override fun onCaptureCompleted(of: CameraCaptureSession, request: CaptureRequest, now: TotalCaptureResult) {
+                // The first ones may still say nothing.
+                if (mine.shoot !== shoot || ++seen < 3) return
+                if (!isSettled(now.get(CaptureResult.CONTROL_AE_STATE), now.get(CaptureResult.CONTROL_AF_STATE))) return
+                handler.removeCallbacks(shoot)
+                shoot.run()
+            }
+        }, handler)
+    }
+
+    private fun shoot(mine: Taking, made: CameraCaptureSession, asked: CaptureRequest.Builder, photo: Surface) {
+        val still = ask(device ?: return, lens ?: return, CameraDevice.TEMPLATE_STILL_CAPTURE)
+        still.addTarget(photo)
+        // The same as before, or the lens would begin to look for its focus again.
+        asked.get(CaptureRequest.CONTROL_AF_MODE)?.let { still.set(CaptureRequest.CONTROL_AF_MODE, it) }
+        still.set(CaptureRequest.JPEG_ORIENTATION, mine.turn * 90)
+        still.set(CaptureRequest.JPEG_QUALITY, PHOTO_QUALITY.toByte())
+        aim(still)
+        made.capture(still.build(), object : CameraCaptureSession.CaptureCallback() {
+            override fun onCaptureFailed(of: CameraCaptureSession, request: CaptureRequest, failure: CaptureFailure) {
+                step(mine) { otherWay(mine, "CAPTURE_FAILED") }
+            }
+        }, handler)
+    }
+
+    /** The session for the video again, whatever became of the photo. */
+    private fun back(mine: Taking, shot: Shot) {
+        mine.shot = shot
+        mine.shoot?.let(handler::removeCallbacks)
+        handler.removeCallbacks(mine.late)
+        // Nothing was changed yet.
+        if (mine.way == null) return endPhoto()
+        handler.postDelayed(mine.late, BACK_MS)
+        session = null
+        trying(turn) { again?.invoke(target ?: return@trying) }
+    }
+
+    private fun late(mine: Taking) {
+        if (taking !== mine) return
+        if (mine.shot == null) return back(mine, Shot(null, "${mine.way?.word ?: "camera"} LATE"))
+        endPhoto()
+        events.failed("NO_SESSION")
+    }
+
+    private fun endPhoto() {
+        val mine = taking ?: return
+        taking = null
+        handler.removeCallbacks(mine.late)
+        mine.shoot?.let(handler::removeCallbacks)
+        old += listOfNotNull(mine.photo, mine.small)
+        mine.done(mine.shot ?: Shot(null, "CLOSED"))
+    }
+
     override fun close() {
+        endPhoto()
         turn++
         runCatching { session?.close() }
         session = null
@@ -225,8 +463,16 @@ class CameraEye(context: Context, private val handler: Handler, private val even
         again = null
         switched = null
         lens = null
+        video = null
+        target = null
         runCatching { device?.close() }
         device = null
+        clear()
+    }
+
+    private fun clear() {
+        old.forEach { it.close() }
+        old.clear()
     }
 
     private var watching: CameraManager.AvailabilityCallback? = null
@@ -262,6 +508,11 @@ class CameraEye(context: Context, private val handler: Handler, private val even
 
     private companion object {
         const val SETTLED_MS = 1_000L
+        /** A photo has to be there after this, with all ways tried; then the video has to be back. */
+        const val PHOTO_MS = 6_000L
+        const val BACK_MS = 3_000L
+        /** The most that is waited for exposure and focus. */
+        const val LIGHT_MS = 1_000L
     }
 }
 

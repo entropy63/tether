@@ -1,6 +1,9 @@
 package app.tether.phone
 
+import android.Manifest
+import android.content.pm.PackageManager
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -15,6 +18,7 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
 import app.tether.phone.data.CameraLocked
 import app.tether.phone.link.LinkUi
 import app.tether.phone.link.PcState
@@ -26,9 +30,11 @@ import app.tether.phone.ui.home.HomeScreen
 import app.tether.phone.ui.home.homeUi
 import app.tether.phone.ui.settings.CameraActions
 import app.tether.phone.ui.settings.CameraMissing
+import app.tether.phone.ui.settings.CameraSettings
 import app.tether.phone.ui.settings.CameraTile
 import app.tether.phone.ui.settings.CameraUi
 import app.tether.phone.ui.settings.cameraMissing
+import app.tether.phone.ui.settings.rememberCameraSettings
 import app.tether.phone.ui.theme.DarkColors
 import app.tether.phone.ui.theme.TetherTheme
 import org.junit.Assert.assertEquals
@@ -37,6 +43,8 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 /** The group "PC camera" in Settings, and its line on Home. */
@@ -54,6 +62,7 @@ class CameraTileTest {
                 CameraActions(
                     on = { done.add("on $it") }, front = { done.add("front $it") }, locked = { done.add(it) },
                     light = { done.add("light $it") }, vibrate = { done.add("vibrate $it") }, choose = { done.add("this one") },
+                    sound = { done.add("sound $it") }, openSettings = { done.add("settings") },
                 ),
             )
         }
@@ -85,6 +94,57 @@ class CameraTileTest {
         compose.onNodeWithText("Back").assertHeightIsAtLeast(48.dp).performClick()
         compose.onNodeWithText("Ask first").assertHeightIsAtLeast(48.dp).performClick()
         assertEquals(listOf("light true", "vibrate true", "front false", CameraLocked.Ask), done)
+    }
+
+    @Test
+    fun the_microphone_is_off_at_first_and_says_when_it_is_refused() {
+        ui = CameraUi(on = true)
+        show()
+        switch("Microphone for recordings").assertIsOff().performClick()
+        compose.onNodeWithText("The microphone is not allowed").assertDoesNotExist()
+        ui = CameraUi(on = true, sound = true)
+        switch("Microphone for recordings").assertIsOn()
+        compose.onNodeWithText("Open settings").assertDoesNotExist()
+        ui = CameraUi(on = true, soundRefused = true)
+        switch("Microphone for recordings").assertIsOff()
+        compose.onNodeWithText("The microphone is not allowed").assertExists()
+        compose.onNode(hasClickAction() and hasText("Open settings")).assertHeightIsAtLeast(48.dp).performClick()
+        assertEquals(listOf<Any>("sound true", "settings"), done)
+    }
+
+    /** Android asks when it is turned on, and not before; after a "no" the way leads to its settings. */
+    @Test
+    @Suppress("DEPRECATION")
+    fun turning_the_microphone_on_brings_androids_question() {
+        val app = RuntimeEnvironment.getApplication() as TetherApp
+        lateinit var settings: CameraSettings
+        compose.setContent {
+            val prefs by app.settings.prefs.collectAsState()
+            settings = rememberCameraSettings(app.camera, prefs, LinkUi(Phase.Online, "My-PC", PcState(), PcState()))
+        }
+        val window = shadowOf(compose.activity)
+        fun press(on: Boolean) = compose.runOnIdle { settings.actions.sound(on) }
+        fun shown() = compose.runOnIdle { settings.ui.sound to settings.ui.soundRefused }
+        assertEquals(false to false, shown())
+        assertNull(window.lastRequestedPermission)
+        press(true)
+        val asked = compose.runOnIdle { window.lastRequestedPermission }
+        assertEquals(listOf(Manifest.permission.RECORD_AUDIO), asked.requestedPermissions.toList())
+        compose.runOnIdle {
+            compose.activity.onRequestPermissionsResult(asked.requestCode, asked.requestedPermissions, intArrayOf(PackageManager.PERMISSION_DENIED))
+        }
+        assertEquals("off as before", false to true, shown())
+        press(true)
+        val way = compose.runOnIdle { window.nextStartedActivityForResult?.intent ?: window.nextStartedActivity }
+        assertEquals(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, way.action)
+        // Allowed there.
+        shadowOf(app).grantPermissions(Manifest.permission.RECORD_AUDIO)
+        compose.activityRule.scenario.moveToState(Lifecycle.State.STARTED).moveToState(Lifecycle.State.RESUMED)
+        assertEquals(false to false, shown())
+        press(true)
+        assertEquals(true to false, shown())
+        press(false)
+        assertEquals(false to false, shown())
     }
 
     /** As the other switches: it stays as it is and says what it waits for. */

@@ -81,6 +81,8 @@ class CameraHooks(
 
     private var running: CameraRunner? = null
     @Volatile private var service = false
+    /** It has the microphone too. */
+    @Volatile private var ears = false
     /** The last call the PC named, which it then does not name again. */
     @Volatile private var seen = 0L
 
@@ -140,6 +142,21 @@ class CameraHooks(
     fun setLocked(locked: CameraLocked) = app.settings.setCameraLocked(locked)
     fun setLight(on: Boolean) = app.settings.setCameraLight(on)
     fun setVibrate(on: Boolean) = app.settings.setCameraVibrate(on)
+
+    /** "Microphone for recordings". The PC hears of it at once, also in the middle of a recording. */
+    fun setSound(on: Boolean) {
+        app.settings.setCameraSound(on)
+        soundChanged()
+    }
+
+    private fun soundChanged() {
+        if (!switchedOn) return
+        on(CameraRunner::soundChanged)
+        // Once more, so that it takes the microphone or lets go of it.
+        if (service) startService()
+        app.pcWait.restart()
+    }
+
     fun stop() = on { it.stopPressed() }
     fun flip() = on { running -> (memory.front ?: running.front)?.let { setFront(!it) } }
 
@@ -165,6 +182,7 @@ class CameraHooks(
             seen = 0
             app.stopService(Intent(app, CameraService::class.java))
             service = false
+            ears = false
             notices.show(CameraState(), service = false)
             notices.cancelSign()
             if (memory.press != 0L && !app.settings.prefs.value.stopped) {
@@ -229,14 +247,21 @@ class CameraHooks(
 
     // Android.
 
-    fun serviceStarted() {
+    /** [ears]: with the microphone. */
+    fun serviceStarted(ears: Boolean) {
         service = true
-        ensure().started()
+        val changed = ears != this.ears
+        this.ears = ears
+        ensure().run {
+            started()
+            if (changed) soundChanged()
+        }
         app.pcWait.hold(PcWait.User.Camera)
     }
 
     fun serviceStopped() {
         service = false
+        ears = false
         if (!switchedOn) return
         ensure().lost()
         app.pcWait.release(PcWait.User.Camera)
@@ -247,6 +272,8 @@ class CameraHooks(
         if (!switchedOn) return
         val waits = state.value.notice
         if (!service || waits == Notice.Tap || waits == Notice.Again) startService()
+        // Allowed or taken away in Android's settings meanwhile; or the service could not have it before.
+        else if (ears != mayHear()) soundChanged()
     }
 
     /** After a restart of the phone or an update of Tether. */
@@ -274,6 +301,7 @@ class CameraHooks(
 
     private fun ready(on: Boolean, seen: Long) = CameraReady(
         on, seen, lenses().toJson(), tablet = app.resources.configuration.smallestScreenWidthDp >= 600,
+        photo = true, times = true, sound = mayHear(), mute = !mayHear(),
     )
 
     @Volatile private var found: Lenses? = null
@@ -315,6 +343,10 @@ class CameraHooks(
     val canVibrate by lazy { app.getSystemService(VibratorManager::class.java).defaultVibrator.hasVibrator() }
     fun allowed() = app.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
 
+    /** For the sound of recordings: as the person wants it and Android allows it. */
+    fun mayHear() = prefs().cameraSound && hearingAllowed()
+    fun hearingAllowed() = app.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
     internal fun memory(): CameraMemory = memory
     internal fun prefs(): Prefs = app.settings.prefs.value
 
@@ -338,6 +370,8 @@ class CameraHooks(
                 show = hooks::show,
                 forget = hooks::forget,
                 cannotHold = hooks::cannotHold,
+                mayHear = hooks::mayHear,
+                microphone = { events -> Microphone(events, { AndroidMic(app) }, ::AndroidSoundCoder) },
             )
         }
     }

@@ -8,15 +8,32 @@ use tether_frames::Size;
 use tether_link::camera::{Device, LensKind, Stands, AUTO, FIRST_RATE, HEIGHTS, WHOLE};
 use tether_link::{Fingerprint, PairedPhone};
 
-use super::desk::Desk;
+use super::desk::{Desk, Film};
 
 #[derive(Serialize, Clone, Debug, Default, PartialEq, Eq)]
 pub struct Page {
+    /// Somebody has the camera on: the person, an app, or both.
     pub using: bool,
+    pub hand: bool,
+    pub app: bool,
+    pub record: Option<Record>,
     pub sees: Option<String>,
     pub chosen: Option<Fingerprint>,
     pub devices: Vec<Paired>,
     pub controls: Option<Controls>,
+}
+
+/// The recording that runs.
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Record {
+    /// In milliseconds of the PC's clock (Unix).
+    pub since: u64,
+    /// No picture comes: there was none yet, or the phone is away for a moment.
+    pub waits: bool,
+    /// Files so far.
+    pub parts: u32,
+    /// Sound comes now.
+    pub sound: bool,
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq, Eq)]
@@ -67,13 +84,18 @@ pub struct Part {
 }
 
 impl Page {
-    pub(super) fn of(desk: &Desk, paired: &[PairedPhone], card: bool, now: Instant) -> Self {
+    pub(super) fn of(desk: &Desk, paired: &[PairedPhone], card: bool, record: Option<Record>, now: Instant) -> Self {
         let devices = desk.phones.list(paired, desk.user(), now);
         // One that is not paired any more is none.
         let chosen = devices.iter().find(|d| d.chosen);
         let using = desk.using();
+        let waits = desk.shown(now).is_some();
+        let record = record.filter(|_| desk.film() == Film::Runs);
         Self {
             using,
+            hand: desk.hand(),
+            app: desk.app(),
+            record: record.map(|record| Record { waits: record.waits || waits, ..record }),
             sees: desk.shown(now).filter(|_| using).map(|say| say.text().replace('\n', " ")),
             chosen: chosen.map(|d| d.phone),
             controls: chosen.and_then(|d| d.device.as_ref()).and_then(|d| controls(desk, d, card)),
@@ -172,18 +194,27 @@ mod tests {
             lens("0", false, LensKind::Main, 100, &[360, 480, 540, 720, 1080, 1440, 2160]),
             lens("a", false, LensKind::Auto, 100, &[720, 1080]),
         ];
-        let ready = CameraReady { on: true, seen: 0, tablet: false, lenses };
+        let ready = CameraReady { on: true, lenses, ..CameraReady::default() };
         desk.comes(PHONE, Some(&ready), now);
         let two = [paired("My phone", 1), paired("My tablet", 2)];
         desk.phones.use_side(PHONE, false);
-        let page = Page::of(&desk, &two, true, now);
+        let page = Page::of(&desk, &two, true, None, now);
         let controls = page.controls.unwrap();
         assert_eq!((controls.zoom, controls.part, page.sees, page.using), (None, None, None, false));
         assert_eq!(page.devices.iter().map(|d| d.stands).collect::<Vec<_>>(), ["ready", "away"]);
 
         desk.app_opens(Size::P720, now);
+        let now_what = |desk: &Desk| {
+            let page = Page::of(desk, &two, true, Some(Record { since: 7, waits: false, parts: 1, sound: true }), now);
+            (page.using, page.hand, page.app, page.record)
+        };
+        assert_eq!(now_what(&desk), (true, false, true, None));
+        desk.by_hand(true, Size::P1440, now);
+        desk.records(true, Size::P1440, now);
+        assert_eq!(now_what(&desk), (true, true, true, Some(Record { since: 7, waits: true, parts: 1, sound: true })));
+        desk.by_hand(false, Size::P1440, now);
         desk.phones.look(PHONE, CameraView { zoom: 240, x: -589, y: -314 });
-        let json = serde_json::to_value(Page::of(&desk, &two, true, now)).unwrap();
+        let json = serde_json::to_value(Page::of(&desk, &two, true, None, now)).unwrap();
         let id = json["chosen"].as_str().unwrap();
         assert!(id.len() == 64 && json["devices"][0]["id"] == id);
         assert_eq!(json["sees"], "Connecting to your phone");
@@ -207,11 +238,12 @@ mod tests {
         );
         // Without a card that decodes there is no 4K, and none is said to be chosen.
         desk.phones.use_height(PHONE, LensId::new("0").unwrap(), 2160);
-        let quality = |card| Page::of(&desk, &two, card, now).controls.map(|c| (c.quality, c.qualities.len())).unwrap();
+        let quality =
+            |card| Page::of(&desk, &two, card, None, now).controls.map(|c| (c.quality, c.qualities.len())).unwrap();
         assert_eq!((quality(true), quality(false)), ((2160, 6), (1440, 5)));
         // 60 and the largest pictures take turns, and it is said how large they are at 60.
         let rate = |desk: &Desk, card| {
-            Page::of(desk, &two, card, now).controls.map(|c| (c.quality, c.rate, c.rate_most)).unwrap()
+            Page::of(desk, &two, card, None, now).controls.map(|c| (c.quality, c.rate, c.rate_most)).unwrap()
         };
         let main = LensId::new("0").unwrap();
         desk.phones.use_rate(PHONE, main, 60);
@@ -229,18 +261,18 @@ mod tests {
         desk.turn = 1;
         for (zoom, marked) in [(60, "2"), (99, "2"), (100, "0"), (420, "3")] {
             desk.phones.look(PHONE, CameraView { zoom, x: 0, y: 0 });
-            let controls = Page::of(&desk, &two, true, now).controls.unwrap();
+            let controls = Page::of(&desk, &two, true, None, now).controls.unwrap();
             assert_eq!((controls.lens.as_str(), controls.auto, controls.moves), (marked, Some(true), false), "{zoom}");
             assert_eq!(controls.zoom, Some(Zoom { now: zoom, least: 60, most: 3000 }));
             assert!(controls.part.unwrap().upright);
         }
         // An older app on the phone tells of no rate: there is none to choose.
         let lenses = ready.lenses.into_iter().map(|l| Told { rates: vec![], ..l }).collect();
-        desk.comes(PHONE, Some(&CameraReady { on: true, seen: 0, tablet: false, lenses }), now);
-        let controls = Page::of(&desk, &two, true, now).controls.unwrap();
+        desk.comes(PHONE, Some(&CameraReady { on: true, lenses, ..CameraReady::default() }), now);
+        let controls = Page::of(&desk, &two, true, None, now).controls.unwrap();
         assert_eq!((controls.rates.len(), controls.rate, controls.rate_most), (0, None, None));
         // Removed from Tether, and the word has not come here yet.
-        let page = Page::of(&desk, &two[1..], true, now);
+        let page = Page::of(&desk, &two[1..], true, None, now);
         assert_eq!((page.chosen, page.controls, page.devices.len()), (None, None, 1));
     }
 }

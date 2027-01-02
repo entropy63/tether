@@ -22,6 +22,7 @@ pub mod identity;
 mod invite;
 pub mod pad;
 pub mod pairing;
+pub mod photo;
 pub mod screen;
 pub mod server;
 pub mod song;

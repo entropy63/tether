@@ -507,6 +507,28 @@ pub extern "system" fn Java_app_tether_phone_core_Native_cameraUse(
 }
 
 #[no_mangle]
+pub extern "system" fn Java_app_tether_phone_core_Native_cameraPhoto(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) -> jstring {
+    out(&mut env, camera::photo(handle))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_app_tether_phone_core_Native_cameraSendPhoto(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    call: jlong,
+    photo: jlong,
+    jpeg: JByteArray,
+) -> jstring {
+    let jpeg = bytes(&mut env, &jpeg);
+    out(&mut env, camera::send_photo(handle, call, photo, &jpeg))
+}
+
+#[no_mangle]
 pub extern "system" fn Java_app_tether_phone_core_Native_cameraSide(
     mut env: JNIEnv,
     _class: JClass,

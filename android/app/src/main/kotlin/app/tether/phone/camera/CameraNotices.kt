@@ -25,7 +25,7 @@ class CameraNotices(private val context: Context) {
     /** The service's own. */
     fun notice(state: CameraState): Notification {
         val title = when (state.notice) {
-            Notice.On, Notice.Reconnecting -> R.string.camera_on
+            Notice.On, Notice.Reconnecting -> if (state.sound) R.string.camera_on_sound else R.string.camera_on
             Notice.Stopped -> R.string.camera_stopped
             Notice.Busy -> R.string.camera_busy
             Notice.Hot -> R.string.camera_too_hot

@@ -930,7 +930,7 @@ test("the two sync switches; the second waits for the first", "index.html", {}, 
 
 test("Clipboard is the first and default page", "index.html", {}, async (page) => {
   assert.deepEqual(await page.$$eval(".side button", (b) => b.map((x) => x.textContent.trim())),
-    ["Clipboard", "Audio", "Stats", "Phones", "Shortcuts", "Claude", "General"]);
+    ["Clipboard", "Audio", "Stats", "Phones", "Camera", "Shortcuts", "Claude", "General"]);
   assert.ok(await visible(page, "#page-clipboard"));
   assert.ok(!(await visible(page, "#page-audio")));
   assert.equal(await page.inputValue("#max"), "2");

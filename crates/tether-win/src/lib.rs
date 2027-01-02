@@ -52,7 +52,7 @@ pub use clip_io::set_clipboard;
 #[cfg(windows)]
 pub use dpapi::Dpapi;
 #[cfg(windows)]
-pub use file_dialog::pick_file;
+pub use file_dialog::{pick_file, pick_folder};
 #[cfg(windows)]
 pub use imp::{list_phones, watch_power, PowerWatch, WinAudio};
 #[cfg(windows)]

@@ -9,6 +9,7 @@ import app.tether.phone.camera.CuttingEye
 import app.tether.phone.camera.Eye
 import app.tether.phone.camera.Lens
 import app.tether.phone.camera.LensKind
+import app.tether.phone.camera.Shot
 import app.tether.phone.camera.VideoSize
 import app.tether.phone.link.CameraView
 import org.junit.After
@@ -218,6 +219,87 @@ class CuttingEyeTest {
         assertEquals("that it does not open is not for the cutting", emptyList<String>(), refused)
         camera.events.failed("ERROR_CAMERA_DEVICE")
         assertEquals("ERROR_CAMERA_DEVICE", said.last())
+    }
+
+    private val photo = byteArrayOf(1, 2)
+    private val shots = mutableListOf<Shot>()
+    private fun press(turn: Int = 1) = eye.photo(turn) { shots += it }
+
+    @Test
+    fun a_photo_in_the_middle_is_the_cameras_own() {
+        eye.open(lens, at(30), CameraView(300), encoder)
+        press()
+        assertEquals(Did.Photo(1, null), camera.did.last())
+        // A drag meanwhile would end it: it comes after.
+        eye.look(CameraView(400))
+        eye.look(moved)
+        assertEquals(Did.Photo(1, null), camera.did.last())
+        assertEquals(0, cutters.size)
+        camera.shoot(Shot(photo, "beside"))
+        assertSame(photo, shots.single().jpeg)
+        assertEquals(CameraView(), shots.single().part)
+        assertEquals(listOf(moved), cutter.views.toList())
+    }
+
+    @Test
+    fun a_photo_of_a_cut_picture_is_taken_whole() {
+        val cutter = cutting()
+        press(3)
+        // The camera draws 4K for the cutting, and turns nothing: what is cut out of it is turned after that.
+        assertEquals(Did.Photo(0, VideoSize(3840, 2160)), camera.did.last())
+        eye.look(CameraView(300))
+        pass(5_000)
+        assertEquals("it does not go back meanwhile", null, cutter.letsGo)
+        camera.shoot(Shot(photo, "alone"))
+        assertEquals("the part that was seen when it was pressed", moved, shots.single().part)
+        assertEquals(3, shots.single().turn)
+        pass(1_100)
+        cutter.letsGo!!()
+        assertEquals(emptyList<String>(), refused)
+    }
+
+    @Test
+    fun a_photo_waits_for_the_change_of_ways() {
+        eye.open(lens, at(60), CameraView(300), encoder)
+        eye.look(moved)
+        press()
+        cutter.events.ready(cutter.whole)
+        assertTrue(camera.did.none { it is Did.Photo })
+        cutter.events.drew()
+        assertEquals(Did.Photo(0, VideoSize(1920, 1080)), camera.did.last())
+        pass(3_000)
+        assertEquals("it is not the cutting that is slow", emptyList<String>(), refused)
+        camera.shoot(Shot(null, "alone LATE"))
+        assertEquals(null, shots.single().jpeg)
+        // And on the way back.
+        eye.look(CameraView(300))
+        pass(1_100)
+        press()
+        assertEquals(1, camera.did.count { it is Did.Photo })
+        cutter.letsGo!!()
+        assertEquals(listOf(Did.Switch(encoder, CameraView(300)), Did.Photo(1, null)), camera.did.takeLast(2))
+        camera.shoot(Shot(photo, "beside"))
+        // It does not work at all: then the camera alone.
+        eye.look(moved)
+        press()
+        cutter.events.failed("EGL_DISPLAY")
+        assertEquals(Did.Photo(1, null), camera.did.last())
+    }
+
+    @Test
+    fun a_photo_ends_with_the_camera() {
+        cutting()
+        press()
+        eye.close()
+        eye.open(lens, at(30), CameraView(300), encoder)
+        eye.look(moved)
+        press()
+        val made = cutters.size
+        eye.close()
+        press()
+        assertEquals(listOf<ByteArray?>(null, null, null), shots.map { it.jpeg })
+        assertEquals("nothing begins anew", made, cutters.size)
+        assertEquals(1, camera.did.count { it is Did.Photo })
     }
 
     /** From then on the middle, and the video goes on. */

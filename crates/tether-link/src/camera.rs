@@ -6,8 +6,8 @@
 //! of this module from the phone, and short words back from the PC:
 //!
 //! * Phone to PC: 4 bytes of length, 1 byte of kind, the body.
-//! * PC to phone: [`SHOWN`], [`WANT_KEY`], [`HERE`] or [`STOP`], or [`USE`] or [`VIEW`] with what
-//!   follows it.
+//! * PC to phone: [`SHOWN`], [`WANT_KEY`], [`HERE`] or [`STOP`], or [`USE`], [`VIEW`] or [`PHOTO`] with
+//!   what follows it.
 //!
 //! The phone sends a picture only while few earlier ones are unanswered, so a slow network
 //! means fewer pictures and not a growing delay. Nothing here keeps or logs a picture.
@@ -33,11 +33,16 @@ pub const HERE: u8 = b'p';
 pub const USE: u8 = b'u';
 /// As [`USE`], when only the zoom or the place in the picture is another: the video goes on.
 pub const VIEW: u8 = b'v';
+/// Take a photo: 1 byte of length and a [`PhotoAsk`] follow. Only to a phone that [`Can`]: an older
+/// one would take each of its bytes for a word.
+pub const PHOTO: u8 = b'f';
 /// Not wanted any more. The connection closes.
 pub const STOP: u8 = b's';
 
 /// A picture larger than this would be a fault: at 28 Mbit/s it is more than a second of video.
 pub const MAX_PICTURE: usize = 4 * 1024 * 1024;
+/// A piece of sound larger than this would be a fault: at 128 kbit/s it is some 340 bytes.
+pub const MAX_SOUND: usize = 8 * 1024;
 /// Nothing from the other side for this long: it is gone.
 pub const SILENCE: Duration = Duration::from_secs(4);
 /// Each side says something at least this often.
@@ -232,6 +237,45 @@ pub struct CameraReady {
     /// What it can send. None: nothing, and it is not called.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub lenses: Vec<Lens>,
+    /// What it can do besides. Nothing: an older one, which must not be asked for any of it.
+    #[serde(default, skip_serializing_if = "Can::is_nothing")]
+    pub can: Can,
+}
+
+/// What a phone can do as the camera besides the video. On the wire a list of words; those of a later
+/// phone are passed over.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(from = "Vec<String>", into = "Vec<&'static str>")]
+pub struct Can {
+    /// It understands [`PHOTO`].
+    pub photo: bool,
+    /// It understands [`CameraInfo::times`].
+    pub times: bool,
+    /// It understands [`CameraInfo::sound`], and the person lets it have the microphone.
+    pub sound: bool,
+    /// It understands that too, but the person does not let it have the microphone: there is a switch for it on
+    /// the phone. Neither of the two: an older phone.
+    pub mute: bool,
+}
+
+impl Can {
+    pub fn is_nothing(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+impl From<Vec<String>> for Can {
+    fn from(words: Vec<String>) -> Self {
+        let has = |word: &str| words.iter().any(|w| w == word);
+        Self { photo: has("photo"), times: has("times"), sound: has("sound"), mute: has("mute") }
+    }
+}
+
+impl From<Can> for Vec<&'static str> {
+    fn from(can: Can) -> Self {
+        let words = [(can.photo, "photo"), (can.times, "times"), (can.sound, "sound"), (can.mute, "mute")];
+        words.into_iter().filter(|(can, _)| *can).map(|(_, word)| word).collect()
+    }
 }
 
 impl CameraReady {
@@ -376,6 +420,12 @@ pub struct CameraInfo {
     pub steady: bool,
     /// The most the video may use, in bits a second.
     pub bitrate: u32,
+    /// A [`Packet::Time`] is to go in front of each picture. Only to a phone that [`Can`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub times: bool,
+    /// So is [`Packet::Sound`] to come, all the time. Only to a phone that [`Can`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sound: bool,
     #[serde(flatten)]
     pub view: CameraView,
 }
@@ -384,7 +434,8 @@ impl CameraInfo {
     /// For pictures of this height, 16:9, not zoomed.
     pub fn new(lens: LensId, height: u16) -> Self {
         let view = CameraView::default();
-        Self { lens, width: width(height), height, fps: FIRST_RATE, steady: false, bitrate: bitrate(height), view }
+        let (fps, steady, bitrate, times, sound) = (FIRST_RATE, false, bitrate(height), false, false);
+        Self { lens, width: width(height), height, fps, steady, bitrate, times, sound, view }
     }
 
     /// The same, held at this one of [`RATES`]. The fewer pictures, the fewer bits; but the more for
@@ -403,13 +454,47 @@ impl CameraInfo {
         is_size(self.width, self.height, self.fps) && (1..=MAX_BITRATE).contains(&self.bitrate) && self.view.is_valid()
     }
 
-    /// This from now on. `word`: [`USE`] or [`VIEW`].
-    fn to_bytes(self, word: u8) -> Vec<u8> {
-        let body = serde_json::to_vec(&self).unwrap_or_default();
-        let mut out = vec![word, body.len() as u8];
-        out.extend(body);
-        out
+    /// The same picture, whatever else is another.
+    fn shows(&self, other: &Self) -> bool {
+        let Self { times, sound, view, .. } = *other;
+        Self { times, sound, view, ..*self } == *other
     }
+}
+
+/// What follows [`PHOTO`]: a photo with the lens in use, of what is seen now. It comes over a connection of its
+/// own ([`crate::types::Request::CameraPhoto`]), or [`Packet::NoPhoto`] over this one.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PhotoAsk {
+    /// The PC's number for it, another one each time.
+    pub photo: u64,
+    /// The call it belongs to.
+    pub call: u64,
+}
+
+impl PhotoAsk {
+    /// With [`PHOTO`] in front, for [`CameraSink::say`].
+    pub fn to_bytes(self) -> Vec<u8> {
+        word(PHOTO, &self)
+    }
+}
+
+/// A word with something after it, which is always far below 256 bytes.
+fn word(word: u8, body: &impl Serialize) -> Vec<u8> {
+    let body = serde_json::to_vec(body).unwrap_or_default();
+    let mut out = vec![word, body.len() as u8];
+    out.extend(body);
+    out
+}
+
+/// Why the phone sends no photo.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PhotoNo {
+    /// It takes one already.
+    Busy,
+    /// The camera would not, or not in time. Also any reason of a later phone.
+    Failed,
+    /// It was taken and could not be sent.
+    Lost,
 }
 
 /// What the phone on one connection was told last, and so what it is to hear: for
@@ -432,7 +517,8 @@ impl Told {
         if info == self.info {
             return Vec::new();
         }
-        let view = CameraInfo { view: self.info.view, ..info } == self.info;
+        // Times and sound are no reason for another camera either.
+        let view = info.shows(&self.info);
         if view {
             if self.at.is_some_and(|at| now < at + VIEW_EVERY) {
                 return Vec::new();
@@ -440,7 +526,7 @@ impl Told {
             self.at = Some(now);
         }
         self.info = info;
-        info.to_bytes(if view { VIEW } else { USE })
+        word(if view { VIEW } else { USE }, &info)
     }
 }
 
@@ -528,6 +614,21 @@ pub enum Packet {
     },
     Beat,
     End(CameraNo),
+    /// When the next picture was taken, in microseconds of the phone's clock. Only when asked for with
+    /// [`CameraInfo::times`].
+    Time(u64),
+    /// One frame of AAC (LC, 48 kHz, mono, no ADTS), and when it began by the same clock. Empty: from then on
+    /// there is none, until the next one that is not (no permission, a call has the microphone, a fault). Only when
+    /// asked for with [`CameraInfo::sound`].
+    Sound {
+        time: u64,
+        data: Vec<u8>,
+    },
+    /// In answer to [`PHOTO`].
+    NoPhoto {
+        photo: u64,
+        why: PhotoNo,
+    },
 }
 
 const DELTA: u8 = 1;
@@ -535,6 +636,9 @@ const KEY: u8 = 2;
 const LOOK: u8 = 3;
 const BEAT_KIND: u8 = 4;
 const END: u8 = 5;
+const TIME: u8 = 6;
+const SOUND: u8 = 7;
+const NO_PHOTO: u8 = 8;
 const HEAD: usize = 5;
 
 fn bad() -> io::Error {
@@ -551,9 +655,15 @@ impl std::fmt::Debug for Packet {
             Packet::Look { turn, front, warm } => write!(f, "Look {turn} {front} {warm}"),
             Packet::Beat => f.write_str("Beat"),
             Packet::End(why) => write!(f, "End {why:?}"),
+            Packet::Time(_) => f.write_str("Time"),
+            Packet::Sound { data, .. } => f.debug_struct("Sound").field("bytes", &data.len()).finish(),
+            Packet::NoPhoto { why, .. } => write!(f, "NoPhoto {why:?}"),
         }
     }
 }
+
+/// Of a time, or of the number of a photo.
+const NUMBER: usize = 8;
 
 /// Whether a body of this length may follow, asked before any of it is kept.
 fn fits(kind: u8, length: usize) -> bool {
@@ -562,6 +672,9 @@ fn fits(kind: u8, length: usize) -> bool {
         LOOK => length == 3,
         BEAT_KIND => length == 0,
         END => length == 1,
+        TIME => length == NUMBER,
+        SOUND => (NUMBER..=NUMBER + MAX_SOUND).contains(&length),
+        NO_PHOTO => length == NUMBER + 1,
         _ => false,
     }
 }
@@ -585,12 +698,23 @@ impl Packet {
                 b'h' => CameraNo::TooHot,
                 _ => CameraNo::Failed,
             }),
+            (TIME | SOUND | NO_PHOTO, body) => {
+                let (number, rest) = body.split_first_chunk::<NUMBER>()?;
+                let number = u64::from_be_bytes(*number);
+                match (kind, rest) {
+                    (TIME, _) => Packet::Time(number),
+                    (SOUND, data) => Packet::Sound { time: number, data: data.to_vec() },
+                    (_, [b'b']) => Packet::NoPhoto { photo: number, why: PhotoNo::Busy },
+                    (_, [b'l']) => Packet::NoPhoto { photo: number, why: PhotoNo::Lost },
+                    _ => Packet::NoPhoto { photo: number, why: PhotoNo::Failed },
+                }
+            }
             _ => return None,
         })
     }
 
     pub fn to_bytes(&self) -> Vec<u8> {
-        let small;
+        let (small, long);
         let (kind, body): (u8, &[u8]) = match self {
             Packet::Picture { key, data } => (if *key { KEY } else { DELTA }, data),
             Packet::Look { turn, front, warm } => {
@@ -609,6 +733,23 @@ impl Packet {
                     CameraNo::Failed => b"f",
                 },
             ),
+            Packet::Time(time) => {
+                long = time.to_be_bytes().to_vec();
+                (TIME, &long)
+            }
+            Packet::Sound { time, data } => {
+                long = [&time.to_be_bytes(), &data[..]].concat();
+                (SOUND, &long)
+            }
+            Packet::NoPhoto { photo, why } => {
+                let why = match why {
+                    PhotoNo::Busy => b"b",
+                    PhotoNo::Failed => b"f",
+                    PhotoNo::Lost => b"l",
+                };
+                long = [&photo.to_be_bytes(), &why[..]].concat();
+                (NO_PHOTO, &long)
+            }
         };
         let mut out = Vec::with_capacity(HEAD + body.len());
         out.extend_from_slice(&(body.len() as u32).to_be_bytes());
@@ -622,7 +763,8 @@ impl Packet {
         match self {
             Packet::Picture { data, .. } => fits(KEY, data.len()),
             Packet::Look { turn, warm, .. } => *turn <= 3 && *warm <= 2,
-            Packet::Beat | Packet::End(_) => true,
+            Packet::Sound { data, .. } => fits(SOUND, NUMBER + data.len()),
+            Packet::Beat | Packet::End(_) | Packet::Time(_) | Packet::NoPhoto { .. } => true,
         }
     }
 }
@@ -663,7 +805,7 @@ impl Assembler {
 /// Where the PC's part of the app takes the video. Used from the connection's own thread;
 /// dropped when the connection is over, however it ends.
 pub trait CameraSink: Send {
-    /// Every packet but a beat. `false`: this connection is not wanted any more. It may wait
+    /// Every packet but a beat. A [`Packet::Time`] belongs to the picture after it. `false`: this connection is not wanted any more. It may wait
     /// for room, well below [`SILENCE`]: then the answer is late, and the phone sends fewer
     /// pictures.
     fn take(&mut self, packet: Packet) -> bool;
@@ -769,13 +911,15 @@ const LAST_WORD: Duration = Duration::from_millis(500);
 /// What the PC says while the video goes, put together from pieces of any size.
 struct Words {
     info: CameraInfo,
+    /// Asked for, and not yet looked at.
+    photo: Option<PhotoAsk>,
     /// The beginning of a word: at most the 257 bytes of one.
     part: Vec<u8>,
 }
 
 impl Words {
     fn new(info: CameraInfo) -> Self {
-        Self { info, part: Vec::new() }
+        Self { info, photo: None, part: Vec::new() }
     }
 
     /// The first byte of each word in `said`, which may end in the middle of one.
@@ -783,16 +927,20 @@ impl Words {
         self.part.extend_from_slice(said);
         let (mut words, mut at) = (Vec::new(), 0);
         while let Some(&word) = self.part.get(at) {
-            if word == USE || word == VIEW {
+            if [USE, VIEW, PHOTO].contains(&word) {
                 let rest = &self.part[at + 1..];
                 let Some((length, rest)) = rest.split_first() else { break };
                 let Some(body) = rest.get(..usize::from(*length)) else { break };
-                let info = serde_json::from_slice(body).ok().filter(CameraInfo::is_valid);
-                self.info = info.ok_or_else(bad)?;
+                if word == PHOTO {
+                    self.photo = Some(serde_json::from_slice(body).map_err(|_| bad())?);
+                } else {
+                    let info = serde_json::from_slice(body).ok().filter(CameraInfo::is_valid);
+                    self.info = info.ok_or_else(bad)?;
+                }
                 at += 1 + body.len();
             }
             // Any other word of a later PC means nothing here.
-            if [SHOWN, WANT_KEY, HERE, USE, VIEW, STOP].contains(&word) {
+            if [SHOWN, WANT_KEY, HERE, USE, VIEW, PHOTO, STOP].contains(&word) {
                 words.push(word);
             }
             at += 1;
@@ -810,12 +958,15 @@ pub struct CameraStream {
     heard: Instant,
     /// The phone has said its last word.
     over: bool,
+    /// Of the picture that comes next: both go as one.
+    time: Option<Packet>,
     _live: Felt,
 }
 
 impl CameraStream {
     pub(crate) fn new(tls: StreamOwned<ClientConnection, Timed>, info: CameraInfo) -> Self {
-        Self { tls, words: Words::new(info), heard: Instant::now(), over: false, _live: Felt::new() }
+        let (words, heard) = (Words::new(info), Instant::now());
+        Self { tls, words, heard, over: false, time: None, _live: Felt::new() }
     }
 
     /// What is to be sent, as the PC said last.
@@ -823,9 +974,16 @@ impl CameraStream {
         self.words.info
     }
 
+    /// The photo that the PC has asked for with [`PHOTO`], once.
+    pub fn photo(&mut self) -> Option<PhotoAsk> {
+        self.words.photo.take()
+    }
+
     /// Send one packet, and return what the PC has said meanwhile, without waiting for it:
-    /// [`SHOWN`], [`WANT_KEY`], [`HERE`], [`USE`], [`VIEW`] and [`STOP`]. At least every [`BEAT`].
-    /// After `USE` and `VIEW` there is a new [`CameraStream::info`].
+    /// [`SHOWN`], [`WANT_KEY`], [`HERE`], [`USE`], [`VIEW`], [`PHOTO`] and [`STOP`]. At least every
+    /// [`BEAT`]. After `USE` and `VIEW` there is a new [`CameraStream::info`], after `PHOTO` a
+    /// [`CameraStream::photo`]. A time goes with the picture after it; a time or a sound that the PC has not asked
+    /// for is left out, since an older one would end the connection.
     /// After `STOP` nothing is sent any more, and the next call fails.
     pub fn swap(&mut self, packet: &Packet) -> io::Result<Vec<u8>> {
         if self.over {
@@ -840,7 +998,16 @@ impl CameraStream {
             self.over = true;
             return Ok(said);
         }
-        self.send(&packet.to_bytes())?;
+        match packet {
+            Packet::Time(_) => self.time = self.words.info.times.then(|| packet.clone()),
+            Packet::Sound { .. } if !self.words.info.sound => {}
+            Packet::Picture { .. } => {
+                let mut bytes = self.time.take().map_or_else(Vec::new, |time| time.to_bytes());
+                bytes.extend(packet.to_bytes());
+                self.send(&bytes)?;
+            }
+            _ => self.send(&packet.to_bytes())?,
+        }
         if matches!(packet, Packet::End(_)) {
             self.over = true;
             self.tls.sock.sock.set_nonblocking(false)?;
@@ -1017,6 +1184,7 @@ impl Device {
 struct Known {
     phone: Fingerprint,
     said: Said,
+    can: Can,
     waits: u32,
     left: Option<Instant>,
 }
@@ -1093,6 +1261,12 @@ impl CameraPhones {
         self.kept.devices.iter().find(|d| d.phone == phone)
     }
 
+    /// What `phone` can do besides the video, as it said last. Not kept: it says so in every wait.
+    /// `None`: it has said nothing of a camera since Tether started.
+    pub fn can(&self, phone: Fingerprint) -> Option<Can> {
+        self.known(phone).filter(|known| known.said != Said::Nothing).map(|known| known.can)
+    }
+
     /// Changes what is kept of `phone`. `true`: it has changed.
     fn change(&mut self, phone: Fingerprint, what: impl FnOnce(&mut Device)) -> bool {
         let Some(device) = self.kept.devices.iter_mut().find(|d| d.phone == phone) else { return false };
@@ -1107,7 +1281,9 @@ impl CameraPhones {
         let device = self.device(phone)?;
         let lens = device.lens()?;
         let height = lens.fit(device.height(lens)?.min(app))?;
-        let info = CameraInfo { view: self.view_of(phone, lens), ..CameraInfo::new(lens.id, height) };
+        // Some bytes with each picture, so always: a recording that begins changes nothing.
+        let (times, view) = (self.can(phone).is_some_and(|can| can.times), self.view_of(phone, lens));
+        let info = CameraInfo { times, view, ..CameraInfo::new(lens.id, height) };
         // For an app that takes fewer: the most that it does.
         let fewer = || lens.rates.iter().rev().find(|r| r.fps <= fps && height <= r.most).map(|r| r.fps);
         let rate = device.rate(lens).and_then(|rate| if rate > fps { fewer() } else { Some(rate) });
@@ -1244,13 +1420,15 @@ impl CameraPhones {
             Some(CameraReady { on: false, .. }) => Said::Off,
             Some(CameraReady { on: true, .. }) => Said::On,
         };
+        let can = ready.map(|ready| ready.can).unwrap_or_default();
         let before = match self.known.iter_mut().find(|k| k.phone == phone) {
             Some(known) => {
                 known.waits += 1;
+                known.can = can;
                 Some(std::mem::replace(&mut known.said, said))
             }
             None => {
-                self.known.push(Known { phone, said, waits: 1, left: None });
+                self.known.push(Known { phone, said, can, waits: 1, left: None });
                 None
             }
         };
@@ -1397,6 +1575,22 @@ mod tests {
             assert_eq!(Packet::from_parts(END, &[byte]), Some(Packet::End(why)));
         }
         assert_eq!(Packet::from_parts(END, b"?"), Some(Packet::End(CameraNo::Failed)), "of a later phone");
+        assert_eq!(Packet::Time(258).to_bytes(), [0, 0, 0, 8, 6, 0, 0, 0, 0, 0, 0, 1, 2]);
+        let sound = Packet::Sound { time: 258, data: vec![9, 8] };
+        assert_eq!(sound.to_bytes(), [0, 0, 0, 10, 7, 0, 0, 0, 0, 0, 0, 1, 2, 9, 8]);
+        let none = Packet::Sound { time: 258, data: vec![] };
+        assert_eq!(none.to_bytes(), [0, 0, 0, 8, 7, 0, 0, 0, 0, 0, 0, 1, 2]);
+        for (why, byte) in [(PhotoNo::Busy, b'b'), (PhotoNo::Failed, b'f'), (PhotoNo::Lost, b'l')] {
+            let no = Packet::NoPhoto { photo: 3, why };
+            assert_eq!(no.to_bytes(), [0, 0, 0, 9, 8, 0, 0, 0, 0, 0, 0, 0, 3, byte]);
+        }
+        let later = Packet::from_parts(NO_PHOTO, &[0, 0, 0, 0, 0, 0, 0, 3, b'?']);
+        assert_eq!(later, Some(Packet::NoPhoto { photo: 3, why: PhotoNo::Failed }));
+        for packet in [Packet::Time(u64::MAX), sound, none, Packet::NoPhoto { photo: u64::MAX, why: PhotoNo::Lost }] {
+            let bytes = packet.to_bytes();
+            assert!(packet.is_valid());
+            assert_eq!(Packet::from_parts(bytes[4], &bytes[HEAD..]), Some(packet));
+        }
     }
 
     #[test]
@@ -1413,6 +1607,12 @@ mod tests {
             (2, LOOK),
             (1, BEAT_KIND),
             (0, END),
+            (7, TIME),
+            (9, TIME),
+            (7, SOUND),
+            (8 + MAX_SOUND as u32 + 1, SOUND),
+            (8, NO_PHOTO),
+            (10, NO_PHOTO),
             (5, 9),
             (0, 0),
         ] {
@@ -1571,16 +1771,24 @@ mod tests {
     #[test]
     fn a_word_in_pieces_is_put_together() {
         let (first, other) = (CameraInfo::new(id("0"), 720), CameraInfo::new(id("0/5"), 2160));
-        let wire: Vec<u8> = [&[SHOWN, b'?', WANT_KEY][..], &other.to_bytes(USE), &[HERE, STOP]].concat();
+        let wire: Vec<u8> = [
+            &[SHOWN, b'?', WANT_KEY][..],
+            &word(USE, &other),
+            &PhotoAsk { photo: 3, call: 7 }.to_bytes(),
+            &[HERE, STOP],
+        ]
+        .concat();
         for cut in [1, 2, 3, 7, wire.len()] {
             let (mut words, mut got) = (Words::new(first), Vec::new());
             for piece in wire.chunks(cut) {
                 got.extend(words.understand(piece).unwrap());
             }
-            assert_eq!(got, [SHOWN, WANT_KEY, USE, HERE, STOP], "in pieces of {cut}");
+            assert_eq!(got, [SHOWN, WANT_KEY, USE, PHOTO, HERE, STOP], "in pieces of {cut}");
+            assert_eq!(words.photo, Some(PhotoAsk { photo: 3, call: 7 }));
             assert_eq!(words.info, other);
         }
-        for odd in [&[USE, 0][..], &[USE, 2, b'{', b'}'], &CameraInfo { fps: 99, ..first }.to_bytes(USE)] {
+        let odd_rate = word(USE, &CameraInfo { fps: 99, ..first });
+        for odd in [&[USE, 0][..], &[USE, 2, b'{', b'}'], &[PHOTO, 0], &[PHOTO, 2, b'{', b'}'], &odd_rate] {
             assert!(Words::new(first).understand(odd).is_err(), "{odd:?}");
         }
     }
@@ -1608,10 +1816,17 @@ mod tests {
             let bytes = told.say(other, start + Duration::from_millis(1046));
             assert_eq!((phone.understand(&bytes).unwrap(), phone.info), (vec![USE], other));
         }
+        // Sound and times are no other camera, so the picture goes on.
+        let sounds = CameraInfo { sound: true, times: true, ..at(200, 7).held(30) };
+        let bytes = told.say(sounds, start + Duration::from_millis(1200));
+        assert_eq!((phone.understand(&bytes).unwrap(), phone.info), (vec![VIEW], sounds));
         // The longest there can be goes into its one byte of length.
         let view = CameraView { zoom: MAX_AUTO_ZOOM, x: -EDGE, y: -EDGE };
-        let long = CameraInfo { view, ..CameraInfo::new(id("1234567890123456"), 4320).held(30) };
-        assert_eq!(usize::from(long.to_bytes(USE)[1]), long.to_bytes(USE).len() - 2);
+        let long = CameraInfo::new(id("1234567890123456"), 4320).held(30);
+        let long = word(USE, &CameraInfo { view, times: true, sound: true, bitrate: MAX_BITRATE, ..long });
+        assert_eq!(usize::from(long[1]), long.len() - 2);
+        let long = PhotoAsk { photo: u64::MAX, call: u64::MAX }.to_bytes();
+        assert_eq!(usize::from(long[1]), long.len() - 2);
         for view in [
             CameraView { zoom: 0, x: 0, y: 0 },
             CameraView { zoom: MAX_AUTO_ZOOM + 1, x: 0, y: 0 },

@@ -25,13 +25,18 @@ const STALE: Duration = Duration::from_secs(1);
 const SETTLE: Duration = Duration::from_secs(3);
 /// After a cut the phone tries again by itself for about this long.
 const RECONNECT: Duration = Duration::from_secs(10);
+/// Turned on by hand, and nobody has looked for so long: it goes off. So it does after as long without
+/// video, and a recording ends then.
+const ALONE: Duration = Duration::from_secs(60);
+/// By hand as many pictures a second as were chosen.
+const MOST_A_SECOND: u16 = 60;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Phase {
     Idle,
     /// An app asked; it may only be looking.
     Peek {
-        since: Instant,
+        until: Instant,
     },
     /// The call stands and the phone has not taken it.
     Calling {
@@ -56,12 +61,39 @@ enum Phase {
     No(Words),
 }
 
+/// Whether the video is recorded.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Film {
+    #[default]
+    No,
+    Runs,
+    /// It ended by itself: there was no video for too long.
+    Alone,
+}
+
+/// The person turned the camera on.
+#[derive(Clone, Copy)]
+struct Hand {
+    /// Somebody asked for a picture then.
+    looked: Instant,
+    /// The most lines this PC can show.
+    most: Size,
+}
+
 pub(super) struct Desk {
     allowed: bool,
     pub phones: CameraPhones,
     /// The apps that have the camera open, and what each takes.
     apps: Vec<(u64, Ask)>,
     opened: u64,
+    /// One more user beside them.
+    hand: Option<Hand>,
+    /// While it runs, size and pictures a second stay as they are, and somebody uses the camera.
+    film: Film,
+    /// What is recorded is to have the phone's sound.
+    pub sound: bool,
+    /// Since when there is no video though somebody wants it.
+    dark: Option<Instant>,
     /// The largest of those; the last one's while none has it.
     size: Size,
     /// The same for the pictures a second.
@@ -99,6 +131,10 @@ impl Desk {
             phones: CameraPhones::new(kept),
             apps: Vec::new(),
             opened: 0,
+            hand: None,
+            film: Film::No,
+            sound: false,
+            dark: None,
             size: Size::P720,
             fps: FPS,
             free: None,
@@ -117,9 +153,27 @@ impl Desk {
         self.allowed
     }
 
-    /// An app has the camera open.
+    /// Somebody has the camera on: an app or the person.
     pub fn using(&self) -> bool {
+        self.app() || self.hand()
+    }
+
+    /// An app has it open.
+    pub fn app(&self) -> bool {
         !self.apps.is_empty()
+    }
+
+    /// The person turned it on.
+    pub fn hand(&self) -> bool {
+        self.hand.is_some()
+    }
+
+    pub fn film(&self) -> Film {
+        self.film
+    }
+
+    fn films(&self) -> bool {
+        self.film == Film::Runs
     }
 
     /// The phone whose video is shown, or was a moment ago.
@@ -137,26 +191,98 @@ impl Desk {
     pub fn wanted_of(&self, phone: Fingerprint) -> Option<(u64, CameraInfo)> {
         let call = self.call.filter(|_| self.phones.chosen() == Some(phone))?;
         // No more pictures than the app that takes most of them: they would only be thrown away.
-        Some((call, self.phones.info(phone, self.size.height() as u16, self.fps as u8)?))
+        let info = self.phones.info(phone, self.size.height() as u16, self.fps as u8)?;
+        let sound = self.films() && self.sound && self.phones.can(phone).is_some_and(|can| can.sound);
+        Some((call, CameraInfo { sound, ..info }))
     }
 
     pub fn news(&self, phone: Fingerprint, ready: &CameraReady) -> Option<CameraCall> {
         ready.news(self.wanted_of(phone).map(|(call, info)| CameraCall::new(call, &info)))
     }
 
+    /// For something that is no user.
+    pub fn number(&mut self) -> u64 {
+        self.opened += 1;
+        self.opened
+    }
+
     /// `takes`: a [`Size`] alone is one with 30 pictures a second.
     pub fn app_opens(&mut self, takes: impl Into<Ask>, now: Instant) -> u64 {
         self.opened += 1;
-        self.sizes(now, |apps, opened| apps.push((opened, takes.into())));
+        self.sizes(now, |desk| desk.apps.push((desk.opened, takes.into())));
         self.free = None;
         if self.phase == Phase::Idle {
-            self.phase = Phase::Peek { since: now };
+            self.phase = Phase::Peek { until: now + PEEK };
         }
         self.opened
     }
 
+    /// The person turns it on or off. An app that has it open keeps it, and a recording ends with the
+    /// last user. `most`: what this PC can show. Only while the switch is on.
+    pub fn by_hand(&mut self, on: bool, most: Size, now: Instant) {
+        if !on {
+            if self.hand.is_some() {
+                self.film = Film::No;
+                self.let_go(now);
+            }
+        } else if self.allowed {
+            self.sizes(now, |desk| desk.hand = Some(Hand { looked: now, most }));
+            self.free = None;
+            if matches!(self.phase, Phase::Idle | Phase::Peek { .. }) {
+                // Nobody only looks with a press: called at once.
+                self.phase = Phase::Peek { until: now };
+            }
+        }
+    }
+
+    /// The hand is taken away.
+    fn let_go(&mut self, now: Instant) {
+        self.sizes(now, |desk| desk.hand = None);
+        if !self.app() {
+            self.release();
+        }
+    }
+
+    /// Somebody looks at the preview.
+    pub fn looks(&mut self, now: Instant) {
+        if let Some(hand) = &mut self.hand {
+            hand.looked = now;
+        }
+    }
+
+    /// It is recorded from now on, or not any more. Nobody has it on: then it goes on by hand.
+    pub fn records(&mut self, on: bool, most: Size, now: Instant) {
+        if !on {
+            self.film = Film::No;
+            self.sizes(now, |_| {});
+            self.looks(now);
+        } else if self.allowed && !self.films() {
+            if !self.using() {
+                self.by_hand(true, most, now);
+            }
+            // As it is sent now, also for another lens and for an app that takes more.
+            let sent = self
+                .phones
+                .chosen()
+                .and_then(|phone| self.phones.info(phone, self.size.height() as u16, self.fps as u8));
+            if let Some(sent) = sent {
+                self.size =
+                    Size::ALL.into_iter().filter(|s| s.height() as u16 >= sent.height).min().unwrap_or(self.size);
+                self.fps = sent.fps.into();
+            }
+            self.film = Film::Runs;
+        }
+    }
+
     pub fn app_closes(&mut self, app: u64, now: Instant) {
-        self.sizes(now, |apps, _| apps.retain(|(id, _)| *id != app));
+        if !self.apps.iter().any(|(id, _)| *id == app) {
+            return;
+        }
+        self.sizes(now, |desk| desk.apps.retain(|(id, _)| *id != app));
+        if self.films() && !self.using() {
+            // What is recorded goes on without the app.
+            self.hand = Some(Hand { looked: now, most: self.size });
+        }
         if self.using() || self.free.is_some() || self.phase == Phase::Idle {
             return;
         }
@@ -167,10 +293,14 @@ impl Desk {
         }
     }
 
-    fn sizes(&mut self, now: Instant, change: impl FnOnce(&mut Vec<(u64, Ask)>, u64)) {
+    fn sizes(&mut self, now: Instant, change: impl FnOnce(&mut Self)) {
         self.changing(now, |desk| {
-            change(&mut desk.apps, desk.opened);
-            let takes = || desk.apps.iter().map(|(_, takes)| takes);
+            change(desk);
+            if desk.films() {
+                return;
+            }
+            let hand = desk.hand.map(|hand| Ask { size: hand.most, fps: MOST_A_SECOND });
+            let takes = || desk.apps.iter().map(|(_, takes)| *takes).chain(hand);
             if let (Some(size), Some(fps)) = (takes().map(|t| t.size).max(), takes().map(|t| t.fps).max()) {
                 (desk.size, desk.fps) = (size, fps);
             }
@@ -189,13 +319,16 @@ impl Desk {
 
     pub fn allow(&mut self, on: bool, now: Instant) {
         self.allowed = on;
+        if !on {
+            (self.hand, self.film) = (None, Film::No);
+        }
         if !on && self.phase != Phase::Idle {
             self.release();
             if self.using() {
                 self.phase = Phase::No(Words::OffHere);
             }
         } else if on && self.phase == Phase::No(Words::OffHere) {
-            self.phase = Phase::Peek { since: now };
+            self.phase = Phase::Peek { until: now + PEEK };
         }
     }
 
@@ -217,7 +350,7 @@ impl Desk {
     pub fn changing<T>(&mut self, now: Instant, what: impl FnOnce(&mut Self) -> T) -> T {
         let sends = |desk: &Self| {
             let info = desk.phones.chosen().and_then(|phone| desk.wanted_of(phone));
-            info.map(|(_, info)| CameraInfo { view: CameraView::default(), ..info })
+            info.map(|(_, info)| CameraInfo { view: CameraView::default(), sound: false, ..info })
         };
         let before = sends(self);
         let done = what(self);
@@ -279,6 +412,7 @@ impl Desk {
         let counts = self.counts(link);
         if counts {
             self.phase = Phase::Live { link, last: now };
+            self.dark = None;
             self.rate.comes(now);
         }
         counts
@@ -324,7 +458,7 @@ impl Desk {
             self.release();
         }
         self.phase = match self.phase {
-            Phase::Peek { since } if now >= since + PEEK => {
+            Phase::Peek { until } if now >= until => {
                 if self.allowed {
                     self.last_call = millis.max(self.last_call + 1);
                     self.call = Some(self.last_call);
@@ -339,10 +473,27 @@ impl Desk {
             Phase::Lost { since, .. } if now >= since + RECONNECT => Phase::No(Words::NotReachable),
             other => other,
         };
+        let dark = self.using() && self.shown(now).is_some();
+        self.dark = dark.then(|| self.dark.unwrap_or(now));
+        if self.dark.is_some_and(|since| now >= since + ALONE) {
+            if self.films() {
+                self.film = Film::Alone;
+            }
+            if self.hand() {
+                self.let_go(now);
+            }
+        } else if !self.films() && self.hand.is_some_and(|hand| now >= hand.looked + ALONE) {
+            self.let_go(now);
+        }
     }
 
     fn stale(&self, last: Instant) -> Instant {
         self.settles.map_or(last + STALE, |at| at.max(last + STALE))
+    }
+
+    /// The phone takes a photo now: meanwhile the picture may stand still.
+    pub fn photo(&mut self, now: Instant) {
+        self.settles = Some(now + SETTLE);
     }
 
     /// What the app is to see; `None`: the video.
@@ -363,14 +514,36 @@ impl Desk {
     pub fn next(&self, now: Instant) -> Option<Instant> {
         let stale = |last: Instant| Some(self.stale(last)).filter(|at| *at > now);
         let phase = match self.phase {
-            Phase::Peek { since } => Some(since + PEEK),
+            Phase::Peek { until } => Some(until),
             Phase::Calling { since } => Some(since + ANSWER),
             Phase::Opened { since, .. } => Some(since + FIRST),
             Phase::Live { last, .. } => stale(last),
             Phase::Lost { since, last } => last.and_then(stale).or(Some(since + RECONNECT)),
             Phase::Idle | Phase::No(_) => None,
         };
-        [phase, self.free.map(|at| at + LINGER), self.phones.all(now).1].into_iter().flatten().min()
+        let dark = self.dark.filter(|_| self.hand() || self.films()).map(|since| since + ALONE);
+        let alone = self.hand.filter(|_| !self.films()).map(|hand| hand.looked + ALONE);
+        [phase, self.free.map(|at| at + LINGER), self.phones.all(now).1, dark, alone].into_iter().flatten().min()
+    }
+
+    /// Why there is nothing to photograph or record, and what the person can do. `None`: there is, or it
+    /// may come at any moment.
+    pub fn cannot(&self, now: Instant) -> Option<String> {
+        let Say { words, tablet } = self.shown(now).filter(|_| self.using())?;
+        let what = match words {
+            Words::InUse => "Close that app on the phone. The picture then comes by itself.",
+            Words::NotReachable | Words::Reconnecting if self.hand() => {
+                "The picture comes back with the phone. After a minute the camera turns off."
+            }
+            Words::NotReachable | Words::Reconnecting => "The picture comes back with the phone.",
+            Words::Off => "Turn the camera on in Tether on the phone. The picture then comes by itself.",
+            Words::Tap => "Tap the notice on the phone. The picture then comes by itself.",
+            Words::TooHot => "The phone is too hot. Let it cool down, then turn the camera on again.",
+            Words::Failed => "The phone's camera does not start. Turn the camera off and on again.",
+            Words::NotSetUp => "Turn on the camera in Tether on a phone or tablet first.",
+            _ => return None,
+        };
+        Some(if tablet && words != Words::NotSetUp { what.replace("phone", "tablet") } else { what.into() })
     }
 
     /// The picture was dragged so far: see `docs/camera-page.md`.
@@ -411,7 +584,7 @@ mod tests {
 
     fn ready(on: bool, seen: u64, tablet: bool) -> CameraReady {
         let lenses = vec![lens("1", true, &[360, 720]), lens("0", false, &[360, 720, 1080])];
-        CameraReady { on, seen, tablet, lenses }
+        CameraReady { on, seen, tablet, lenses, can: Default::default() }
     }
 
     /// Phone A is the camera and waits.
@@ -736,6 +909,196 @@ mod tests {
         desk.app_closes(slow, at(40));
         desk.app_closes(fast, at(50));
         assert_eq!((asked(&mut desk, 60), desk.size), (60, Size::P360));
+    }
+
+    const MOST: Size = Size::P1440;
+
+    /// Turned on by hand, and the phone sends.
+    fn by_hand() -> (Desk, u64) {
+        let mut desk = desk();
+        desk.by_hand(true, MOST, at(0));
+        // No moment of waiting as for an app that may only be looking.
+        desk.tick(at(0), 1_000);
+        let (link, _) = desk.opens(A, desk.standing().unwrap(), at(100)).unwrap();
+        assert!(desk.picture(link, at(200)));
+        (desk, link)
+    }
+
+    fn who(desk: &Desk) -> (bool, bool, bool) {
+        (desk.hand(), desk.app(), desk.using())
+    }
+
+    #[test]
+    fn by_hand_it_goes_on_and_off_at_once() {
+        let (mut desk, link) = by_hand();
+        assert_eq!((who(&desk), desk.user()), ((true, false, true), Some(A)));
+        // As it was chosen, and up to 60.
+        desk.phones.use_rate(A, LensId::new("1").unwrap(), 60);
+        let (_, info) = desk.wanted_of(A).unwrap();
+        assert_eq!((info.height, info.fps), (720, 60));
+        desk.by_hand(false, MOST, at(1_000));
+        assert!(!desk.using() && !desk.counts(link) && desk.standing().is_none());
+        assert_eq!(desk.next(at(1_000)), None);
+        // Again, off twice, and with the switch off.
+        desk.by_hand(true, MOST, at(1_100));
+        desk.tick(at(1_100), 2_000);
+        assert_eq!(desk.standing(), Some(2_000));
+        desk.allow(false, at(1_200));
+        assert!(!desk.using() && desk.standing().is_none() && desk.next(at(1_200)).is_none());
+        desk.by_hand(true, MOST, at(1_300));
+        desk.by_hand(false, MOST, at(1_300));
+        assert!(!desk.using());
+        desk.allow(true, at(1_400));
+        assert!(!desk.using(), "it does not come back with the switch");
+    }
+
+    #[test]
+    fn hand_and_app_take_nothing_from_each_other() {
+        // The app first: with the hand it is one and the same call.
+        let mut desk = desk();
+        let (app, call, link) = live(&mut desk);
+        desk.by_hand(true, MOST, at(700));
+        assert_eq!((who(&desk), desk.standing()), ((true, true, true), Some(call)));
+        desk.by_hand(false, MOST, at(800));
+        assert_eq!((who(&desk), desk.counts(link)), ((false, true, true), true));
+        desk.by_hand(true, MOST, at(900));
+        desk.app_closes(app, at(1_000));
+        desk.picture(link, at(4_900));
+        desk.tick(at(5_000), 2_000);
+        assert_eq!((who(&desk), desk.counts(link)), ((true, false, true), true));
+        // The hand first. It goes off, and the app still has its moment to come back.
+        let app = desk.app_opens(Size::P720, at(5_000));
+        desk.by_hand(false, MOST, at(5_100));
+        desk.app_closes(app, at(5_200));
+        desk.tick(at(8_100), 2_000);
+        assert!(!desk.using() && desk.counts(link));
+        // By hand in that moment: the same call.
+        desk.by_hand(true, MOST, at(8_150));
+        desk.tick(at(9_000), 2_000);
+        assert_eq!(desk.standing(), Some(call));
+        // An app that is only looking, and the hand with it: called at once.
+        let mut desk = self::desk();
+        desk.app_opens(Size::P720, at(0));
+        desk.by_hand(true, MOST, at(10));
+        desk.tick(at(10), 1_000);
+        assert!(desk.standing().is_some());
+    }
+
+    #[test]
+    fn by_hand_it_ends_by_itself_when_nobody_looks() {
+        let (mut desk, link) = by_hand();
+        let plays = |desk: &mut Desk, ms: u64| {
+            desk.picture(link, at(ms));
+            desk.tick(at(ms), 1_000);
+        };
+        desk.looks(at(30_000));
+        plays(&mut desk, 89_900);
+        assert!(desk.hand() && desk.next(at(89_900)) == Some(at(90_000)));
+        plays(&mut desk, 90_000);
+        assert_eq!((who(&desk), desk.standing(), desk.next(at(90_000))), ((false, false, false), None, None));
+        // With an app there only the hand goes, and while it records nobody has to look.
+        let (mut desk, link) = by_hand();
+        let app = desk.app_opens(Size::P720, at(300));
+        desk.picture(link, at(60_000));
+        desk.tick(at(60_000), 1_000);
+        assert_eq!((who(&desk), desk.counts(link)), ((false, true, true), true));
+        desk.by_hand(true, MOST, at(60_000));
+        desk.records(true, MOST, at(60_000));
+        desk.app_closes(app, at(60_100));
+        desk.picture(link, at(600_000));
+        desk.tick(at(600_000), 1_000);
+        assert_eq!((who(&desk), desk.film()), ((true, false, true), Film::Runs));
+        // From the end of the recording on it counts again.
+        desk.records(false, MOST, at(600_000));
+        desk.tick(at(600_010), 1_000);
+        assert!(desk.hand() && desk.film() == Film::No);
+    }
+
+    #[test]
+    fn without_a_phone_it_ends_after_a_minute() {
+        let (mut desk, link) = by_hand();
+        desk.records(true, MOST, at(300));
+        desk.closed(link, at(1_000));
+        desk.tick(at(1_200), 1_000);
+        assert_eq!(desk.cannot(at(1_000)), None);
+        for ms in [1_300, 12_000, 61_100] {
+            desk.looks(at(ms));
+            desk.tick(at(ms), 1_000);
+            assert_eq!((desk.hand(), desk.film()), (true, Film::Runs), "{ms}");
+            assert!(desk.cannot(at(ms)).unwrap().ends_with("After a minute the camera turns off."));
+        }
+        assert_eq!(desk.next(at(61_100)), Some(at(61_200)));
+        desk.tick(at(61_300), 1_000);
+        assert_eq!((who(&desk), desk.film()), ((false, false, false), Film::Alone));
+        // Back in time: as if nothing was.
+        let (mut desk, link) = by_hand();
+        desk.records(true, MOST, at(300));
+        desk.closed(link, at(1_000));
+        desk.tick(at(30_000), 1_000);
+        let (link, _) = desk.opens(A, desk.standing().unwrap(), at(50_000)).unwrap();
+        desk.picture(link, at(50_100));
+        desk.tick(at(50_100), 1_000);
+        desk.picture(link, at(70_000));
+        desk.tick(at(70_000), 1_000);
+        assert_eq!((desk.hand(), desk.film()), (true, Film::Runs));
+        // An app goes on waiting, but its recording does not.
+        let mut desk = self::desk();
+        let (_, _, link) = live(&mut desk);
+        desk.records(true, MOST, at(700));
+        desk.closed(link, at(1_000));
+        desk.tick(at(2_000), 1_000);
+        desk.tick(at(62_000), 1_000);
+        assert_eq!((who(&desk), desk.film(), desk.next(at(62_000))), ((false, true, true), Film::Alone, None));
+        assert_eq!(desk.cannot(at(62_000)).unwrap(), "The picture comes back with the phone.");
+    }
+
+    #[test]
+    fn a_recording_keeps_size_and_rate_and_the_camera() {
+        let (lens, other) = (LensId::new("1").unwrap(), LensId::new("0").unwrap());
+        let mut desk = desk();
+        desk.phones.use_rate(A, lens, 60);
+        desk.phones.use_height(A, other, 1080);
+        let (app, _, link) = live(&mut desk);
+        let sent = |desk: &Desk| desk.wanted_of(A).map(|(_, info)| (info.height, info.fps));
+        assert_eq!(sent(&desk), Some((720, 30)));
+        desk.records(true, MOST, at(700));
+        let more = desk.app_opens(Ask { size: Size::P1080, fps: 60 }, at(800));
+        desk.by_hand(true, MOST, at(810));
+        desk.changing(at(820), |desk| desk.phones.use_side(A, false));
+        assert_eq!(sent(&desk), Some((720, 30)), "also with a lens that has a higher quality");
+        desk.by_hand(false, MOST, at(830));
+        assert_eq!(desk.film(), Film::No, "turning it off ends the recording");
+        assert_eq!(sent(&desk), Some((1080, 30)));
+        // The apps go: what is recorded goes on, by hand from now on.
+        desk.records(true, MOST, at(900));
+        desk.app_closes(app, at(1_000));
+        desk.app_closes(more, at(1_000));
+        assert_eq!((who(&desk), desk.film(), desk.counts(link)), ((true, false, true), Film::Runs, true));
+        // Record alone turns it on.
+        let mut desk = self::desk();
+        desk.records(true, MOST, at(0));
+        assert_eq!((who(&desk), desk.film()), ((true, false, true), Film::Runs));
+        desk.allow(false, at(10));
+        assert_eq!((who(&desk), desk.film()), ((false, false, false), Film::No));
+        desk.records(true, MOST, at(20));
+        assert_eq!(desk.film(), Film::No);
+    }
+
+    #[test]
+    fn what_hinders_a_photo_is_a_whole_sentence() {
+        let (mut desk, link) = by_hand();
+        assert_eq!(desk.cannot(at(200)), None);
+        desk.ended(link, CameraNo::InUse);
+        assert_eq!(desk.cannot(at(300)).unwrap(), "Close that app on the phone. The picture then comes by itself.");
+        let mut tablet = Desk::new(CameraKept::default());
+        tablet.allow(true, at(0));
+        assert_eq!(tablet.cannot(at(0)), None, "nobody uses it");
+        tablet.comes(A, Some(&ready(true, 0, true)), at(0));
+        tablet.by_hand(true, MOST, at(0));
+        tablet.tick(at(0), 1_000);
+        assert_eq!(tablet.cannot(at(0)), None, "it may come at any moment");
+        tablet.tick(at(4_000), 1_000);
+        assert!(tablet.cannot(at(4_000)).unwrap().starts_with("The picture comes back with the tablet."));
     }
 
     #[test]

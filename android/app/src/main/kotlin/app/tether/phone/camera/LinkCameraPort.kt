@@ -8,6 +8,7 @@ import app.tether.phone.link.CameraInfo
 import app.tether.phone.link.CameraNo
 import app.tether.phone.link.Link
 import app.tether.phone.link.LinkCode
+import app.tether.phone.link.PhotoAsk
 
 /** The PC, for the camera. Every call blocks. */
 interface CameraPort {
@@ -19,6 +20,9 @@ interface CameraPort {
 
     /** The person chose the front or the back here. `false`: it could not be told. */
     fun side(front: Boolean): Boolean
+
+    /** A photo that the PC asked for, over a connection of its own. `false`: it does not know what became of it. */
+    fun photo(ask: PhotoAsk, jpeg: ByteArray): Boolean
 }
 
 /** One connection that carries the video. */
@@ -27,6 +31,9 @@ interface CameraLine {
 
     /** What is wanted now, after the PC's `u` or `v`: on the thread of [swap]. */
     fun use(): CameraInfo?
+
+    /** Which photo is wanted, after the PC's `f`; `null`: none. */
+    fun photo(): PhotoAsk?
 
     /** One packet out, and what the PC has said meanwhile; `null`: it is over. One thread at a time. */
     fun swap(kind: Int, data: ByteArray, size: Int): ByteArray?
@@ -68,6 +75,13 @@ class LinkCameraPort(
     override fun sayNo(call: Long, why: CameraNo) = tell { Answers.done(link.cameraNo(it, call, why.wire)) }
     override fun side(front: Boolean) = tell { Answers.state(link.cameraSide(it, front)) }
 
+    override fun photo(ask: PhotoAsk, jpeg: ByteArray): Boolean {
+        val handle = (connect() as? Answer.Ok)?.value ?: return false
+        // The handle is gone after this. Every other error is the PC's own word.
+        val sent = Answers.done(link.cameraSendPhoto(handle, ask.call, ask.photo, jpeg))
+        return (sent as? Answer.Error)?.code !in listOf(LinkCode.Unreachable, LinkCode.Invalid, LinkCode.Protocol)
+    }
+
     private fun tell(what: (Long) -> Answer<*>): Boolean {
         val handle = (connect() as? Answer.Ok)?.value ?: return false
         try {
@@ -79,6 +93,7 @@ class LinkCameraPort(
 
     private class Line(private val link: Link, private val handle: Long, override val info: CameraInfo) : CameraLine {
         override fun use() = (CameraAnswers.info(link.cameraUse(handle)) as? Answer.Ok)?.value
+        override fun photo() = (CameraAnswers.photo(link.cameraPhoto(handle)) as? Answer.Ok)?.value
         override fun swap(kind: Int, data: ByteArray, size: Int) = link.cameraSwap(handle, kind, data, size)
         override fun cut() = link.cut(handle)
         override fun close() = link.close(handle)

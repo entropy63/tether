@@ -2,7 +2,7 @@
 
 One app for the PC and the phone. This repository holds both.
 
-## What works now (PC 0.20.0, phone and tablet 0.17.0)
+## What works now (PC 0.21.0, phone and tablet 0.18.0)
 
 - Icon near the clock with a small menu, one copy at a time, optional start with Windows.
 - Phone audio: the PC plays the phone's sound over Bluetooth, connects by itself at
@@ -49,7 +49,9 @@ One app for the PC and the phone. This repository holds both.
 - The phone or tablet as this PC's webcam, for the apps on the PC that use a camera: front or back, each lens by
   itself, 360p to 4K and up to 60 pictures a second as far as that lens gives it, zoom, and moving the
   picture while zoomed in. Home
-  network only. The phone starts its camera only while an app on the PC uses it, and shows that it is on. Of
+  network only. The phone starts its camera only while an app on the PC uses it or you turned it on
+  in Tether on the PC, and shows that it is on. There you can also take photos in the full quality of its camera and record
+  with sound; they are saved on the PC in Pictures\Tether and Videos\Tether, or where you choose. Of
   several devices it is the one that was chosen last. Off until you switch it on, in Tether's settings on the PC
   and in those of the phone. It needs Windows 11, and Windows asks once for an administrator's yes, to put the
   camera part in its place (`docs/camera.md`). What was not tried yet is in

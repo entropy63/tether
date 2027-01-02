@@ -12,6 +12,10 @@
     <!-- The PC's camera: a quiet service holds the right to it while that switch is on.
          The camera itself is open only while an app on the PC uses it. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
+    <!-- "Microphone for recordings", off at first and asked for only there: sound for what the PC
+         records with this camera. It is on only while the PC records. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
 
     <!-- Clipboard sync. A quiet foreground service keeps it running while the sync switch
          is on, also after a restart. -->
@@ -55,6 +59,9 @@
 
     <uses-feature
         android:name="android.hardware.camera"
+        android:required="false" />
+    <uses-feature
+        android:name="android.hardware.microphone"
         android:required="false" />
 
     <application
@@ -123,7 +130,7 @@
         <service
             android:name=".camera.CameraService"
             android:exported="false"
-            android:foregroundServiceType="camera" />
+            android:foregroundServiceType="camera|microphone" />
         <receiver
             android:name=".camera.CameraReceiver"
             android:exported="false" />

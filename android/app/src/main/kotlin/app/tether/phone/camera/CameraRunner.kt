@@ -9,12 +9,15 @@ import app.tether.phone.link.CameraCall
 import app.tether.phone.link.CameraInfo
 import app.tether.phone.link.CameraView
 import app.tether.phone.link.LinkCode
+import app.tether.phone.link.PhotoAsk
+import app.tether.phone.link.PhotoNo
 import java.nio.ByteBuffer
 import java.util.concurrent.Executor
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.concurrent.thread
 
 /** The device around the camera, as far as sending needs it. */
 interface CameraBody {
@@ -40,6 +43,8 @@ data class CameraState(
     val heat: Heat = Heat.Fine,
     /** What is made, when heat has changed it. */
     val video: Video? = null,
+    /** The microphone is on too, and the PC gets what it hears. */
+    val sound: Boolean = false,
 ) {
     /** The camera is on, or about to be. */
     val on get() = notice == Notice.On || notice == Notice.Reconnecting
@@ -66,6 +71,11 @@ class CameraRunner(
     private val aside: Executor = ThreadPoolExecutor(1, 1, 5, TimeUnit.SECONDS, LinkedBlockingQueue()) {
         Thread(it, "tether-camera-dial").apply { isDaemon = true }
     }.apply { allowCoreThreadTimeOut(true) },
+    /** Blocks. */
+    private val finish: (Shot) -> ByteArray? = Shot::finished,
+    /** The person lets recordings have the sound of this phone, and Android does too. */
+    private val mayHear: () -> Boolean = { false },
+    private val microphone: (Microphone.Events) -> Microphone,
 ) {
     private val handler = Handler(looper)
     private val eye = eye(handler, object : Eye.Events {
@@ -75,7 +85,8 @@ class CameraRunner(
         override fun failed(error: String) = act { desk.failed(error, it) }
     })
     private val encoder = encoder(handler, object : Encoder.Events {
-        override fun picture(key: Boolean, data: ByteBuffer, size: Int) = this@CameraRunner.picture(key, data, size)
+        override fun picture(key: Boolean, data: ByteBuffer, size: Int, time: Long) =
+            this@CameraRunner.picture(key, data, size, time)
         override fun failed(error: String) = act { desk.failed(error, it) }
     })
     private val body: CameraBody = body(handler, object : CameraBody.Events {
@@ -92,6 +103,16 @@ class CameraRunner(
 
     // From here on only on the handler's thread.
     private var sender: CameraSender? = null
+        set(value) {
+            field = value
+            wantsSound = false
+            listen()
+        }
+    /** The PC does, over the connection of [sender]. */
+    private var wantsSound = false
+    private var mic: Microphone? = null
+    private var hears = false
+    private var shown = CameraState()
     /** Counts up: an answer to an older try is thrown away. */
     private var dial = 0
     private var call = 0L
@@ -111,6 +132,12 @@ class CameraRunner(
     private var cut = false
     private var paused = false
     private var lastLook: Look? = null
+    /** The photo that is being taken or is on its way to the PC. One at a time. */
+    private var photo: PhotoAsk? = null
+    /** It waits for the first picture, as after another lens. */
+    private var photoWaits = false
+    /** The camera is at it: what comes of the video meanwhile says nothing of the camera. */
+    private var taking = false
     private var gone = false
     private val happened = ArrayDeque<(Long) -> List<Do>>()
     private var acting = false
@@ -126,6 +153,10 @@ class CameraRunner(
         desk.called(new, body.locked(), body.heat(), it)
     }
     fun stopPressed() = post { desk.stopPressed() }
+    /** [mayHear] may say another thing now. */
+    fun soundChanged() {
+        handler.post { if (!gone) listen() }
+    }
 
     /** The switch is off. Nothing of it is left after this. */
     fun off() {
@@ -189,7 +220,8 @@ class CameraRunner(
             is Do.Show -> {
                 eye.watch(order.notice == Notice.Busy)
                 body.feelHeat(open || order.notice == Notice.Hot)
-                show(CameraState(order.notice, order.heat, order.video))
+                shown = CameraState(order.notice, order.heat, order.video, hears)
+                show(shown)
             }
             is Do.Wake -> {
                 handler.removeCallbacks(tick)
@@ -227,6 +259,7 @@ class CameraRunner(
         if (!open) return
         open = false
         lastLook = null
+        if (photoWaits) noPhoto(PhotoNo.Failed)
         try {
             runCatching { eye.close() }
             runCatching { encoder.stop() }
@@ -273,12 +306,16 @@ class CameraRunner(
             override fun wantKey() = ifMine { encoder.wantKey() }
             private val wanted = AtomicReference<CameraInfo?>()
 
+            override fun photo(ask: PhotoAsk) = ifMine { this@CameraRunner.photo(ask) }
+
             /** Only the newest counts, also when the camera takes its time with an older one. */
             override fun use(info: CameraInfo) {
                 if (wanted.getAndSet(info) != null) return
                 handler.post {
                     val newest = wanted.getAndSet(null) ?: return@post
-                    if (sender === mine) act { desk.use(newest, it) }
+                    if (sender !== mine) return@post
+                    act { desk.use(newest, it) }
+                    wantSound(newest.sound)
                 }
             }
 
@@ -294,20 +331,119 @@ class CameraRunner(
         })
         sender = mine
         encoder.wantKey()
+        wantSound(line.info.sound)
     }
 
-    private fun picture(key: Boolean, data: ByteBuffer, size: Int) {
-        val room = sender?.picture(key, data, size) ?: true
+    private fun wantSound(wanted: Boolean) {
+        if (wanted == wantsSound || sender == null) return
+        wantsSound = wanted
+        listen()
+    }
+
+    /** The microphone is on exactly while the PC wants it and may have it. Nothing of this touches the video. */
+    private fun listen() {
+        val to = sender?.takeIf { wantsSound }
+        if (to != null && mayHear()) {
+            if (mic == null) mic = hear(to)
+            return
+        }
+        mic?.stop()
+        mic = null
+        hears(false, "")
+        to?.noSound(nowUs())
+    }
+
+    private fun hear(to: CameraSender): Microphone {
+        lateinit var mine: Microphone
+        mine = microphone(object : Microphone.Events {
+            override fun sound(data: ByteBuffer, size: Int, time: Long) = to.sound(data, size, time)
+
+            override fun hears(on: Boolean, why: String) {
+                if (!on) to.noSound(nowUs())
+                handler.post { if (mic === mine) this@CameraRunner.hears(on, why) }
+            }
+        })
+        return mine
+    }
+
+    private fun nowUs() = System.nanoTime() / 1_000
+
+    private fun hears(on: Boolean, why: String) {
+        if (on != hears) {
+            hears = on
+            shown = shown.copy(sound = on)
+            if (shown.on) show(shown)
+        } else if (why.isEmpty()) {
+            return
+        }
+        act { listOf(Do.Note(if (on) "sound" else "no sound", why)) }
+    }
+
+    private fun photo(ask: PhotoAsk) {
+        val no = if (photo != null) PhotoNo.Busy else if (!open || ask.call != call) PhotoNo.Failed else null
+        if (no != null) {
+            sender?.noPhoto(ask.photo, no)
+            return
+        }
+        photo = ask
+        photoWaits = true
+        act { listOf(Do.Note("photo asked")) }
+        if (gavePicture) take()
+    }
+
+    private fun take() {
+        val ask = photo?.takeIf { photoWaits } ?: return
+        photoWaits = false
+        taking = true
+        try {
+            eye.photo(lookNow()?.turn ?: 0) { taken(ask, it) }
+        } catch (e: RuntimeException) {
+            taken(ask, Shot(null, errorName(e)))
+        }
+    }
+
+    private fun taken(ask: PhotoAsk, shot: Shot) {
+        if (photo !== ask || !taking) return
+        taking = false
+        check?.again()
+        // The camera draws for the video anew, and that has to be seen.
+        gavePicture = false
+        act { listOf(Do.Note("photo", shot.how)) + desk.photoOver(it) }
+        if (shot.jpeg == null) return noPhoto(PhotoNo.Failed)
+        thread(name = "tether-camera-photo", isDaemon = true) {
+            // Whatever there is no memory for is no photo.
+            val jpeg = runCatching { finish(shot) }.getOrNull()
+            val no = when {
+                jpeg == null -> PhotoNo.Failed
+                runCatching { port.photo(ask, jpeg) }.getOrDefault(false) -> null
+                else -> PhotoNo.Lost
+            }
+            handler.post { if (photo === ask) noPhoto(no) }
+        }
+    }
+
+    /** It is over. [why] `null`: the PC knows. */
+    private fun noPhoto(why: PhotoNo?) {
+        val ask = photo ?: return
+        photo = null
+        photoWaits = false
+        act { listOf(Do.Note("photo over", why?.name.orEmpty())) }
+        if (why != null) sender?.noPhoto(ask.photo, why)
+    }
+
+    private fun picture(key: Boolean, data: ByteBuffer, size: Int, time: Long) {
+        val room = sender?.picture(key, data, size, time) ?: true
         if (!gavePicture) {
             gavePicture = true
             act { desk.firstPicture(it) }
+            take()
         }
         if (!room && !paused && open) {
             // No use in making what cannot be sent.
             paused = true
             encoder.pause(true)
         }
-        if (paused || cut) {
+        if (paused || cut || taking) {
             check?.again()
         } else {
             val enough = check?.picture(clock()) ?: return

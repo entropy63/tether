@@ -8,10 +8,11 @@ use std::time::{Duration, Instant};
 
 use serde_json::json;
 use tether_link::camera::{
-    CameraCall, CameraInfo, CameraNo, CameraReady, CameraSink, CameraStream, CameraView, Lens, LensId, LensKind,
-    NoCamera, Packet, Rate, Stands, HERE, SHOWN, STOP, USE, VIEW, WANT_KEY,
+    CameraCall, CameraInfo, CameraNo, CameraReady, CameraSink, CameraStream, CameraView, Can, Lens, LensId, LensKind,
+    NoCamera, Packet, PhotoAsk, PhotoNo, Rate, Stands, HERE, PHOTO, SHOWN, STOP, USE, VIEW, WANT_KEY,
 };
 use tether_link::client::{self, LinkError};
+use tether_link::photo::{NotKept, PhotoRefused, PhotoSink, MAX_PHOTO};
 use tether_link::server::{Handler, Server, ServerOptions, WaitAsk, Woken};
 use tether_link::types::{Request, Response};
 use tether_link::{Command, CommandError, Fingerprint, Identity, PhoneStore, Session, State, WakeTarget};
@@ -82,6 +83,9 @@ impl Handler for Pc {
     fn camera_no(&self, _: Fingerprint, call: u64, why: CameraNo) {
         self.camera.no(call, why);
     }
+    fn camera_photo(&self, _: Fingerprint, call: u64, photo: u64, total: u64) -> Result<Box<dyn PhotoSink>, NoCamera> {
+        self.camera.photo(call, photo, total)
+    }
 }
 
 fn id(text: &str) -> LensId {
@@ -107,7 +111,7 @@ fn lenses() -> Vec<Lens> {
 }
 
 fn ready(on: bool, seen: u64) -> CameraReady {
-    CameraReady { on, seen, tablet: false, lenses: lenses() }
+    CameraReady { on, seen, tablet: false, lenses: lenses(), can: Can::default() }
 }
 
 fn on() -> CameraReady {
@@ -259,6 +263,17 @@ fn old_and_new_understand_each_other() {
         r#"{"type":"wait","secs":5,"seen":0,"camera":{"on":true,"seen":0,"tablet":true}}"#
     );
     assert_eq!(serde_json::from_str::<CameraReady>(r#"{"on":true,"seen":0}"#).unwrap(), bare);
+    // What a phone can do is a list, so that a later one may have more.
+    let can = Can { photo: true, times: true, sound: true, mute: false };
+    assert_eq!(
+        wait(None, Some(CameraReady { on: true, can, ..CameraReady::default() })),
+        r#"{"type":"wait","secs":5,"seen":0,"camera":{"on":true,"seen":0,"can":["photo","times","sound"]}}"#
+    );
+    let later: CameraReady = serde_json::from_str(r#"{"on":true,"seen":0,"can":["fly","times"]}"#).unwrap();
+    assert_eq!(later.can, Can { times: true, ..Can::default() });
+    // No sound because the person does not want it is not the same as no sound because the phone is too old.
+    let mute: CameraReady = serde_json::from_str(r#"{"on":true,"seen":0,"can":["mute"]}"#).unwrap();
+    assert_eq!(mute.can, Can { mute: true, ..Can::default() });
     let Request::Wait { paused: None, camera: None, .. } =
         serde_json::from_str(r#"{"type":"wait","secs":5,"seen":0}"#).unwrap()
     else {
@@ -282,6 +297,10 @@ fn old_and_new_understand_each_other() {
     assert_eq!(
         request(Request::CameraNo { call: 7, why: CameraNo::InUse }),
         json!({"type": "camera_no", "call": 7, "why": "in_use"})
+    );
+    assert_eq!(
+        request(Request::CameraPhoto { call: 7, photo: 3, total: 9 }),
+        json!({"type": "camera_photo", "call": 7, "photo": 3, "total": 9})
     );
     let info = first();
     for (said, response) in [
@@ -865,4 +884,128 @@ fn the_phone_notices_a_silent_pc() {
     let mut stream = phone.stream(rig.camera.call(720));
     drop(rig.server);
     over(&mut stream);
+}
+
+/// As of a phone that can do all of it.
+fn able(seen: u64) -> CameraReady {
+    CameraReady { can: Can { photo: true, times: true, sound: true, mute: false }, ..ready(true, seen) }
+}
+
+fn sum(bytes: &[u8]) -> u32 {
+    bytes.iter().fold(0u32, |sum, byte| sum.wrapping_mul(31).wrapping_add(u32::from(*byte)))
+}
+
+#[test]
+fn a_time_goes_with_its_picture_and_only_to_a_pc_that_asks() {
+    let rig = rig();
+    let phone = rig.phone();
+    phone.wait(0, able(0));
+    let call = rig.camera.call(720);
+    let mut stream = phone.open().camera(call).unwrap().unwrap();
+    assert_eq!(stream.info(), CameraInfo { times: true, ..first() });
+    // The picture of 5 was left out.
+    let sound = Packet::Sound { time: 9, data: vec![1; 300] };
+    for packet in [Packet::Time(5), Packet::Time(40), picture(true, 9), picture(false, 8), sound.clone()] {
+        stream.swap(&packet).unwrap();
+    }
+    stream.swap(&Packet::End(CameraNo::Off)).unwrap();
+    let open = format!("open {call} 1 720");
+    // No sound was asked for.
+    assert_eq!(rig.logged(6), [&open, "time 40", "picture true 9", "picture false 8", "end off", "closed"]);
+
+    // A phone that says nothing of times is asked as before, and its own are not sent.
+    let old = rig_with(false);
+    let phone = old.phone();
+    let call = old.camera.call(720);
+    let mut stream = phone.stream(call);
+    assert_eq!(stream.info(), first());
+    assert!(!old.camera.take_photo(1), "nor is it asked for a photo");
+    for packet in [Packet::Time(5), picture(true, 9), sound, Packet::End(CameraNo::Off)] {
+        stream.swap(&packet).unwrap();
+    }
+    assert_eq!(old.logged(4)[1..], ["picture true 9", "end off", "closed"]);
+}
+
+#[test]
+fn sound_comes_from_when_it_is_asked_for_until_it_is_not() {
+    let rig = rig();
+    let phone = rig.phone();
+    phone.wait(0, able(0));
+    let call = rig.camera.call(720);
+    let mut stream = phone.open().camera(call).unwrap().unwrap();
+    rig.camera.sound(true);
+    hear(&mut stream, &[VIEW], Duration::from_secs(1));
+    assert_eq!(stream.info(), CameraInfo { times: true, sound: true, ..first() });
+    for (time, size) in [(5, 300), (21_338, 340), (40_000, 0)] {
+        stream.swap(&Packet::Sound { time, data: vec![1; size] }).unwrap();
+    }
+    rig.camera.sound(false);
+    hear(&mut stream, &[VIEW], Duration::from_secs(1));
+    for packet in [Packet::Sound { time: 60_000, data: vec![1; 300] }, Packet::End(CameraNo::Off)] {
+        stream.swap(&packet).unwrap();
+    }
+    assert_eq!(rig.logged(6)[1..], ["sound 5 300", "sound 21338 340", "sound 40000 0", "end off", "closed"]);
+}
+
+#[test]
+fn a_photo_comes_beside_the_video() {
+    let rig = rig();
+    let phone = rig.phone();
+    phone.wait(0, able(0));
+    let call = rig.camera.call(720);
+    let mut stream = phone.open().camera(call).unwrap().unwrap();
+    assert!(rig.camera.take_photo(3));
+    hear(&mut stream, &[PHOTO], Duration::from_secs(1));
+    let ask = PhotoAsk { photo: 3, call };
+    assert_eq!((stream.photo(), stream.photo()), (Some(ask), None), "told once");
+
+    // Larger than all that may be on its way, and of no round length.
+    let photo: Vec<u8> = (0..9_000_001u32).map(|n| (n * 7 / 5) as u8).collect();
+    let sent = std::thread::scope(|scope| {
+        let sending = scope.spawn(|| phone.open().camera_photo(ask, &photo));
+        while !sending.is_finished() {
+            stream.swap(&picture(false, 20_000)).unwrap();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        sending.join().unwrap()
+    });
+    assert_eq!(sent, Ok(Ok(())));
+    assert!(rig.log().contains(&format!("photo 3 9000001 {}", sum(&photo))), "{:?}", rig.log().last());
+
+    // Once only, and no other number, nor one that is too large.
+    let gone = Ok(Err(PhotoRefused::Camera(NoCamera::Gone)));
+    assert_eq!(phone.open().camera_photo(ask, b"again"), gone);
+    assert!(rig.camera.take_photo(4));
+    assert_eq!(phone.open().camera_photo(PhotoAsk { photo: 5, call }, b"odd"), gone);
+    assert_eq!(phone.open().camera_photo(PhotoAsk { photo: 4, call }, &vec![0; MAX_PHOTO as usize + 1]), gone);
+    assert_eq!(phone.open().camera_photo(PhotoAsk { photo: 4, call }, b"x"), Ok(Ok(())));
+
+    stream.swap(&Packet::NoPhoto { photo: 6, why: PhotoNo::Busy }).unwrap();
+    until(Duration::from_secs(1), || rig.log().last().unwrap() == "no photo 6 Busy");
+}
+
+#[test]
+fn a_photo_that_cannot_be_kept_or_breaks_off_is_no_photo() {
+    let rig = rig();
+    let phone = rig.phone();
+    phone.wait(0, able(0));
+    let call = rig.camera.call(720);
+    assert!(rig.camera.take_photo(999));
+    let full = phone.open().camera_photo(PhotoAsk { photo: 999, call }, &[7; 3_000_000]);
+    assert_eq!(full, Ok(Err(PhotoRefused::Disk(NotKept::Space))));
+    assert_eq!(rig.logged(1), ["photo 999 lost"]);
+
+    // Nobody sends such a large one in the time that is given here.
+    assert!(rig.camera.take_photo(8));
+    let session = phone.open();
+    let closer = session.closer().unwrap();
+    let photo = vec![7; MAX_PHOTO as usize];
+    let sent = std::thread::scope(|scope| {
+        let sending = scope.spawn(|| session.camera_photo(PhotoAsk { photo: 8, call }, &photo));
+        std::thread::sleep(Duration::from_millis(20));
+        closer.close();
+        sending.join().unwrap()
+    });
+    assert_eq!(sent, Err(LinkError::Unreachable));
+    assert_eq!(rig.logged(2)[1], "photo 8 lost");
 }

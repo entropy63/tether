@@ -2,6 +2,8 @@ package app.tether.phone.camera
 
 import app.tether.phone.link.CameraInfo
 import app.tether.phone.link.CameraNo
+import app.tether.phone.link.PhotoAsk
+import app.tether.phone.link.PhotoNo
 import java.nio.ByteBuffer
 import kotlin.concurrent.thread
 
@@ -31,6 +33,8 @@ class CameraSender(
         fun wantKey()
         /** Another lens, size or part of the picture, or what is sent already. */
         fun use(info: CameraInfo)
+        /** The PC wants a photo of what is seen now. */
+        fun photo(ask: PhotoAsk)
         /** The PC does not want it any more. */
         fun over()
         /** It broke. Not told after [end] or [cut]. */
@@ -46,6 +50,12 @@ class CameraSender(
     /** Nothing goes before a picture that stands on its own. */
     private var needKey = true
     private var full = false
+    /** The PC wants to know when each picture was taken. */
+    @Volatile private var times = line.info.times
+    /** And it wants the sound of this phone. */
+    @Volatile private var sounds = line.info.sound
+    /** Of [queue]. */
+    private var sounding = 0
     private var ended = false
     private var why: CameraNo? = null
 
@@ -56,13 +66,18 @@ class CameraSender(
 
     fun look(now: Look) = add(Packet(LOOK, now.bytes(), 3))
 
+    /** In answer to [Events.photo]: there is none. */
+    fun noPhoto(photo: Long, why: PhotoNo) = add(Packet(NO_PHOTO, number(photo) + why.byte.code.toByte(), 9))
+
+    private fun number(value: Long) = ByteBuffer.allocate(8).putLong(value).array()
+
     private fun add(packet: Packet) = synchronized(lock) {
         queue.add(packet)
         lock.notifyAll()
     }
 
-    /** `false`: the PC has not taken enough of the ones before. It was left out, and [Events.room] follows. */
-    fun picture(key: Boolean, data: ByteBuffer, size: Int): Boolean = synchronized(lock) {
+    /** [time]: when it was taken, in microseconds. `false`: the PC has not taken enough of the ones before. It was left out, and [Events.room] follows. */
+    fun picture(key: Boolean, data: ByteBuffer, size: Int, time: Long): Boolean = synchronized(lock) {
         if (ended) return true
         if (window.full || size > MOST) {
             needKey = true
@@ -74,8 +89,25 @@ class CameraSender(
         val bytes = spare.removeFirstOrNull()?.takeIf { it.size >= size } ?: ByteArray(Integer.highestOneBit(size.coerceAtLeast(SMALL)) * 2)
         data.get(bytes, 0, size)
         window.sent()
+        // Just before its picture.
+        if (times && time >= 0) queue.add(Packet(TIME, number(time), 8))
         add(Packet(if (key) KEY else PICTURE, bytes, size, picture = true))
         true
+    }
+
+    /** One frame of AAC. [time]: when it began, in microseconds of the clock that the pictures have. */
+    fun sound(data: ByteBuffer, size: Int, time: Long) = synchronized(lock) {
+        // As long as the connection may be stuck, all of it waits; after that it is lost anyway.
+        if (ended || !sounds || sounding >= MOST_SOUNDS) return@synchronized
+        sounding++
+        add(Packet(SOUND, ByteBuffer.allocate(8 + size).putLong(time).put(data).array(), 8 + size))
+    }
+
+    /** There is no sound from now on, until the next [sound]. */
+    fun noSound(time: Long) = synchronized(lock) {
+        if (ended || !sounds) return@synchronized
+        sounding++
+        add(Packet(SOUND, number(time), 8))
     }
 
     /** What comes next is of another camera, size or rate. */
@@ -113,7 +145,9 @@ class CameraSender(
                     if (rest <= 0) break
                     lock.wait(rest)
                 }
-                if (ended) null else queue.removeFirstOrNull() ?: BEAT
+                val next = if (ended) null else queue.removeFirstOrNull() ?: BEAT
+                if (next?.kind == SOUND) sounding--
+                next
             } ?: break
             val said = runCatching { line.swap(packet.kind, packet.data, packet.size) }.getOrNull()
             lastSent = now()
@@ -137,7 +171,12 @@ class CameraSender(
             }
             if (room) events.room()
             if (WANT_KEY in said) events.wantKey()
-            if (USE in said || VIEW in said) line.use()?.let(events::use)
+            if (USE in said || VIEW in said) line.use()?.let {
+                times = it.times
+                sounds = it.sound
+                events.use(it)
+            }
+            if (PHOTO in said) line.photo()?.let(events::photo)
             if (lastSent - stuck >= stuckMs) return lost()
         }
         val last = synchronized(lock) { why } ?: return
@@ -158,17 +197,23 @@ class CameraSender(
         const val KEY = 2
         const val LOOK = 3
         const val END = 5
+        const val TIME = 6
+        const val SOUND = 7
+        const val NO_PHOTO = 8
         val BEAT = Packet(4, ByteArray(0), 0)
 
         const val TAKEN = 'a'.code.toByte()
         const val WANT_KEY = 'k'.code.toByte()
         const val USE = 'u'.code.toByte()
         const val VIEW = 'v'.code.toByte()
+        const val PHOTO = 'f'.code.toByte()
         const val STOP = 's'.code.toByte()
 
         /** The link takes no larger picture. */
         const val MOST = 4 shl 20
         const val SMALL = 16 * 1024
         const val SPARES = 4
+        /** Some three seconds. */
+        const val MOST_SOUNDS = 150
     }
 }

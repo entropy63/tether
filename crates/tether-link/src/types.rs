@@ -1062,6 +1062,15 @@ pub enum Request {
         call: u64,
         why: CameraNo,
     },
+    /// The photo that the PC has asked for with [`crate::camera::PHOTO`], so never to an older one. The
+    /// connection carries only that from then on (see [`crate::photo`]), answered with [`Response::Files`] or
+    /// [`Response::NoCamera`].
+    CameraPhoto {
+        call: u64,
+        photo: u64,
+        /// How many bytes it has: [`crate::photo::MAX_PHOTO`] at most.
+        total: u64,
+    },
     /// The phone's media sound changed. See `docs/phone-sound.md`.
     MediaReport {
         media: PhoneMedia,
@@ -1166,6 +1175,7 @@ impl std::fmt::Debug for Request {
             Request::Camera { .. } => f.write_str("Camera"),
             Request::CameraSide { .. } => f.write_str("CameraSide"),
             Request::CameraNo { why, .. } => write!(f, "CameraNo {why:?}"),
+            Request::CameraPhoto { total, .. } => write!(f, "CameraPhoto of {total}"),
             Request::MediaReport { .. } => f.write_str("MediaReport"),
             Request::MediaWait { .. } => f.write_str("MediaWait"),
             Request::MixerWait { .. } => f.write_str("MixerWait"),

@@ -48,18 +48,28 @@ fun tapsApart(cut: Cut, from: VideoSize, to: VideoSize): FloatArray {
 }
 
 /**
- * The time of each picture for the encoder. The camera may count by another clock here than when it draws for the
- * encoder itself, and an encoder drops what is older than its last one.
+ * When each picture was taken, by [System.nanoTime], as the sound has it too. Android lets a camera choose
+ * (SENSOR_INFO_TIMESTAMP_SOURCE): that clock, or the one that also counts the hours of sleep; and what it draws for an
+ * encoder should be by the first, whatever it chose. So this looks which of them it is. An encoder drops what is older
+ * than its last one, so it never goes back.
  */
 class Stamps {
-    private var ahead = Long.MAX_VALUE
+    /** How far the camera's clock is behind. */
+    private var behind = 0L
     private var last = 0L
 
-    /** [taken]: the camera's own time of it. */
-    fun of(taken: Long, now: Long): Long {
-        ahead = minOf(ahead, now - taken)
-        last = maxOf(taken + ahead, last + 1)
+    /** [taken]: the camera's own time of it. [boot]: [now] by the clock that counts sleep. All in nanoseconds. */
+    fun of(taken: Long, now: Long, boot: Long): Long {
+        fun fits(behind: Long) = now - taken - behind in 0..LATE
+        // By neither: as if the quickest one until now had taken no time at all.
+        if (!fits(behind)) behind = if (fits(0)) 0 else if (fits(now - boot)) now - boot else now - taken
+        last = maxOf(taken + behind, last + 1)
         return last
+    }
+
+    private companion object {
+        /** No picture takes so long until it is here. */
+        const val LATE = 1_000_000_000L
     }
 }
 
@@ -156,6 +166,13 @@ class CuttingEye(
     private var last: Cutter? = null
     private val no = HashSet<String>()
 
+    private class Asked(val turn: Int, val done: (Shot) -> Unit)
+
+    /** A photo that waits for the change from one way to the other. */
+    private var waiting: Asked? = null
+    /** Meanwhile nothing else is asked of the camera: it would end the photo. */
+    private var taking = false
+
     private val silent = Runnable { if (way == Way.Starting) giveUp("NO_CUT") }
     private val settled = Runnable { if (way == Way.Cutting) leave() }
 
@@ -189,6 +206,7 @@ class CuttingEye(
     override fun look(view: CameraView) {
         if (lens == null) return
         this.view = view
+        if (taking) return cutting?.look(view) ?: Unit
         when (way) {
             Way.Camera -> if (toCut(view)) begin() else camera.look(own(view))
             Way.Starting, Way.Cutting -> {
@@ -229,6 +247,7 @@ class CuttingEye(
                 handler.removeCallbacks(silent)
                 way = Way.Cutting
                 settle()
+                shoot()
             }
 
             override fun failed(error: String) {
@@ -248,6 +267,7 @@ class CuttingEye(
         cutting = null
         way = Way.Camera
         if (asked) camera.look(own(view)) else openAlone()
+        shoot()
     }
 
     private fun leave() {
@@ -270,6 +290,31 @@ class CuttingEye(
             }
             // Moved again in the meantime.
             if (way == Way.Camera && toCut(view)) begin()
+            shoot()
+        }
+    }
+
+    override fun photo(turn: Int, drawn: VideoSize?, done: (Shot) -> Unit) {
+        if (lens == null || taking || waiting != null) return done(Shot(null, "NO_CAMERA"))
+        waiting = Asked(turn, done)
+        shoot()
+    }
+
+    /** What is cut is taken whole: the camera zooms only into the middle. */
+    private fun shoot() {
+        if (way != Way.Camera && way != Way.Cutting) return
+        val photo = waiting ?: return
+        waiting = null
+        taking = true
+        handler.removeCallbacks(settled)
+        val seen = view
+        val cut = way == Way.Cutting
+        val drawn = if (cut) lens?.wholeFor(video?.fps ?: RATE) else null
+        camera.photo(if (cut) 0 else photo.turn, drawn) { shot ->
+            taking = false
+            // What was asked for in the meantime.
+            if (lens != null && (way == Way.Cutting || view != seen)) look(view)
+            photo.done(if (cut) Shot(shot.jpeg, shot.how, seen, photo.turn) else shot)
         }
     }
 
@@ -281,17 +326,19 @@ class CuttingEye(
     override fun close() {
         handler.removeCallbacks(silent)
         handler.removeCallbacks(settled)
+        // So that the end of a photo changes nothing here any more.
+        lens = null
         // First the camera: it must not draw on what is taken away.
         camera.close()
         cutting?.stop()
         cutting = null
         stopLast()
         way = Way.Camera
-        lens = null
         target = null
         opened = false
         asked = false
         given = false
+        waiting?.also { waiting = null }?.done?.invoke(Shot(null, "CLOSED"))
     }
 
     override fun watch(on: Boolean) = camera.watch(on)

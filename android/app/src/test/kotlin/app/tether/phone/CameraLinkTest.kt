@@ -8,6 +8,7 @@ import app.tether.phone.link.CameraInfo
 import app.tether.phone.link.CameraView
 import app.tether.phone.link.ChosenCamera
 import app.tether.phone.link.LinkCode
+import app.tether.phone.link.PhotoAsk
 import app.tether.phone.link.WokenAll
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -64,6 +65,16 @@ class CameraLinkTest {
         }
         assertEquals(Answer.Error(LinkCode.Protocol), info(1280, 720, 0))
         assertEquals(Answer.Error(LinkCode.CameraGone), CameraAnswers.info("""{"error":"camera_gone"}"""))
+    }
+
+    @Test
+    fun a_photo_that_is_wanted_and_the_time_of_each_picture() {
+        assertEquals(Answer.Ok(PhotoAsk(3, 1798812000123)), CameraAnswers.photo("""{"ok":{"photo":3,"call":1798812000123}}"""))
+        assertEquals(Answer.Ok(null), CameraAnswers.photo("""{"ok":null}"""))
+        val info = """{"ok":{"lens":"0","width":1280,"height":720,"fps":30,"bitrate":4000000,"times":true}}"""
+        assertEquals(Answer.Ok(CameraInfo("0", 1280, 720, 30, 4_000_000, times = true)), CameraAnswers.info(info))
+        val sound = CameraAnswers.info(info.replace("times", "sound"))
+        assertEquals(Answer.Ok(CameraInfo("0", 1280, 720, 30, 4_000_000, sound = true)), sound)
     }
 
     @Test

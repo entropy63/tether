@@ -7,9 +7,10 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use tether_link::camera::{
-    CameraCall, CameraInfo, CameraNo, CameraPhones, CameraSink, CameraView, LensId, NoCamera, Packet, Stands, Told,
-    WANT_KEY,
+    CameraCall, CameraInfo, CameraNo, CameraPhones, CameraSink, CameraView, LensId, NoCamera, Packet, PhotoAsk, Stands,
+    Told, WANT_KEY,
 };
+use tether_link::photo::{NotKept, PhotoSink};
 use tether_link::server::{WaitAsk, Woken};
 use tether_link::Fingerprint;
 
@@ -28,6 +29,10 @@ struct Now {
     /// The connection that carries the video: only the newest one counts.
     line: u64,
     says: Vec<u8>,
+    /// Asked for, and not yet come.
+    photo: Option<PhotoAsk>,
+    /// A phone that can is to send its sound too.
+    sound: bool,
     phones: CameraPhones,
 }
 
@@ -47,13 +52,15 @@ impl Now {
     /// What `phone` is to send, if it is the chosen one.
     fn wanted(&self, phone: Fingerprint) -> Option<(u64, CameraInfo)> {
         let (call, app) = self.call.filter(|_| self.phones.chosen() == Some(phone))?;
-        Some((call, self.phones.info(phone, app, 60)?))
+        let sound = self.sound && self.phones.can(phone).is_some_and(|can| can.sound);
+        Some((call, CameraInfo { sound, ..self.phones.info(phone, app, 60)? }))
     }
 }
 
 impl Camera {
     pub fn new(note: impl Fn(&str) + Send + Sync + 'static) -> Arc<Self> {
-        let now = Now { on: true, call: None, last: 0, line: 0, says: Vec::new(), phones: CameraPhones::default() };
+        let (says, phones) = (Vec::new(), CameraPhones::default());
+        let now = Now { on: true, call: None, last: 0, line: 0, says, photo: None, sound: false, phones };
         Arc::new(Self { now: Mutex::new(now), changed: Condvar::new(), note: Box::new(note) })
     }
 
@@ -97,6 +104,23 @@ impl Camera {
     /// The phone that is connected is to send a picture that stands on its own.
     pub fn want_key(&self) {
         self.change(|now| now.says.push(WANT_KEY));
+    }
+
+    /// From now on it is to send its sound too, if it can, or no more.
+    pub fn sound(&self, on: bool) {
+        self.change(|now| now.sound = on);
+    }
+
+    /// It is to take this photo. `false`: no call stands, or it cannot.
+    pub fn take_photo(&self, photo: u64) -> bool {
+        self.change(|now| {
+            let can = now.phones.chosen().and_then(|phone| now.phones.can(phone)).is_some_and(|can| can.photo);
+            let Some((call, _)) = now.call.filter(|_| can) else { return false };
+            let ask = PhotoAsk { photo, call };
+            now.says.extend(ask.to_bytes());
+            now.photo = Some(ask);
+            true
+        })
     }
 
     /// The person changes what the chosen phone is to send, by this. An app goes on.
@@ -194,6 +218,12 @@ impl Camera {
         Ok((info, Box::new(Line { pc: self.clone(), phone, call, line, told: Told::new(info) })))
     }
 
+    /// One that holds fewer bytes than are to come is a disk that is full. Only its size is noted, and how it began.
+    pub fn photo(self: &Arc<Self>, call: u64, photo: u64, total: u64) -> Result<Box<dyn PhotoSink>, NoCamera> {
+        self.change(|now| now.photo.take_if(|ask| *ask == PhotoAsk { photo, call })).ok_or(NoCamera::Gone)?;
+        Ok(Box::new(Photo { pc: self.clone(), photo, total, has: Vec::new(), kept: false }))
+    }
+
     pub fn no(&self, call: u64, why: CameraNo) {
         (self.note)(&format!("no {call} {}", word(why)));
     }
@@ -240,6 +270,12 @@ impl Files {
         if once("camera-key").is_some() {
             camera.want_key();
         }
+        if let Some(photo) = once("camera-photo").and_then(|text| text.parse().ok()) {
+            camera.take_photo(photo);
+        }
+        if let Some(on) = once("camera-sound") {
+            camera.sound(on != "0");
+        }
         if once("camera-flip").is_some() {
             camera.flip();
         }
@@ -277,6 +313,42 @@ fn word(why: CameraNo) -> String {
     serde_json::to_value(why).ok().and_then(|v| v.as_str().map(Into::into)).unwrap_or_default()
 }
 
+/// A photo while it comes. The number 999 stands for a disk that is full.
+struct Photo {
+    pc: Arc<Camera>,
+    photo: u64,
+    total: u64,
+    has: Vec<u8>,
+    kept: bool,
+}
+
+impl PhotoSink for Photo {
+    fn piece(&mut self, bytes: &[u8]) -> Result<(), NotKept> {
+        self.has.extend_from_slice(bytes);
+        if self.photo == 999 {
+            Err(NotKept::Space)
+        } else {
+            Ok(())
+        }
+    }
+
+    fn keep(mut self: Box<Self>) -> Result<(), NotKept> {
+        assert_eq!(self.has.len() as u64, self.total);
+        let sum = self.has.iter().fold(0u32, |sum, byte| sum.wrapping_mul(31).wrapping_add(u32::from(*byte)));
+        (self.pc.note)(&format!("photo {} {} {sum}", self.photo, self.total));
+        self.kept = true;
+        Ok(())
+    }
+}
+
+impl Drop for Photo {
+    fn drop(&mut self) {
+        if !self.kept {
+            (self.pc.note)(&format!("photo {} lost", self.photo));
+        }
+    }
+}
+
 /// One connection that carries the video.
 struct Line {
     pc: Arc<Camera>,
@@ -294,6 +366,9 @@ impl CameraSink for Line {
             // The link keeps those to itself.
             Packet::Beat => {}
             Packet::End(why) => (self.pc.note)(&format!("end {}", word(why))),
+            Packet::Time(time) => (self.pc.note)(&format!("time {time}")),
+            Packet::Sound { time, data } => (self.pc.note)(&format!("sound {time} {}", data.len())),
+            Packet::NoPhoto { photo, why } => (self.pc.note)(&format!("no photo {photo} {why:?}")),
         }
         true
     }

@@ -44,6 +44,8 @@ data class Prefs(
     /** Signs when the camera goes on, each once. */
     val cameraLight: Boolean = false,
     val cameraVibrate: Boolean = false,
+    /** Recordings on the PC may have the sound of this phone. */
+    val cameraSound: Boolean = false,
     /** The boxes of Home, for a narrow page and for a wide one. */
     val home: HomeLayouts = HomeLayouts(),
 ) {
@@ -85,6 +87,7 @@ class Settings(context: Context) {
             ?: CameraLocked.TurnOn,
         cameraLight = store.getBoolean(CAMERA_LIGHT, false),
         cameraVibrate = store.getBoolean(CAMERA_VIBRATE, false),
+        cameraSound = store.getBoolean(CAMERA_SOUND, false),
         home = HomeLayouts(
             HomeLayout.decode(store.getString(HOME_ONE, null), HomeLayout.ONE),
             HomeLayout.decode(store.getString(HOME_TWO, null), HomeLayout.TWO),
@@ -142,6 +145,8 @@ class Settings(context: Context) {
 
     fun setCameraVibrate(on: Boolean) = save { putBoolean(CAMERA_VIBRATE, on) }
 
+    fun setCameraSound(on: Boolean) = save { putBoolean(CAMERA_SOUND, on) }
+
     fun setHome(layout: HomeLayout) =
         save { putString(if (layout.columns.size == 2) HOME_TWO else HOME_ONE, layout.encode()) }
 
@@ -171,6 +176,7 @@ class Settings(context: Context) {
         const val CAMERA_LOCKED = "camera_locked"
         const val CAMERA_LIGHT = "camera_light"
         const val CAMERA_VIBRATE = "camera_vibrate"
+        const val CAMERA_SOUND = "camera_sound"
         const val HOME_ONE = "home_one"
         const val HOME_TWO = "home_two"
     }

@@ -9,8 +9,11 @@ import app.tether.phone.camera.CameraLine
 import app.tether.phone.camera.CameraMemory
 import app.tether.phone.camera.CameraRecord
 import app.tether.phone.camera.CameraRunner
+import app.tether.phone.camera.CameraSender
 import app.tether.phone.camera.CuttingEye
+import app.tether.phone.camera.Heat
 import app.tether.phone.camera.LinkCameraPort
+import app.tether.phone.camera.Look
 import app.tether.phone.camera.VideoSize
 import app.tether.phone.camera.lensesOf
 import app.tether.phone.data.PcStore
@@ -22,6 +25,8 @@ import app.tether.phone.link.CameraInfo
 import app.tether.phone.link.CameraNo
 import app.tether.phone.link.CameraView
 import app.tether.phone.link.NativeLink
+import app.tether.phone.link.PhotoAsk
+import app.tether.phone.link.PhotoNo
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -32,6 +37,8 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import java.io.File
+import java.nio.ByteBuffer
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.concurrent.thread
 
 /** The camera's calls on the real core, against the pretend PC. Runs only with `-PhostNativeTest=true`. */
@@ -203,6 +210,7 @@ class CameraNativeTest {
             encoder = { _, events -> encoder.also { it.events = events } },
             body = { _, events -> FakeBody().also { it.events = events } },
             show = {}, forget = {}, cannotHold = {}, looper = thread.looper, clock = { System.nanoTime() / 1_000_000 },
+            microphone = { error("none") },
         )
         val hand = android.os.Handler(thread.looper)
         var giving = true
@@ -245,6 +253,75 @@ class CameraNativeTest {
         }
         link.close(waiting)
     }
+
+    @Test
+    fun a_photo_goes_beside_the_video() = pretend {
+        val waiting = session()
+        put("camera-call")
+        // On, photos and times.
+        val call = waitAll(waiting, 20, on = 1 + 4 + 8, seen = 0)!!.call
+        val line = (port.open(call) as Answer.Ok).value
+        assertTrue(line.info.times)
+        line.swap(6, ByteArray(8).also { it[7] = 5 }, 8)
+        line.swap(2, ByteArray(40) { 1 }, 40)
+        until("its time") { log().takeLast(2) == listOf("time 5", "picture true 40") }
+        fun press(number: Long): PhotoAsk {
+            write("camera-photo", "$number")
+            assertTrue(line.hear('f'))
+            return line.photo()!!.also { assertNull("once", line.photo()) }
+        }
+        val ask = press(3)
+        assertEquals(PhotoAsk(3, call), ask)
+        val jpeg = ByteArray(6_000_000) { (it / 9).toByte() }
+        assertTrue(port.photo(ask, jpeg))
+        val sum = jpeg.fold(0u) { sum, byte -> sum * 31u + byte.toUByte() }
+        until("the photo") { log().last() == "photo 3 6000000 $sum" }
+        // Not a second time. The PC knows, and nothing has to be said.
+        assertTrue(port.photo(ask, jpeg))
+        // Its disk is full: the same.
+        assertTrue(port.photo(press(999), jpeg))
+        press(4)
+        line.swap(8, ByteArray(9).also { it[7] = 4; it[8] = PhotoNo.Failed.byte.code.toByte() }, 9)
+        until("the refusal") { log().last() == "no photo 4 Failed" }
+        val last = press(5)
+        link.cut(waiting)
+        line.cut()
+        assertTrue("the answer of a PC whose call is over is an answer", port.photo(last.copy(call = call + 1), jpeg))
+    }
+
+    @Test
+    fun sound_goes_beside_the_video_while_the_pc_wants_it() = pretend {
+        val waiting = session()
+        put("camera-call")
+        // On, and sound.
+        val call = waitAll(waiting, 20, on = 1 + 16, seen = 0)!!.call
+        val line = (port.open(call) as Answer.Ok).value
+        val runner = CameraSender(line, Look(0, false, Heat.Fine), 30, object : CameraSender.Events {
+            override fun room() = Unit
+            override fun wantKey() = Unit
+            override fun use(info: CameraInfo) {
+                infos.add(info)
+            }
+            override fun photo(ask: PhotoAsk) = Unit
+            override fun over() = Unit
+            override fun lost() = Unit
+        })
+        runner.sound(ByteBuffer.wrap(ByteArray(300)), 300, 1)
+        write("camera-sound", "1")
+        until("it is wanted") { infos.lastOrNull()?.sound == true }
+        runner.sound(ByteBuffer.wrap(ByteArray(340)), 340, 5_000_000_000)
+        runner.noSound(5_000_021_333)
+        until("the sound") { log().last() == "sound 5000021333 0" }
+        write("camera-sound", "0")
+        until("no more") { infos.lastOrNull()?.sound == false }
+        runner.sound(ByteBuffer.wrap(ByteArray(300)), 300, 6_000_000_000)
+        runner.end(CameraNo.Stopped)
+        until("the end") { log().last() == "closed" }
+        assertEquals(listOf("sound 5000000000 340", "sound 5000021333 0"), log().filter { it.startsWith("sound") })
+        link.close(waiting)
+    }
+
+    private val infos = CopyOnWriteArrayList<CameraInfo>()
 
     @Test
     fun the_end_is_told_with_its_reason() = pretend {

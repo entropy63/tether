@@ -64,6 +64,7 @@
     <string name="camera_ready">PC camera is ready</string>
     <string name="camera_ready_text">Your PC can turn on this %1$s’s camera.</string>
     <string name="camera_on">PC camera is on</string>
+    <string name="camera_on_sound">Camera and microphone are on</string>
     <string name="camera_on_by">An app on %1$s is using it.</string>
     <string name="camera_warm">Warm: %1$dp</string>
     <string name="camera_hot">Hot: fewer pictures</string>

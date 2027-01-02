@@ -335,7 +335,7 @@ fn odd_input_ends_it() {
         child.wait().unwrap().code()
     };
     let start = |pipe: u64| {
-        let mut bytes = vec![0, 0, 0, 20, 7];
+        let mut bytes = vec![0, 0, 0, 20, 101];
         bytes.extend(pipe.to_le_bytes());
         bytes.extend(Ask { size: Size::P720, fps: FPS }.to_bytes());
         bytes
@@ -387,6 +387,77 @@ fn the_popup_sees_what_the_app_gets() {
     }
     let (last, seen) = rig.child.preview(0).expect("no preview");
     assert_eq!((last, seen == jpeg), (third + 1, true));
+}
+
+/// Turned on by hand: no app, no pipe.
+fn pages() -> (Child, Arc<AtomicU32>, Receiver<bool>) {
+    let asked = Arc::new(AtomicU32::new(0));
+    let (count, (end, ended)) = (asked.clone(), channel());
+    let asks = Box::new(move || {
+        count.fetch_add(1, Ordering::SeqCst);
+    });
+    let ends = Box::new(move |well, _| {
+        let _ = end.send(well);
+    });
+    let child = Child::watch(child_command(), asks, ends).unwrap();
+    (child, asked, ended)
+}
+
+#[test]
+fn for_the_pages_alone_it_ends_when_nobody_looks() {
+    let (child, _, ended) = pages();
+    child.show(Some(Say { words: Words::Starting, tablet: false }));
+    let (mut first, jpeg) = child.preview(0).expect("no preview");
+    assert!(jpeg.starts_with(&[0xFF, 0xD8]));
+    // The words may have been there before the question came, which has them shown once more.
+    if let Some((again, same)) = child.preview(first) {
+        assert!(same == jpeg);
+        first = again;
+    }
+    let begun = Instant::now();
+    let mut last = Instant::now();
+    while begun.elapsed() < Duration::from_secs(3) {
+        assert_eq!(child.preview(first), None, "nothing new");
+        last = Instant::now();
+    }
+    assert!(ended.try_recv().is_err(), "somebody looks");
+    assert_eq!(ended.recv_timeout(LONG), Ok(true), "it goes on for nobody");
+    assert!((800..3000).contains(&last.elapsed().as_millis()), "{:?}", last.elapsed());
+    // At once, and no harm.
+    child.picture(true, &[1; 100]);
+    let begun = Instant::now();
+    assert_eq!(child.preview(first), None);
+    assert!(begun.elapsed() < Duration::from_millis(300));
+    // The next one has other numbers, so a page that still has the last picture gets what stands there.
+    let (child, ..) = pages();
+    child.show(Some(Say { words: Words::Starting, tablet: false }));
+    let (next, same) = child.preview(first).expect("it takes it for an old one");
+    assert!(next != first && same == jpeg);
+}
+
+#[test]
+#[ignore = "decodes video, on the graphics card too: only when the PC is free"]
+fn for_the_pages_alone_it_shows_the_video() {
+    let (child, asked, _ended) = pages();
+    let size = Size::P720;
+    child.show(None);
+    let video = moving(size, 0, 30);
+    let mut seen = Vec::new();
+    let mut after = 0;
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            for (i, data) in video.iter().enumerate() {
+                child.picture(i == 0, data);
+                std::thread::sleep(Duration::from_millis(33));
+            }
+        });
+        while let Some((number, jpeg)) = child.preview(after) {
+            after = number;
+            seen.push(jpeg);
+        }
+    });
+    assert!(seen.len() > 20 && seen.windows(2).all(|two| two[0] != two[1]), "{}", seen.len());
+    assert_eq!((child.lines(), asked.load(Ordering::SeqCst)), (720, 0));
 }
 
 #[test]

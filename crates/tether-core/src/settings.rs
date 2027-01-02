@@ -136,6 +136,19 @@ pub struct ClaudeSettings {
     pub clipboard: bool,
 }
 
+/// Where the camera's photos and recordings go. Full paths; `None`: the folder "Tether" in the person's
+/// pictures and videos.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct CameraKeeps {
+    pub photos: Option<String>,
+    pub videos: Option<String>,
+    /// A recording goes on in one file when the phone is turned, and then lies on its side.
+    pub one_file: bool,
+    /// From where a recording has its sound: "phone", "pc" or "none". Anything else: the phone.
+    pub sound: String,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(default)]
 pub struct Settings {
@@ -161,6 +174,7 @@ pub struct Settings {
     pub downloads_from: Option<String>,
     /// The PC's apps may use a phone or tablet as a webcam. Off until turned on here.
     pub camera: bool,
+    pub camera_keeps: CameraKeeps,
     pub claude: ClaudeSettings,
     /// The paired device that the phone controls beside the clock are for: its key in hex.
     /// `None` until the person chooses.
@@ -181,6 +195,7 @@ impl Default for Settings {
             cpu_temperature: false,
             downloads_from: None,
             camera: false,
+            camera_keeps: CameraKeeps::default(),
             claude: ClaudeSettings::default(),
             tray_phone: None,
         }

@@ -33,6 +33,9 @@
     <button type="button" data-page="phones" id="nav-phones">
       <svg viewBox="0 0 24 24" width="19" height="19"><rect x="7" y="3" width="10" height="18" rx="2.5"/><path d="M11 17.5h2"/></svg>Phones
     </button>
+    <button type="button" data-page="camera" id="nav-camera">
+      <svg viewBox="0 0 24 24" width="19" height="19"><rect x="3" y="7" width="18" height="12.5" rx="2.5"/><path d="M8.5 7l1.3-2.5h4.4L15.5 7"/><circle cx="12" cy="13.2" r="3.2"/></svg>Camera
+    </button>
     <button type="button" data-page="shortcuts">
       <svg viewBox="0 0 24 24" width="19" height="19"><rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6.5 10h.01M10 10h.01M14 10h.01M17.5 10h.01M7 14h10"/></svg>Shortcuts
     </button>
@@ -228,7 +231,7 @@
           </div>
         </div>
       </div>
-      <div id="cam" hidden></div>
+      <div class="set ph-cam" id="ph-cam"><div class="fr"><span>Camera is on its own page now</span><div class="r"><button type="button" class="link" id="ph-cam-open">Open Camera</button></div></div></div>
       <div id="ph-pad" hidden>
         <h2>Gamepad</h2>
         <div class="set">
@@ -337,6 +340,10 @@
           </div>
         </form>
       </dialog>
+    </section>
+    <section id="page-camera" hidden>
+      <h1>Camera</h1>
+      <div id="cam" hidden></div>
     </section>
     <section id="page-shortcuts" hidden>
       <h1>Shortcuts</h1>
@@ -449,6 +456,7 @@
 <script src="phones.js"></script>
 <script src="claude.js"></script>
 <script src="stats.js"></script>
+<script src="camera-picture.js"></script>
 <script src="camera.js"></script>
 </body>
 </html>

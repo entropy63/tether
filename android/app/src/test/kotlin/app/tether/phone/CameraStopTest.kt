@@ -66,6 +66,7 @@ class CameraStopTest {
                     encoder = { _, events -> encoder.also { it.events = events } },
                     body = { _, events -> body.also { it.events = events } },
                     show = hooks::show, forget = hooks::forget, cannotHold = hooks::cannotHold, looper = Looper.getMainLooper(),
+                    microphone = { error("none") },
                 )
             },
             startService = { starts.incrementAndGet() > 0 },
@@ -100,7 +101,7 @@ class CameraStopTest {
 
     private fun live() {
         hooks.setOn(true)
-        hooks.serviceStarted()
+        hooks.serviceStarted(ears = false)
         hooks.told(hooks.pressed())
         hooks.called(CameraCall(7, "1"))
         until { line.got.isNotEmpty() }
@@ -137,7 +138,7 @@ class CameraStopTest {
         val before = starts.get()
         stopped(false)
         assertEquals(before + 1, starts.get())
-        hooks.serviceStarted()
+        hooks.serviceStarted(ears = false)
         until { hooks.state.value.notice == Notice.Ready }
         assertEquals(0L, hooks.pressed())
         assertTrue(hooks.ready()!!.on)
@@ -155,7 +156,7 @@ class CameraStopTest {
         assertEquals(1, starts.get())
         assertTrue("now this is the camera", hooks.pressed() != 0L)
         // Switched off, and stopped before the PC has heard of it: the moment for that is over too.
-        hooks.serviceStarted()
+        hooks.serviceStarted(ears = false)
         hooks.setOn(false)
         assertTrue(app.pcWait.holds(PcWait.User.Camera))
         stopped(true)

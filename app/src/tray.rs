@@ -2,7 +2,9 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use tauri::image::Image;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, Wry};
@@ -36,6 +38,8 @@ pub struct TrayItems {
     sound_keys: [MenuItem<Wry>; 3],
     /// Whether `sound` is in the menu: only for a phone that can be controlled.
     sound_shown: AtomicBool,
+    /// Since when the camera records, in milliseconds of this PC's clock.
+    records: Mutex<Option<u64>>,
 }
 
 /// Where "Find my phone" is: after "Clipboard sync".
@@ -124,6 +128,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         sound_mute,
         sound_keys,
         sound_shown: AtomicBool::new(false),
+        records: Mutex::default(),
     });
     Ok(())
 }
@@ -220,7 +225,122 @@ pub fn refresh_with(app: &AppHandle, status: &Status) {
     let _ = items.status.set_text(&text);
     let _ = items.pause.set_checked(audio.paused);
     let _ = items.reconnect.set_enabled(status.kind == StatusKind::Connected);
+    tip(app, status);
+}
+
+/// What is said at the icon: how long it records, else how the sound stands.
+fn tip(app: &AppHandle, status: &Status) {
+    let text = match recording(app) {
+        Some(since) => format!("Tether, recording {}", lasted(since, now())),
+        None => format!("Tether\n{}", status.text_short()),
+    };
     if let Some(tray) = app.tray_by_id(ID) {
-        let _ = tray.set_tooltip(Some(format!("Tether\n{}", status.text_short())));
+        let _ = tray.set_tooltip(Some(text));
+    }
+}
+
+fn recording(app: &AppHandle) -> Option<u64> {
+    let items = app.try_state::<TrayItems>()?;
+    let since = *items.records.lock().unwrap_or_else(|p| p.into_inner());
+    since
+}
+
+/// The camera records since then (milliseconds of this PC's clock), or not any more: a red dot on the
+/// icon, and the time in its words. From any thread, and as often as one likes.
+pub fn set_recording(app: &AppHandle, since: Option<u64>) {
+    let Some(items) = app.try_state::<TrayItems>() else { return };
+    let was = std::mem::replace(&mut *items.records.lock().unwrap_or_else(|p| p.into_inner()), since);
+    if was == since {
+        return;
+    }
+    if was.is_some() != since.is_some() {
+        if let (Some(tray), Some(icon)) = (app.tray_by_id(ID), app.default_window_icon()) {
+            let (width, height) = (icon.width(), icon.height());
+            let mut image = icon.rgba().to_vec();
+            if since.is_some() {
+                red_dot(&mut image, width, height);
+            }
+            let _ = tray.set_icon(Some(Image::new_owned(image, width, height)));
+        }
+    }
+    let app = app.clone();
+    std::thread::spawn(move || {
+        // Each time from what holds then: whoever is last writes what is right.
+        loop {
+            if let Some(state) = app.try_state::<App>() {
+                tip(&app, &state.audio.status());
+            }
+            if since.is_none() || recording(&app) != since {
+                break;
+            }
+            std::thread::sleep(Duration::from_secs(1));
+        }
+    });
+}
+
+fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+}
+
+/// 03:12, or 1:03:12, as the pages write it.
+fn lasted(since: u64, now: u64) -> String {
+    let all = now.saturating_sub(since) / 1000;
+    let (hours, minutes, seconds) = (all / 3600, all / 60 % 60, all % 60);
+    if hours > 0 {
+        format!("{hours}:{minutes:02}:{seconds:02}")
+    } else {
+        format!("{minutes:02}:{seconds:02}")
+    }
+}
+
+/// Below on the right, with a gap around it, so that it stands out on any icon and any taskbar.
+fn red_dot(rgba: &mut [u8], width: u32, height: u32) {
+    const RED: [u8; 3] = [0xff, 0x5d, 0x73];
+    let size = width.min(height) as f32;
+    let (radius, gap) = (size * 0.25, size * 0.08);
+    let (x0, y0) = (width as f32 - radius, height as f32 - radius);
+    for (i, pixel) in rgba.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        let (x, y) = ((i as u32 % width) as f32 + 0.5, (i as u32 / width) as f32 + 0.5);
+        let away = ((x - x0).powi(2) + (y - y0).powi(2)).sqrt();
+        // How much of the pixel lies within: its edge is smooth.
+        let within = |radius: f32| (radius - away + 0.5).clamp(0.0, 1.0);
+        let dot = within(radius);
+        if dot > 0.0 {
+            pixel[..3].copy_from_slice(&RED);
+            pixel[3] = (dot * 255.0) as u8;
+        } else {
+            pixel[3] = (f32::from(pixel[3]) * (1.0 - within(radius + gap))) as u8;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn how_long_it_records_is_written_as_on_the_pages() {
+        let at = |seconds: u64| lasted(1_000_000, 1_000_000 + seconds * 1000 + 999);
+        assert_eq!([at(0), at(192), at(3_599), at(3_725)], ["00:00", "03:12", "59:59", "1:02:05"]);
+        assert_eq!(lasted(5_000, 1_000), "00:00", "the clock was set back");
+    }
+
+    #[test]
+    fn the_dot_is_red_with_a_gap_and_leaves_the_rest_of_the_icon() {
+        for size in [16, 32, 256] {
+            let mut icon = [10, 20, 30, 255].repeat((size * size) as usize);
+            red_dot(&mut icon, size, size);
+            let at = |x: u32, y: u32| {
+                let i = ((y * size + x) * 4) as usize;
+                [icon[i], icon[i + 1], icon[i + 2], icon[i + 3]]
+            };
+            let middle = size * 3 / 4;
+            assert_eq!(at(middle, middle), [0xff, 0x5d, 0x73, 255], "{size}");
+            assert_eq!(at(0, 0), [10, 20, 30, 255], "{size}");
+            assert_eq!(at(size / 4, size / 4), [10, 20, 30, 255], "{size}");
+            // Between the dot and the icon: nothing.
+            let row = (0..middle).map(|x| at(x, middle)[3]);
+            assert!(row.min().unwrap() < 130, "{size}");
+        }
     }
 }

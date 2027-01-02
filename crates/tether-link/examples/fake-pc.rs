@@ -44,10 +44,13 @@
 //! for a picture that stands on its own, `camera-flip` for the other side, `camera-lens` for
 //! the lens with the id in the file, `camera-quality` for so many lines from the lens in use,
 //! `camera-rate` for so many pictures a second from it (0: "Auto"), `camera-view` for its zoom and place ("250 -1000 0"), and `camera-auto` lets the phone
-//! change the lens by itself, or no more if there is a 0 in it.
+//! change the lens by itself, or no more if there is a 0 in it. `camera-photo` has it take the photo of
+//! the number in the file (999: the disk is full). `camera-sound` wants sound with the video, or no more if
+//! there is a 0 in it.
 //! What comes is written to `<folder>/camera.log`, a line each: `open <call> <lens> <lines>`,
 //! `look <turn> <front> <warm>`, `picture <key> <bytes>`, `end <why>`, `closed`, and
-//! `no <call> <why>`.
+//! `no <call> <why>`; `time <microseconds>` in front of a picture, `sound <microseconds> <bytes>`, `photo <number> <bytes> <sum>`,
+//! `photo <number> lost` and `no photo <number> <why>`.
 //!
 //! A paired phone can add another device. Only one code is open at a time, so while there is a
 //! file `<folder>/no-code` it shows none of its own.
@@ -62,6 +65,7 @@ use std::time::{Duration, Instant};
 use tether_link::camera::{CameraInfo, CameraNo, CameraSink, NoCamera};
 use tether_link::downloads::{DownloadsAnswer, DownloadsAsk, DownloadsCard, DownloadsNow};
 use tether_link::pad::{PadReply, PadSeat, PadState, LOCKED};
+use tether_link::photo::PhotoSink;
 use tether_link::screen::{
     self, ListedSize, Packet, Screen, ScreenAsk, ScreenInfo, ScreenNo, ScreenSizes, ScreenSource, ShapeNow,
 };
@@ -364,6 +368,10 @@ impl Handler for Fake {
 
     fn camera_no(&self, _phone: Fingerprint, call: u64, why: CameraNo) {
         self.camera.no(call, why);
+    }
+
+    fn camera_photo(&self, _: Fingerprint, call: u64, photo: u64, total: u64) -> Result<Box<dyn PhotoSink>, NoCamera> {
+        self.camera.photo(call, photo, total)
     }
 
     fn input(

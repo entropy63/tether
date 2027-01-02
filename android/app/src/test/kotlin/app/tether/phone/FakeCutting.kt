@@ -4,6 +4,7 @@ import android.view.Surface
 import app.tether.phone.camera.Cutter
 import app.tether.phone.camera.Eye
 import app.tether.phone.camera.Lens
+import app.tether.phone.camera.Shot
 import app.tether.phone.camera.SwitchEye
 import app.tether.phone.camera.Video
 import app.tether.phone.camera.VideoSize
@@ -19,6 +20,7 @@ internal class FakeSwitchEye(val events: Eye.Events) : SwitchEye {
         data class Open(val target: Surface, val view: CameraView) : Did
         data class Switch(val target: Surface, val view: CameraView) : Did
         data class Look(val view: CameraView) : Did
+        data class Photo(val turn: Int, val drawn: VideoSize?) : Did
         data object Close : Did
     }
 
@@ -55,7 +57,17 @@ internal class FakeSwitchEye(val events: Eye.Events) : SwitchEye {
         did += Did.Look(view)
     }
 
+    private var shot: ((Shot) -> Unit)? = null
+
+    override fun photo(turn: Int, drawn: VideoSize?, done: (Shot) -> Unit) {
+        did += Did.Photo(turn, drawn)
+        shot = done
+    }
+
+    fun shoot(shot: Shot) = this.shot?.also { this.shot = null }?.invoke(shot)
+
     override fun close() {
+        shoot(Shot(null, "CLOSED"))
         did += Did.Close
         target = null
         done = null

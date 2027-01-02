@@ -12,14 +12,15 @@ use std::time::{Duration, Instant};
 
 use common::*;
 use gopeed::{row, Pretend, EXE};
-use tether_control::camera::{CameraHooks, CameraRoom, Feed};
+use tether_control::camera::{CameraHooks, CameraRoom, Feed, NoPhoto, Saved};
 use tether_control::downloads::DownloadTimes;
 use tether_frames::{Say, Size, Words};
 use tether_link::camera::{
-    CameraKept, CameraNo, CameraReady, CameraStream, Lens, LensId, LensKind, NoCamera, Packet, Rate, USE, VIEW,
-    WANT_KEY,
+    CameraKept, CameraNo, CameraReady, CameraStream, Can, Lens, LensId, LensKind, NoCamera, Packet, PhotoAsk, PhotoNo,
+    Rate, PHOTO, USE, VIEW, WANT_KEY,
 };
-use tether_link::client;
+use tether_link::client::{self, LinkError};
+use tether_link::photo::{NotKept, PhotoRefused};
 use tether_link::{Identity, Session};
 
 #[derive(Clone, Default)]
@@ -98,7 +99,7 @@ fn ready(seen: u64) -> CameraReady {
         rates: [15, 24, 30, 60].map(|fps| Rate { fps, most: 720 }).into(),
     };
     let lenses = vec![lens("1", true, LensKind::Front, 100), lens("0", false, LensKind::Main, 100)];
-    CameraReady { on: true, seen, tablet: false, lenses }
+    CameraReady { on: true, seen, lenses, ..CameraReady::default() }
 }
 
 /// The call the phone hears of within a few seconds.
@@ -367,4 +368,161 @@ fn a_pc_without_a_camera_says_so() {
     assert_eq!(rig.session.state().unwrap().camera, None);
     assert_eq!(rig.session.wait_all(0, 0, None, None, Some(ready(0))).unwrap().camera, None);
     assert_eq!(rig.session.camera(5).unwrap().err(), Some(NoCamera::Off));
+}
+
+/// A phone that can take photos sends its video, and somebody sees it.
+fn sending(can: Can) -> (Pc, CameraStream, u64, Receiver<Got>) {
+    let pc = pc();
+    let (feed, sees) = app();
+    pc.room.open(Size::P720, feed);
+    let ask = CameraReady { can, ..ready(0) };
+    let mut waits = pc.rig.connect();
+    let call = waits.wait_all(6, 0, None, None, Some(ask)).unwrap().camera.expect("no call").call;
+    let mut stream = pc.rig.connect().camera(call).unwrap().unwrap();
+    stream.swap(&picture(true, 30)).unwrap();
+    until(&sees, &Got::Show(None));
+    (pc, stream, call, sees)
+}
+
+const ABLE: Can = Can { photo: true, times: true, sound: false, mute: false };
+
+/// What begins like a photo and is none.
+fn made_up(bytes: usize) -> Vec<u8> {
+    let mut photo: Vec<u8> = (0..bytes).map(|n| (n / 7) as u8).collect();
+    photo[..3].copy_from_slice(&[0xff, 0xd8, 0xff]);
+    photo
+}
+
+fn names(folder: &std::path::Path) -> Vec<String> {
+    let mut names: Vec<_> =
+        std::fs::read_dir(folder).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+    names.sort();
+    names
+}
+
+/// Presses the button, and lets the phone do `answer` once it has heard of it.
+fn press<T>(
+    pc: &Pc,
+    stream: &mut CameraStream,
+    folder: &std::path::Path,
+    answer: impl FnOnce(PhotoAsk, &mut CameraStream) -> T,
+) -> (Result<Saved, NoPhoto>, T) {
+    std::thread::scope(|scope| {
+        let pressed = scope.spawn(|| pc.room.photo(folder));
+        says(stream, PHOTO);
+        let answered = answer(stream.photo().unwrap(), stream);
+        // The video goes on meanwhile, and carries what the phone has to say of it.
+        while !pressed.is_finished() {
+            stream.swap(&picture(false, 30)).unwrap();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        (pressed.join().unwrap(), answered)
+    })
+}
+
+#[test]
+fn a_photo_lies_in_its_folder() {
+    let (pc, mut stream, call, _sees) = sending(ABLE);
+    assert_eq!(pc.room.can_photo(), Some(true));
+    assert!(stream.info().times);
+    let dir = tempfile::tempdir().unwrap();
+    // Made when it is needed. What a crash left behind goes, what is not ours stays.
+    let folder = dir.path().join("Pictures").join("Tether");
+    std::fs::create_dir_all(&folder).unwrap();
+    for name in ["Photo 2026-12-31 10.00.00.jpg.part", "Photo of a cat.jpg", "other.jpg.part"] {
+        std::fs::write(folder.join(name), "x").unwrap();
+    }
+    let photo = made_up(5_000_000);
+    let (saved, sent) = press(&pc, &mut stream, &folder, |ask, _| {
+        assert_eq!(ask.call, call);
+        // A second press in the meantime.
+        let again = Instant::now();
+        assert_eq!(pc.room.photo(&folder), Err(NoPhoto::Busy));
+        assert!(again.elapsed() < Duration::from_millis(200));
+        let other = PhotoAsk { photo: ask.photo + 1, ..ask };
+        assert_eq!(pc.rig.connect().camera_photo(other, &photo), Ok(Err(PhotoRefused::Camera(NoCamera::Gone))));
+        pc.rig.connect().camera_photo(ask, &photo)
+    });
+    assert_eq!(sent, Ok(Ok(())));
+    let saved = saved.unwrap();
+    assert!(std::fs::read(&saved.path).unwrap() == photo);
+    assert_eq!(saved.thumb, None, "it is no real picture");
+    let name = saved.path.file_name().unwrap().to_str().unwrap();
+    assert!(name.starts_with("Photo 20") && name.ends_with(".jpg") && name.len() == 29, "{name}");
+    assert_eq!(names(&folder), [name, "Photo of a cat.jpg", "other.jpg.part"]);
+
+    // Once more at once: in the same second it is "(2)", and the first one stays as it is.
+    let small = made_up(9);
+    let (next, _) = press(&pc, &mut stream, &folder, |ask, _| pc.rig.connect().camera_photo(ask, &small));
+    assert!(next.unwrap().path != saved.path && std::fs::read(&saved.path).unwrap() == photo);
+}
+
+#[test]
+fn no_photo_is_said_and_leaves_nothing() {
+    let (pc, mut stream, _, _sees) = sending(ABLE);
+    let dir = tempfile::tempdir().unwrap();
+    for (why, no) in
+        [(PhotoNo::Failed, NoPhoto::Failed), (PhotoNo::Lost, NoPhoto::Lost), (PhotoNo::Busy, NoPhoto::Busy)]
+    {
+        let (saved, ()) = press(&pc, &mut stream, dir.path(), |PhotoAsk { photo, .. }, stream| {
+            // Of an earlier one: nothing.
+            stream.swap(&Packet::NoPhoto { photo: photo + 9, why: PhotoNo::Lost }).unwrap();
+            stream.swap(&Packet::NoPhoto { photo, why }).unwrap();
+        });
+        assert_eq!(saved, Err(no));
+    }
+    // It breaks off in the middle.
+    let large = made_up(60_000_000);
+    let (saved, sent) = press(&pc, &mut stream, dir.path(), |ask, _| {
+        let session = pc.rig.connect();
+        let closer = session.closer().unwrap();
+        std::thread::scope(|scope| {
+            let sending = scope.spawn(|| session.camera_photo(ask, &large));
+            wait_until(|| !names(dir.path()).is_empty());
+            closer.close();
+            sending.join().unwrap()
+        })
+    });
+    assert_eq!((saved, sent), (Err(NoPhoto::Lost), Err(LinkError::Unreachable)));
+    // Not a picture.
+    let (saved, sent) =
+        press(&pc, &mut stream, dir.path(), |ask, _| pc.rig.connect().camera_photo(ask, b"MZ a program"));
+    assert_eq!((saved, sent), (Err(NoPhoto::Failed), Ok(Err(PhotoRefused::Disk(NotKept::Disk)))));
+    assert_eq!(names(dir.path()), [""; 0]);
+    // The folder cannot be: a file has its name.
+    let taken = dir.path().join("file");
+    std::fs::write(&taken, "x").unwrap();
+    let (saved, _) = press(&pc, &mut stream, &taken, |ask, _| pc.rig.connect().camera_photo(ask, &large[..9]));
+    assert_eq!(saved, Err(NoPhoto::Folder));
+    // And the next one is there as if nothing had been.
+    let (saved, _) = press(&pc, &mut stream, dir.path(), |ask, _| pc.rig.connect().camera_photo(ask, &large[..9]));
+    assert!(saved.is_ok());
+}
+
+#[test]
+fn a_photo_needs_a_phone_that_can_and_its_video() {
+    let dir = tempfile::tempdir().unwrap();
+    let (old, mut stream, ..) = sending(Can::default());
+    assert_eq!((old.room.can_photo(), old.room.photo(dir.path())), (Some(false), Err(NoPhoto::OldPhone)));
+    assert!(!stream.info().times);
+    for _ in 0..20 {
+        assert!(!stream.swap(&Packet::Beat).unwrap().contains(&PHOTO), "an older one never hears of it");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let none = pc();
+    assert_eq!((none.room.can_photo(), none.room.photo(dir.path())), (None, Err(NoPhoto::NoVideo)));
+
+    // Turned off before it came.
+    let (pc, mut stream, call, _sees) = sending(ABLE);
+    let began = Instant::now();
+    let pressed = std::thread::scope(|scope| {
+        let pressed = scope.spawn(|| pc.room.photo(dir.path()));
+        says(&mut stream, PHOTO);
+        pc.room.allow(false);
+        pressed.join().unwrap()
+    });
+    assert!(pressed == Err(NoPhoto::Ended) && began.elapsed() < Duration::from_secs(1));
+    let late = pc.rig.connect().camera_photo(PhotoAsk { photo: 1, call }, &made_up(9));
+    assert_eq!(late, Ok(Err(PhotoRefused::Camera(NoCamera::Gone))));
+    assert_eq!(names(dir.path()), [""; 0]);
 }

@@ -6,7 +6,10 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 use tether_jni::{api, camera};
-use tether_link::camera::{CameraInfo, CameraNo, CameraReady, CameraSink, NoCamera, MAX_PICTURE, SHOWN, STOP, USE};
+use tether_link::camera::{
+    CameraInfo, CameraNo, CameraReady, CameraSink, NoCamera, MAX_PICTURE, PHOTO, SHOWN, STOP, USE,
+};
+use tether_link::photo::PhotoSink;
 use tether_link::server::{Handler, Server, ServerOptions, WaitAsk, Woken};
 use tether_link::{Command, CommandError, Fingerprint, PhoneStore, State, WakeTarget};
 
@@ -85,6 +88,9 @@ impl Handler for Pc {
     }
     fn camera_no(&self, _: Fingerprint, call: u64, why: CameraNo) {
         self.camera.no(call, why);
+    }
+    fn camera_photo(&self, _: Fingerprint, call: u64, photo: u64, total: u64) -> Result<Box<dyn PhotoSink>, NoCamera> {
+        self.camera.photo(call, photo, total)
     }
 }
 
@@ -212,8 +218,19 @@ fn the_switch_and_the_tablet_are_one_number() {
     let handle = rig.open();
     for (ready, on, tablet) in [(0, false, false), (1, true, false), (2, false, true), (3, true, true)] {
         camera::wait_all(handle, 0, 0, -1, -1, ready, 5, "[]");
-        assert_eq!(*rig.heard.lock().unwrap(), Some(CameraReady { on, seen: 5, tablet, lenses: vec![] }), "{ready}");
+        assert_eq!(
+            *rig.heard.lock().unwrap(),
+            Some(CameraReady { on, seen: 5, tablet, ..CameraReady::default() }),
+            "{ready}"
+        );
     }
+    camera::wait_all(handle, 0, 0, -1, -1, 1 + 4 + 8, 0, "[]");
+    let can = rig.heard.lock().unwrap().clone().unwrap().can;
+    assert_eq!(serde_json::to_value(can).unwrap(), json!(["photo", "times"]));
+    camera::wait_all(handle, 0, 0, -1, -1, 2 + 16, 0, "[]");
+    assert_eq!(serde_json::to_value(rig.heard.lock().unwrap().clone().unwrap().can).unwrap(), json!(["sound"]));
+    camera::wait_all(handle, 0, 0, -1, -1, 1 + 32, 0, "[]");
+    assert_eq!(serde_json::to_value(rig.heard.lock().unwrap().clone().unwrap().can).unwrap(), json!(["mute"]));
     *rig.heard.lock().unwrap() = None;
     camera::wait_all(handle, 0, 0, -1, -1, -1, 5, "");
     assert_eq!(*rig.heard.lock().unwrap(), None);
@@ -319,4 +336,36 @@ fn cut_ends_a_swap_from_another_thread() {
     api::cut(handle);
     let over = sender.join().unwrap();
     assert!(over.saturating_duration_since(cut) < Duration::from_millis(200), "{:?}", over - cut);
+}
+
+#[test]
+fn a_photo_goes_over_a_handle_of_its_own() {
+    let rig = rig();
+    let (call, waiting) = (rig.camera.call(720), rig.open());
+    camera::wait_all(waiting, 0, 0, -1, -1, 1 + 4, call as i64, LENSES);
+    let handle = rig.open();
+    assert!(parse(camera::start(handle, call as i64))["ok"].is_object());
+    assert_eq!(camera::photo(handle), r#"{"ok":null}"#);
+    assert!(rig.camera.take_photo(3));
+    hear(handle, PHOTO, 1);
+    assert_eq!(parse(camera::photo(handle)), json!({"ok": {"photo": 3, "call": call}}));
+    assert_eq!(camera::photo(handle), r#"{"ok":null}"#, "once");
+
+    let send = |photo, jpeg: &[u8]| {
+        let own = rig.open();
+        let said = camera::send_photo(own, call as i64, photo, jpeg);
+        assert_eq!(api::state(own), r#"{"error":"unreachable"}"#, "the handle is gone");
+        said
+    };
+    assert_eq!(send(-1, b"a"), r#"{"error":"invalid"}"#);
+    assert_eq!(send(4, b"a"), r#"{"error":"camera_gone"}"#);
+    assert_eq!(send(3, &[1; 700_000]), r#"{"ok":null}"#);
+    assert!(rig.camera.take_photo(999));
+    assert_eq!(send(999, &[1; 700_000]), r#"{"error":"photo_space"}"#);
+    assert!(rig.log().iter().any(|line| line.starts_with("photo 3 700000 ")), "{:?}", rig.log());
+    // The video has gone on meanwhile.
+    assert!(camera::swap(handle, BEAT, &[]).is_some());
+    for handle in [handle, waiting] {
+        api::close(handle);
+    }
 }

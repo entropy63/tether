@@ -15,12 +15,17 @@
     qualities: [360, 540, 720, 1080, 1440, 2160], quality: 720,
     rates: [0, 15, 24, 30], rate: 30, rate_most: null, auto: false, zoom: null, moves: true, part: null,
   };
+  // By hand, and what it makes. An app uses it where a test says only `using`.
+  const HAND = (using, hand) => ({ hand: false, app: !!using && !hand, record: null, saved: null,
+    cannot: { photo: null, record: null }, keep: { photos: "Pictures\\Tether", videos: "Videos\\Tether", turned: "new" } });
   // `controls` of a test are laid over these; `null` stays null. `exact`: this view as it is.
-  const view = config.exact ? copy(config.exact) : {
+  const view = config.exact ? { ...HAND(config.exact.using, config.exact.hand), ...copy(config.exact) } : {
+    ...HAND(config.using, config.hand),
     possible: true, on: true, installed: true, busy: null, problem: null, note: null, using: false, sees: null,
     reopen: false, chosen: PHONE.id, devices: [PHONE, TABLET], ...copy(config),
     controls: config.controls === null ? null : { ...copy(CONTROLS), ...copy(config.controls || {}) },
   };
+  if (view.record && view.record.ago) view.record.since = Date.now() - view.record.ago * 1000 - 200;
   if (!config.exact && view.using && view.controls) {
     view.controls.zoom = view.controls.zoom || { now: 100, least: 100, most: 800 };
     view.controls.part = view.controls.part || copy(ALL);
@@ -51,7 +56,7 @@
 <rect x="238" y="66" width="52" height="38" rx="2" fill="#1f2950" stroke="#a98560" stroke-width="3"/><path d="M242 100l14-18 10 11 7-7 13 14z" fill="#7a8fd0"/>
 <path d="M92 180q2-44 44-50h34q42 6 46 50z" fill="#7566d6"/><path d="M140 112h28v20q-14 12-28 0z" fill="#c98f6e"/><ellipse cx="154" cy="86" rx="27" ry="34" fill="#dca583"/><path d="M125 88q-6-46 30-46 34 0 28 46-4-22-16-28-20 8-36 4-5 8-6 24z" fill="#33231f"/><g fill="#33231f"><circle cx="144" cy="88" r="2.6"/><circle cx="165" cy="88" r="2.6"/></g><path d="M145 104q9 7 18 0" stroke="#8c4f3c" stroke-width="2.4" fill="none"/>`;
   async function jpeg() {
-    const { zoom, part } = view.controls;
+    const { zoom, part } = view.controls.zoom ? view.controls : { zoom: { now: 100 }, part: ALL };
     const w = 32000 / zoom.now;
     const lens = 32000 / lensZoom();
     const x = 160 - lens / 2 + ((part.x + part.w / 2) / 1000) * lens - w / 2;
@@ -64,8 +69,35 @@
     const c = document.createElement("canvas");
     c.width = 640;
     c.height = 360;
-    c.getContext("2d").drawImage(img, 0, 0, 640, 360);
+    const g = c.getContext("2d");
+    if (!config.words || view.record) g.drawImage(img, 0, 0, 640, 360);
+    if (config.words) {
+      g.fillStyle = view.record ? "#0e1428c0" : "#0e1428";
+      g.fillRect(0, 0, 640, 360);
+      g.fillStyle = "#fff";
+      g.font = "600 30px Inter";
+      g.textAlign = "center";
+      config.words.split("|").forEach((line, i, all) => g.fillText(line, 320, 190 + (i - (all.length - 1) / 2) * 42));
+    }
     return new Promise((r) => c.toBlob(async (b) => r(new Uint8Array(await b.arrayBuffer())), "image/jpeg", 0.9));
+  }
+
+  // The hand, or an app, takes the camera or lets go of it.
+  function use(next) {
+    Object.assign(view, next);
+    view.using = view.hand || view.app;
+    const d = view.devices.find((x) => x.id === view.chosen);
+    if (d && ["on", "ready"].includes(d.stands)) d.stands = view.using ? "on" : "ready";
+    Object.assign(view.controls, view.using ? { zoom: view.controls.zoom || { now: 100, least: 100, most: 800 },
+      part: view.controls.part || copy(ALL) } : { zoom: null, part: null });
+  }
+  let made = 0;
+  async function save(kind) {
+    const c = document.createElement("canvas");
+    Object.assign(c, { width: 160, height: 120 });
+    const image = await createImageBitmap(new Blob([await jpeg()], { type: "image/jpeg" }));
+    c.getContext("2d").drawImage(image, 80, 0, 480, 360, 0, 0, 160, 120);
+    view.saved = { id: kind + ++made, kind, thumb: config.noThumb ? null : c.toDataURL("image/jpeg", 0.9) };
   }
 
   const mine = (device) => device === view.chosen;
@@ -159,6 +191,35 @@
       c.part.x = Math.round(500 - c.part.w / 2);
       c.part.y = Math.round(500 - c.part.h / 2);
     }),
+    async camera_hand({ on }) {
+      if (!on && view.record) {
+        await save("video");
+        view.record = null;
+      }
+      use({ hand: on });
+      return copy(view);
+    },
+    async camera_record({ on }) {
+      if (!on && view.record) await save("video");
+      view.record = on ? { since: Date.now(), waits: false, parts: 1 } : null;
+      view.note = null;
+      return copy(view);
+    },
+    async camera_photo() {
+      await save("photo");
+      return copy(view);
+    },
+    camera_keep(what) {
+      Object.assign(view.keep, what);
+      return copy(view);
+    },
+    // As if Windows' window had been answered.
+    camera_folder_pick({ which }) {
+      if (config.picks) view.keep[which] = config.picks;
+      return copy(view);
+    },
+    camera_folder: () => copy(view),
+    camera_show: () => copy(view),
     async camera_picture() {
       if (!view.using || mock.still) {
         if (mock.still) await new Promise((r) => setTimeout(r, 1000));
@@ -212,6 +273,7 @@
     windows: null, // answers Windows' question
     // Something changed at the phone or in the app.
     set(next, controls) {
+      if ("using" in next) Object.assign(view, { hand: false, app: next.using });
       Object.assign(view, next);
       if (controls) Object.assign(view.controls, controls);
       window.__mock.emit("camera");

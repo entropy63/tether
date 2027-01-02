@@ -1,6 +1,6 @@
 //! The phone side of the link.
 
-use crate::camera::{CameraNo, CameraReady, CameraStream, NoCamera};
+use crate::camera::{CameraNo, CameraReady, CameraStream, NoCamera, PhotoAsk};
 use crate::screen::{self, Packet, ScreenAsk, ScreenInfo, ScreenNo, ScreenSizes, MAX_SIZES};
 use std::io::{self, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4, TcpStream, ToSocketAddrs};
@@ -18,6 +18,7 @@ use crate::files::{self, Felt, FileLine};
 use crate::identity::{Fingerprint, Identity};
 use crate::pad::{PadFrame, PadReply, PadState, Parts, LEAVE, MOST_UNANSWERED, SILENCE};
 use crate::pairing::PairCode;
+use crate::photo::{self, PhotoRefused};
 use crate::server::Woken;
 use crate::song::{self, Picture, Pieces, Song, SongNow, PICTURE_PART};
 use crate::store::{clean_name, clean_text};
@@ -640,6 +641,21 @@ impl Session {
     pub fn camera_no(&mut self, call: u64, why: CameraNo) -> Result<(), LinkError> {
         match self.request(Request::CameraNo { call, why })? {
             Response::Noted => Ok(()),
+            _ => Err(LinkError::Protocol),
+        }
+    }
+
+    /// The photo that the PC has asked for ([`crate::camera::CameraStream::photo`]). Returns once the PC has
+    /// kept it, or cannot.
+    pub fn camera_photo(mut self, ask: PhotoAsk, photo: &[u8]) -> Result<Result<(), PhotoRefused>, LinkError> {
+        let PhotoAsk { photo: number, call } = ask;
+        match self.request(Request::CameraPhoto { call, photo: number, total: photo.len() as u64 })? {
+            Response::Files => {
+                let line = FileLine::new(self.tls.conn, self.tls.sock.sock);
+                let sent = line.and_then(|mut line| photo::send(&mut line, photo));
+                sent.map(|kept| kept.map_err(PhotoRefused::Disk)).map_err(|_| LinkError::Unreachable)
+            }
+            Response::NoCamera { why } => Ok(Err(PhotoRefused::Camera(why))),
             _ => Err(LinkError::Protocol),
         }
     }

@@ -11,6 +11,7 @@ mod decode;
 mod device;
 mod fit;
 mod icons;
+mod mic;
 mod parent;
 mod pipe;
 mod preview;
@@ -19,11 +20,14 @@ mod wire;
 mod words;
 
 pub use child::{probe_card, serve_camera};
+pub use mic::{chosen_ear, Ear, NoEar, Sound};
 pub use parent::{Asks, Child, Ended};
 
 pub use device::{Device, Hear, NAME};
 #[doc(hidden)]
 pub use device::{ATTR_MOST, ATTR_OWNER, ATTR_PIPE, ATTR_RATE, CLSID};
+#[doc(hidden)]
+pub use mic::Hearing;
 #[doc(hidden)]
 pub use pipe::FRAME_SERVER;
 pub use pipe::{my_sid, Address, Listener, Used, Who};

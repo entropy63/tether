@@ -1,34 +1,19 @@
 "use strict";
-// A phone or tablet as the PC's webcam: the group "Camera" on the Phones page, and the line and the
-// view in the popup near the clock. The app decides everything; this shows its answer and sends the
+// A phone or tablet as the PC's webcam: the page "Camera" in Settings, and the line and the view in the
+// popup near the clock. The app decides everything; this shows its answer and sends the
 // person's choices back (docs/camera-page.md). Names are set as text, never as HTML.
 (() => {
   const { invoke } = window.__TAURI__.core;
   const { listen } = window.__TAURI__.event;
   const $ = (id) => document.getElementById(id);
 
+  const { icon, kind, put, quality, times } = window.cameraPicture;
+
   /* ---------- for both pages ---------- */
 
-  const quality = (lines) => (lines === 2160 ? "4K" : lines + "p");
-  const times = (hundredths) => Math.round(hundredths / 10) / 10 + "x";
-  const kind = (device) => (device.tablet ? "tablet" : "phone");
-  const DOTS = { on: "ok", ready: "ok", away: "warn" };
+  const DOTS = { on: "ok", ready: "ok", away: "warn", recording: "rec" };
   const SEES_LATER = "The app sees it after you open the camera again.";
   const OLD_PART = "60 needs a small update of the camera part. Windows asks once.";
-
-  // Text, written only when it changes: a screen reader would say it again. A "%" in it is the name
-  // of a device, which may run the other way.
-  function put(node, text, name = "") {
-    const [before, after] = text.split("%");
-    if (node.textContent === (after === undefined ? text : before + name + after)) return;
-    if (after === undefined) {
-      node.textContent = text;
-      return;
-    }
-    const bdi = document.createElement("bdi");
-    bdi.textContent = name;
-    node.replaceChildren(before, bdi, after);
-  }
 
   function dot(node, stands) {
     node.className = DOTS[stands] ? "dot " + DOTS[stands] : "dot";
@@ -41,6 +26,7 @@
     const me = {
       view: null,
       error: "",
+      failed: "", // the command that the error is of
       get chosen() {
         return me.view.devices.find((d) => d.id === me.view.chosen) || null;
       },
@@ -60,7 +46,7 @@
             me.view = view;
           } else missed = !quiet;
         } catch (e) {
-          if (!quiet) me.error = String(e);
+          if (!quiet) Object.assign(me, { error: String(e), failed: command });
           missed = !quiet;
         }
         if (missed) await me.ask("camera_state");
@@ -73,7 +59,8 @@
   }
 
   // One out of several, as radio buttons that look like buttons. `all`: value and word of each.
-  function choices(box, all, now, press) {
+  // `fixed`: it cannot be changed now.
+  function choices(box, all, now, press, fixed = false) {
     const key = JSON.stringify(all);
     if (box.dataset.key !== key) {
       const at = [...box.children].findIndex((l) => l.contains(document.activeElement));
@@ -97,7 +84,11 @@
       if (at >= 0) box.children[Math.min(at, all.length - 1)].firstChild.focus();
     }
     box.dataset.now = now;
-    for (const label of box.children) label.firstChild.checked = label.firstChild.value === String(now);
+    box.classList.toggle("fixed", fixed);
+    for (const { firstChild } of box.children) {
+      firstChild.checked = firstChild.value === String(now);
+      firstChild.disabled = fixed;
+    }
   }
 
   // Side, lens and quality: only what there is to choose.
@@ -122,7 +113,7 @@
     if (c) {
       choices(sizes, c.qualities.map((lines) => [String(lines), quality(lines)]), String(c.quality), (lines, same) => {
         if (!same) cam.tell("camera_quality", { lines: Number(lines) });
-      });
+      }, !!cam.view.record);
     }
     return twoSides || manyLenses;
   }
@@ -137,21 +128,234 @@
     if (!some) return;
     choices($(id + "-pick"), c.rates.map((rate) => [String(rate), rate ? String(rate) : "Auto"]), String(c.rate), (rate, same) => {
       if (!same) cam.tell("camera_rate", { rate: Number(rate) });
-    });
-    put($(id + "-limit"), c.rate_most ? c.rate + " works up to " + quality(c.rate_most) + "." : "");
-    $(id + "-old").hidden = !view.update;
+    }, !!view.record);
+    put($(id + "-limit"), view.record ? "Quality and rate are fixed while you record."
+      : c.rate_most ? c.rate + " works up to " + quality(c.rate_most) + "." : "");
+    $(id + "-old").hidden = !view.update || !!view.record;
     $(id + "-update").setAttribute("aria-disabled", String(!free));
+  }
+
+  // Below the quality. A device that tells no rates has no row below for it.
+  function aboutQuality({ view }) {
+    if (view.record && !(view.controls && view.controls.rates.length > 1)) return "Quality is fixed while you record.";
+    return view.reopen ? SEES_LATER : "";
   }
   const oldPart = (id) => `<div class="cam-old" id="${id}-old" hidden><small id="${id}-why">${OLD_PART}</small>` +
     `<button type="button" class="bt" id="${id}-update" aria-describedby="${id}-why">Update</button></div>`;
 
-  /* ---------- Settings, Phones, Camera ---------- */
+  /* ---------- how it stands ---------- */
+
+  const SHORT = { on: "On", ready: "Ready", away: "Not at home" };
+  const short = (d) => SHORT[d.stands] || (d.stands === "old" ? "Update Tether on the " : "Off on the ") + kind(d);
+
+  // In a word or two, and for the dot. A problem is one of the PC's apps: by hand it works all the same.
+  function standing({ view, chosen }) {
+    if (view.record) return ["Recording", "recording"];
+    if (view.problem && !view.hand) return ["Not working", "away"];
+    if (!chosen) return ["", ""];
+    if (view.hand && chosen.stands === "ready" && !view.cannot.record) return ["Connecting", "ready"];
+    // No video, and it is not for Tether to end that.
+    if (view.hand && view.sees && view.cannot.record && chosen.stands !== "away") return ["Waiting", "away"];
+    return [short(chosen), chosen.stands];
+  }
+
+  /* ---------- by hand: on and off, a photo, a recording ---------- */
+
+  const FOLDERS = { photos: "Pictures\\Tether", videos: "Videos\\Tether" }; // as long as the chosen one is not there
+  // Why a recording has no sound although one was chosen. While it waits, nothing is recorded at all.
+  const silent = ({ record, keep, cannot }) => (record && record.sound === false && !record.waits && keep.sound && keep.sound !== "none"
+    ? cannot.sound || "No sound is recorded now." : "");
+  const isGone = (keep, which) => (keep.gone || []).includes(which);
+  const folder = ({ keep }, kind) => {
+    const which = kind === "photo" ? "photos" : "videos";
+    return isGone(keep, which) ? FOLDERS[which] : keep[which];
+  };
+
+  // How long it records: 03:12, or 1:03:12.
+  function lasted(since) {
+    const all = Math.max(0, Math.floor((Date.now() - since) / 1000));
+    const two = (n) => String(n).padStart(2, "0");
+    const hours = Math.floor(all / 3600);
+    return (hours ? hours + ":" : "") + two(Math.floor(all / 60) % 60) + ":" + two(all % 60);
+  }
+
+  // Writes that time on each full second, while `since` is given.
+  function clock(write) {
+    let timer = 0;
+    return (since) => {
+      clearTimeout(timer);
+      if (since === null) return;
+      const tick = () => {
+        write(lasted(since));
+        timer = setTimeout(tick, 1000 - (Math.max(0, Date.now() - since) % 1000) + 5);
+      };
+      tick();
+    };
+  }
+
+  // The time is seen only: said each second, it would be in the way of everything else. It is in the
+  // description, which stands still while the keyboard is there.
+  function hint(node, button, time) {
+    if (document.activeElement !== button || !node.textContent) put(node, time && "It has recorded for " + time + ".");
+  }
+
+  const actsHtml = (id) => `
+    <button type="button" class="cam-act" id="${id}-photo" aria-describedby="${id}-about">${icon("cam", 18)}Photo</button>
+    <button type="button" class="cam-act" id="${id}-record" aria-describedby="${id}-record-hint ${id}-silent ${id}-about"><i></i><span id="${id}-record-word"></span><time id="${id}-time"></time><span class="cam-mute" id="${id}-mute" hidden>${icon("mute", 15)}</span><span class="cam-tip" id="${id}-silent"></span></button>
+    <button type="button" class="cam-act" id="${id}-turn-off" aria-describedby="${id}-about">${icon("power", 18)}Turn off</button>
+    <span id="${id}-record-hint" hidden></span>`;
+  const saidHtml = (id) => `
+    <p class="cam-about" id="${id}-about" role="status" hidden></p>
+    <p class="cam-about cam-bad" id="${id}-no" role="alert" hidden></p>`;
+  const savedHtml = (id, button) => `
+    <div class="cam-saved" id="${id}-saved" hidden><img id="${id}-thumb" alt="" hidden>
+      <span role="status"><span id="${id}-saved-title"></span><small id="${id}-saved-folder"></small></span>
+      <button type="button" class="${button}" id="${id}-show">Show in folder</button></div>`;
+  const BY_HAND = ["camera_hand", "camera_photo", "camera_record", "camera_show"];
+
+  // What those do, in both places. `seen`: whether this is before the person. `brief`: what was saved is
+  // told for a moment only, and only if it came while they look.
+  function byHand({ id, cam, seen, draw, brief }) {
+    const at = (part) => $(id + "-" + part);
+    const MOMENT = 8000;
+    const going = new Set(); // commands without an answer yet
+    let known = null; // what was saved and is no news
+    let timer = 0;
+    const tick = clock((time) => {
+      put(at("time"), time);
+      at("time").classList.toggle("long", time.length > 5);
+      hint(at("record-hint"), at("record"), time);
+    });
+
+    async function run(command, args) {
+      if (going.has(command)) return;
+      going.add(command);
+      draw();
+      await cam.ask(command, args);
+      going.delete(command);
+      draw();
+    }
+
+    // Why something cannot be done, or what is good to know before it is.
+    function about({ hand, app, record, cannot }) {
+      // Before its first picture there is nothing to wait for, and nothing saved.
+      if (record && record.waits && record.parts) return "The recording waits for the phone, for a minute at most. All until now is saved.";
+      const why = [...new Set([cannot.photo, record ? null : cannot.record])].filter(Boolean).join(" ");
+      return why || (hand && app ? "An app on this PC uses it too. Turn off leaves it on for the app." : "");
+    }
+
+    function end() {
+      // Not under the pointer or the keyboard.
+      if (at("saved").matches(":hover, :focus-within")) timer = setTimeout(end, 1500);
+      else {
+        at("saved").hidden = true;
+        draw();
+      }
+    }
+
+    function drawSaved({ saved, note, keep }) {
+      if (brief && saved && saved.id !== known && !note) {
+        clearTimeout(timer);
+        timer = setTimeout(end, MOMENT);
+        at("saved").hidden = false;
+      }
+      // A note tells of it already, with the same button.
+      if (!saved || note) at("saved").hidden = true;
+      else if (!brief) at("saved").hidden = false;
+      known = saved && saved.id;
+      if (!saved) return;
+      put(at("saved-title"), saved.kind === "photo" ? "Photo saved" : "Recording saved");
+      put(at("saved-folder"), "%", folder({ keep }, saved.kind));
+      at("thumb").hidden = !saved.thumb;
+      if (saved.thumb && at("thumb").src !== saved.thumb) at("thumb").src = saved.thumb;
+    }
+
+    at("photo").addEventListener("click", () => {
+      if (at("photo").getAttribute("aria-disabled") !== "true") run("camera_photo", {});
+    });
+    at("record").addEventListener("click", () => {
+      if (at("record").getAttribute("aria-disabled") !== "true") run("camera_record", { on: !cam.view.record });
+    });
+    at("turn-on").addEventListener("click", () => {
+      if (at("turn-on").getAttribute("aria-disabled") !== "true") run("camera_hand", { on: true });
+    });
+    at("turn-off").addEventListener("click", () => run("camera_hand", { on: false }));
+    at("show").addEventListener("click", () => run("camera_show", { id: cam.view.saved.id }));
+
+    return {
+      draw() {
+        const { view } = cam;
+        const { record, cannot, using, hand } = view;
+        const d = cam.chosen;
+        const held = document.activeElement;
+        const off = (part, yes) => at(part).setAttribute("aria-disabled", String(!!yes));
+        at("picture").classList.toggle("records", !!record);
+        at("turn-on").hidden = using;
+        off("turn-on", !d || !["on", "ready"].includes(d.stands) || going.has("camera_hand"));
+        for (const part of ["photo", "record"]) at(part).hidden = !using;
+        // An app alone has it: that is not for us to turn off.
+        at("turn-off").hidden = !using || !hand;
+        off("turn-off", going.has("camera_hand"));
+        off("photo", cannot.photo || (record && record.waits) || going.has("camera_photo"));
+        off("record", (!record && cannot.record) || going.has("camera_record"));
+        at("record").classList.toggle("records", !!record);
+        put(at("record-word"), record ? "Stop" : "Record");
+        at("record").setAttribute("aria-label", record ? "Stop recording" : "Record");
+        at("time").hidden = !record;
+        if (!record) put(at("record-hint"), "");
+        const mute = silent(view);
+        at("mute").hidden = !mute;
+        at("record").classList.toggle("muted", !!mute);
+        put(at("silent"), mute);
+        tick(record && seen() && !document.hidden ? record.since : null);
+        const said = using ? about(view) : "";
+        // In the popup there is no room for both a note and what is only good to know: then it is at the buttons.
+        at("about").hidden = !said || (brief && !!view.note && !cannot.photo && !cannot.record);
+        put(at("about"), said);
+        const no = BY_HAND.includes(cam.failed) ? cam.error : "";
+        at("no").hidden = !no;
+        put(at("no"), no);
+        drawSaved(view);
+        // What had the keyboard is gone.
+        if (["turn-on", "turn-off", "photo", "record"].some((part) => at(part) === held) && !held.offsetParent) {
+          (at(using ? "picture" : "turn-on")).focus({ preventScroll: true });
+        }
+      },
+      // The person comes: what was saved before is no news.
+      open() {
+        known = cam.view.saved && cam.view.saved.id;
+        clearTimeout(timer);
+        at("saved").hidden = true;
+      },
+      shut() {
+        clearTimeout(timer);
+        tick(null);
+      },
+    };
+  }
+  // An error of those stands beside them, the others where they always were.
+  const otherError = (cam) => (BY_HAND.includes(cam.failed) ? "" : cam.error);
+
+  /* ---------- Settings, Camera ---------- */
 
   function settings(root) {
     const WARNING = "Windows will ask. Other cameras of this PC may stop for a moment.";
+    const folderRow = (which, name) => `
+        <div class="fr folds"><span class="grow">${name}<small class="path" id="cam-${which}"></small><small class="err-text" id="cam-${which}-gone" role="status"></small></span>
+          <div class="r"><button type="button" class="bt" id="cam-${which}-open" aria-label="Open the folder for ${name.toLowerCase()}">Open</button><button type="button" class="bt" id="cam-${which}-pick" aria-label="Change the folder for ${name.toLowerCase()}">Change</button></div></div>`;
     root.innerHTML = `
-      <h2>Camera</h2>
       <p class="banner-note" id="cam-problem" role="status" hidden></p>
+      <p class="banner-note" id="cam-told" hidden><span id="cam-told-text" role="status"></span> <button type="button" class="link" id="cam-told-show">Show in folder</button></p>
+      <div class="cam-stage" id="cam-stage">
+        <div class="cam-seen">
+          <div class="cam-blank" id="cp-blank">${icon("cam", 34)}<span id="cp-blank-text"></span></div>
+          ${window.cameraPicture.pictureHtml("cp")}${window.cameraPicture.zoomHtml("cp")}
+        </div>
+        <div class="cam-side">
+          <div class="cam-how" role="status"><span class="st"><span class="dot" id="cp-dot"></span><span id="cp-state"></span></span><small id="cp-name"></small></div>
+          <button type="button" class="cam-act first" id="cp-turn-on" aria-describedby="cp-state">${icon("power", 18)}Turn on camera</button>${actsHtml("cp")}${saidHtml("cp")}${savedHtml("cp", "link")}
+        </div>
+      </div>
       <div class="set">
         <div class="fr">
           <span id="l-cam">Use a phone or tablet as a webcam<small>PC apps can turn on its camera, at home. It must be on in Tether on that device too.</small></span>
@@ -187,6 +391,21 @@
           <div class="r"><button type="button" class="bt" id="cam-ask-no">Cancel</button><button type="button" class="bt pri" id="cam-ask-yes" aria-describedby="cam-ask-text"></button></div>
         </div>
       </div>
+      <div id="cam-keep" hidden>
+        <h2>Photos and recordings</h2>
+        <div class="set">${folderRow("photos", "Photos")}${folderRow("videos", "Recordings")}
+          <div class="fr cam-quality" id="cam-sound-row" hidden>
+            <span id="l-cam-sound">Sound of recordings<small>A microphone is on only while you record.</small></span>
+            <div class="cam-pick" id="cam-sound" role="radiogroup" aria-labelledby="l-cam-sound" aria-describedby="cam-sound-mic cam-sound-about"></div>
+            <small class="say" id="cam-sound-mic" role="status" hidden></small>
+            <small class="say" id="cam-sound-about" role="status"></small>
+          </div>
+          <div class="fr cam-quality">
+            <span id="l-cam-turned">When the phone is turned while recording<small id="cam-turned-about">New files are each the right way up. In one file, what comes after the turn lies on its side.</small></span>
+            <div class="cam-pick" id="cam-turned" role="radiogroup" aria-labelledby="l-cam-turned"></div>
+          </div>
+        </div>
+      </div>
       <p class="links" id="cam-gone" hidden>The camera part is installed on this PC. <button type="button" class="link" id="cam-remove">Remove the camera</button></p>
       <p class="note" id="cam-about-gone" hidden>${WARNING}</p>
       <p class="note" id="cam-place" hidden></p>
@@ -202,19 +421,31 @@
     let asking = null; // "install" or "remove": what is asked before Windows asks
     let working = false; // the switch or removing has no answer yet
     const cam = desk(draw);
+    const seen = () => onPage && !!cam.view && cam.view.possible && cam.view.on;
+    const picture = window.cameraPicture.bind({ id: "cp", cam, shown: seen });
+    const hand = byHand({ id: "cp", cam, seen, draw, brief: false });
 
     const locked = () => working || !!cam.view.busy;
     const flip = () => cam.tell("camera_side", { front: !cam.view.controls.front });
     const canFlip = (d) => cam.view.using && d.stands === "on" && d.id === cam.view.chosen
       && !!cam.view.controls && cam.view.controls.sides.length > 1;
 
+    // Who uses the camera, or what stands in place of its picture. "%": the name.
+    function use(byApp) {
+      const { view } = cam;
+      if (view.record) return "Recording to this PC.";
+      if (view.sees) return view.app ? "The app shows: " + view.sees : view.sees;
+      if (!view.hand) return byApp;
+      return view.app ? "Turned on by you, and an app on this PC uses it too." : "Turned on by you.";
+    }
+
     function stands(d) {
       const { view } = cam;
       const kept = d.id === view.chosen && view.controls;
       // An app waits for it, and may go on waiting: for a tap on the phone, say.
-      const ready = d.id === view.chosen && view.sees ? ". The app shows: " + view.sees : "";
+      const ready = d.id === view.chosen && view.sees ? ". " + use("") : "";
       return {
-        on: "On. " + (view.sees ? "The app shows: " + view.sees : "An app on this PC is using its camera."),
+        on: "On. " + use("An app on this PC is using its camera."),
         ready: "Ready" + ready,
         off: "Off on the " + kind(d),
         away: "Not at home, or switched off" + (kept ? ". Your choices below are kept." : ""),
@@ -244,6 +475,7 @@
       all.forEach((d, i) => {
         const line = box.children[i];
         line.querySelector("input").checked = d.id === cam.view.chosen;
+        line.querySelector("input").disabled = !!cam.view.record;
         dot(line.querySelector(".dot"), d.stands);
         put(line.querySelector(".how"), stands(d));
         line.querySelector(".r").hidden = !canFlip(d);
@@ -252,9 +484,9 @@
 
     // With one device there is nothing to choose: how it stands, and what to do.
     function one(d) {
-      const about = !d ? ["No phone or tablet is paired", "Pair one above, then turn on PC camera in Tether on it, in Settings."] : {
-        on: ["On", cam.view.sees ? "The app shows: " + cam.view.sees : "An app on this PC is using the camera of %."],
-        ready: ["Ready", cam.view.sees ? "The app shows: " + cam.view.sees : "% turns on when an app opens \u201cTether phone camera\u201d."],
+      const about = !d ? ["No phone or tablet is paired", "Pair one under Phones, then turn on PC camera in Tether on it, in Settings."] : {
+        on: ["On", use("An app on this PC is using the camera of %.")],
+        ready: ["Ready", cam.view.sees ? use("") : "% turns on when an app opens \u201cTether phone camera\u201d."],
         off: ["Off on the " + kind(d), "Turn on PC camera in Tether on %, in Settings."],
         away: ["Not at home, or switched off", cam.view.controls ? "Your choices below are kept." : "% has to be at home, with Tether on."],
         old: ["Update Tether on the " + kind(d), "The one on % does not know the camera yet."],
@@ -280,6 +512,51 @@
       }
     }
 
+    // The picture, and what is done with it by hand.
+    function stage() {
+      const { view, chosen } = cam;
+      const there = view.on && !!chosen;
+      $("cam-stage").hidden = !there;
+      if (!there) return;
+      const [state, light] = standing(cam);
+      dot($("cp-dot"), light);
+      put($("cp-state"), state);
+      put($("cp-name"), "%", chosen.name);
+      $("cp-blank").hidden = view.using;
+      put($("cp-blank-text"), "The picture of % is shown here.", chosen.name);
+      picture.draw();
+      hand.draw();
+    }
+
+    function keeping() {
+      const { view } = cam;
+      $("cam-keep").hidden = !view.on;
+      if (!view.on) return;
+      for (const [which, what] of [["photos", "Photos"], ["videos", "Recordings"]]) {
+        const gone = isGone(view.keep, which);
+        put($("cam-" + which), "%", view.keep[which]);
+        put($("cam-" + which + "-gone"), gone ? "This folder is not there. " + what + " go to " + FOLDERS[which] + " until it is back." : "");
+      }
+      // An app from before says nothing of it.
+      const { sound } = view.keep;
+      $("cam-sound-row").hidden = !sound;
+      if (sound) {
+        choices($("cam-sound"), [["phone", "Phone's microphone"], ["pc", "PC's microphone"], ["none", "No sound"]], sound, (source, same) => {
+          if (!same) cam.ask("camera_keep", { sound: source });
+        }, !!view.record);
+        // Which one that is, Windows decides. An app from before says nothing of it.
+        const { mic } = view.keep;
+        const told = sound !== "pc" || mic === undefined ? "" : mic ? "Now: %, as chosen in Windows."
+          : view.cannot.sound ? "" : "Windows has no microphone.";
+        $("cam-sound-mic").hidden = !told;
+        put($("cam-sound-mic"), told, mic || "");
+        put($("cam-sound-about"), [view.record && "Sound is fixed while you record.", view.cannot.sound].filter(Boolean).join(" "));
+      }
+      choices($("cam-turned"), [["new", "Start a new file"], ["same", "Keep one file"]], view.keep.turned, (turned, same) => {
+        if (!same) cam.ask("camera_keep", { turned });
+      });
+    }
+
     function line(id, text) {
       $(id).hidden = !text;
       put($(id), text || "");
@@ -288,8 +565,14 @@
     function draw() {
       const { view } = cam;
       const held = root.contains(document.activeElement) ? document.activeElement : null;
-      root.hidden = !view.possible;
-      if (!view.possible) return;
+      root.hidden = $("nav-camera").hidden = $("ph-cam").hidden = !view.possible;
+      if (!view.possible) {
+        if (onPage) $("nav-phones").click();
+        return;
+      }
+      if (!onPage) return;
+      stage();
+      keeping();
       if (locked() || (asking === "install" && view.installed) || (asking === "remove" && !view.installed)) asking = null;
       const several = view.devices.length > 1;
       $("cam-on").setAttribute("aria-checked", String(view.on));
@@ -304,7 +587,7 @@
       const some = lensAndQuality(cam, $("cam-sides"), $("cam-bar"), $("cam-lenses"), $("cam-sizes"));
       $("cam-lens").hidden = !view.on || !some;
       $("cam-quality").hidden = !view.on || !view.controls;
-      put($("cam-reopen"), view.reopen ? SEES_LATER : "");
+      put($("cam-reopen"), aboutQuality(cam));
       rates(cam, "cam-rate", !locked());
       if (!view.on) $("cam-rate").hidden = true;
       place();
@@ -320,10 +603,15 @@
       $("cam-remove").disabled = locked();
       $("cam-about-gone").hidden = !view.installed || view.on || asking === "remove";
       line("cam-problem", view.problem);
-      line("cam-note", view.note);
-      line("cam-error", cam.error);
-      // What had the keyboard is gone.
-      if (held && (!held.isConnected || !held.offsetParent || held.disabled)) $("cam-on").focus();
+      // With the switch on it is about a recording that ended by itself.
+      line("cam-note", view.on ? "" : view.note);
+      $("cam-told").hidden = !view.on || !view.note;
+      put($("cam-told-text"), view.on && view.note ? view.note : "");
+      $("cam-told-show").hidden = !view.saved || view.saved.kind !== "video";
+      line("cam-error", otherError(cam));
+      picture.watch();
+      // What had the keyboard is gone, and nothing has taken it over.
+      if (held && [held, document.body].includes(document.activeElement) && (!held.isConnected || !held.offsetParent || held.disabled)) $("cam-on").focus();
     }
 
     async function work(command, args) {
@@ -366,40 +654,45 @@
       if (!locked()) work("camera_update");
     });
 
+    for (const which of ["photos", "videos"]) {
+      $("cam-" + which + "-open").addEventListener("click", () => cam.ask("camera_folder", { which }));
+      $("cam-" + which + "-pick").addEventListener("click", () => cam.ask("camera_folder_pick", { which }));
+    }
+    $("cam-told-show").addEventListener("click", () => cam.ask("camera_show", { id: cam.view.saved.id }));
+    $("ph-cam-open").addEventListener("click", () => $("nav-camera").click());
+
     const refresh = () => {
       if (onPage && !document.hidden) cam.ask("camera_state");
     };
     document.querySelectorAll(".side button").forEach((b) => b.addEventListener("click", () => {
-      onPage = b.id === "nav-phones";
+      const was = onPage;
+      onPage = b.id === "nav-camera";
       asking = null;
       cam.error = "";
+      if (onPage && !was) picture.open();
+      if (!onPage && was) {
+        hand.shut();
+        picture.shut();
+      }
       refresh();
     }));
-    document.addEventListener("visibilitychange", refresh);
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden && onPage) {
+        hand.shut();
+        picture.watch();
+      } else refresh();
+    });
     listen("camera", refresh);
+    // Once, for the menu: a PC that cannot has no such page.
+    cam.ask("camera_state");
   }
 
   /* ---------- The popup: a line, and a view of its own ---------- */
 
   function popup(line) {
-    const GAP = 50; // the phone hears of a zoom or a place at most 20 times a second
-    const FADE = 4000; // how long the words stay on the picture
-    const REST = 500; // after an answer without a picture
-    const HEAD = 8; // in front of each picture: its number, then the rate and the lines of the video
-    const NO_RATE = 0xffff;
-    const SECOND = 950; // the rate is written so often; a little less, as an answer without a picture takes a second
-    const icon = (name, size) => `<svg width="${size}" height="${size}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
-    const cap = (key) => `<span class="key">${key}</span>`;
-
     line.innerHTML = `
-      <svg class="sprite" aria-hidden="true">
-        <symbol id="i-cam" viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="12.5" rx="2.5"/><path d="M8.5 7l1.3-2.5h4.4L15.5 7"/><circle cx="12" cy="13.2" r="3.2"/></symbol>
-        <symbol id="i-move" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16M9.5 6.5L12 4l2.5 2.5M9.5 17.5L12 20l2.5-2.5M6.5 9.5L4 12l2.5 2.5M17.5 9.5L20 12l-2.5 2.5"/></symbol>
-        <symbol id="i-right" viewBox="0 0 24 24"><path d="M9.5 6l6 6-6 6"/></symbol>
-        <symbol id="i-back" viewBox="0 0 24 24"><path d="M14.5 6l-6 6 6 6"/></symbol>
-        <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
-      </svg>
-      <button type="button" class="cam-line" id="cam-line"><span class="cam-badge">${icon("cam", 18)}</span><span class="cam-text">Camera <small class="st"><span class="dot" id="cam-line-dot"></span><span id="cam-line-text"></span></small></span>${icon("right", 18)}</button>`;
+      <button type="button" class="cam-line" id="cam-line" aria-describedby="cam-line-hint"><span class="cam-badge">${icon("cam", 18)}</span><span class="cam-text">Camera <small class="st"><span class="dot" id="cam-line-dot"></span><span id="cam-line-text"></span><time id="cam-line-time" aria-hidden="true"></time></small></span>${icon("right", 18)}</button>
+      <button type="button" class="cam-act records" id="cam-line-stop" aria-label="Stop recording" hidden><i></i>Stop</button><span id="cam-line-hint" hidden></span>`;
 
     const section = document.createElement("section");
     section.className = "tray cam-view";
@@ -417,21 +710,11 @@
       </header>
       <div class="card cam-devs" id="cv-devices" role="group" aria-label="Devices" hidden></div>
       <p class="banner" id="cv-problem" role="status" hidden></p>
-      <div class="cam-picture" id="cv-picture" role="application" tabindex="0" aria-describedby="cv-hint cv-coming-hint">
-        <canvas id="cv-canvas" width="640" height="360" aria-hidden="true"></canvas>
-        <span class="cam-words" id="cv-words" aria-hidden="true"><span class="cam-say" id="cv-drag">${icon("move", 14)}</span><span class="cam-say" id="cv-say"></span><span class="cam-caps" id="cv-caps"><span id="cv-arrows">${cap("&#8592;")}${cap("&#8593;")}${cap("&#8594;")}${cap("&#8595;")} move</span> <span>${cap("+")}${cap("&#8722;")} zoom</span></span></span>
-        <span id="cv-hint" hidden></span>
-        <span class="cam-coming" id="cv-coming" aria-hidden="true" hidden><span id="cv-lines"></span> <span id="cv-fps"></span></span>
-        <span id="cv-coming-hint" hidden></span>
-        <svg class="cam-map" id="cv-map" aria-hidden="true"><rect id="cv-all" rx="10"/><rect class="now" id="cv-now" rx="8"/></svg>
-        <button type="button" class="bt" id="cv-middle">To the middle</button>
+      <p class="banner" id="cv-told" hidden><span id="cv-told-text" role="status"></span> <button type="button" class="link" id="cv-told-show">Show in folder</button></p>
+      <div class="cam-over" id="cv-over">
+        <div class="cam-blank" id="cv-blank">${icon("cam", 30)}<button type="button" class="bt pri" id="cv-turn-on" aria-describedby="cv-state">Turn on camera</button></div>${window.cameraPicture.pictureHtml("cv")}${savedHtml("cv", "bt")}
       </div>
-      <div class="volume" id="cv-zoom" role="group" aria-label="Zoom">
-        <button type="button" class="round small" id="cv-out" aria-label="Zoom out">${icon("minus", 18)}</button>
-        <input type="range" class="vol" id="cv-slider" min="0" max="1000" step="1" aria-label="Zoom">
-        <button type="button" class="round small" id="cv-in" aria-label="Zoom in">${icon("plus", 18)}</button>
-        <span class="pct" id="cv-total"></span>
-      </div>
+      <div class="cam-acts" id="cv-acts" role="group" aria-label="Camera">${actsHtml("cv")}</div>${saidHtml("cv")}${window.cameraPicture.zoomHtml("cv")}
       <p class="why" id="cv-empty" hidden></p>
       <div class="card" id="cv-card">
         <div class="cam-choices">
@@ -452,273 +735,39 @@
     const tray = $("tray");
     tray.after(section);
 
-    const picture = $("cv-picture");
-    const slider = $("cv-slider");
     const cam = desk(draw);
     const opened = () => !section.hidden;
     let updating = false; // the camera part has no answer yet
-
-    /* how it stands */
-
-    const SHORT = { on: "On", ready: "Ready", away: "Not at home" };
-    const now = (d) => (cam.view.problem ? "Not working" : short(d));
-    const light = (d) => (cam.view.problem ? "away" : d ? d.stands : "");
-    const short = (d) => SHORT[d.stands] || (d.stands === "old" ? "Update Tether on the " : "Off on the ") + kind(d);
+    const picture = window.cameraPicture.bind({ id: "cv", cam, shown: opened });
+    const hand = byHand({ id: "cv", cam, seen: opened, draw, brief: true });
+    let ended = 0; // for a moment after Stop on the line
+    const tick = clock((time) => {
+      put($("cam-line-time"), time);
+      hint($("cam-line-hint"), $("cam-line"), time);
+    });
 
     // The line below the head of the phone controls: there while a device could be the camera.
     function drawLine() {
       const { view } = cam;
-      const there = view && view.possible && view.on && view.devices.some((d) => d.stands === "ready" || d.stands === "on");
+      const there = view && view.possible && view.on
+        && (view.using || !!view.record || view.devices.some((d) => d.stands === "ready" || d.stands === "on"));
       line.hidden = !there;
+      const { record } = there ? view : { record: null };
+      tick(record && !opened() && !document.hidden ? record.since : null);
       if (!there) return;
       const d = cam.chosen;
+      const [state, light] = standing(cam);
+      const held = document.activeElement === $("cam-line-stop");
+      line.classList.toggle("records", !!record);
+      $("cam-line-time").hidden = $("cam-line-stop").hidden = !record;
+      if (held && !record) $("cam-line").focus();
+      dot($("cam-line-dot"), light);
+      if (cam.error || record || ended) return put($("cam-line-text"), cam.error || (record ? state : "Recording saved"));
+      put($("cam-line-hint"), "");
       const zoom = view.using && view.controls && view.controls.zoom;
       const more = view.problem ? "" : view.using && view.sees ? view.sees : zoom ? times(zoom.now) : "";
-      dot($("cam-line-dot"), light(d));
-      put($("cam-line-text"), !d ? "Choose a device" : now(d) + " \u00b7 %" + (more && " \u00b7 " + more),
+      put($("cam-line-text"), !d ? "Choose a device" : state + " \u00b7 %" + (more && " \u00b7 " + more),
         d ? d.name : "");
-    }
-
-    /* zoom and place: one command at a time, of those that wait only the newest, the last one always */
-
-    const waiting = [];
-    let sending = false;
-    let last = -GAP;
-    let want = null; // the zoom asked for, until the app has answered
-
-    async function send(what, command, args) {
-      const end = waiting.at(-1);
-      if (!end || end.what !== what) waiting.push({ what, command, args: { device: cam.view.chosen, ...args } });
-      // Each key is a way of its own, so they add up; a drag tells all of its way each time.
-      else if (what === "key") Object.assign(end.args, { right: end.args.right + args.right, down: end.args.down + args.down });
-      else Object.assign(end.args, args, end.args.begin ? { begin: true } : {});
-      if (sending) return;
-      sending = true;
-      while (waiting.length) {
-        const rest = last + GAP - performance.now();
-        if (rest > 0) await new Promise((r) => setTimeout(r, rest));
-        const next = waiting.shift();
-        last = performance.now();
-        await cam.ask(next.command, next.args);
-        if (want !== null && !waiting.some((w) => w.what === "zoom")) {
-          want = null;
-          drawZoom();
-        }
-      }
-      sending = false;
-    }
-
-    const zoom = () => (cam.view.controls && cam.view.controls.zoom) || null;
-    const total = () => (want === null ? zoom().now : want);
-    const canZoom = () => !!zoom() && zoom().least < zoom().most;
-
-    // As much again for the same way on the slider, wherever it stands.
-    const placeOf = (now) => Math.round((1000 * Math.log(now / zoom().least)) / Math.log(zoom().most / zoom().least));
-    const totalAt = (place) => Math.round(zoom().least * (zoom().most / zoom().least) ** (place / 1000));
-
-    function zoomTo(next) {
-      const { least, most } = zoom();
-      const now = Math.max(least, Math.min(most, next));
-      if (now === total()) return;
-      want = now;
-      send("zoom", "camera_zoom", { total: now });
-      drawZoom();
-    }
-
-    // Plus and minus: a fifth more or less, in steps that can be read.
-    function step(up) {
-      const now = total();
-      const next = Math.round((up ? now * 1.2 : now / 1.2) / 10) * 10;
-      zoomTo(up ? Math.max(next, now + 10) : Math.min(next, now - 10));
-    }
-
-    function drawZoom() {
-      $("cv-zoom").hidden = !canZoom();
-      if (!canZoom()) return;
-      const now = total();
-      // Left alone where it says the same: the thumb stays under the pointer.
-      if (totalAt(Number(slider.value)) !== now) slider.value = placeOf(now);
-      slider.style.setProperty("--fill", slider.value / 10 + "%");
-      slider.setAttribute("aria-valuetext", times(now));
-      put($("cv-total"), times(now));
-      $("cv-out").setAttribute("aria-disabled", String(now <= zoom().least));
-      $("cv-in").setAttribute("aria-disabled", String(now >= zoom().most));
-    }
-
-    /* the picture: its words, moving it, and which part is seen */
-
-    const movable = () => {
-      const c = cam.view.controls;
-      return !!c && !!c.part && c.moves && !c.auto && (c.part.w < 1000 || c.part.h < 1000);
-    };
-    const inMiddle = ({ x, y, w, h }) => Math.abs(x + w / 2 - 500) <= 2 && Math.abs(y + h / 2 - 500) <= 2;
-    let fading = 0;
-    let said = "";
-
-    function wake() {
-      clearTimeout(fading);
-      $("cv-words").classList.remove("faded");
-      fading = setTimeout(() => $("cv-words").classList.add("faded"), FADE);
-    }
-
-    function drawWords() {
-      const c = cam.view.controls;
-      const can = movable();
-      const keys = canZoom() && document.activeElement === picture && picture.matches(":focus-visible");
-      const text = !canZoom() ? "" : can ? "Drag to move" : c.auto ? "Always the middle"
-        : c.moves ? "Zoom in to move it" : "This " + kind(cam.chosen || {}) + " zooms only into the middle";
-      $("cv-words").hidden = !text;
-      $("cv-words").classList.toggle("keys", keys);
-      $("cv-caps").hidden = !keys;
-      $("cv-arrows").hidden = !can;
-      $("cv-drag").hidden = !can || keys;
-      $("cv-say").hidden = can && keys;
-      put($("cv-say"), text);
-      put($("cv-hint"), !text ? "" : can ? "The arrow keys move it, plus and minus zoom." : text + ". Plus and minus zoom.");
-      if (text + keys !== said) {
-        said = text + keys;
-        wake();
-      }
-    }
-
-    // The frame in the corner: all that the lens sees, and the part of it that is shown.
-    function drawMap(part) {
-      const [wide, high] = part.upright ? [180, 320] : [320, 180];
-      const size = (rect, x, y, w, h) => Object.entries({ x, y, width: w, height: h }).forEach(([k, v]) => rect.setAttribute(k, v));
-      $("cv-map").setAttribute("viewBox", `-4 -4 ${wide + 8} ${high + 8}`);
-      $("cv-map").classList.toggle("upright", part.upright);
-      size($("cv-all"), 0, 0, wide, high);
-      size($("cv-now"), (part.x * wide) / 1000, (part.y * high) / 1000, (part.w * wide) / 1000, (part.h * high) / 1000);
-    }
-
-    function drawPicture() {
-      const { view } = cam;
-      picture.hidden = !view.using;
-      if (!view.using) return;
-      const can = movable();
-      if (!can) drag = null;
-      picture.classList.toggle("can", can);
-      if (view.sees) drawRate(NO_RATE);
-      picture.setAttribute("aria-label", "What the app on this PC gets" + (view.sees ? ": " + view.sees : ""));
-      const middle = can && !inMiddle(view.controls.part);
-      // The button goes once it is there: the keyboard stays with the picture.
-      if (!middle && document.activeElement === $("cv-middle")) picture.focus({ preventScroll: true });
-      $("cv-middle").hidden = !middle;
-      $("cv-map").toggleAttribute("hidden", !can);
-      if (can) drawMap(view.controls.part);
-      drawWords();
-    }
-
-    let drags = 0;
-    let drag = null; // where the pointer went down, and the way told last
-
-    function dragTo(e) {
-      if (!drag || e.pointerId !== drag.pointer) return;
-      const box = $("cv-canvas").getBoundingClientRect();
-      const part = (way, all) => Math.round((10000 * way) / all) / 10000;
-      const right = part(e.clientX - drag.x, box.width);
-      const down = part(e.clientY - drag.y, box.height);
-      if (right === drag.right && down === drag.down) return;
-      send("drag " + drag.number, "camera_move", { right, down, begin: !drag.told });
-      Object.assign(drag, { right, down, told: true });
-    }
-
-    picture.addEventListener("pointerdown", (e) => {
-      if (drag || e.button !== 0 || e.target.closest("button")) return;
-      picture.focus({ preventScroll: true });
-      if (!movable()) return;
-      picture.setPointerCapture(e.pointerId);
-      drag = { number: ++drags, pointer: e.pointerId, x: e.clientX, y: e.clientY, right: 0, down: 0, told: false };
-      picture.classList.add("held");
-    });
-    picture.addEventListener("pointermove", dragTo);
-    for (const end of ["pointerup", "pointercancel"]) {
-      picture.addEventListener(end, (e) => {
-        if (end === "pointerup") dragTo(e);
-        if (drag && e.pointerId === drag.pointer) drag = null;
-        if (!drag) picture.classList.remove("held");
-      });
-    }
-    picture.addEventListener("pointerenter", wake);
-    picture.addEventListener("focusin", drawWords);
-    picture.addEventListener("focusout", () => setTimeout(() => {
-      if (opened() && cam.view.using) drawWords();
-    }));
-
-    // Right shows what is further right, so the picture goes to the left.
-    const WAYS = { ArrowLeft: [0.1, 0], ArrowRight: [-0.1, 0], ArrowUp: [0, 0.1], ArrowDown: [0, -0.1] };
-    picture.addEventListener("keydown", (e) => {
-      if (e.target !== picture || e.ctrlKey || e.altKey || e.metaKey) return;
-      const way = WAYS[e.key];
-      const plus = e.key === "+" || e.key === "=";
-      if (way && movable()) send("key", "camera_move", { right: way[0], down: way[1], begin: true });
-      else if ((plus || e.key === "-" || e.key === "_") && canZoom()) step(plus);
-      else return;
-      e.preventDefault();
-      drawWords();
-    });
-
-    /* how many pictures a second the phone sends: it comes with each answer about the preview */
-
-    let rated = -SECOND; // when it was written last
-
-    function drawRate(rate, lines) {
-      const box = $("cv-coming");
-      const live = rate !== NO_RATE && !!feed && !cam.view.sees;
-      if (!live && box.hidden) return;
-      const time = performance.now();
-      if (live && !box.hidden && time - rated < SECOND) return;
-      const turned = live === box.hidden;
-      rated = time;
-      box.hidden = !live;
-      const size = live && lines ? quality(lines) : "";
-      put($("cv-lines"), size);
-      put($("cv-fps"), live ? rate + " fps" : "");
-      // Some screen readers say a description again when it changes under the keyboard.
-      if (!turned && document.activeElement === picture) return;
-      put($("cv-coming-hint"), live ? (size && size + ", ") + rate + " pictures a second." : "");
-    }
-
-    /* the preview: asked for only while it is seen and an app uses the camera */
-
-    let feed = 0; // the number of the loop that asks, 0: none
-    let feeds = 0;
-
-    function clearPicture() {
-      $("cv-canvas").getContext("2d").clearRect(0, 0, 640, 360);
-    }
-
-    function watch() {
-      const wanted = opened() && !document.hidden && !!cam.view && cam.view.using;
-      if (wanted === !!feed) return;
-      feed = wanted ? ++feeds : 0;
-      if (feed) return look(feed);
-      clearPicture();
-      drawRate(NO_RATE);
-    }
-
-    async function look(mine) {
-      let after = 0;
-      while (feed === mine) {
-        const asked = performance.now();
-        const fresh = await invoke("camera_picture", { after }).then(async (bytes) => {
-          if (feed !== mine) return false;
-          const head = bytes.byteLength < HEAD ? null : new DataView(bytes);
-          drawRate(head ? head.getUint16(4, true) : NO_RATE, head && head.getUint16(6, true));
-          if (bytes.byteLength <= HEAD) return false;
-          after = head.getUint32(0, true);
-          const image = await createImageBitmap(new Blob([new Uint8Array(bytes, HEAD)], { type: "image/jpeg" }));
-          if (feed === mine) $("cv-canvas").getContext("2d").drawImage(image, 0, 0, 640, 360);
-          image.close();
-          return true;
-        }).catch(() => false);
-        if (feed !== mine) return;
-        // Not more of them than the screen shows, and none while it shows nothing of this window.
-        if (fresh) await new Promise((r) => requestAnimationFrame(r));
-        // The app waits for a picture by itself. Without one it may answer at once.
-        const rest = fresh ? 0 : REST - (performance.now() - asked);
-        if (rest > 0) await new Promise((r) => setTimeout(r, rest));
-      }
     }
 
     /* the devices to choose from */
@@ -728,8 +777,9 @@
     function drawDevices() {
       const { devices } = cam.view;
       const box = $("cv-devices");
-      if (devices.length < 2) listed = false;
-      $("cv-pick").hidden = devices.length < 2;
+      const some = devices.length > 1 && !cam.view.record;
+      if (!some) listed = false;
+      $("cv-pick").hidden = !some;
       $("cv-pick").setAttribute("aria-expanded", String(listed));
       box.hidden = !listed;
       const key = JSON.stringify([devices, cam.view.chosen]);
@@ -775,24 +825,33 @@
     }
 
     function draw() {
-      if (!opened()) return;
+      if (!opened()) return drawLine();
       const { view } = cam;
       if (!view.possible || !view.on) return back();
       const d = cam.chosen;
       const c = view.controls;
-      dot($("cv-dot"), light(d));
-      put($("cv-state"), d ? now(d) + " \u00b7 %" : "Choose a device", d ? d.name : "");
+      const [state, light] = standing(cam);
+      dot($("cv-dot"), light);
+      put($("cv-state"), d ? state + " \u00b7 %" : "Choose a device", d ? d.name : "");
       drawDevices();
       $("cv-problem").hidden = !view.problem;
       put($("cv-problem"), view.problem || "");
-      if (!zoom()) want = null;
-      drawPicture();
-      drawZoom();
+      $("cv-told").hidden = !view.note;
+      put($("cv-told-text"), view.note || "");
+      $("cv-told-show").hidden = !view.saved || view.saved.kind !== "video";
+      $("cv-over").hidden = !view.using && !d;
+      $("cv-blank").hidden = view.using;
+      $("cv-acts").hidden = !view.using;
+      $("cv-acts").classList.toggle("two", !view.hand);
+      picture.draw();
+      hand.draw();
+      // With a sentence or a note there is less room: then the switch below is without its explanation.
+      section.classList.toggle("tight", !$("cv-about").hidden || !!view.note);
       $("cv-card").hidden = !c;
       $("cv-empty").hidden = !!c || !d;
       if (d) put($("cv-empty"), "% has not said yet what its camera can do.", d.name);
       $("cv-lens").hidden = !lensAndQuality(cam, $("cv-sides"), $("cv-bar"), $("cv-lenses"), $("cv-sizes"));
-      put($("cv-reopen"), view.reopen ? SEES_LATER : "");
+      put($("cv-reopen"), aboutQuality(cam));
       rates(cam, "cv-rate", !updating && !view.busy);
       const auto = !!c && view.using && c.auto !== null;
       $("cv-auto-row").hidden = !auto;
@@ -801,16 +860,18 @@
         put($("cv-auto-about"), c.auto ? "Moving is off: a new lens would make the picture jump."
           : "Zoom then changes the lens, as in your " + kind(d || {}) + "\u2019s camera.");
       }
-      $("cv-error").hidden = !cam.error;
-      put($("cv-error"), cam.error);
+      $("cv-error").hidden = !otherError(cam);
+      put($("cv-error"), otherError(cam));
       fit();
-      watch();
+      picture.watch();
     }
 
     function open() {
       cam.error = "";
       listed = false;
-      said = "";
+      picture.open();
+      hand.open();
+      tick(null);
       height = 0;
       tray.hidden = true;
       section.hidden = false;
@@ -822,14 +883,14 @@
 
     function shut() {
       section.hidden = true;
-      drag = null;
-      picture.classList.remove("held");
-      clearTimeout(fading);
-      watch();
+      hand.shut();
+      tick(null);
+      picture.shut();
     }
 
     function back() {
       shut();
+      cam.error = "";
       tray.hidden = false;
       // tray.js asks anew: it has heard nothing meanwhile.
       document.dispatchEvent(new Event("tray-back"));
@@ -837,9 +898,19 @@
     }
 
     $("cam-line").addEventListener("click", open);
+    $("cam-line-stop").addEventListener("click", async () => {
+      await cam.ask("camera_record", { on: false });
+      if (cam.error) return;
+      clearTimeout(ended);
+      ended = setTimeout(() => {
+        ended = 0;
+        if (cam.view) drawLine();
+      }, 4000);
+      drawLine();
+    });
+    $("cv-told-show").addEventListener("click", () => cam.ask("camera_show", { id: cam.view.saved.id }));
     $("cv-back").addEventListener("click", back);
     $("cv-pick").addEventListener("click", () => list(!listed));
-    $("cv-middle").addEventListener("click", () => cam.tell("camera_middle"));
     $("cv-rate-update").addEventListener("click", async () => {
       if (updating || cam.view.busy) return;
       updating = true;
@@ -849,15 +920,6 @@
       draw();
     });
     $("cv-auto").addEventListener("click", () => cam.tell("camera_auto", { on: !cam.view.controls.auto }));
-    $("cv-out").addEventListener("click", () => step(false));
-    $("cv-in").addEventListener("click", () => step(true));
-    slider.addEventListener("input", () => zoomTo(totalAt(Number(slider.value))));
-    slider.addEventListener("keydown", (e) => {
-      const up = e.key === "ArrowRight" || e.key === "ArrowUp";
-      if (!up && e.key !== "ArrowLeft" && e.key !== "ArrowDown") return;
-      e.preventDefault();
-      step(up);
-    });
     document.addEventListener("keydown", (e) => {
       if (!opened() || e.key !== "Escape") return;
       e.preventDefault();
@@ -866,8 +928,9 @@
     });
     document.addEventListener("visibilitychange", () => {
       if (!opened()) return;
-      watch();
-      if (!document.hidden) cam.ask("camera_state");
+      picture.watch();
+      if (document.hidden) hand.shut();
+      else cam.ask("camera_state");
     });
     // While the phone controls are in front, tray.js asks, and the line comes with its answer.
     listen("camera", () => {

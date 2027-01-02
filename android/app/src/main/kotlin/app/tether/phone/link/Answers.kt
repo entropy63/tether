@@ -53,6 +53,9 @@ enum class LinkCode(val wire: String) {
     CameraHome("camera_home"),
     /** That call is over. */
     CameraGone("camera_gone"),
+    /** The PC could not keep the photo, and says so there. */
+    PhotoSpace("photo_space"),
+    PhotoDisk("photo_disk"),
     ;
 
     companion object {

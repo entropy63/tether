@@ -57,11 +57,14 @@ pub use start_menu::AppTimes;
 mod windows;
 #[cfg(windows)]
 pub use windows::{
-    admin as admin_helper, camera_setup, firewall, heat as heat_reader, own_window, public_network,
+    admin as admin_helper, camera_setup, film, firewall, heat as heat_reader, own_window, public_network,
     run_as_administrator, setup as driver_setup, shape as screens, stats_report, SystemMachine,
 };
 #[cfg(windows)]
 pub use windows::{sizes_report, Driver};
+
+#[cfg(windows)]
+use windows::{local_time, small_photo};
 
 #[cfg(not(windows))]
 mod other;
@@ -70,3 +73,5 @@ pub use other::{
     admin_helper, camera_setup, driver_setup, firewall, heat_reader, public_network, run_as_administrator,
     SystemMachine,
 };
+#[cfg(not(windows))]
+use other::{local_time, small_photo};

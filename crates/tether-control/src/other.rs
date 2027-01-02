@@ -251,3 +251,13 @@ pub mod camera_setup {
         Err(Error::Failed)
     }
 }
+
+pub fn small_photo(_: &[u8]) -> Option<Vec<u8>> {
+    None
+}
+
+/// Year, month, day, hour, minute and second. No clock on the wall here: only so that names differ.
+pub fn local_time() -> [u16; 6] {
+    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    [1970, 1, (secs / 86_400 % 10_000) as u16, (secs / 3600 % 24) as u16, (secs / 60 % 60) as u16, (secs % 60) as u16]
+}

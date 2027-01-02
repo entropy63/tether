@@ -4,8 +4,13 @@ import android.view.ViewGroup
 import android.widget.LinearLayout
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -21,6 +26,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
 import app.tether.phone.camera.CameraNotices
 import app.tether.phone.camera.CameraSign
 import app.tether.phone.camera.CameraState
@@ -28,13 +34,16 @@ import app.tether.phone.camera.Notice
 import app.tether.phone.data.ThemeChoice
 import app.tether.phone.link.LinkUi
 import app.tether.phone.link.Phase
+import app.tether.phone.ui.Label
 import app.tether.phone.ui.Tab
 import app.tether.phone.ui.WithBottomBar
 import app.tether.phone.ui.home.CameraLine
 import app.tether.phone.ui.home.HomeActions
 import app.tether.phone.ui.home.HomeScreen
 import app.tether.phone.ui.home.homeUi
+import app.tether.phone.ui.settings.CameraActions
 import app.tether.phone.ui.settings.CameraMissing
+import app.tether.phone.ui.settings.CameraTile
 import app.tether.phone.ui.settings.CameraUi
 import app.tether.phone.ui.settings.SettingsActions
 import app.tether.phone.ui.settings.SettingsScreen
@@ -45,6 +54,7 @@ import app.tether.phone.ui.theme.LightColors
 import app.tether.phone.ui.theme.LocalColors
 import app.tether.phone.ui.theme.TetherColors
 import app.tether.phone.ui.theme.TetherTheme
+import app.tether.phone.ui.theme.inter
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import org.junit.Rule
@@ -76,6 +86,7 @@ class CameraShotsTest {
 
     @Composable
     private fun Page() = when (page) {
+        "microphone" -> Microphones()
         "sign" -> TetherTheme(BlackColors) { CameraSign("My-PC", {}, {}) }
         "home" -> WithBottomBar(Tab.Home, {}) {
             HomeScreen(
@@ -142,6 +153,32 @@ class CameraShotsTest {
         take("camera-settings-large", scrollTo = "When locked")
         take("camera-settings-large-lower", scrollTo = last)
         take("camera-settings-large-upper", scrollTo = "My tablet is the camera now")
+    }
+
+    /** One picture for the owner, with its name in it. */
+    @Test
+    @Config(qualifiers = "sw411dp-w1268dp-h670dp-xhdpi")
+    fun the_microphone_for_recordings() {
+        page = "microphone"
+        start()
+        take("camera-microphone")
+    }
+
+    @Composable
+    private fun Microphones() = Column(Modifier.padding(24.dp), Arrangement.spacedBy(18.dp)) {
+        Label("Built 5 - Microphone on the phone", inter(22f, 750))
+        Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+            for ((name, ui) in listOf(
+                "Off (at first)" to CameraUi(on = true),
+                "On" to CameraUi(on = true, sound = true),
+                "Refused by Android" to CameraUi(on = true, soundRefused = true),
+            )) {
+                Column(Modifier.width(388.dp), Arrangement.spacedBy(8.dp)) {
+                    Label(name, inter(15f, 650))
+                    CameraTile(ui, CameraActions())
+                }
+            }
+        }
     }
 
     @Test

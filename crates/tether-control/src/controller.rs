@@ -12,6 +12,7 @@ use serde_json::Value;
 use tether_link::camera::{CameraInfo, CameraNo, CameraSink, NoCamera};
 use tether_link::downloads::{DownloadsAnswer, DownloadsAsk, DownloadsCard, DownloadsNow};
 use tether_link::pad::{PadReply, PadSeat, PadState};
+use tether_link::photo::PhotoSink;
 use tether_link::screen::{ScreenAsk, ScreenNo, ScreenSizes, ScreenSource};
 use tether_link::server::{FileWork, Paired, WaitAsk, Woken};
 use tether_link::song::{Picture, Song, SongNow};
@@ -1273,6 +1274,10 @@ impl<M: Machine> Handler for Controller<M> {
         if let Some(camera) = self.camera_room() {
             camera.says_no(phone, call, why);
         }
+    }
+
+    fn camera_photo(&self, phone: Fingerprint, call: u64, photo: u64, _: u64) -> Result<Box<dyn PhotoSink>, NoCamera> {
+        self.camera_room().ok_or(NoCamera::Off)?.photo_comes(phone, call, photo)
     }
 
     fn run_for(&self, phone: Fingerprint, command: &Command) -> Result<(), CommandError> {

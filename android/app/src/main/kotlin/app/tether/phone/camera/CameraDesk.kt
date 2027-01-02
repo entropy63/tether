@@ -76,6 +76,8 @@ class CameraDesk(
     private val slow = HashSet<String>()
     /** Since when there are pictures; `null`: the lens that was last opened has given none yet. */
     private var pictureAt: Long? = null
+    /** They are waited for only because of a photo: that says nothing of the lens. */
+    private var afterPhoto = false
     private var askedAt = 0L
     private var tries = 0
     /** Since when there is a connection, or since when there is none, and when to try again. */
@@ -180,6 +182,7 @@ class CameraDesk(
         view = lens.within(info?.view ?: CameraView())
         eye = false
         pictureAt = null
+        afterPhoto = false
         askedAt = now
         return Do.OpenCamera(lens, wanted, view)
     }
@@ -223,7 +226,18 @@ class CameraDesk(
 
     fun firstPicture(now: Long): List<Do> = ifBusy {
         pictureAt = now
+        afterPhoto = false
         listOf(Do.Note("picture")) + settle(now)
+    }
+
+    /** For a photo the camera was made to draw for the video anew, and must not stay without a picture. */
+    fun photoOver(now: Long): List<Do> = ifBusy {
+        val since = pictureAt ?: return@ifBusy emptyList()
+        if (now - since >= STEADY_MS) tries = 0
+        pictureAt = null
+        afterPhoto = true
+        askedAt = now
+        listOf(wake(now))
     }
 
     fun connected(info: CameraInfo, now: Long): List<Do> {
@@ -285,12 +299,12 @@ class CameraDesk(
      * at 30 before that.
      */
     fun failed(error: String, now: Long): List<Do> = ifBusy {
-        if (eye && pictureAt == null) {
+        if (eye && pictureAt == null && !afterPhoto) {
             slower("failed", error, learn = error == SESSION_REFUSED, now)?.let { return@ifBusy it }
         }
         if (pictureAt?.let { now - it >= STEADY_MS } == true) tries = 0
         if (tries++ == 0) {
-            lens = lens?.let { lenses().instead(it) }
+            if (!afterPhoto) lens = lens?.let { lenses().instead(it) }
             listOf(Do.Note("failed", error), Do.CloseCamera) + open(now)
         } else {
             end(CameraNo.Failed, At.Tap, Notice.Tap, "gave up", error)

@@ -1,6 +1,7 @@
 //! The second process: it has the phone's video decoded, turned and put in the app's size, and
 //! writes it into the app's pipe. It holds no keys, opens no connection, and ends with its use,
-//! so that nothing of it stays loaded while no app uses the camera.
+//! so that nothing of it stays loaded while no app uses the camera. With the camera turned on by hand it
+//! has no pipe, makes the preview for the pages and nothing else, and ends when nobody looks.
 
 use std::io::{self, Read, Write};
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
@@ -15,7 +16,7 @@ use windows::Win32::Foundation::{ERROR_IO_PENDING, E_ABORT, HANDLE, WAIT_FAILED,
 use windows::Win32::Media::MediaFoundation::{MFStartup, MFSTARTUP_LITE, MF_VERSION};
 use windows::Win32::Storage::FileSystem::{GetFileType, ReadFile, WriteFile, FILE_TYPE_PIPE};
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
-use windows::Win32::System::Threading::WaitForMultipleObjects;
+use windows::Win32::System::Threading::{WaitForMultipleObjects, WaitForSingleObject};
 use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 
 use super::care::{Care, Do};
@@ -32,26 +33,37 @@ const WAITING: usize = 4;
 const BEAT: Duration = Duration::from_secs(1);
 /// An app that takes no picture for so long has gone.
 const STUCK: Duration = Duration::from_secs(2);
+/// For the pages alone: so long after the last preview that was wanted it ends. With the second for which
+/// each question counts ([`preview::LOOKS`]) that is two after the last one.
+const ALONE: Duration = Duration::from_secs(1);
 
 /// The whole life of the second process; what it gives is its exit code. 2: it was started by
 /// something else than Tether.
 pub fn serve_camera() -> i32 {
     let mut input = io::stdin().lock();
-    let Ok(Some(Order::Start { pipe, ask })) = Order::read(&mut input) else { return 2 };
-    let pipe = pipe as usize as *mut std::ffi::c_void;
-    // SAFETY: only a question; a number that is no handle of ours gives another answer.
-    if unsafe { GetFileType(HANDLE(pipe)) } != FILE_TYPE_PIPE {
-        return 2;
-    }
-    // SAFETY: Tether has made this handle for this process, and nobody else here knows it.
-    let pipe = unsafe { OwnedHandle::from_raw_handle(pipe) };
+    let (pipe, ask) = match Order::read(&mut input) {
+        Ok(Some(Order::Start { pipe, ask })) => {
+            let pipe = pipe as usize as *mut std::ffi::c_void;
+            // SAFETY: only a question; a number that is no handle of ours gives another answer.
+            if unsafe { GetFileType(HANDLE(pipe)) } != FILE_TYPE_PIPE {
+                return 2;
+            }
+            // SAFETY: Tether has made this handle for this process, and nobody else here knows it.
+            (Some(unsafe { OwnedHandle::from_raw_handle(pipe) }), ask)
+        }
+        Ok(Some(Order::Watch(ask))) => (None, ask),
+        _ => return 2,
+    };
     let Ok(slot) = Slot::new() else { return 3 };
     let slot = Arc::new(slot);
     let (orders, work) = sync_channel(WAITING);
     let (out, size) = (slot.clone(), ask.size);
     let writing = std::thread::Builder::new().name("camera-app".into()).spawn(move || {
-        // Whatever ended it: the app has let go.
-        let _ = feed(&pipe, size, &out);
+        // Whatever ended it: the app has let go, or nobody looks any more.
+        match pipe {
+            Some(pipe) => drop(feed(&pipe, size, &out)),
+            None => watch(size, &out),
+        }
         std::process::exit(0);
     });
     let working = std::thread::Builder::new().name("camera-video".into()).spawn(move || {
@@ -137,6 +149,11 @@ impl Slot {
         self.pictures().newest.take()
     }
 
+    /// Nobody has looked for a moment.
+    fn alone(&self, now: Instant) -> bool {
+        self.pictures().looks.is_none_or(|until| now >= until + ALONE)
+    }
+
     /// Previews are wanted for a while. `true`: the one that stands there has gone without.
     fn peek(&self, now: Instant) -> bool {
         let mut pictures = self.pictures();
@@ -202,8 +219,7 @@ fn feed(pipe: &OwnedHandle, size: Size, slot: &Slot) -> Result<()> {
         }
         Ok(())
     };
-    // The app has it, the popup not yet; then it is time for that.
-    let (mut last, mut pace, mut wait) = (None::<Vec<u8>>, preview::Pace::default(), BEAT);
+    let (mut last, mut wait) = (Last::default(), BEAT);
     loop {
         // SAFETY: two events that live as long as this function.
         let first =
@@ -217,32 +233,63 @@ fn feed(pipe: &OwnedHandle, size: Size, slot: &Slot) -> Result<()> {
                 let head: [u8; HEAD] = Head::picture(size, number).to_bytes();
                 write(&head)?;
                 write(&picture)?;
-                // Only the newest one is ever of use to the popup.
-                if let Some(late) = last.replace(picture) {
-                    slot.give_back(late);
-                }
+                last.is(picture, slot);
             }
-            None if first == WAIT_TIMEOUT && last.is_none() => write(&Head::beat(size).to_bytes())?,
+            None if first == WAIT_TIMEOUT && last.picture.is_none() => write(&Head::beat(size).to_bytes())?,
             None => {}
         }
-        wait = BEAT;
         // After the app has it. Here, where the picture is anyway: no copy, no thread.
-        if let Some(picture) = last.take() {
-            let now = Instant::now();
-            if slot.looked_at(now) {
-                if let Some(later) = pace.wait(now) {
-                    // Should no newer one come, this one is not forgotten.
-                    wait = later + Duration::from_millis(1);
-                    last = Some(picture);
-                    continue;
-                }
-                match preview::jpeg(&picture, (size.width(), size.height())) {
-                    Ok(jpeg) => tell(PREVIEW, &jpeg),
-                    Err(e) => log::warn!("camera: no preview: {e}"),
-                }
-            }
-            slot.give_back(picture);
+        wait = last.shows(size, slot);
+    }
+}
+
+/// The same for nobody but the pages, until they have not looked for a moment.
+fn watch(size: Size, slot: &Slot) {
+    com();
+    slot.peek(Instant::now());
+    let (mut last, mut wait) = (Last::default(), ALONE);
+    while !slot.alone(Instant::now()) {
+        // SAFETY: an event that lives as long as this function.
+        unsafe { WaitForSingleObject(slot.fresh.handle(), wait.as_millis() as u32) };
+        if let Some(picture) = slot.take() {
+            last.is(picture, slot);
         }
+        wait = last.shows(size, slot);
+    }
+}
+
+/// The picture that the pages have not seen yet.
+#[derive(Default)]
+struct Last {
+    picture: Option<Vec<u8>>,
+    pace: preview::Pace,
+}
+
+impl Last {
+    /// Only the newest one is ever of use to them.
+    fn is(&mut self, picture: Vec<u8>, slot: &Slot) {
+        if let Some(late) = self.picture.replace(picture) {
+            slot.give_back(late);
+        }
+    }
+
+    /// Shows it if somebody looks. The time until it is to be tried again.
+    fn shows(&mut self, size: Size, slot: &Slot) -> Duration {
+        let Some(picture) = self.picture.take() else { return BEAT };
+        let now = Instant::now();
+        if slot.looked_at(now) {
+            if let Some(later) = self.pace.wait(now) {
+                // Should no newer one come, this one is not forgotten.
+                self.picture = Some(picture);
+                return later + Duration::from_millis(1);
+            }
+            match preview::jpeg(&picture, (size.width(), size.height())) {
+                Ok(jpeg) => tell(PREVIEW, &jpeg),
+                Err(e) => log::warn!("camera: no preview: {e}"),
+            }
+        }
+        slot.give_back(picture);
+        BEAT
     }
 }
 
@@ -342,7 +389,7 @@ impl Work {
                         self.slot.put(words::draw(say, self.size));
                     }
                 }
-                Order::Packet(_) | Order::Start { .. } => {}
+                Order::Packet(_) | Order::Start { .. } | Order::Watch(_) => {}
             }
             let say = self.say.or(self.care.own.map(|words| Say { words, tablet: self.tablet }));
             if say != self.stands {

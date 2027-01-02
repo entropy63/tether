@@ -5,8 +5,12 @@ its video until the app lets go. Over the normal Tether link (TLS, paired device
 only. Same JSON envelopes as the rest of `tether-link`; the phone asks, the PC answers.
 
 **Off until it is switched on at both ends.** With the switch off on the phone the PC does not call
-it; with the switch off on the PC it calls nobody and takes no video. Of a picture nothing is kept
-and nothing is written to a log, neither here nor there: a log says how many bytes, and why it ended.
+it; with the switch off on the PC it calls nobody and takes no video. Of the picture only what the person
+photographs or records is kept, on the PC, in the folders they chose, and nothing on the phone. Nothing of it is
+written to a log, neither here nor there: a log says how many bytes, and why it ended.
+
+The person can also turn the camera on by hand on the PC, with no app. For the phone that is the same
+call. See "On by hand" and "Recording" in `camera-page.md`.
 
 What the PC's own pages ask is in `camera-page.md`. What nobody has tried yet is in `NOT-TESTED.md`.
 
@@ -46,6 +50,8 @@ external fun waitAll(handle: Long, secs: Int, seen: Long, paused: Int, downloads
 external fun cameraStart(handle: Long, call: Long): String
 external fun cameraSwap(handle: Long, kind: Int, data: ByteArray, size: Int): ByteArray?
 external fun cameraUse(handle: Long): String
+external fun cameraPhoto(handle: Long): String
+external fun cameraSendPhoto(handle: Long, call: Long, photo: Long, jpeg: ByteArray): String
 external fun cameraSide(handle: Long, front: Boolean): String
 external fun cameraNo(handle: Long, call: Long, why: String): String
 ```
@@ -57,6 +63,8 @@ Those that give a `String` give `{"ok": …}` or `{"error": "<code>"}` as every 
 | `waitAll` | the one that waits to be called (`RingLoop`) | instead of `waitRing` and `waitWatching`, when `state.camera` or `state.downloads` is not `null` |
 | `cameraStart`, then `cameraSwap` | one of its own for each call, opened **at home only** (`open` with `home` true, `away` false and `typed` empty, on Wi-Fi) | after a call, once the camera may be opened |
 | `cameraUse` | the one of `cameraSwap` | after `cameraSwap` has given `u` or `v`. Asks nobody, answers at once |
+| `cameraPhoto` | the one of `cameraSwap` | after `cameraSwap` has given `f`. Asks nobody, answers at once |
+| `cameraSendPhoto` | one of its own for each photo, opened at home only, as for `cameraStart` | once the photo is taken |
 | `cameraSide` | a short one of its own, or any that is free | when the person chooses front or back on the phone, also with Flip |
 | `cameraNo` | a short one of its own, or any that is free | after a call, when there will be no video |
 
@@ -71,7 +79,7 @@ a finished download, and the camera.
 | `seen` | the last call the phone rang for, as in `waitRing` |
 | `paused` | 1 or 0 as the phone last saw the pause of its sound, or -1 when the PC need not watch it (only with `state.audio_watch`) |
 | `downloads` | the last `mark` of finished downloads, 0 for none, or -1 for not said (only with `state.downloads`): see `downloads.md` |
-| `camera` | the switch: 0 off, 1 on; **a tablet adds 2**, so 2 off, 3 on. -1: not said, for a PC without `state.camera` |
+| `camera` | the switch: 0 off, 1 on; **a tablet adds 2**, so 2 off, 3 on. What it can do besides is added too, see "What a phone can do besides": 4 photos, 8 times, 16 sound, 32 mute. -1: not said, for a PC without `state.camera` |
 | `cameraSeen` | the last `call` the phone heard of, 0 for none |
 | `lenses` | what this phone can send, as JSON: see "Lens and size". Said in every wait; not looked at when `camera` is -1, so then `""` |
 
@@ -129,6 +137,24 @@ they choose another**, also after a restart of the PC.
 
 A phone whose switch is on and that is not the chosen one sees that in `state.camera_chosen`, with the
 name of the one that is.
+
+## What a phone can do besides
+
+`"can":["photo","times","sound"]` in the phone's wait, next to its lenses, each word only if it is so. The PC asks
+for none of it otherwise: **an older phone takes every byte it does not know for a word of its own, and an older
+PC ends the connection on a `kind` it does not know.** So both stay, letter for letter, what they were to each other.
+
+| | |
+| --- | --- |
+| `photo` | it understands the word `f`: see "A photo" |
+| `times` | it understands `"times":true`, and then sends `kind` 6 in front of each picture. The PC asks for it always, since a few bytes are cheaper than a change when a recording begins |
+| `sound` | it understands `"sound":true`, and then sends `kind` 7 all the time: the switch "Microphone for recordings" is on there, and Android allows it |
+| `mute` | it understands that too, but the switch is off there, or Android does not allow it. The person can change that on the phone |
+
+Neither `sound` nor `mute`: an older phone, which has to be updated first. When the person changes it, the phone's
+wait ends and begins anew with the other word, also in the middle of a video.
+
+The PC does not keep it: `CameraPhones::can(phone)` is what it said in its last wait, nothing before the first one.
 
 ## Lens and size
 
@@ -254,7 +280,8 @@ is not there any more: the main one on that side; none on that side: the other s
 ```
 
 Send this lens in this size, `fps` times a second; with `"steady":true` also in dim light. Should it not open,
-take the main one on that side, and the nearest smaller size. `bitrate` is the most the video may use, in bits a second:
+take the main one on that side, and the nearest smaller size. `"times":true` and `"sound":true`: see "What a phone can
+do besides"; left out otherwise. `bitrate` is the most the video may use, in bits a second:
 
 | 360 | 540 | 720 | 1080 | 1440 | 2160 |
 | --- | --- | --- | --- | --- | --- |
@@ -264,7 +291,7 @@ That is for 30 a second and for Auto. 15 have 60 % of it, 24 have 85 % and 60 ha
 more for each, since more has moved from one to the next. The phone has the same table for the time before the
 PC has answered: with another one it would open its camera twice.
 
-From here on the handle takes only `cameraSwap`, `cameraUse`, `cut` and `close`.
+From here on the handle takes only `cameraSwap`, `cameraUse`, `cameraPhoto`, `cut` and `close`.
 
 | `error` | What the phone does |
 | --- | --- |
@@ -294,6 +321,9 @@ most. One thread at a time; `cut` may come from any other.
 | 3 | 3 bytes: turn, front, warm | how it is from now on. Sent first, and whenever something of it changes. `turn`: quarter turns to the right until the picture is upright, 0 to 3. `front`: 1 or 0. `warm`: 0 cool, 1 warm (one size down), 2 hot (fewer pictures) |
 | 4 | nothing | "still here" |
 | 5 | 1 byte | the end, and why: `o` off, `t` needs a touch, `u` in use, `s` stopped here, `h` too hot, `f` failed. Then `close` |
+| 6 | 8 bytes | when the **next** picture was taken, in microseconds of the phone's clock, big-endian. Only while `times` is true; otherwise the link leaves it out. It goes out together with that picture |
+| 7 | 8 bytes, then up to 8 KiB | sound: see "The phone's sound". Only while `sound` is true; otherwise the link leaves it out |
+| 8 | 8 bytes, then 1 byte | there is no photo of this number, and why: `b` one is being taken already, `f` the camera would not or not in time, `l` it was taken and could not be sent. Any other word counts as `f` |
 
 What the PC says, one byte each; skip any other:
 
@@ -303,7 +333,8 @@ What the PC says, one byte each; skip any other:
 | `k` | it needs a picture that stands on its own |
 | `p` | still here |
 | `u` | another lens, another size, or both. Ask `cameraUse(handle)`: the same answer as of `cameraStart`, as it is now, with the zoom. Send `kind` 3, then a picture that stands on its own. The connection stays. It may be what is sent already: then nothing is to be done |
-| `v` | only `zoom`, `x` or `y` is another. Ask `cameraUse(handle)` and change the part that is sent, in the running camera: no new size, no new picture that stands on its own, no `kind` 3. At most 20 times a second. Several `v` in one answer: ask once |
+| `f` | take a photo. Ask `cameraPhoto(handle)`: see "A photo" |
+| `v` | only `zoom`, `x`, `y`, `times` or `sound` is another. Ask `cameraUse(handle)` and change the part that is sent, in the running camera: no new size, no new picture that stands on its own, no `kind` 3. At most 20 times a second. Several `v` in one answer: ask once |
 | `s` | not wanted any more. Close the camera; the next call gives `null` |
 
 Rules:
@@ -316,6 +347,91 @@ Rules:
   delay.
 - The phone never turns a picture. It says `turn`, and the PC does it.
 - When the encoder's size changes (heat, or `u`), the next picture stands on its own and has the new SPS.
+
+## The phone's sound
+
+While the PC records and wants the sound of the phone, its `CameraInfo` says `"sound":true` (only to a phone that
+says `sound`). The phone hears `v`, or has it with `cameraStart`, and turns its microphone on; `"sound":false`
+turns it off. One `kind` 7 is one frame of AAC, 1024 samples, so some 47 a second and 340 bytes each:
+
+| Bytes of the body | |
+| --- | --- |
+| 0 to 7 | when the first of its samples was heard, in microseconds, big-endian |
+| 8 to the end | the frame: AAC LC, 48 kHz, mono, 128 kbit/s, without ADTS. What a decoder needs besides is always the same and not sent: `11 88` (AudioSpecificConfig) |
+
+- **The clock is that of `kind` 6**: the phone's `System.nanoTime()`, which stands still while the phone sleeps. It has
+  nothing to do with the time of day or with the PC's clock. Android also lets a camera count by the clock that goes on
+  in sleep; the phone looks which one it is and converts it (`Stamps`).
+- It is when the first of the 1024 samples that went **into** the encoder was heard. An AAC encoder holds some back, so
+  what a decoder makes of the frame lies 1024 to 2048 samples (21 to 43 ms) later than that. The phone takes nothing
+  off for it; the PC does.
+- Times only go up. From one frame to the next it is 21,333 µs, give or take a little: the phone follows what
+  Android says of the microphone slowly. A larger step is a gap, and there was no sound in it.
+- **Without a frame (8 bytes only)**: from this time on there is no sound, until the next frame that has one. That is
+  said at once when sound is wanted and may not be, when a call or another app takes the microphone, and when the
+  microphone or the encoder fails. The phone tries again every 5 seconds. The video goes on.
+- Sound goes beside the pictures, not in their order: a picture takes longer through the camera and its encoder, so a
+  sound of the same moment is there some 50 to 150 ms before it. It is not counted with `a`. While the network takes
+  nothing some 3 seconds of it are kept.
+
+## A photo
+
+The PC asks with `f` on the video's connection, and never for a second one before the first is there, has failed or
+20 seconds are over. `cameraPhoto(handle)` gives the number, once:
+
+```json
+{"ok":{"photo":3,"call":1798812000123}}
+{"ok":null}
+```
+
+The phone takes a whole picture of the lens in use, 4:3 as the sensor has it, as zoomed and moved as the video is
+then, and sends it with `cameraSendPhoto`. That waits until the PC has written it, or nothing has moved for 20 seconds.
+`{"ok":null}`: kept. The handle is gone after any answer.
+
+| `error` | |
+| --- | --- |
+| `camera_gone` | the PC did not ask for that number, or waits for it no more |
+| `camera_home`, `camera_off` | as of `cameraStart` |
+| `photo_space`, `photo_disk` | the PC's disk is full, or the folder could not be written to. The person is told there |
+| `unreachable` | it broke off. `kind` 8 with `l` over the video's connection, so that the PC need not wait |
+| `invalid` | more than 64 MiB, or a number below 0 |
+
+- No photo after all: `kind` 8, over the video's connection.
+- It has a connection of its own because a few megabytes would hold the video up. While the camera runs, the phone
+  keeps little of it on its way (`Flow` in `files.rs`).
+- **Never a half file**: the PC writes `….jpg.part`, and only the whole photo gets its name.
+
+### How the phone takes it
+
+`Photo.kt` has the rules, `CameraEye` the sessions, `CameraRunner` the order of it all. The camera has an output for
+photos only for the moment of one; it is never closed for it. The ways, the first that Android does not refuse:
+
+| | when | |
+| --- | --- | --- |
+| **beside** | 30 a second, up to 1080 lines, not cut, not a lens behind another: promised by Android. Otherwise only if `isSessionConfigurationSupported` says yes | one session for the video and the photo: the video goes on, with a short break before and after |
+| **alone** | everything else, and after "beside" was refused | the photo, and a small picture nobody sees for light and focus. The video stands still meanwhile |
+
+- The largest 4:3 JPEG that Android lists for this lens (`behind`: of the camera behind, with
+  `setPhysicalCameraId`, or it would be of another lens), quality 97. No place in it; the time is in the file's name.
+- It is taken as soon as light and focus have settled, after a second at the latest.
+- Zoomed in the middle, or on a camera that moves by itself: the camera gives the part. Cut by Tether: the photo is taken
+  whole, and the phone cuts it with `BitmapRegionDecoder`, so it has fewer pixels. Either way it has the shape of the
+  sensor: as wide as the video, with more above and below.
+- **Whatever goes wrong, the video's session is made again.** The photo has 6 s, the session after it 3 s. If no picture
+  comes after that, the same lens is opened anew, once, as after any failure of the camera.
+- Meanwhile nothing is learnt: the count for 60 starts anew, a lens is not marked as one that does not cut, and the PC
+  lets the picture stand still for 3 s before it says "Reconnecting".
+- During a change between zooming and cutting, and before the first picture of a new lens, it waits. Another lens, size or
+  rate that comes while it is taken ends it with `f`. Parts that are dragged to meanwhile come after it.
+
+### The photo's trial
+
+What Android refuses only a real phone shows. `./gradlew :app:assembleDebug -PphotoTrial=true` makes an app of its own,
+"Photo test" (`app.tether.phone.phototest`), which can be there beside Tether. It uses the classes above without a PC and
+takes one photo for each lens in each kind of session: 1080 at 30 and 60, 4K, zoomed, moved. Photos and `table.txt` are in
+`/sdcard/Android/data/app.tether.phone.phototest/files/photos`. In Tether itself the steps of each photo are in the
+camera's record (`adb shell dumpsys activity service CameraService`): "photo asked", "photo beside 4000x3000",
+"picture", "photo over", each with its time.
 
 ## No video: `cameraNo(handle, call, why)`
 
@@ -376,14 +492,21 @@ The server of `tether-link` does the connections; the PC app gives it a `Handler
 | `camera_chosen(phone)` | `CameraPhones::chosen_for(phone)`. The link adds the name from the list of paired phones |
 | `camera_front(phone)`, `camera_side(phone, front)` | `CameraPhones::front` and `use_side` |
 | `camera_no(phone, call, why)` | no video for that call. It may be an old one: then nothing |
+| `camera_photo(phone, call, photo, total)` | a photo is offered. `Ok(sink)` only for the number that was asked for, and only once. The link itself refuses what is not from home, has no bytes or more than 64 MiB. `sink.piece` gets it in order, `sink.keep` when it is whole; dropped before that, it broke off |
 
-- `CameraSink::take` gets every packet but a beat, from the connection's own thread. It may wait for
+- `CameraSink::take` gets every packet but a beat, from the connection's own thread. `Packet::Time` belongs to the
+  picture after it, which may be missing. It may wait for
   room, well below 4 seconds: then the answer `a` comes late and the phone sends fewer pictures.
   `false`: not wanted any more.
 - `CameraSink::say` is asked at least every 50 ms for bytes for the phone. `None`: not wanted any more, the
   phone hears "stop". Keep a `Told` in the sink and say what its `say(info, now)` gives for what
   `CameraPhones::info` is now. So every change is one thing, whoever made it and whatever it was, and a
   drag is told at most every 50 ms, always with the newest place. A `WANT_KEY` is a byte of its own.
+- **The photo on the PC** (`tether-control`, `camera/photo.rs`): `CameraRoom::photo(&self, folder: &Path) ->
+  Result<Saved, NoPhoto>` blocks until it lies in `folder` or has failed, so call it where waiting does no harm.
+  `Saved { path, thumb }`: `thumb` is a small upright JPEG. `NoPhoto` as text is a whole sentence for the page. A second
+  press meanwhile is `NoPhoto::Busy` at once. `CameraRoom::can_photo() -> Option<bool>`: `Some(false)` is an older
+  Tether on the phone.
 - The sink is dropped when the connection is over, however it ended. An older connection may end after
   a newer one has begun: its end must not touch the newer one.
 - `CameraPhones` keeps which phone is the chosen one, and what is chosen for each. `comes` when a wait
@@ -489,14 +612,18 @@ are described at its top.
   `{"type":"wait","secs":60,"seen":0,"camera":{"on":true,"seen":0}}` →
   `{"type":"wait","ring":null,"paused":null,"camera":{"call":7,"width":1280,"height":720,"fps":30,"lens":"0"}}`.
   With `"steady":true` after `fps`, here and in `info` below, when the rate is to be held; left out otherwise.
-  The phone adds `"lenses":[…]`, and a tablet `"tablet":true`. Without `camera` both are letter for letter what they were.
+  The phone adds `"lenses":[…]`, a tablet `"tablet":true`, and `"can":[…]` if it can do something besides. Without `camera` both are letter for letter what they were.
 - `{"type":"camera","call":7}` → `{"type":"camera","info":{"lens":"0","width":1280,"height":720,"fps":30,"bitrate":4000000,"zoom":100,"x":0,"y":0}}`
   or `{"type":"no_camera","why":"gone"}` (`off`, `taken`, `home`, `gone`).
 - `{"type":"camera_side","front":true}` → `{"type":"state","state":{…}}`.
 - `{"type":"camera_no","call":7,"why":"in_use"}` → `{"type":"noted"}`.
+- `{"type":"camera_photo","call":7,"photo":3,"total":5000000}` → `{"type":"files"}` or `{"type":"no_camera","why":"gone"}`.
+  Then the frames of `files.rs` (`sync-protocol.md`, "Files"): the phone sends the photo as data of file 0, the PC says
+  `{"has":524288}` now and then, and last `"kept"`, `{"no":"space"}` or `{"no":"disk"}`.
 - After `camera` is answered with `camera`, the connection carries no messages any more. Phone to PC:
   4 bytes of length (big-endian), 1 byte of kind, the body. PC to phone: single bytes;
-  after `u` and `v` 1 byte of length and the `info` as JSON, which `cameraSwap` takes out and `cameraUse` gives.
+  after `u` and `v` 1 byte of length and the `info` as JSON, which `cameraSwap` takes out and `cameraUse` gives; after
+  `f` the same with `{"photo":3,"call":7}`, which `cameraPhoto` gives.
 - Every length is compared with what the kind allows before anything is kept. Anything else ends the
   connection.
 - The link itself, not the app behind it, refuses what does not come from the home network, and does

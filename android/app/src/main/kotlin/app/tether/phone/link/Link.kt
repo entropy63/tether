@@ -30,6 +30,8 @@ interface Link {
     ): String = """{"error":"protocol"}"""
     fun cameraStart(handle: Long, call: Long): String = """{"error":"protocol"}"""
     fun cameraUse(handle: Long): String = """{"error":"protocol"}"""
+    fun cameraPhoto(handle: Long): String = """{"error":"protocol"}"""
+    fun cameraSendPhoto(handle: Long, call: Long, photo: Long, jpeg: ByteArray): String = """{"error":"protocol"}"""
     fun cameraSide(handle: Long, front: Boolean): String = """{"error":"protocol"}"""
     fun cameraSwap(handle: Long, kind: Int, data: ByteArray, size: Int): ByteArray? = null
     fun cameraNo(handle: Long, call: Long, why: String): String = """{"error":"protocol"}"""
@@ -80,6 +82,9 @@ class NativeLink : Link {
     ) = Native.waitAll(handle, secs, seen, paused, downloads, camera, cameraSeen, lenses)
     override fun cameraStart(handle: Long, call: Long) = Native.cameraStart(handle, call)
     override fun cameraUse(handle: Long) = Native.cameraUse(handle)
+    override fun cameraPhoto(handle: Long) = Native.cameraPhoto(handle)
+    override fun cameraSendPhoto(handle: Long, call: Long, photo: Long, jpeg: ByteArray) =
+        Native.cameraSendPhoto(handle, call, photo, jpeg)
     override fun cameraSide(handle: Long, front: Boolean) = Native.cameraSide(handle, front)
     override fun cameraSwap(handle: Long, kind: Int, data: ByteArray, size: Int) =
         Native.cameraSwap(handle, kind, data, size)

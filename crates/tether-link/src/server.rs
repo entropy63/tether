@@ -21,6 +21,7 @@ use crate::identity::{Fingerprint, Identity};
 use crate::invite::{By, Door, ANSWER_TIME};
 use crate::pad::{self, PadSeat};
 use crate::pairing::{self, Claim, PairCode, CODE_LIFETIME};
+use crate::photo::{self, PhotoSink};
 use crate::screen::{self, ScreenAsk, ScreenNo, ScreenSizes, ScreenSource};
 use crate::song::{is_picture_id, Parts, Picture, Pieces, Song, SongNow, MAX_SONG_WAIT_SECS};
 use crate::store::{clean_name, PairedPhone, PhoneStore};
@@ -195,6 +196,17 @@ pub trait Handler: Send + Sync + 'static {
     fn camera_side(&self, _phone: Fingerprint, _front: bool) {}
     /// The phone sends no video for call `call`.
     fn camera_no(&self, _phone: Fingerprint, _call: u64, _why: CameraNo) {}
+    /// The photo `photo` of `total` bytes that was asked for in call `call`: only one with a number that
+    /// [`camera::CameraSink::say`] has given out, and only once.
+    fn camera_photo(
+        &self,
+        _phone: Fingerprint,
+        _call: u64,
+        _photo: u64,
+        _total: u64,
+    ) -> Result<Box<dyn PhotoSink>, NoCamera> {
+        Err(NoCamera::Off)
+    }
     /// The phone's media sound changed. `false`: this PC does not show it.
     fn media_report(&self, _phone: Fingerprint, _media: PhoneMedia) -> bool {
         false
@@ -801,6 +813,16 @@ fn serve(stream: TcpStream, config: Arc<ServerConfig>, shared: &Shared, id: u64)
                         shared.handler.camera_no(phone, call, why);
                         Response::Noted
                     }
+                    Request::CameraPhoto { call, photo, total } => {
+                        match photo_for(shared, phone, (call, photo), total, away) {
+                            Ok(sink) => {
+                                reply(&mut tls, message.seq, Response::Files)?;
+                                // Taken off the list ("Remove"), the socket is shut and this ends.
+                                return photo::serve(&mut FileLine::new(tls.conn, tls.sock.sock)?, total, sink);
+                            }
+                            Err(why) => Response::NoCamera { why },
+                        }
+                    }
                     Request::MediaReport { media, battery, song } => {
                         shared.handler.battery(phone, battery.filter(|b| b.percent <= 100));
                         if media.volume > 100 {
@@ -990,6 +1012,23 @@ fn camera_for(
         return Err(NoCamera::Gone);
     }
     shared.handler.camera(phone, call)
+}
+
+/// Where the photo of `phone` with these numbers goes.
+fn photo_for(
+    shared: &Shared,
+    phone: Fingerprint,
+    (call, number): (u64, u64),
+    total: u64,
+    away: bool,
+) -> Result<Box<dyn PhotoSink>, NoCamera> {
+    if away {
+        return Err(NoCamera::Home);
+    }
+    if call == 0 || !(1..=photo::MAX_PHOTO).contains(&total) {
+        return Err(NoCamera::Gone);
+    }
+    shared.handler.camera_photo(phone, call, number, total)
 }
 
 fn run(shared: &Shared, phone: Fingerprint, command: &Command, away: bool) -> Response {
@@ -1268,6 +1307,12 @@ mod tests {
         assert_eq!(camera_for(&takes, phone, 7, true).err(), Some(NoCamera::Home));
         assert_eq!(camera_for(&takes, phone, 0, false).err(), Some(NoCamera::Gone));
         assert!(camera_for(&takes, phone, 7, false).is_ok());
+        // Nor is a photo taken from elsewhere, nor one that nobody has asked for.
+        let photo = |call, total, away| photo_for(&takes, phone, (call, 1), total, away).err();
+        assert_eq!(photo(7, 9, true), Some(NoCamera::Home));
+        let most = photo::MAX_PHOTO;
+        assert_eq!([photo(0, 9, false), photo(7, 0, false), photo(7, most + 1, false)], [Some(NoCamera::Gone); 3]);
+        assert_eq!(photo(7, most, false), Some(NoCamera::Off));
         // A PC that has no camera says so.
         assert_eq!(camera_for(&shared(Arc::new(Pc)), phone, 7, false).err(), Some(NoCamera::Off));
 

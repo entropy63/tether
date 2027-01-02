@@ -755,6 +755,23 @@ seen this camera yet.** What that did not show:
 - The uninstaller's question, and the checks for the camera part in `ci/build-pc.sh`, which need its tools.
 - That a phone over Tailscale is refused: the decision is a unit test, no such connection was made.
 - Two real devices, one of which is chosen while the other is the camera.
+- **On by hand and recording with a real phone.** The pretend phone sends video of Windows' own encoder, and Windows'
+  own player plays the file, also one cut off at any of its boxes. Not seen: a real phone's encoder in the file, whether it
+  says the same after another lens was chosen (else each change makes another file), a film of an hour (one of made-up
+  pictures ran in fast motion), other players and editors, and a phone turned while it records.
+- **The sound of a recording with real microphones.** No test opens one. A beep and a flash made by the tests lie within a
+  millisecond of each other for both sources, as Windows' own player reads the file, but two numbers in
+  `tether-control/src/camera/sound.rs` are estimates: `PICTURE_LATE` (100 ms, a picture's shortest way, for the PC's
+  microphone) and `PHONE_LATE` (2048 samples, the phone's encoder). Clap before the camera, once for each source, and
+  put in what is seen. Later than 40 ms is to be noticed.
+- The PC's microphone: that the name below "PC's microphone" is the one Windows shows, that Windows gives it while another program uses it, in a real call too; a Bluetooth one; pulled
+  out and put in again; Windows' switch for it turned off; whether this Windows asks the person when it is opened the
+  first time; and a Windows without Media Foundation (the "N" editions), which must say that it gives no sound. The
+  failures are tried with a pretend one.
+- An hour with sound of real clocks: an hour of made-up times, 100 millionths apart, stayed within 8 ms in fast motion.
+- A recording while the PC goes to sleep or Windows shuts down: that Windows gives it the time to end its file, and that
+  the PC stays awake by itself meanwhile. A disk that is really full, and one with FAT. A power cut.
+- "Choose a folder", "Open folder" and "Show in folder": Windows' own windows, opened by no test.
 - **60 pictures a second in a real app.** That apps see the sizes with 60 and take them, which of them take 30
   all the same, and that Windows' camera service passes 60 on. The list, the pipe, the decoding and the
   camera part's own code ran at 60 inside a test program.
@@ -796,6 +813,22 @@ been opened by this code.** Only a real phone and tablet show:
 - Delay, heat and battery in half an hour of video in each size, and one size less when it gets warm.
 - Wi-Fi gone for two seconds and for a minute, and a Wi-Fi that Android calls metered: there the phone does
   not wait for the camera.
+- The microphone for recordings. It ran with a pretend microphone and a pretend encoder only; **this code has heard
+  nothing yet**. Only a device shows:
+  - that `AudioRecord` and the AAC encoder start, and how it sounds;
+  - **sound against picture, with a clap**: the aim is under 40 ms. Known beforehand: the encoder lays the sound 21 to
+    43 ms late, which the PC takes off. Once with the whole picture and once moved to the side, since Tether then cuts
+    it and the time comes another way. Once more after the phone has slept for hours: a camera may count those, the
+    sound does not (`Stamps` looks which it is);
+  - the microphone for the service while the phone is locked and dark, after a restart (it needs the same tap as the
+    camera), and when the permission came later: switched on while a recording runs already, then Tether left;
+  - the permission taken away in Android's settings while it records (Android may end Tether for it), and Android's own
+    switch for all microphones in the quick settings;
+  - a phone call, a voice message and another recorder in between: that the PC is told, that the video goes on, and
+    that the sound comes back by itself;
+  - Android's question, a first and a second "Don't allow", and that "Open settings" leads to the right page;
+  - Android's green dot, and that it says only "camera" again within a second after the recording; "Camera and
+    microphone are on" in the notice.
 - Phone and tablet both switched on: that only the chosen one is asked, that "Use this phone" changes it while
   an app uses the camera, and how long the picture is gone then.
 - Another lens, size or side while an app uses the camera: how long the picture stands still. Each time the
@@ -805,6 +838,17 @@ been opened by this code.** Only a real phone and tablet show:
   may still go over to another, also close up or in the dark.
 - Moving while zoomed in: that the picture goes the way it is pulled, up to all four edges and no further, on
   the front and the back camera and with the phone held in every direction.
+- **Photos.** The rules, the sessions' order, every refusal and the way to the PC ran with a pretend camera; the cutting
+  with a made-up picture. **No real camera has taken a photo.** The app "Photo test" (`docs/camera.md`, "The photo's
+  trial") finds out, on the S23 Ultra and the Tab S8+:
+  - how large the photos are, for each lens, also one behind another, and whether that comes from the lens that is meant;
+  - which way works beside 1080 at 60, 4K and cutting, and how long the video stands still: about a second is expected;
+  - that the video is back after each photo, at 60 too, and the lens does not lose its 60 or its moving;
+  - that the photo is upright however the phone is held, front and back, the cut one too, and shows the same part as the
+    video with more above and below.
+  - Only with Tether and a PC: that a photo in a dark room is not worse for the short wait for light, and that the video stays
+    smooth while the photo is sent over Wi-Fi.
+- The time of each picture goes to the PC while it wants it: that it is steady on a real encoder, also over a lens change.
 - Moving on a camera that zooms only into the middle, as all of the S23 Ultra and the Tab S8+: there Tether cuts the
   part out with OpenGL. When it does so, the arithmetic, the life of the drawing and a drag on a pretend PC are
   tested; **not one picture was drawn**, as the tests have no OpenGL. Only a real device shows:
@@ -825,7 +869,7 @@ been opened by this code.** Only a real phone and tablet show:
 - "Stop Tether in the background" while an app uses the camera: that the green dot goes at once, and that the
   camera is ready again after "Turn on again".
 
-## The camera on the PC's pages (Settings, Phones, Camera; the popup near the clock)
+## The camera on the PC's pages (Settings, Camera; the popup near the clock)
 
 Only in a browser with the app part faked (`app/ui-test/camera.js`), among it with what the app's own code
 says in every state (`camera-answers.json`). What that did not show:
@@ -838,6 +882,10 @@ says in every state (`camera-answers.json`). What that did not show:
   WebView2 takes for it. The number on the picture beside what the phone really sends, and what a screen reader
   says of it.
 - Windows' own text size and its high contrast, a real screen reader, touch.
+- By hand, photo and recording: the pages were tried with a pretend app only. With the real one: how long "Turn on
+  camera" takes, the small picture, "Show in folder", Windows' window for choosing a folder and what is in front then.
+- The red dot on the icon near the clock in its real size, on a light and a dark taskbar, and its words while the
+  pointer stays on it (they are written anew each second).
 
 ## The folder for files from the PC (phone, after 0.16.0)
 

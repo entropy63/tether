@@ -12,6 +12,7 @@ import android.opengl.GLES20
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Process
+import android.os.SystemClock
 import android.view.Surface
 import app.tether.phone.link.CameraView
 import java.nio.ByteBuffer
@@ -182,7 +183,7 @@ class GlCutter(private val handler: Handler, private val events: Cutter.Events) 
         spots.put(corners(cut.within(matrix))).flip()
         GLES20.glVertexAttribPointer(spot, 2, GLES20.GL_FLOAT, false, 0, spots)
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
-        EGLExt.eglPresentationTimeANDROID(display, window, stamps.of(source.timestamp, System.nanoTime()))
+        EGLExt.eglPresentationTimeANDROID(display, window, stamps.of(source.timestamp, System.nanoTime(), SystemClock.elapsedRealtimeNanos()))
         if (!EGL14.eglSwapBuffers(display, window)) {
             closeWindow()
             return miss()

@@ -8,18 +8,21 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use tauri::ipc::Response;
-use tauri::{AppHandle, Emitter, Manager};
-use tether_control::camera::{Asks, CameraPart, CameraRoom, Ended, Feed, Host, Place, SetupNo, Times, View};
+use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
+use tether_control::camera::{
+    Asks, CameraPart, CameraRoom, Chosen, Ended, Feed, Folder, Heard, Hears, Host, Microphone, NoSound, Place, SetupNo,
+    Source, Studio, Times, Turned, View, Wishes,
+};
 use tether_control::camera_files::VERSION;
 use tether_control::camera_setup::{self, Removed};
-use tether_core::files;
+use tether_core::{files, settings::CameraKeeps};
 use tether_frames::{Offer, Say};
 use tether_link::camera::{CameraKept, LensId};
 use tether_link::Fingerprint;
-use tether_win::camera::{Address, Child, Device, Listener, Who};
+use tether_win::camera::{chosen_ear, Address, Child, Device, Ear, Listener, NoEar, Sound, Who};
 
 use crate::phones::{self, Phones};
-use crate::{popup, window, App};
+use crate::{commands, popup, window, App};
 
 /// Starts the program as the second process.
 pub const FLAG: &str = "--camera";
@@ -125,6 +128,58 @@ impl Place for ThisPc {
     fn changed(&self) {
         changed(&self.app);
     }
+
+    fn watch(&self, asks: Asks, ended: Ended) -> std::io::Result<Arc<dyn Feed>> {
+        let mut command = this_program()?;
+        command.arg(FLAG);
+        Ok(Arc::new(Second(Child::watch(command, asks, ended)?)))
+    }
+
+    fn wishes(&self) -> Wishes {
+        let keeps = self.app.try_state::<App>().map(|app| app.settings().camera_keeps).unwrap_or_default();
+        // Without such a folder, next to the history.
+        let usual = |folder: tauri::Result<PathBuf>| folder.unwrap_or_else(|_| self.local.clone()).join("Tether");
+        let path = self.app.path();
+        Wishes {
+            photos: Folder { chosen: keeps.photos.map(Into::into), usual: usual(path.picture_dir()) },
+            videos: Folder { chosen: keeps.videos.map(Into::into), usual: usual(path.video_dir()) },
+            turned: if keeps.one_file { Turned::Same } else { Turned::New },
+            sound: Source::named(&keeps.sound).unwrap_or_default(),
+        }
+    }
+
+    fn studio(&self) -> Arc<dyn Studio> {
+        Arc::new(tether_control::film::ThisPc)
+    }
+
+    fn microphone(&self, hears: Hears) -> Box<dyn Microphone> {
+        let heard = move |sound: Result<Sound, NoEar>| {
+            hears(sound.map(|Sound { at, shifted, data }| Heard { at, shifted, data }).map_err(no_sound));
+        };
+        Box::new(Listens(Ear::open(Box::new(heard))))
+    }
+
+    fn chosen_microphone(&self) -> Chosen {
+        let (name, no) = chosen_ear();
+        Chosen { name, no: no.map(no_sound) }
+    }
+}
+
+struct Listens(Ear);
+
+impl Microphone for Listens {
+    fn shift(&self, samples: i64) {
+        self.0.shift(samples);
+    }
+}
+
+fn no_sound(why: NoEar) -> NoSound {
+    match why {
+        NoEar::None => NoSound::PcNone,
+        NoEar::Off => NoSound::PcOff,
+        NoEar::Taken => NoSound::PcTaken,
+        NoEar::Failed => NoSound::PcFailed,
+    }
 }
 
 /// The names of the devices may be others now, or something of the camera.
@@ -134,6 +189,7 @@ pub fn changed(app: &AppHandle) {
         let _ = app.emit_to(window::LABEL, EVENT, ());
     }
     popup::tell_phone(app, EVENT);
+    crate::tray::set_recording(app, host(app).ok().and_then(|host| host.room.recording()));
 }
 
 fn no(error: camera_setup::Error) -> SetupNo {
@@ -159,7 +215,7 @@ fn second(used: tether_win::camera::Used, asks: Asks, ended: Ended) -> std::io::
     Child::start(command, used, asks, ended).map(Second)
 }
 
-/// The second process of one app.
+/// The second process of one app, or of the preview alone.
 struct Second(Child);
 
 impl Feed for Second {
@@ -253,6 +309,97 @@ pub fn camera_update(app: AppHandle) -> Result<View, String> {
     Ok(view(&app))
 }
 
+/// The camera on or off without an app. On: it goes off by itself after a minute if nobody looks at it and
+/// nothing is recorded.
+#[tauri::command(async)]
+pub fn camera_hand(app: AppHandle, on: bool) -> Result<View, String> {
+    host(&app)?.by_hand(on)?;
+    Ok(view(&app))
+}
+
+/// Records into a file, or ends that. With the camera off it is turned on.
+#[tauri::command(async)]
+pub fn camera_record(app: AppHandle, on: bool) -> Result<View, String> {
+    host(&app)?.record(on)?;
+    Ok(view(&app))
+}
+
+/// A photo in the camera's full quality. Answers when it is saved or has failed.
+#[tauri::command(async)]
+pub fn camera_photo(app: AppHandle) -> Result<View, String> {
+    host(&app)?.photo()?;
+    Ok(view(&app))
+}
+
+/// Both are for the next recording, and what is not given stays. `turned`: "new" or "same". `sound`: "phone",
+/// "pc" or "none".
+#[tauri::command(async)]
+pub fn camera_keep(app: AppHandle, turned: Option<String>, sound: Option<String>) -> Result<View, String> {
+    let known = turned.as_deref().is_none_or(|turned| ["new", "same"].contains(&turned));
+    if !known || sound.as_deref().is_some_and(|sound| Source::named(sound).is_none()) {
+        return Err("Unknown choice".into());
+    }
+    keeps(&app, |keeps| {
+        if let Some(turned) = turned {
+            keeps.one_file = turned == "same";
+        }
+        if let Some(sound) = sound {
+            keeps.sound = sound;
+        }
+    })
+}
+
+fn keeps(app: &AppHandle, change: impl FnOnce(&mut CameraKeeps)) -> Result<View, String> {
+    app.try_state::<App>().ok_or("Tether is not ready yet.")?.update(app, |s| change(&mut s.camera_keeps))?;
+    changed(app);
+    Ok(view(app))
+}
+
+/// Of the two folders, as the pages call them.
+fn videos(which: &str) -> Result<bool, String> {
+    match which {
+        "photos" => Ok(false),
+        "videos" => Ok(true),
+        _ => Err("Unknown folder".into()),
+    }
+}
+
+/// Windows' own box for a folder. Nothing chosen in it: all stays as it was.
+#[tauri::command(async)]
+pub fn camera_folder_pick(app: AppHandle, window: WebviewWindow, which: String) -> Result<View, String> {
+    let videos = videos(&which)?;
+    let from_popup = window.label() == popup::LABEL;
+    let owner = if from_popup { popup::hold(&app, true) } else { window.hwnd().map_or(0, |h| h.0 as isize) };
+    let picked = tether_win::pick_folder(owner, if videos { "Recordings" } else { "Photos" });
+    if from_popup {
+        popup::hold(&app, false);
+    }
+    let Some(picked) = picked else { return Ok(view(&app)) };
+    let picked = picked.into_os_string().into_string().map_err(|_| "Tether cannot use this folder.")?;
+    keeps(&app, |keeps| *(if videos { &mut keeps.videos } else { &mut keeps.photos }) = Some(picked))
+}
+
+/// Shows it in Windows' Explorer: where things go now.
+#[tauri::command(async)]
+pub fn camera_folder(app: AppHandle, which: String) -> Result<View, String> {
+    let wishes = host(&app)?.wishes();
+    let folder = if videos(&which)? { wishes.videos } else { wishes.photos };
+    std::fs::create_dir_all(folder.now()).map_err(|_| "This folder cannot be opened.")?;
+    commands::explorer(folder.now())?;
+    Ok(view(&app))
+}
+
+/// Shows a photo or a recording in its folder. `id`: of `saved`.
+#[tauri::command(async)]
+pub fn camera_show(app: AppHandle, id: u64) -> Result<View, String> {
+    use std::os::windows::process::CommandExt;
+    let path = host(&app)?.path(id)?;
+    // No file name has a quote in it. Explorer wants them just here, and not around all of it.
+    let shown = Command::new("explorer.exe").raw_arg(format!("/select,\"{}\"", path.display())).spawn();
+    shown.map_err(|_| "Windows could not open it")?;
+    Ok(view(&app))
+}
+
 /// What the person did with the device that they saw as the camera.
 fn with(app: &AppHandle, device: &str, what: impl FnOnce(&CameraRoom, Fingerprint)) -> Result<View, String> {
     let phone = Fingerprint::from_hex(device).ok_or("Unknown device")?;
@@ -318,16 +465,20 @@ pub fn camera_middle(app: AppHandle, device: String) -> Result<View, String> {
 const NO_RATE: u16 = u16::MAX;
 
 /// The preview of the popup, and with it how the video comes: 8 bytes, little-endian, and a JPEG if
-/// there is a new one. Nothing at all while no app uses the camera. It waits up to a second. Nothing of
+/// there is a new one. Nothing at all while the camera is off. It waits up to a second. Nothing of
 /// it is saved or logged.
 #[tauri::command(async)]
 pub fn camera_picture(app: AppHandle, after: u32) -> Response {
     let Ok(host) = host(&app) else { return Response::new(Vec::new()) };
-    let fresh = host.room.preview(after);
-    if fresh.is_none() && !host.room.using() {
-        // A page that has not heard of it yet would ask without end.
-        std::thread::sleep(Duration::from_millis(250));
-        return Response::new(Vec::new());
+    const SOON: Duration = Duration::from_millis(250);
+    let begun = Instant::now();
+    let fresh = host.preview(after);
+    if fresh.is_none() {
+        // A page that has not heard of it yet would ask without end, and so would one without a preview.
+        std::thread::sleep(SOON.saturating_sub(begun.elapsed()));
+        if !host.room.using() {
+            return Response::new(Vec::new());
+        }
     }
     Response::new(answer(after, fresh, host.room.coming()))
 }

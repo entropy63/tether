@@ -8,9 +8,11 @@ mod art;
 mod audio;
 mod black;
 pub mod camera_setup;
+mod clock;
 mod com;
 mod display;
 mod elevate;
+pub mod film;
 pub mod firewall;
 mod gopeed;
 pub mod heat;
@@ -47,6 +49,8 @@ use crate::pad::{Pad, PadDriver};
 use crate::song::SongSource;
 
 pub use adapters::public_network;
+pub use art::small_photo;
+pub use clock::local_time;
 pub use input::run_as_administrator;
 
 /// Every call asks Windows afresh, from whatever thread it is on.

@@ -30,7 +30,7 @@ fn enumerator() -> windows::core::Result<IMMDeviceEnumerator> {
 }
 
 /// A name property read as the text Windows stored. Empty if it is not there.
-fn text(store: &IPropertyStore, key: &PROPERTYKEY) -> String {
+pub(crate) fn text(store: &IPropertyStore, key: &PROPERTYKEY) -> String {
     // SAFETY: the string is read only when the value says it is one, and is copied
     // before the value frees it.
     unsafe {

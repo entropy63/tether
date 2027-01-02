@@ -70,6 +70,10 @@ data class CameraUi(
     val missing: CameraMissing? = null,
     /** Without this a dark screen stays dark. */
     val lightMissing: Boolean = false,
+    /** Recordings on the PC have the sound of this device. */
+    val sound: Boolean = false,
+    /** Android was asked for the microphone and does not allow it. */
+    val soundRefused: Boolean = false,
     /** The name of the device that the PC asks in place of this one. */
     val other: String? = null,
 )
@@ -83,6 +87,9 @@ class CameraActions(
     val locked: (CameraLocked) -> Unit = {},
     val light: (Boolean) -> Unit = {},
     val vibrate: (Boolean) -> Unit = {},
+    val sound: (Boolean) -> Unit = {},
+    /** Android's page for Tether, where the microphone can be allowed. */
+    val openSettings: () -> Unit = {},
     /** "Use this phone" in place of the other one. */
     val choose: () -> Unit = {},
 )
@@ -117,6 +124,8 @@ fun rememberCameraSettings(camera: CameraHooks, prefs: Prefs, link: LinkUi): Cam
     var unlimited by remember { mutableStateOf(battery()) }
     var mayLight by remember { mutableStateOf(lights()) }
     var denied by rememberSaveable { mutableStateOf(false) }
+    var hears by remember { mutableStateOf(camera.hearingAllowed()) }
+    var soundDenied by rememberSaveable { mutableStateOf(false) }
     val pc = link.state ?: link.lastState
     val front by camera.front.collectAsStateWithLifecycle()
     // Pressed just now: the PC's next state says whether it is so.
@@ -131,6 +140,7 @@ fun rememberCameraSettings(camera: CameraHooks, prefs: Prefs, link: LinkUi): Cam
         noticed = notices.areNotificationsEnabled()
         mayLight = lights()
         unlimited = battery()
+        hears = camera.hearingAllowed()
         onPauseOrDispose {}
     }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
@@ -138,6 +148,11 @@ fun rememberCameraSettings(camera: CameraHooks, prefs: Prefs, link: LinkUi): Cam
         noticed = notices.areNotificationsEnabled()
         denied = !allowed
         if (allowed) camera.setOn(true)
+    }
+    val askSound = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { yes ->
+        hears = yes
+        soundDenied = !yes
+        if (yes) camera.setSound(true)
     }
     return CameraSettings(
         CameraUi(
@@ -149,6 +164,8 @@ fun rememberCameraSettings(camera: CameraHooks, prefs: Prefs, link: LinkUi): Cam
             vibrate = prefs.cameraVibrate.takeIf { camera.canVibrate },
             missing = cameraMissing(prefs.cameraSwitch, allowed, denied, pc, noticed, unlimited),
             lightMissing = prefs.cameraLight && !mayLight,
+            sound = prefs.cameraSound,
+            soundRefused = !hears && (prefs.cameraSound || soundDenied),
             other = pc?.cameraChosen?.takeIf { !it.here && !choosing && !prefs.stopped }?.name?.ifBlank { null },
         ),
         CameraActions(
@@ -172,6 +189,15 @@ fun rememberCameraSettings(camera: CameraHooks, prefs: Prefs, link: LinkUi): Cam
             locked = camera::setLocked,
             light = camera::setLight,
             vibrate = camera::setVibrate,
+            sound = { on ->
+                when {
+                    !on || hears -> camera.setSound(on)
+                    soundDenied && activity?.shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO) != true ->
+                        openAppInfo(context)
+                    else -> askSound.launch(Manifest.permission.RECORD_AUDIO)
+                }
+            },
+            openSettings = { openAppInfo(context) },
             choose = {
                 choosing = true
                 camera.choose()
@@ -228,6 +254,13 @@ internal fun CameraTile(ui: CameraUi, actions: CameraActions) {
                 "When locked", listOf("Turn on" to CameraLocked.TurnOn, "Ask first" to CameraLocked.Ask),
                 ui.locked, actions.locked,
             )
+        }
+        Divider()
+        SwitchRow("Microphone for recordings", "Videos that you record on your PC get sound from this $device.", ui.sound, actions.sound)
+        if (ui.soundRefused) {
+            ChoiceRow("The microphone is not allowed", "Allow it in Android's settings.") {
+                Button(actions.openSettings, Modifier.heightIn(min = 48.dp), radius = 12.dp) { Label("Open settings", inter(13f, 700)) }
+            }
         }
         Divider()
         SwitchRow(

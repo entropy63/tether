@@ -55,7 +55,7 @@ mod phone {
             })
         };
         let lenses = [lens("1", true, LensKind::Front, 100), lens("0", false, LensKind::Main, 100)];
-        CameraReady { on, seen, tablet: false, lenses: lenses.into_iter().flatten().collect() }
+        CameraReady { on, seen, lenses: lenses.into_iter().flatten().collect(), ..CameraReady::default() }
     }
 
     pub fn run() -> Result<(), String> {

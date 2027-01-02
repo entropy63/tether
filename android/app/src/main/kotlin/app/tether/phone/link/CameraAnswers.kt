@@ -7,10 +7,20 @@ import app.tether.phone.link.Answers.text
 import kotlinx.serialization.json.JsonObject
 
 /**
- * What a wait says of this phone's camera: its switch, the last call it heard of, 0 for none, and
- * what it can send, as JSON.
+ * What a wait says of this phone's camera: its switch, the last call it heard of, 0 for none, what it can send, as
+ * JSON, and whether it can take a [photo] and say the time of its pictures. [sound]: it can send that too; [mute]: it
+ * could, but the person has not allowed it here. Neither: an older phone.
  */
-data class CameraReady(val on: Boolean, val seen: Long, val lenses: String = "[]", val tablet: Boolean = false)
+data class CameraReady(
+    val on: Boolean,
+    val seen: Long,
+    val lenses: String = "[]",
+    val tablet: Boolean = false,
+    val photo: Boolean = false,
+    val times: Boolean = false,
+    val sound: Boolean = false,
+    val mute: Boolean = false,
+)
 
 /** The device that is the PC's camera: this one, or the one of that name. */
 data class ChosenCamera(val here: Boolean, val name: String)
@@ -33,7 +43,8 @@ data class CameraView(val zoom: Int = 100, val x: Int = 0, val y: Int = 0)
 
 /**
  * What the PC wants sent. [bitrate] is the most the video may use, in bits a second. [steady]: [fps] also in
- * dim light; otherwise it may be fewer there.
+ * dim light; otherwise it may be fewer there. [times]: the PC wants to know when each picture was taken. [sound]: it
+ * wants what the microphone hears.
  */
 data class CameraInfo(
     val lens: String,
@@ -43,7 +54,21 @@ data class CameraInfo(
     val bitrate: Int,
     val view: CameraView = CameraView(),
     val steady: Boolean = false,
+    val times: Boolean = false,
+    val sound: Boolean = false,
 )
+
+/** The PC wants a photo in [call]. [photo]: its number for it. */
+data class PhotoAsk(val photo: Long, val call: Long)
+
+/** Why there is no photo. */
+enum class PhotoNo(val byte: Char) {
+    /** The one before is not done. */
+    Busy('b'),
+    Failed('f'),
+    /** It was taken, and did not reach the PC. */
+    Lost('l'),
+}
 
 /** What ended a wait for everything; each is `null` when it was not that. */
 data class WokenAll(
@@ -84,7 +109,13 @@ object CameraAnswers {
                 y = (o.number("y") ?: 0).coerceIn(-1000, 1000).toInt(),
             ),
             steady = o.flag("steady") == true,
+            times = o.flag("times") == true,
+            sound = o.flag("sound") == true,
         )
+    }
+
+    fun photo(text: String): Answer<PhotoAsk?> = read(text) {
+        (it as? JsonObject)?.let { o -> PhotoAsk(o.number("photo")!!, o.number("call")!!) }
     }
 
     private fun call(o: JsonObject): CameraCall {

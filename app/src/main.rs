@@ -325,6 +325,20 @@ fn main() {
             #[cfg(windows)]
             camera::camera_picture,
             #[cfg(windows)]
+            camera::camera_hand,
+            #[cfg(windows)]
+            camera::camera_record,
+            #[cfg(windows)]
+            camera::camera_photo,
+            #[cfg(windows)]
+            camera::camera_keep,
+            #[cfg(windows)]
+            camera::camera_folder_pick,
+            #[cfg(windows)]
+            camera::camera_folder,
+            #[cfg(windows)]
+            camera::camera_show,
+            #[cfg(windows)]
             claude::claude_state,
             #[cfg(windows)]
             claude::set_claude,
