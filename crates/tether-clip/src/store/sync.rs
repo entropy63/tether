@@ -120,8 +120,12 @@ impl Store {
             (None, Some(t)) => t.stamps.own,
             (None, None) => 0,
         };
-        let history = |on, at| (marks & !own & DIRTY_HISTORY != 0).then_some(Mark { on, at, stamp: None });
-        let saved = |on, at| (marks & DIRTY_SAVED != 0).then_some(Mark { on, at, stamp: None });
+        let mark = |bit: u8, on, at| {
+            let on = merge::told(own & bit != 0, on, at).filter(|_| marks & bit != 0)?;
+            Some(Mark { on, at, stamp: None })
+        };
+        let history = |on, at| mark(DIRTY_HISTORY, on, at);
+        let saved = |on, at| mark(DIRTY_SAVED, on, at);
         let Some(m) = self.index.items.get(id) else {
             return Ok(self.index.tombs.get(id).map(|t| {
                 let change = Change {
@@ -304,14 +308,19 @@ impl Store {
     /// Run several changes and flush the log once at the end. Content files are still
     /// flushed as they are written.
     pub fn batch<T>(&mut self, work: impl FnOnce(&mut Store) -> T) -> io::Result<T> {
-        let before = self.deferred;
-        self.deferred = true;
-        let out = work(self);
-        self.deferred = before;
-        if self.durable && !before {
-            OpenOptions::new().write(true).open(self.dir.join(LOG_FILE))?.sync_data()?;
-        }
-        Ok(out)
+        self.with_log(|store| {
+            let before = store.deferred;
+            store.deferred = true;
+            let out = work(store);
+            store.deferred = before;
+            if store.durable && !before {
+                match &store.log {
+                    Some(log) => log.sync_data()?,
+                    None => open_log(&store.dir, false)?.sync_data()?,
+                }
+            }
+            Ok(out)
+        })
     }
 
     fn held(&self, id: &str) -> Held {
@@ -350,7 +359,15 @@ impl Store {
         let content = hash.clone().or_else(|| deleted().filter(|_| policy == Policy::Newer));
         let elsewhere = content.as_ref().filter(|_| !self.index.items.contains_key(&change.id));
         let twin = elsewhere.and_then(|h| self.index.hashes.get(h)).cloned();
-        let target = match (twin, policy) {
+        // Copied here with sync off: the other side does not know of it. It knows at most what
+        // was deleted here before, and nothing done with this copy since counts for it.
+        let here = twin.clone().unwrap_or_else(|| change.id.clone());
+        let own_copy = self.index.items.get(&here).filter(|m| m.sync.local).map(|m| {
+            let before = self.index.tomb_hashes.get(&m.hash).cloned();
+            (self.held(&here), before.unwrap_or_else(|| change.id.clone()))
+        });
+        let mut target = match (twin, policy) {
+            (Some(other), _) if own_copy.is_some() => other,
             (Some(other), Policy::Newer) => other,
             (Some(other), Policy::Theirs) => {
                 // The PC knows this content under `change.id`: take that name.
@@ -365,7 +382,11 @@ impl Store {
             (None, Policy::Theirs) => change.id.clone(),
         };
 
-        let held = self.held(&target);
+        let held = match &own_copy {
+            Some((_, before)) if *before == target => Held::default(),
+            Some((_, before)) => self.held(before),
+            None => self.held(&target),
+        };
         let takes = |new: Option<Mark>, old: Mark, bit: u8| {
             let new = new.map(|m| Mark { on: m.on, at: m.at.min(now_ms), stamp: None })?;
             let wins = match policy {
@@ -374,13 +395,17 @@ impl Store {
             };
             wins.then_some(new)
         };
-        let new_history = takes(change.history, held.history, DIRTY_HISTORY);
-        let new_saved = takes(change.saved, held.saved, DIRTY_SAVED);
-        let history = new_history.unwrap_or(held.history);
-        let saved = new_saved.unwrap_or(held.saved);
+        let mut new_history = takes(change.history, held.history, DIRTY_HISTORY);
+        let mut new_saved = takes(change.saved, held.saved, DIRTY_SAVED);
+        let mut history = new_history.unwrap_or(held.history);
+        let mut saved = new_saved.unwrap_or(held.saved);
         // An older phone knows no stamps: the PC makes one for what it takes from it. What
         // an older PC says has none until that PC has learnt to make them.
-        let mut stamps = self.stamps_of(Some(&target), hash.as_deref().unwrap_or_default());
+        let mut stamps = match &own_copy {
+            Some((_, before)) if *before == target => Stamps::default(),
+            Some((_, before)) => self.stamps_of(Some(before), ""),
+            None => self.stamps_of(Some(&target), hash.as_deref().unwrap_or_default()),
+        };
         for (new, bit) in [(new_history, DIRTY_HISTORY), (new_saved, DIRTY_SAVED)] {
             match (new, policy) {
                 (Some(new), Policy::Newer) => self.stamp_act(&mut stamps, bit, new.at),
@@ -393,6 +418,36 @@ impl Store {
             Policy::Newer => 0,
             Policy::Theirs => held.dirty,
         };
+        // Where that copy is it stays, and nobody is told that it is there.
+        let mut stays = 0;
+        if let Some((own, before)) = own_copy {
+            if !history.on && !saved.on {
+                // Nothing for that copy: only the deletion before it changes.
+                target = if before == target { return Ok(Applied::Done { id: target }) } else { before };
+            } else {
+                // Only cleaned here before: for the others it is still in History.
+                let cleaned = self.index.tombs.get(&before).is_some_and(|t| t.sync.local || t.stamps.own != 0);
+                for (own, mark, new, bit) in [
+                    (own.history, &mut history, &mut new_history, DIRTY_HISTORY),
+                    (own.saved, &mut saved, &mut new_saved, DIRTY_SAVED),
+                ] {
+                    if own.on && !mark.on {
+                        stays |= bit;
+                        *mark = Mark { on: true, at: mark.at.max(LONG_AGO_MS), stamp: None };
+                        if !(cleaned && bit == DIRTY_HISTORY && new.is_none()) {
+                            stamps.own |= bit;
+                        }
+                        *new = None;
+                    }
+                }
+                stamps.pending &= !stays;
+                if policy == Policy::Theirs {
+                    self.rename(&target, &change.id, now_ms)?;
+                    target = change.id.clone();
+                }
+            }
+        }
+        let dirty = dirty & !stays;
         let done = Applied::Done { id: target.clone() };
         let exists = self.index.items.contains_key(&target);
 
@@ -403,7 +458,8 @@ impl Store {
                 return Ok(done);
             }
             let sync = SyncMeta { rev: self.next_rev(now_ms), dirty, local: false };
-            let hash = self.index.items.get(&target).map(|m| m.hash.clone()).unwrap_or_default();
+            let hash = self.index.items.get(&target).map(Meta::hash_to_remember);
+            let hash = hash.or_else(|| self.index.tombs.get(&target).map(|t| t.hash.clone())).unwrap_or_default();
             let (history_ms, saved_ms) = (history.at, saved.at);
             let (from, from_phone) = self.maker_of(&target).unwrap_or_default();
             let record =

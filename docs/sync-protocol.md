@@ -77,7 +77,9 @@ partners. **2, by stamps**, is for all others.
 * Cleaning by age or size is each device's own and never deletes on the other. Nothing is
   removed for its age while the clock says 2040 or later.
 * Copies made while the sync switch is off never leave their device. Copying something
-  already shared again while off moves it up on that device only.
+  already shared again while off moves it up on that device only, and what is still to be
+  told of it keeps its time. Changing such a copy (pin, title) does not share it; copying it
+  again with sync on does.
 * Text up to 4 MB and pictures up to 10 MB cross by themselves. Pictures up to 64 MB and
   files (up to 8 GB each, 100 per copy) show name and size and wait for Transfer. Only
   plain text crosses, not formatting. Folders cannot be transferred.
@@ -109,21 +111,37 @@ partners. **2, by stamps**, is for all others.
 * Between devices an item goes by its **name**: the hash of a text or picture, the id of
   anything else. Each device keeps its own id for it. A name must never be in a log, a file
   name or a folder name, as a short text can be guessed from it.
+* Files go by their id alone. The same file copied again after a deletion is another item, so
+  nothing is concluded from its path: not the deletion of another one, and both are told.
+* A deletion is left out of what is told only while the same text or picture is here again and
+  is told itself. A copy made with sync off is not told, so it does not stand for the deletion.
 * A deletion of something unknown is kept and passed on. It does not touch a copy made
-  here while sync was off.
+  here while sync was off, but it is kept beside that copy and passed on as well.
 * What was cleaned here, or copied here with sync off, stands differently than its stamp
-  says; that is never told, and the same act does not undo it.
+  says; that is never told, and the same act does not undo it. What stood there before such a
+  copy is told: that it was taken out of History goes on to the others, by the old rules too.
 * Private on one device is private on all, for good.
 * `from` is where it was last copied. A deletion remembers it.
-* A history that was put back from a copy has another epoch, so everything is compared.
+* A history that was put back from a copy has another epoch, so everything is compared. The
+  phone writes down which one it had, and does so beside an older PC as well.
+* Content that a push has sent is held by the PC in memory until the change comes again. If it
+  got lost there (sync switched off and on), the phone keeps the item in `held` and sends it in
+  the next round, although its cursor has passed it.
 * Before the first change by these rules the history is copied to `<folder>.before-stamps`,
   as encrypted as it is, for 14 days. Without that copy (a full disk) the old rules stay.
   `store.copied()` says when it was made, `Store::go_back` puts it back at the next start,
   `store.delete_copy()` deletes it earlier: it still holds what was deleted since.
+* Where a file cannot have two names (Android) the copy may lack big pictures (`part` in its
+  note). When it is put back they are moved from what was set aside; until all are there the
+  note keeps its name, every start tries again, and the old rules stay.
 * The history that the copy took the place of is moved to `<folder>.after-stamps-<ms>`. It can
   hold passwords too, so it goes 14 days after `<ms>`, or earlier by `store.delete_after()`.
   Only folders with exactly such a name are deleted: one that a person renamed stays, and so
   does a locked history that was set aside (`<folder>.aside-<ms>`).
+* The 14 days start again when the clock is or was wrong: made before December 2026 or later
+  than now, or seen for the first time after more than 28 days. The last at most twice, as a
+  device that is seldom used looks the same. Written into the folder as `kept`.
+* The log of the history stays open for a whole round and a whole page (`Store::with_log`).
 * A round in which nothing is new is two messages, `hello` and `pull`.
 
 ## Wire

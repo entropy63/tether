@@ -21,6 +21,7 @@ import app.tether.phone.clip.Transfer
 import app.tether.phone.ui.clip.CheckResult
 import app.tether.phone.ui.clip.PhoneCheck
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import java.io.ByteArrayOutputStream
 
 /** 25 December 2026, 14:05 UTC. */
@@ -93,7 +94,13 @@ class FakeClipboard(
         revision.value++
     }
 
+    /** While there is one, a round of sync has the history: [list] waits. */
+    val round = MutableStateFlow<ClipPage?>(null)
+
+    override suspend fun meanwhile(tab: ClipTab): ClipPage? = round.value
+
     override suspend fun list(tab: ClipTab, query: String, limit: Int): ClipPage {
+        round.first { it == null }
         val hits = tabs.getValue(tab).filter {
             query.isEmpty() || it.preview.contains(query, true) || it.title?.contains(query, true) == true
         }

@@ -4,6 +4,7 @@
 //! new blobs (flushed), then the record that points to them (flushed), and only then are
 //! blobs that nothing points to any more deleted.
 
+use crate::before::Kept;
 use crate::crypto::{hex, random, random_id, Cipher, KEY_LEN};
 use crate::record::{self, BlobRef, Body, Entry, Record, Stamps, SyncMeta, DIRTY_HISTORY, DIRTY_SAVED};
 use crate::{
@@ -41,7 +42,9 @@ const STALE_MIN: usize = 1 << 20;
 /// something else happened and they are all kept.
 const SWEEP_MAX: usize = 8;
 /// 2040-01-01. A clock that says more is wrong, and nothing is removed for its age by it.
-const LATEST_MS: u64 = 2_208_988_800_000;
+pub(crate) const LATEST_MS: u64 = 2_208_988_800_000;
+/// The time of a mark that stands only here, where the others know of none.
+const LONG_AGO_MS: u64 = 1;
 
 /// What the index keeps of one item. Full text and paths stay on disk.
 struct Meta {
@@ -157,6 +160,17 @@ impl Meta {
         self.len as u64 + blobs
     }
 
+    /// What a deletion of it remembers, so that the same is known when it comes again. Nothing
+    /// for what was only ever here: the same text from another device has nothing to do with
+    /// it. Nor for files: each copy of them is another one.
+    fn hash_to_remember(&self) -> String {
+        if self.sync.local || self.file_count > 0 {
+            String::new()
+        } else {
+            self.hash.clone()
+        }
+    }
+
     fn blob_names(&self) -> impl Iterator<Item = &String> {
         self.blob.iter().chain(&self.thumb).map(|b| &b.name)
     }
@@ -266,6 +280,11 @@ pub struct Store {
     durable: bool,
     /// Inside [`Store::batch`]: the log is flushed at the end.
     deferred: bool,
+    /// Inside [`Store::with_log`]: the log stays open, in `log` unless it is being replaced.
+    /// On Windows a virus scanner reads a file that has changed when it is opened for reading,
+    /// which costs more than hundreds of records.
+    log_stays: bool,
+    log: Option<File>,
     device: Device,
     /// Off: new copies stay on this device for good.
     sharing: bool,
@@ -276,10 +295,10 @@ pub struct Store {
     kind: PlaceKind,
     /// The history as it was before the new rules of sync is kept, or there was none.
     new_rules: bool,
-    /// When that copy was made, until it is deleted.
-    copied: Option<u64>,
+    /// That copy, until it is deleted.
+    copied: Option<Kept>,
     /// What was there when that copy was put back, while it is kept.
-    after: Vec<(u64, PathBuf)>,
+    after: Vec<Kept>,
 }
 
 /// Never prints what is stored.
@@ -333,6 +352,7 @@ impl Store {
             damaged += 1;
         }
         damaged += scan.damaged;
+        before::complete(dir, index.items.values().flat_map(Meta::blob_names));
         // Before the first thing is written.
         let new_rules = before::keep(dir, now_ms);
 
@@ -343,6 +363,8 @@ impl Store {
             end: scan.end,
             durable: true,
             deferred: false,
+            log_stays: false,
+            log: None,
             device: Device::default(),
             sharing: true,
             epoch,
@@ -386,9 +408,10 @@ impl Store {
         self.new_rules
     }
 
-    /// When the copy from before the new rules of sync was made, while it is kept.
+    /// When the copy from before the new rules of sync was made, while it is kept. Later, if
+    /// the clock was wrong then: its two weeks count from here.
     pub fn copied(&self) -> Option<u64> {
-        self.copied
+        self.copied.as_ref().map(|copy| copy.since)
     }
 
     /// Delete that copy before its time: it still holds what was deleted since. There is no
@@ -414,7 +437,7 @@ impl Store {
 
     /// When the copy was last put back, while what was there until then is kept.
     pub fn after(&self) -> Option<u64> {
-        self.after.last().map(|(at, _)| *at)
+        self.after.last().map(|old| old.since)
     }
 
     /// Delete what was there when the copy was put back, before its time.
@@ -423,13 +446,13 @@ impl Store {
     }
 
     /// One that could not be deleted to its end is tried again at the next `clean`.
-    fn drop_after(&mut self, which: impl Fn(u64) -> bool) -> io::Result<()> {
+    fn drop_after(&mut self, which: impl Fn(&mut Kept) -> bool) -> io::Result<()> {
         let mut done = Ok(());
-        self.after.retain(|(at, dir)| {
-            if !which(*at) {
+        self.after.retain_mut(|old| {
+            if !which(old) {
                 return true;
             }
-            match fs::remove_dir_all(dir) {
+            match fs::remove_dir_all(&old.dir) {
                 Err(e) if e.kind() != ErrorKind::NotFound => {
                     done = Err(e);
                     true
@@ -442,12 +465,12 @@ impl Store {
 
     /// Move the whole folder aside (never delete), so that a new history can start.
     pub fn set_aside(dir: &Path, now_ms: u64) -> io::Result<()> {
-        Self::move_aside(dir, ".aside-", now_ms).map(|_| ())
+        Self::move_aside(dir, ".aside-", now_ms)
     }
 
-    fn move_aside(dir: &Path, ending: &str, now_ms: u64) -> io::Result<Option<PathBuf>> {
+    fn move_aside(dir: &Path, ending: &str, now_ms: u64) -> io::Result<()> {
         match fs::symlink_metadata(dir) {
-            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
             other => other?,
         };
         let name = dir.file_name().ok_or_else(|| io::Error::from(ErrorKind::InvalidInput))?;
@@ -459,7 +482,7 @@ impl Store {
             }
             let target = dir.with_file_name(aside);
             if fs::symlink_metadata(&target).is_err() {
-                return disk::rename(dir, &target).map(|()| Some(target));
+                return disk::rename(dir, &target);
             }
         }
         Err(ErrorKind::AlreadyExists.into())
@@ -483,15 +506,19 @@ impl Store {
         let private = private || old.is_some_and(|m| m.private);
         let created_ms = old.map_or(now_ms, |m| m.created_ms);
         // Later than what is there, even if the clock went back.
-        let history_ms = old.map_or(now_ms, |m| now_ms.max(m.history_ms + 1));
-        // With sync off, a repeat of something already shared moves it up here only:
-        // the other device is not told, now or later.
+        let copied_ms = old.map_or(now_ms, |m| now_ms.max(m.history_ms + 1));
+        // With sync off, a repeat of something already shared moves it up here only: the other
+        // device is not told, now or later. What is still to be told keeps its time.
         let quiet = !self.sharing && old.is_some_and(|m| !m.sync.local);
+        // None at all counts as long ago: later than that is every mark that is told.
+        let history_ms = old.filter(|_| quiet).map_or(copied_ms, |m| m.history_ms.max(LONG_AGO_MS));
         let mut stamps = self.stamps_of(existing.as_deref(), &hash);
         if !quiet {
             self.stamp_act(&mut stamps, DIRTY_HISTORY, now_ms);
         } else if old.is_some_and(|m| !m.history) {
-            stamps.own |= DIRTY_HISTORY;
+            // Not in History for the others either, or only cleaned here: then it stands again
+            // as they know it.
+            stamps.own ^= DIRTY_HISTORY;
         }
         let dirty = old.map_or(gone_dirty, |m| m.sync.dirty) | if quiet { 0 } else { DIRTY_HISTORY };
         let local = !self.sharing && old.is_none_or(|m| m.sync.local);
@@ -513,7 +540,7 @@ impl Store {
             saved,
             title,
             created_ms,
-            copied_ms: history_ms,
+            copied_ms,
             seq: self.index.next_seq(),
             hash,
             body: Body::Text { head: String::new(), blob: None },
@@ -713,9 +740,7 @@ impl Store {
             };
             *at = now_ms.max(*at + 1);
             let (dirty, local) = (m.sync.dirty | bit, m.sync.local);
-            // What was only ever here is not known by its content afterwards: the same
-            // text from another device has nothing to do with it.
-            let hash = if local { String::new() } else { m.hash.clone() };
+            let hash = m.hash_to_remember();
             let mut stamps = self.stamps_of(Some(id), &m.hash);
             self.stamp_act(&mut stamps, bit, now_ms);
             let (from, from_phone) = (m.from.clone(), m.from_phone);
@@ -781,9 +806,9 @@ impl Store {
             self.commit(records)?;
         }
         self.drop_blobs();
-        let old = |made: u64| clock_ok && now_ms.saturating_sub(made) > before::COPY_KEPT_MS;
-        let copy = if self.copied.is_some_and(old) { self.delete_copy() } else { before::sweep(&self.dir) };
-        for gone in [copy, self.drop_after(old)] {
+        let over = self.copied.as_mut().is_some_and(|copy| copy.is_over(now_ms));
+        let copy = if over { self.delete_copy() } else { before::sweep(&self.dir) };
+        for gone in [copy, self.drop_after(|old| old.is_over(now_ms))] {
             if let Err(e) = gone {
                 log::warn!("clipboard history: an old copy was not deleted: {}", e.kind());
             }
@@ -891,10 +916,15 @@ impl Store {
 
     fn read_entry(&self, id: &str) -> io::Result<Entry> {
         let m = self.index.items.get(id).ok_or_else(|| io::Error::from(ErrorKind::NotFound))?;
-        let mut f = File::open(self.dir.join(LOG_FILE))?;
-        f.seek(SeekFrom::Start(m.at as u64))?;
         let mut bytes = vec![0; m.len];
-        f.read_exact(&mut bytes)?;
+        let read = |mut f: &File, bytes: &mut [u8]| {
+            f.seek(SeekFrom::Start(m.at as u64))?;
+            f.read_exact(bytes)
+        };
+        match &self.log {
+            Some(f) => read(f, &mut bytes)?,
+            None => read(&File::open(self.dir.join(LOG_FILE))?, &mut bytes)?,
+        }
         match record::read_frame(&self.cipher, &bytes) {
             Some((_, Record::Put(entry))) if entry.id == id => Ok(*entry),
             _ => Err(ErrorKind::InvalidData.into()),
@@ -911,8 +941,21 @@ impl Store {
             placed.push((self.end + bytes.len(), frame.len(), r));
             bytes.extend(frame);
         }
-        // Never `create`: a log without its header would be of no use.
-        let mut f = OpenOptions::new().write(true).open(self.dir.join(LOG_FILE))?;
+        let f = match self.log.take() {
+            Some(f) => f,
+            None => open_log(&self.dir, self.log_stays)?,
+        };
+        let done = self.append(&f, &bytes);
+        self.log = self.log_stays.then_some(f);
+        done?;
+        self.end += bytes.len();
+        for (at, len, r) in placed {
+            self.index.apply(at, len, r);
+        }
+        Ok(())
+    }
+
+    fn append(&self, mut f: &File, bytes: &[u8]) -> io::Result<()> {
         let end = self.end as u64;
         let on_disk = f.metadata()?.len();
         if on_disk < end {
@@ -924,16 +967,32 @@ impl Store {
         }
         f.seek(SeekFrom::Start(end))?;
         let done =
-            f.write_all(&bytes).and_then(|()| if self.durable && !self.deferred { f.sync_data() } else { Ok(()) });
-        if let Err(e) = done {
+            f.write_all(bytes).and_then(|()| if self.durable && !self.deferred { f.sync_data() } else { Ok(()) });
+        if done.is_err() {
             let _ = f.set_len(end);
-            return Err(e);
         }
-        self.end += bytes.len();
-        for (at, len, r) in placed {
-            self.index.apply(at, len, r);
+        done
+    }
+
+    /// For work that reads or writes many records: the log is opened once for all of it. What
+    /// is written, and when it is flushed, stays the same.
+    pub fn with_log<T>(&mut self, work: impl FnOnce(&mut Store) -> T) -> T {
+        let before = self.log_stays;
+        self.log_stays = true;
+        self.reopen_log();
+        let out = work(self);
+        self.log_stays = before;
+        if !before {
+            self.log = None;
         }
-        Ok(())
+        out
+    }
+
+    /// Without it each record opens the log for itself, and says what is wrong.
+    fn reopen_log(&mut self) {
+        if self.log_stays && self.log.is_none() {
+            self.log = open_log(&self.dir, true).ok();
+        }
     }
 
     /// After a change: remove content that is gone, and keep the log from growing for ever.
@@ -973,7 +1032,13 @@ impl Store {
         for (id, tomb) in self.index.tombs.iter().filter(|(_, t)| !expired(t.ms)) {
             out.extend(record::frame(&self.cipher, &tomb.record(id))?);
         }
-        disk::replace(&self.dir.join(LOG_FILE), &self.dir.join(LOG_TMP), &out, self.durable)?;
+        // Windows does not replace a file that is open.
+        self.log = None;
+        let replaced = disk::replace(&self.dir.join(LOG_FILE), &self.dir.join(LOG_TMP), &out, self.durable);
+        if self.log_stays {
+            self.log = open_log(&self.dir, true).ok();
+        }
+        replaced?;
         for ((_, m), at) in live.into_iter().zip(places) {
             m.at = at;
         }
@@ -1024,13 +1089,17 @@ impl Store {
     }
 }
 
+/// Never `create`: a log without its header would be of no use.
+fn open_log(dir: &Path, read: bool) -> io::Result<File> {
+    OpenOptions::new().read(read).write(true).open(dir.join(LOG_FILE))
+}
+
 /// The deletion left by cleaning: it stays on this device, and keeps the times of
 /// the last real change, so that only a later one brings the item back.
 fn cleaned(id: &str, m: &Meta, now_ms: u64) -> Record {
     let sync = SyncMeta { rev: m.sync.rev, dirty: 0, local: true };
     let (history_ms, saved_ms) = (m.history_ms, m.saved_ms);
-    // As in `remove`: what never left this device is forgotten as if it had never been.
-    let hash = if m.sync.local { String::new() } else { m.hash.clone() };
+    let hash = m.hash_to_remember();
     let mut stamps = if m.sync.local { Stamps::default() } else { m.stamps };
     if !m.sync.local {
         stamps.own |= DIRTY_HISTORY;

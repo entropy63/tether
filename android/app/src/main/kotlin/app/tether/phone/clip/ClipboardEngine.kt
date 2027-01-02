@@ -256,6 +256,10 @@ class ClipboardEngine(
             })
         }
 
+    override suspend fun meanwhile(tab: ClipTab): ClipPage? = withContext(Dispatchers.IO) {
+        runCatching { store.meanwhile(tab) }.getOrNull()
+    }
+
     override suspend fun content(id: String): ClipContent? = history(null) {
         when (val content = store.content(id)) {
             is ClipContent.Files -> ClipContent.Files(content.paths.map { public.lookUp(it)?.path ?: it })

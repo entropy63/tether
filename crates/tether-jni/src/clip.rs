@@ -25,6 +25,22 @@ struct Clip {
 
 static CLIP: Mutex<Option<Clip>> = Mutex::new(None);
 
+/// The top of History and of Saved, as the round of sync that runs found them. The history
+/// belongs to that round until it is over: a screen that opens meanwhile shows this.
+static MEANWHILE: Mutex<Option<[Value; 2]>> = Mutex::new(None);
+
+/// As many rows as the app asks for at first.
+const TOP: usize = 50;
+
+fn meanwhile() -> MutexGuard<'static, Option<[Value; 2]>> {
+    MEANWHILE.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+fn top(store: &Store, tab: Tab) -> Value {
+    let page = store.list(tab, "", 0, TOP);
+    json!({ "total": page.total, "items": page.items.iter().map(row).collect::<Vec<_>>() })
+}
+
 /// The same clean-up rules as the PC starts with.
 const LIMITS: Limits =
     Limits { text_days: 30, photo_days: 7, video_days: 7, file_days: 7, max_bytes: 2048 * 1024 * 1024 };
@@ -89,6 +105,11 @@ enum Call {
         query: String,
         offset: usize,
         limit: usize,
+    },
+    /// The first rows of a tab without waiting, while a round of sync has the history. Else
+    /// nothing: [`Call::List`] answers at once then.
+    Meanwhile {
+        tab: Tab,
     },
     Item {
         id: String,
@@ -434,6 +455,10 @@ pub fn call(request: &str) -> String {
             with(|c| added(&mut c.store, Content::Files { paths, bytes }, private, at))
         }
         Call::List { tab, query, offset, limit } => with(|c| list(&c.store, tab, &query, offset, limit.min(PAGE))),
+        Call::Meanwhile { tab } => {
+            let [history, saved] = meanwhile().clone().unwrap_or_default();
+            ok(if tab == Tab::History { history } else { saved })
+        }
         Call::Item { id } => with(|c| ok(c.store.item(&id).as_ref().map_or(Value::Null, row))),
         Call::Content { id } => with(|c| match c.store.content(&id) {
             Ok(Content::Text { text, .. }) => ok(json!({ "type": "text", "text": text })),
@@ -475,11 +500,10 @@ pub fn call(request: &str) -> String {
         Call::Sync { handle, hold_pictures } => api::with_session(handle, |session| {
             with(|c| {
                 c.replica.hold_pictures(hold_pictures);
-                synced(
-                    c.replica
-                        .sync(&mut c.store, session, &LIMITS, &now)
-                        .map(|o| json!({ "changed": o.changed, "newest": o.newest })),
-                )
+                *meanwhile() = Some([Tab::History, Tab::Saved].map(|tab| top(&c.store, tab)));
+                let outcome = c.replica.sync(&mut c.store, session, &LIMITS, &now);
+                *meanwhile() = None;
+                synced(outcome.map(|o| json!({ "changed": o.changed, "newest": o.newest })))
             })
         }),
         Call::Wait { handle, secs, takes_files } => {

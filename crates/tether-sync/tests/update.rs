@@ -165,3 +165,34 @@ fn a_pc_that_goes_back_alone_hears_of_the_later_acts_again() {
     assert_eq!(picture_of(&rig.pc()), after);
     assert_eq!(picture_of(&rig.phone.store), shared(&rig));
 }
+
+/// The phone is updated first, and its history put back while the PC still goes by time.
+#[test]
+fn a_phone_that_goes_back_beside_an_older_pc_is_in_step_again() {
+    let mut rig = rig();
+    let mut link = Direct { old: true, ..rig.channel() };
+    let id = rig.copy_pc(text("before"));
+    rig.sync_over(&mut link).unwrap();
+    let dir = rig.dir.path().join("phone");
+    let reopen = |rig: &mut Rig| {
+        rig.phone.store = open(rig.dir.path().join("in between"), tether_clip::Device::Phone);
+        rig.phone.store = open(rig.dir.path().join("phone"), tether_clip::Device::Phone);
+    };
+    // As the update finds it.
+    std::fs::remove_file(dir.join("stamps")).unwrap();
+    reopen(&mut rig);
+    assert!(rig.phone.store.copied().is_some());
+    rig.time.pass(1000);
+    let now = rig.time.now();
+    rig.pc().remove(&id, Tab::History, now).unwrap();
+    rig.copy_pc(text("since"));
+    rig.sync_over(&mut link).unwrap();
+    assert_eq!(previews(&rig.phone.store, Tab::History), ["since"]);
+
+    tether_clip::Store::go_back(&dir).unwrap();
+    reopen(&mut rig);
+    assert_eq!(previews(&rig.phone.store, Tab::History), ["before"]);
+    rig.sync_over(&mut link).unwrap();
+    assert_eq!(previews(&rig.phone.store, Tab::History), ["since"]);
+    rig.assert_same();
+}

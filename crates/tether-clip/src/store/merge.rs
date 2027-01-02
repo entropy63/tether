@@ -41,6 +41,17 @@ impl Held {
     }
 }
 
+/// How a mark stands for the others, if they are told of it. `own`: it stands differently
+/// only here. What was cleaned here is no deletion, so nothing is told. What was copied again
+/// with sync off was taken out before, and that they have to know.
+pub(super) fn told(own: bool, on: bool, at: u64) -> Option<bool> {
+    match (own, on) {
+        (false, _) => Some(on),
+        (true, true) if at > LONG_AGO_MS => Some(false),
+        (true, _) => None,
+    }
+}
+
 impl Store {
     /// This history on this device, in stamps. Another one once it starts afresh.
     pub fn device_id(&self) -> u64 {
@@ -195,18 +206,30 @@ impl Store {
             Some(ChangeBody::Files { .. }) => None,
             None => change.hash.as_ref(),
         };
-        let by_hash = hash.and_then(|h| self.index.hashes.get(h).or_else(|| self.index.tomb_hashes.get(h)));
-        let known = self.index.items.contains_key(&change.id) || self.index.tombs.contains_key(&change.id);
-        by_hash.cloned().or_else(|| known.then(|| change.id.clone()))
+        // What is here under this id is meant, whatever else has the same content. An older
+        // Tether also remembered the paths of deleted files: those are another item each time.
+        let live = self.index.items.contains_key(&change.id);
+        if live || (hash.is_none() && self.index.tombs.contains_key(&change.id)) {
+            return Some(change.id.clone());
+        }
+        let hash = hash?;
+        let no_file = |id: &&String| self.index.items.get(*id).is_some_and(|m| m.file_count == 0);
+        let by_hash = self.index.hashes.get(hash).filter(no_file).or_else(|| self.index.tomb_hashes.get(hash));
+        by_hash.cloned().or_else(|| self.index.tombs.contains_key(&change.id).then(|| change.id.clone()))
     }
 
     /// Ids of everything there is to tell that changed after `cursor`, oldest change first.
     pub fn news_after(&self, cursor: u64) -> Vec<(u64, String)> {
         let live = self.index.items.iter().filter(|(_, m)| !m.sync.local).map(|(id, m)| (rev_of(m), id));
         // Of a cleaned item only what was done in Saved is told. A deletion that was undone
-        // by a new copy is part of what is told of that one.
+        // by a new copy is part of what is told of that one: if that one is told at all, and
+        // by its content. Files go by their id, which is another one each time.
+        let covered = |t: &Tomb| {
+            let twin = self.index.hashes.get(&t.hash).and_then(|id| self.index.items.get(id));
+            twin.is_some_and(|m| !m.sync.local && m.file_count == 0)
+        };
         let gone = self.index.tombs.iter().filter(|(_, t)| !t.sync.local || t.stamps.own != 0);
-        let gone = gone.filter(|(_, t)| !self.index.hashes.contains_key(&t.hash)).map(|(id, t)| (t.sync.rev, id));
+        let gone = gone.filter(|(_, t)| !covered(t)).map(|(id, t)| (t.sync.rev, id));
         let mut out: Vec<(u64, String)> =
             live.chain(gone).filter(|(rev, _)| *rev > cursor).map(|(rev, id)| (rev, id.clone())).collect();
         out.sort_unstable();
@@ -217,8 +240,8 @@ impl Store {
     /// nothing to tell.
     pub fn news(&self, id: &str) -> io::Result<Option<(u64, Change)>> {
         let mark = |stamps: &Stamps, bit: u8, on: bool, at: u64| {
-            let quiet = (stamps.own | stamps.pending) & bit != 0;
-            stamps.get(bit).filter(|_| !quiet).map(|stamp| Mark { on, at, stamp: Some(stamp) })
+            let on = told(stamps.own & bit != 0, on, at)?;
+            stamps.get(bit).filter(|_| stamps.pending & bit == 0).map(|stamp| Mark { on, at, stamp: Some(stamp) })
         };
         let Some(m) = self.index.items.get(id) else {
             return Ok(self.index.tombs.get(id).and_then(|t| {
@@ -277,6 +300,11 @@ impl Store {
     /// of it again.
     pub fn merge(&mut self, change: Change, arrived: Arrived, now_ms: u64) -> io::Result<Merged> {
         let target = self.find(&change);
+        // Copied here while sync was off: the others do not know of it. What they know is at
+        // most what was deleted here before, and a deletion of theirs is not of this copy.
+        let own_copy = target.as_ref().and_then(|id| self.index.items.get(id)).filter(|m| m.sync.local);
+        let before = own_copy.and_then(|m| self.index.tomb_hashes.get(&m.hash)).cloned();
+        let target = if own_copy.is_some() && change.is_deletion() { before.clone() } else { target };
         let id = match target {
             Some(id) => id,
             None if is_blob_name(&change.id) => change.id.clone(),
@@ -284,15 +312,18 @@ impl Store {
         };
         let live = self.index.items.get(&id);
         let tomb = self.index.tombs.get(&id).filter(|_| live.is_none());
-        // Copied here while sync was off: the others do not know of it. A deletion of theirs
-        // was not of this copy, and any other mark of theirs is the first that counts.
         let private_here = live.is_some_and(|m| m.sync.local);
-        if private_here && change.is_deletion() {
-            return Ok(Merged::Same);
-        }
-        let hash = live.map(|m| m.hash.clone()).or_else(|| tomb.map(|t| t.hash.clone()));
+        let hash = live.map(Meta::hash_to_remember).or_else(|| tomb.map(|t| t.hash.clone()));
         let hash = hash.or_else(|| change.hash.clone()).unwrap_or_default();
-        let mut stamps = if private_here { Stamps::default() } else { self.stamps_of(Some(&id), &hash) };
+        let mut stamps = match &before {
+            Some(before) if private_here => self.stamps_of(Some(before), ""),
+            None if private_here => Stamps::default(),
+            _ => self.stamps_of(Some(&id), &hash),
+        };
+        let before = before.and_then(|id| self.index.tombs.get(&id));
+        // That one was only cleaned here: for the others it is still in History.
+        let only_cleaned = before.is_some_and(|t| t.sync.local || t.stamps.own & DIRTY_HISTORY != 0);
+        let before = before.map_or((0, 0), |t| (t.history_ms, t.saved_ms));
         if let Some(t) = tomb {
             stamps.own = t.stamps.own | if t.sync.local { DIRTY_HISTORY } else { 0 };
         }
@@ -304,7 +335,7 @@ impl Store {
             unsaid: !private_here && (stamps.pending & bit != 0 || (stamps.get(bit).is_none() && dirty & bit != 0)),
             own: stamps.own & bit != 0,
         };
-        let (held_history, held_saved) = match (live, tomb) {
+        let (mut held_history, mut held_saved) = match (live, tomb) {
             (Some(m), _) => {
                 (held(DIRTY_HISTORY, m.history, m.history_ms), held(DIRTY_SAVED, m.saved.is_some(), m.saved_ms))
             }
@@ -316,6 +347,17 @@ impl Store {
         let new_history = change.history.filter(|m| held_history.gives_way(m, "", ""));
         let new_saved =
             change.saved.filter(|m| held_saved.gives_way(m, title.as_deref().unwrap_or_default(), old_title));
+        // Where that copy is, it stays, and nobody is told that it is there.
+        let mut stays = 0;
+        for (held, new, before, bit) in [
+            (&mut held_history, new_history, before.0, DIRTY_HISTORY),
+            (&mut held_saved, new_saved, before.1, DIRTY_SAVED),
+        ] {
+            if private_here && held.on && !new.is_some_and(|m| m.on) {
+                stays |= bit;
+                held.at = new.map_or(before, |m| m.at).max(LONG_AGO_MS);
+            }
+        }
         let hides = change.private && live.is_some_and(|m| !m.private);
         if new_history.is_none() && new_saved.is_none() && !hides {
             return Ok(Merged::Same);
@@ -328,6 +370,10 @@ impl Store {
                 dirty &= !bit;
             }
         }
+        stamps.own |= if only_cleaned && new_history.is_none() { stays & !DIRTY_HISTORY } else { stays };
+        dirty &= !stays;
+        let new_history = new_history.filter(|_| stays & DIRTY_HISTORY == 0);
+        let new_saved = new_saved.filter(|_| stays & DIRTY_SAVED == 0);
         let history = new_history.map_or((held_history.on, held_history.at), |m| (m.on, m.at));
         let saved = new_saved.map_or((held_saved.on, held_saved.at), |m| (m.on, m.at));
         let exists = live.is_some();

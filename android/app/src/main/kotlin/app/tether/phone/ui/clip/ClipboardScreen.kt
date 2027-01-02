@@ -87,6 +87,9 @@ import kotlinx.coroutines.launch
 /** A page of the list, and what it was asked for. */
 private class Loaded(val tab: ClipTab, val query: String, val page: ClipPage)
 
+/** The list is usually there long before this. */
+internal const val BUSY_MS = 150L
+
 /** A short message at the bottom. Each one is new, even with the same words. */
 private class Notice(val text: String)
 
@@ -150,8 +153,16 @@ fun ClipboardScreen(
 
     LaunchedEffect(tab, query) { list.scrollToItem(0) }
     LaunchedEffect(tab, query, limit) {
+        // Not an empty page while the history is busy with a long round of sync.
+        val waiting = launch {
+            delay(BUSY_MS)
+            if (loaded?.tab != tab && query.isEmpty()) {
+                clipboard.meanwhile(tab)?.let { loaded = Loaded(tab, query, it) }
+            }
+        }
         clipboard.revision.collect {
             val page = clipboard.list(tab, query, limit)
+            waiting.cancel()
             // At the top, stay at the top: a new copy should be seen arriving.
             if (!list.canScrollBackward) list.requestScrollToItem(0)
             loaded = Loaded(tab, query, page)

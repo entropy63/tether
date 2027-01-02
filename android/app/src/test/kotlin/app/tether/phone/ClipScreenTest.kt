@@ -22,10 +22,12 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import app.tether.phone.clip.ClipAccess
 import app.tether.phone.clip.ClipKind
+import app.tether.phone.clip.ClipPage
 import app.tether.phone.clip.ClipTab
 import app.tether.phone.clip.Opening
 import app.tether.phone.clip.SyncStatus
 import app.tether.phone.clip.Transfer
+import app.tether.phone.ui.clip.BUSY_MS
 import app.tether.phone.ui.clip.CheckResult
 import app.tether.phone.ui.clip.ClipboardTab
 import app.tether.phone.ui.clip.HistoryLock
@@ -95,6 +97,19 @@ class ClipScreenTest {
         // Android 13 and newer show their own "copied"; a second one would be one too many.
         compose.onNodeWithText("Copied").assertDoesNotExist()
         assertNull(ShadowToast.getLatestToast())
+    }
+
+    @Test
+    fun during_a_round_of_sync_the_screen_opens_with_what_was_there() {
+        clipboard.round.value = ClipPage(SampleClips.drop(1), SampleClips.size - 1)
+        show()
+        compose.onNodeWithTag("row password").assertDoesNotExist()
+        compose.mainClock.advanceTimeBy(BUSY_MS + 50)
+        compose.onNodeWithTag("row password").assertExists()
+        compose.onNodeWithTag("row link").assertDoesNotExist()
+        clipboard.round.value = null
+        compose.waitForIdle()
+        compose.onNodeWithTag("row link").assertExists()
     }
 
     @Test

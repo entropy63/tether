@@ -251,3 +251,231 @@ fn saved_again_on_an_old_phone_it_is_still_copied_where_it_was() {
     let saved = t.pc.list(Tab::Saved, "", 0, 1).items.remove(0);
     assert!(!saved.from_phone, "as every device that goes by stamps says");
 }
+
+/// Two PCs can have a file at the same path, and both copied it: each is another one.
+#[test]
+fn a_deleted_file_does_not_take_one_with_the_same_path_along() {
+    let mut t = two();
+    let file =
+        || Capture { content: Content::Files { paths: vec!["/made-up/report.pdf".into()], bytes: 3 }, private: false };
+    let id = t.pc.add(file(), T).unwrap().id;
+    t.phone.add(file(), T + 1).unwrap();
+    t.pc.remove(&id, Tab::History, T + 2).unwrap();
+    let news = all_news(&t.pc);
+    assert!(news.len() == 1 && news[0].is_deletion() && news[0].hash.is_none(), "it goes by its id alone");
+    for mut change in news {
+        t.phone.merge(change.clone(), Arrived::Nothing, T + 3).unwrap();
+        // As a deletion from before the update says it.
+        change.hash = Some(tether_clip::content_hash(&file().content));
+        t.phone.merge(change, Arrived::Nothing, T + 3).unwrap();
+    }
+    assert_eq!(texts(&t.phone, Tab::History), ["report.pdf"]);
+}
+
+/// With sync off it only moves up here. What was done before that and not told yet keeps its
+/// time: a deletion on the PC since then counts.
+#[test]
+fn a_copy_with_sync_off_does_not_make_an_earlier_one_later() {
+    let mut t = two();
+    t.phone.add(words("a made-up secret"), T).unwrap();
+    round(&mut t);
+    t.phone.add(words("a made-up secret"), T + 10).unwrap();
+    let id = id_of(&t.pc, "a made-up secret");
+    t.pc.remove(&id, Tab::History, T + 20).unwrap();
+    t.phone.set_sharing(false);
+    t.phone.add(words("other"), T + 29).unwrap();
+    t.phone.add(words("a made-up secret"), T + 30).unwrap();
+    t.phone.set_sharing(true);
+    assert_eq!(texts(&t.phone, Tab::History), ["a made-up secret", "other"], "it moved up");
+    round(&mut t);
+    assert!(texts(&t.pc, Tab::History).is_empty());
+    assert_eq!(texts(&t.phone, Tab::History), ["other"]);
+}
+
+/// The PC copied the same with sync off, later: its own copy does not stand in the way of one
+/// that is told, which goes on to the next device.
+#[test]
+fn a_copy_with_sync_off_does_not_hide_one_that_was_told() {
+    for shared_before in [true, false] {
+        let mut t = two();
+        let off = |pc: &mut Store| {
+            pc.set_sharing(false);
+            pc.add(words("a"), T + 20).unwrap();
+            pc.set_sharing(true);
+        };
+        if !shared_before {
+            off(&mut t.pc);
+        }
+        t.phone.add_saved("", "a", T).unwrap();
+        round(&mut t);
+        assert!(texts(&t.phone, Tab::History).is_empty());
+        if shared_before {
+            off(&mut t.pc);
+        }
+        t.phone.add(words("a"), T + 10).unwrap();
+        round(&mut t);
+        let told = all_news(&t.pc).into_iter().find_map(|c| c.history);
+        assert!(told.is_some_and(|m| m.on), "shared before: {shared_before}");
+    }
+}
+
+/// Deleted everywhere, then copied on the PC with sync off. That copy does not make the PC
+/// forget the deletion: what is older, and comes late, does not bring the text back.
+#[test]
+fn beside_a_copy_with_sync_off_an_earlier_deletion_still_counts() {
+    let mut t = two();
+    t.phone.add_saved("", "a", T).unwrap();
+    round(&mut t);
+    // Told only after all that follows.
+    t.phone.add(words("a"), T + 5).unwrap();
+    let id = id_of(&t.pc, "a");
+    t.pc.add(words("a"), T + 9).unwrap();
+    t.pc.remove(&id, Tab::History, T + 10).unwrap();
+    t.pc.remove(&id, Tab::Saved, T + 10).unwrap();
+    t.pc.set_sharing(false);
+    t.pc.add(words("a"), T + 20).unwrap();
+    t.pc.set_sharing(true);
+    round(&mut t);
+    assert!(t.phone.is_empty());
+    assert_eq!((texts(&t.pc, Tab::History), texts(&t.pc, Tab::Saved).len()), (vec!["a".into()], 0), "only here");
+}
+
+/// The PC has a copy of its own, hears of a deletion, and passes it on.
+#[test]
+fn a_deletion_goes_on_past_a_copy_with_sync_off() {
+    let mut t = two();
+    t.pc.set_sharing(false);
+    t.pc.add(words("a"), T).unwrap();
+    t.pc.set_sharing(true);
+    t.phone.add(words("a"), T + 5).unwrap();
+    let id = id_of(&t.phone, "a");
+    t.phone.remove(&id, Tab::History, T + 6).unwrap();
+    round(&mut t);
+    assert_eq!(texts(&t.pc, Tab::History), ["a"]);
+    let told = all_news(&t.pc);
+    assert!(told.len() == 1 && told[0].is_deletion());
+}
+
+/// Taken out of History while it is in Saved, then copied again with sync off: the copy stays
+/// here, and that it was taken out is told all the same.
+#[test]
+fn what_left_history_is_told_though_it_was_copied_again_with_sync_off() {
+    for (by_phone, old_rules) in [(true, false), (false, false), (true, true)] {
+        let mut t = two();
+        t.phone.add(words("a"), T).unwrap();
+        t.phone.add_saved("", "a", T + 1).unwrap();
+        round(&mut t);
+        let Two { pc, phone, .. } = &mut t;
+        let here = if by_phone { phone } else { pc };
+        let id = id_of(here, "a");
+        here.remove(&id, Tab::History, T + 10).unwrap();
+        here.set_sharing(false);
+        here.add(words("a"), T + 20).unwrap();
+        here.set_sharing(true);
+        if old_rules {
+            let (_, change) = t.phone.unsent_change(&id).unwrap().unwrap();
+            assert_eq!(change.history.map(|m| (m.on, m.at)), Some((false, T + 10)));
+            assert!(t.pc.by_name(&t.phone.name_of(&id)).is_some());
+            continue;
+        }
+        round(&mut t);
+        let (here, there) = if by_phone { (&t.phone, &t.pc) } else { (&t.pc, &t.phone) };
+        assert!(texts(there, Tab::History).is_empty(), "by the phone: {by_phone}");
+        assert_eq!((texts(here, Tab::History), texts(there, Tab::Saved)), (vec!["a".into()], vec!["a".into()]));
+    }
+}
+
+/// Heard of from one device, the same has to reach the next one.
+#[test]
+fn what_left_history_goes_on_past_a_copy_with_sync_off() {
+    for before_hearing in [false, true] {
+        let mut t = two();
+        t.phone.add(words("a"), T).unwrap();
+        t.phone.add_saved("", "a", T + 1).unwrap();
+        if before_hearing {
+            // The PC has only its own copy when it hears of all this.
+            t.pc.set_sharing(false);
+            t.pc.add(words("a"), T + 2).unwrap();
+            t.pc.set_sharing(true);
+        } else {
+            round(&mut t);
+        }
+        let id = id_of(&t.phone, "a");
+        t.phone.remove(&id, Tab::History, T + 10).unwrap();
+        round(&mut t);
+        t.pc.set_sharing(false);
+        t.pc.add(words("a"), T + 20).unwrap();
+        t.pc.set_sharing(true);
+        let told = all_news(&t.pc).into_iter().find_map(|c| c.history).expect("the mark is told");
+        assert_eq!((told.on, told.at), (false, T + 10), "before hearing: {before_hearing}");
+        assert_eq!(texts(&t.pc, Tab::History), ["a"]);
+    }
+}
+
+/// A change as an older phone sends it: everything that stands there.
+fn from_an_old_phone(t: &mut Two, now: u64) {
+    let (id, content) = {
+        let id = id_of(&t.phone, "a");
+        let content = t.phone.content(&id).unwrap();
+        (id, content)
+    };
+    let (_, change) = t.phone.unsent_change(&id).unwrap().unwrap();
+    t.pc.apply(change, Arrived::Full(content), Policy::Newer, now).unwrap();
+}
+
+/// With an older phone: deleted on the PC and copied there again with sync off. The phone
+/// saves it, and hears that it is no more in History.
+#[test]
+fn an_older_phone_hears_of_a_deletion_before_a_copy_with_sync_off() {
+    let mut t = two();
+    t.phone.add(words("a"), T).unwrap();
+    from_an_old_phone(&mut t, T);
+    let id = id_of(&t.pc, "a");
+    t.pc.remove(&id, Tab::History, T + 10).unwrap();
+    t.pc.set_sharing(false);
+    t.pc.add(words("a"), T + 20).unwrap();
+    t.pc.set_sharing(true);
+    t.phone.add_saved("", "a", T + 30).unwrap();
+    from_an_old_phone(&mut t, T + 40);
+    let id = id_of(&t.pc, "a");
+    let (_, change) = t.pc.change(&id).unwrap().unwrap();
+    assert_eq!(change.history.map(|m| (m.on, m.at)), Some((false, T + 10)));
+    assert!(change.saved.is_some_and(|m| m.on));
+    assert_eq!((texts(&t.pc, Tab::History), texts(&t.pc, Tab::Saved)), (vec!["a".into()], vec!["a".into()]));
+}
+
+/// What was done on the PC with a copy that is only there is nothing to the phone.
+#[test]
+fn what_is_done_with_a_copy_with_sync_off_does_not_undo_what_an_older_phone_saved() {
+    let mut t = two();
+    t.phone.add_saved("", "a", T).unwrap();
+    t.pc.set_sharing(false);
+    t.pc.add(words("a"), T + 10).unwrap();
+    t.pc.set_sharing(true);
+    let id = id_of(&t.pc, "a");
+    t.pc.pin(&id, T + 20).unwrap();
+    t.pc.remove(&id, Tab::Saved, T + 30).unwrap();
+    from_an_old_phone(&mut t, T + 40);
+    assert_eq!((texts(&t.pc, Tab::History), texts(&t.pc, Tab::Saved)), (vec!["a".into()], vec!["a".into()]));
+    let (_, change) = t.pc.change(&id_of(&t.pc, "a")).unwrap().unwrap();
+    assert!(change.history.is_none() && change.saved.is_some_and(|m| m.on));
+}
+
+/// What is older than the deletion changes nothing, and the copy with sync off stays alone.
+#[test]
+fn what_an_older_phone_tells_late_does_not_share_a_copy_with_sync_off() {
+    let mut t = two();
+    t.phone.add(words("a"), T).unwrap();
+    from_an_old_phone(&mut t, T);
+    t.phone.add(words("a"), T + 5).unwrap();
+    let id = id_of(&t.pc, "a");
+    t.pc.remove(&id, Tab::History, T + 10).unwrap();
+    t.pc.set_sharing(false);
+    t.pc.add(words("a"), T + 20).unwrap();
+    t.pc.set_sharing(true);
+    from_an_old_phone(&mut t, T + 40);
+    assert_eq!(texts(&t.pc, Tab::History), ["a"]);
+    assert!(!t.pc.is_shared(&id_of(&t.pc, "a")));
+    let told = t.pc.changes_after(0);
+    assert!(told.len() == 1 && t.pc.change(&told[0].1).unwrap().unwrap().1.is_deletion());
+}

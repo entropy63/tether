@@ -156,7 +156,7 @@ struct Saved {
     /// The PC was told everything up to here, by this device's revisions...
     #[serde(default)]
     push: u64,
-    /// ...but for these, which wait for Wi-Fi.
+    /// ...but for these, which wait for Wi-Fi, or whose content got lost on its way.
     #[serde(default)]
     held: Vec<String>,
 }
@@ -236,6 +236,16 @@ impl Replica {
         limits: &Limits,
         now: Clock,
     ) -> Result<Outcome, SyncError> {
+        store.with_log(|store| self.round(store, link, limits, now))
+    }
+
+    fn round(
+        &mut self,
+        store: &mut Store,
+        link: &mut dyn Channel,
+        limits: &Limits,
+        now: Clock,
+    ) -> Result<Outcome, SyncError> {
         let known = if store.new_rules() { wire::BY_STAMP } else { wire::BY_TIME };
         let (epoch, rules, theirs) = match ask_on(link, known, Ask::Hello, NO_WAIT, now)? {
             (Reply::Hello { epoch, rules }, theirs) => (epoch, rules, theirs),
@@ -259,10 +269,16 @@ impl Replica {
             }
             self.push_stamped(store, link, now)?;
         } else {
-            if epoch != self.saved.epoch {
-                // A PC this phone has not synced with, or whose history started again.
+            let own = store.epoch().to_owned();
+            // A PC this phone has not synced with, or a history that started again or was put
+            // back, there or here. An older Tether did not write down which one is here.
+            let other_here = !self.saved.own.is_empty() && self.saved.own != own;
+            if epoch != self.saved.epoch || other_here {
                 store.send_all_again()?;
-                self.saved = Saved { epoch, ..Saved::default() };
+                self.saved = Saved { epoch, own, ..Saved::default() };
+                self.save()?;
+            } else if self.saved.own.is_empty() {
+                self.saved.own = own;
                 self.save()?;
             }
             self.push(store, link, now)?;
@@ -309,10 +325,12 @@ impl Replica {
                 queue.next();
             }
             if !batch.is_empty() {
-                let done = self.deliver(store, link, &batch, now)?;
+                let (done, lost) = self.deliver(store, link, &batch, now)?;
                 let taken: Vec<(String, u64)> =
                     batch.iter().filter(|b| done.contains(&b.2.id)).map(|b| (b.0.clone(), b.1)).collect();
                 store.sent(&taken)?;
+                // Sent again in the next round, although the cursor goes on.
+                held.extend(batch.iter().filter(|b| lost.contains(&b.2.id)).map(|b| b.0.clone()));
             }
             if (upto, &held) != (self.saved.push, &self.saved.held) {
                 (self.saved.push, self.saved.held) = (upto, held);
@@ -322,14 +340,17 @@ impl Replica {
         Ok(())
     }
 
-    /// Send changes, with the content the PC asks for. Returns the names it has taken.
+    /// Send changes, with the content the PC asks for. Returns the names it has taken, and
+    /// those whose content got lost there before it was stored: sync was switched off and on,
+    /// or much else arrived at once.
     fn deliver(
         &self,
         store: &Store,
         link: &mut dyn Channel,
         batch: &[(String, u64, Change)],
         now: Clock,
-    ) -> Result<Vec<String>, SyncError> {
+    ) -> Result<(Vec<String>, Vec<String>), SyncError> {
+        let mut lost = Vec::new();
         let (mut done, need, _) = self.send(link, batch.iter().map(|b| b.2.clone()).collect(), now)?;
         for need in need {
             let Some((id, _, change)) = batch.iter().find(|b| b.2.id == need.id) else { continue };
@@ -340,9 +361,13 @@ impl Replica {
                 self.put_whole(link, &need.id, part, &data, now)?;
             }
             // One at a time, so that the PC holds one item's content at once.
-            done.extend(self.send(link, vec![change.clone()], now)?.0);
+            let taken = self.send(link, vec![change.clone()], now)?.0;
+            if taken.is_empty() {
+                lost.push(need.id);
+            }
+            done.extend(taken);
         }
-        Ok(done)
+        Ok((done, lost))
     }
 
     fn push(&mut self, store: &mut Store, link: &mut dyn Channel, now: Clock) -> Result<(), SyncError> {

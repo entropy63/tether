@@ -149,7 +149,11 @@ the new one by hand, updated at random moments. What only the real devices can s
 - Whether Android allows second names for files in the app's folder. If not, up to 256 MB are
   copied and stay for 14 days; how long that takes at the first start.
 - The first start with a real, large history, and the first round over Wi-Fi.
+- How long the phone's list waits during that round on the phone itself. On a PC 5,000 texts take
+  0.2 s on both sides together; a screen opened meanwhile shows the first 50 rows.
 - An app stopped by Android in the middle of the first round.
+- A power cut while the copy is made or put back. Each step is flushed before the next counts on it,
+  which no test can show.
 - PC, phone and tablet after a night asleep: the same list on all three.
 - "Put back" and "Delete now" on a phone, with a made-up history on a test build.
 - "Put back" and "Delete now" in the real window of the PC. "Put back" opens the history again in

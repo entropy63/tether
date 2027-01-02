@@ -363,3 +363,24 @@ fn small_files_again_and_again() {
         }
     }
 }
+
+/// Both sides have the same 5,000 texts, by the old rules. What the update makes of it.
+#[test]
+#[ignore = "measures"]
+fn the_first_round_by_stamps() {
+    let mut rig = rig();
+    rig.pc().hurry();
+    rig.phone.store.hurry();
+    for n in 0..5_000 {
+        rig.copy_pc(text(&format!("made-up text number {n}")));
+    }
+    let mut round = |name: &str, old: bool| {
+        let mut link = Direct { old, ..rig.channel() };
+        let start = Instant::now();
+        rig.sync_over(&mut link).unwrap();
+        println!("{name}: {:.2} s, {} messages", start.elapsed().as_secs_f32(), link.calls);
+    };
+    round("all texts to the phone, by time", true);
+    round("all compared by stamps", false);
+    round("nothing new", false);
+}

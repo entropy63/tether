@@ -302,6 +302,12 @@ fn what_only_differs_here_is_marked_so() {
     let before = s.index.items[&old].stamps.history_stamp;
     s.clean(&days, 8 * DAY_MS + 2_000).unwrap();
     assert_eq!(s.index.items[&kept].stamps.own, DIRTY_HISTORY);
+    // Copied again with sync off it stands as the others know it: no deletion is told.
+    s.set_sharing(false);
+    s.add(text("kept"), 8 * DAY_MS + 2_001).unwrap();
+    s.set_sharing(true);
+    assert_eq!(s.index.items[&kept].stamps.own, 0);
+    assert!(s.news(&kept).unwrap().unwrap().1.history.unwrap().on);
     let gone = s.index.tombs[&old].stamps;
     assert_eq!((gone.own, gone.history_stamp), (DIRTY_HISTORY, before));
 }

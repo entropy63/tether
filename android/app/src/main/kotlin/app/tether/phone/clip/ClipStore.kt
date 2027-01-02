@@ -184,20 +184,26 @@ class ClipStore(
         val items = mutableListOf<ClipItem>()
         var total = 0
         do {
-            val page = call("list", { ok ->
-                ok.jsonObject.getValue("total").jsonPrimitive.int to
-                    (ok.jsonObject.getValue("items") as JsonArray).map { item(it.jsonObject) }
-            }) {
+            val page = call("list", ::page) {
                 put("tab", tab.wire)
                 put("query", query)
                 put("offset", items.size)
                 put("limit", minOf(PAGE, limit - items.size))
             }.value ?: return null
-            total = page.first
-            items += page.second
-        } while (page.second.isNotEmpty() && items.size < minOf(limit, total))
+            total = page.total
+            items += page.items
+        } while (page.items.isNotEmpty() && items.size < minOf(limit, total))
         return ClipPage(items, total)
     }
+
+    private fun page(ok: JsonElement) = ClipPage(
+        (ok.jsonObject.getValue("items") as JsonArray).map { item(it.jsonObject) },
+        ok.jsonObject.getValue("total").jsonPrimitive.int,
+    )
+
+    /** The first rows, as the round of sync that runs found them; `null` when none runs. Does not wait. */
+    fun meanwhile(tab: ClipTab): ClipPage? =
+        call("meanwhile", { ok -> if (ok is JsonNull) null else page(ok) }) { put("tab", tab.wire) }.value
 
     /** Every path the history points to, or `null` when that cannot be told for certain. */
     fun usedPaths(): Set<String>? {

@@ -137,6 +137,21 @@ fn copies_go_both_ways_over_the_link() {
     good(json!({"op":"sync","handle":handle}));
     assert_eq!(pc_store.lock().unwrap().list(Tab::History, "", 0, 9).total, 2);
 
+    // The PC takes its time: the list waits for the round, but there is something to show.
+    let meanwhile = |tab: &str| good(json!({"op":"meanwhile","tab":tab}));
+    assert!(meanwhile("history").is_null());
+    let before = list();
+    let busy = pc_store.lock().unwrap();
+    let round = std::thread::spawn(move || good(json!({"op":"sync","handle":handle})));
+    while meanwhile("history").is_null() {
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert_eq!(meanwhile("history"), json!({"total": before.len(), "items": before}));
+    assert_eq!(meanwhile("saved"), json!({"total": 0, "items": []}));
+    drop(busy);
+    round.join().unwrap();
+    assert!(meanwhile("history").is_null());
+
     // Saved texts.
     good(json!({"op":"add_saved","title":"Address","text":"1 Sample Street"}));
     let saved = good(json!({"op":"list","tab":"saved","query":"addr","offset":0,"limit":5}));

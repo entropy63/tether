@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use tether_clip::{Capture, Content, Item, Kind, Limits, OpenError, Protector, Store, Tab};
 
 const DAY: u64 = 86_400_000;
+const NOW: u64 = 1_800_000_000_000;
 
 /// Stands in for DPAPI: only the same user can unseal.
 struct Fake(u8);
@@ -875,4 +876,35 @@ fn text_read_from_a_picture_is_encrypted_and_capped() {
             assert!(!data.windows(6).any(|w| w == b"needle"), "{path:?}");
         }
     }
+}
+
+/// Within one piece of work the log stays open, also over the moments when it is replaced by a
+/// new one. What is there afterwards is what the same work leaves without that.
+#[test]
+fn with_the_log_kept_open_all_is_written_and_read_as_ever() {
+    let (_tmp, dir, mut s) = new_store();
+    let work = |s: &mut Store| {
+        let mut left = Vec::new();
+        for n in 0..40u64 {
+            let id = s.add(text(&format!("words {n}")), NOW + n).unwrap().id;
+            if n % 3 == 0 {
+                // The log is written anew without it.
+                s.remove(&id, Tab::History, NOW + n).unwrap();
+            } else {
+                s.pin(&id, NOW + n).unwrap();
+                left.push((id, format!("words {n}")));
+            }
+            for (id, words) in &left {
+                assert!(matches!(s.content(id).unwrap(), Content::Text { text, .. } if text == *words));
+            }
+        }
+        left
+    };
+    let first = s.with_log(|s| s.batch(work).unwrap());
+    let second = s.with_log(work);
+    drop(s);
+    let s = open(&dir);
+    assert_eq!(s.len(), 26);
+    assert_eq!(ids(&s, Tab::History, ""), second.iter().rev().map(|(id, _)| id.clone()).collect::<Vec<_>>());
+    assert_eq!(first, second, "copied again, they keep their ids");
 }

@@ -1,6 +1,6 @@
 //! The PC's side of sync. The PC decides how changes merge; the phone only asks.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{File, Metadata};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -562,7 +562,13 @@ impl<L: Library> Hub<L> {
             return no(Why::Bad);
         }
         let limits = self.lib.limits();
-        let mut parts = std::mem::take(&mut self.state().parts);
+        // Only what belongs to these changes: another device may be telling something too.
+        let mut parts: Parts = {
+            let mut state = self.state();
+            let mine: HashSet<&str> = changes.iter().map(|c| c.id.as_str()).collect();
+            let keys: Vec<PartKey> = state.parts.keys().filter(|k| mine.contains(k.0.as_str())).cloned().collect();
+            keys.into_iter().filter_map(|key| state.parts.remove_entry(&key)).collect()
+        };
         let merged = self.store(|store| {
             let top = |s: &Store| s.list(Tab::History, "", 0, 1).items.into_iter().next();
             let before = top(store).map(|i| i.id);
@@ -629,7 +635,7 @@ impl<L: Library> Hub<L> {
     }
 
     fn pull(&self, stamped: bool, epoch: &str, cursor: u64) -> Reply {
-        self.store(|store| {
+        let page = |store: &mut Store| {
             let ours = epoch_of(store, stamped);
             let cursor = if epoch != ours || cursor > store.sync_rev() { 0 } else { cursor };
             let list = news_after(store, stamped, cursor);
@@ -668,8 +674,8 @@ impl<L: Library> Hub<L> {
             }
             let changes = changes.into_iter().map(|c| c.1).collect();
             Reply::Page { epoch: ours, changes, cursor: upto, more }
-        })
-        .unwrap_or(no(Why::Off))
+        };
+        self.store(|store| store.with_log(page)).unwrap_or(no(Why::Off))
     }
 
     /// [`Self::get`], keeping count of a file that was sent from here.

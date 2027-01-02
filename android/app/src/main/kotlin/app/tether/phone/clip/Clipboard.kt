@@ -17,6 +17,8 @@ interface Clipboard {
     val copyCheck: StateFlow<CopyCheck>
 
     suspend fun list(tab: ClipTab, query: String, limit: Int): ClipPage
+    /** What there is to show while [list] waits for a round of sync to end; `null` when none runs. */
+    suspend fun meanwhile(tab: ClipTab): ClipPage?
     /** `null` if the content is not on this phone or the item is gone. */
     suspend fun content(id: String): ClipContent?
     /** Small PNG of a picture, or `null`. */

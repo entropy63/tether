@@ -368,3 +368,124 @@ fn going_back_by_hand_works_too() {
     assert_eq!(previews(&store), before);
     assert_ne!(store.epoch(), epoch);
 }
+
+/// An old history whose copy is as on Android, where the biggest pictures may not fit into
+/// it, and that copy is to be put back. Returns the picture that was left out.
+fn with_a_picture_left_out() -> (tempfile::TempDir, PathBuf, String) {
+    let (tmp, dir) = old();
+    let store = open(&dir);
+    let items = store.list(Tab::History, "", 0, 100).items;
+    drop(store);
+    let note = copy_of(&dir).join("copied");
+    fs::write(&note, fs::read_to_string(&note).unwrap().replace("whole", "part")).unwrap();
+    for blob in fs::read_dir(copy_of(&dir).join("blobs")).unwrap() {
+        fs::remove_file(blob.unwrap().path()).unwrap();
+    }
+    Store::go_back(&dir).unwrap();
+    (tmp, dir, items.into_iter().find(|i| i.width > 0).unwrap().id)
+}
+
+#[test]
+fn pictures_that_did_not_fit_come_back_wherever_it_was_cut_short() {
+    let back = 1_800_000_000_000u64;
+    for renames in 0..3 {
+        let (_tmp, dir, picture) = with_a_picture_left_out();
+        if renames > 0 {
+            fs::rename(&dir, dir.with_file_name(format!("history.after-stamps-{back}"))).unwrap();
+        }
+        if renames > 1 {
+            fs::rename(copy_of(&dir), &dir).unwrap();
+        }
+        let mut store = open(&dir);
+        assert!(store.content(&picture).is_ok(), "after {renames} renames");
+        let epoch = store.epoch().to_owned();
+        store.delete_after().unwrap();
+        drop(store);
+        let store = open(&dir);
+        assert!(store.content(&picture).is_ok() && store.epoch() == epoch);
+    }
+}
+
+/// The history opens all the same, and the next start brings them.
+#[test]
+fn pictures_that_cannot_come_back_now_come_later() {
+    let (_tmp, dir, picture) = with_a_picture_left_out();
+    // Something stands where they belong.
+    fs::remove_dir(copy_of(&dir).join("blobs")).unwrap();
+    fs::write(copy_of(&dir).join("blobs"), b"").unwrap();
+    let store = open(&dir);
+    assert!(store.content(&picture).is_err() && !store.new_rules(), "not yet");
+    assert_eq!(previews(&store).len(), 4);
+    let epoch = store.epoch().to_owned();
+    drop(store);
+    fs::remove_file(dir.join("blobs")).unwrap();
+    fs::create_dir(dir.join("blobs")).unwrap();
+    for _ in 0..2 {
+        let store = open(&dir);
+        assert!(store.content(&picture).is_ok() && store.new_rules());
+        assert_eq!(store.epoch(), epoch, "once");
+    }
+}
+
+/// A history whose copy, and what was there when an earlier copy was put back, have these
+/// times. Each is told of by its time as long as it is kept.
+fn with_times(copied: u64, after: u64) -> (tempfile::TempDir, PathBuf) {
+    let (tmp, dir) = old();
+    drop(open(&dir));
+    let note = copy_of(&dir).join("copied");
+    let text = fs::read_to_string(&note).unwrap();
+    fs::write(&note, format!("{copied} {}", text.split_once(' ').unwrap().1)).unwrap();
+    copy_folder(&dir, &dir.with_file_name(format!("history.after-stamps-{after}")));
+    (tmp, dir)
+}
+
+const NOW: u64 = 1_800_000_000_000;
+
+/// The clock was behind when they were made, by years or some weeks, or ahead: both are kept
+/// for two weeks from when that is seen, and not longer.
+#[test]
+fn with_a_wrong_clock_the_two_weeks_start_again() {
+    for made in [0, 1_500_000_000_000, NOW - 40 * DAY, NOW + 40 * DAY, 2_100_000_000_000] {
+        let (_tmp, dir) = with_times(made, made);
+        let mut store = open(&dir);
+        store.clean(&LIMITS, NOW).unwrap();
+        assert_eq!((store.copied(), store.after()), (Some(NOW), Some(NOW)), "made at {made}");
+        store.clean(&LIMITS, NOW + 14 * DAY).unwrap();
+        // Written down: the next start knows it too.
+        drop(store);
+        let mut store = open(&dir);
+        assert_eq!((store.copied(), store.after()), (Some(NOW), Some(NOW)));
+        assert!(copy_of(&dir).join("log.bin").exists());
+        store.clean(&LIMITS, NOW + 14 * DAY + 1).unwrap();
+        assert_eq!((store.copied(), store.after()), (None, None), "made at {made}");
+    }
+}
+
+/// The clock is wrong only now: that deletes nothing, and the time does not count from it.
+#[test]
+fn a_clock_that_goes_wrong_later_deletes_nothing() {
+    let (_tmp, dir) = with_times(NOW, NOW);
+    let mut store = open(&dir);
+    for wrong in [0, 1_500_000_000_000, 4_000_000_000_000] {
+        store.clean(&LIMITS, wrong).unwrap();
+        assert_eq!((store.copied(), store.after()), (Some(NOW), Some(NOW)));
+    }
+    store.clean(&LIMITS, NOW + 300 * DAY).unwrap();
+    store.clean(&LIMITS, NOW + DAY).unwrap();
+    assert_eq!((store.copied(), store.after()), (Some(NOW + DAY), Some(NOW + DAY)));
+    store.clean(&LIMITS, NOW + 15 * DAY + 1).unwrap();
+    assert_eq!((store.copied(), store.after()), (None, None));
+}
+
+/// A device that is used once in two months does not keep them for years.
+#[test]
+fn what_seldom_gets_cleaned_goes_all_the_same() {
+    let (_tmp, dir) = with_times(NOW, NOW);
+    for month in [2, 4, 6] {
+        let mut store = open(&dir);
+        assert!(store.copied().is_some() && store.after().is_some(), "{month}");
+        store.clean(&LIMITS, NOW + month * 30 * DAY).unwrap();
+    }
+    let store = open(&dir);
+    assert_eq!((store.copied(), store.after()), (None, None));
+}
