@@ -8,7 +8,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use tether_camera::{source, DllGetClassObject, CLSID_TETHER_CAMERA};
-use tether_frames::{test_picture, Ask, Head, Size, HELLO, PIPE_PREFIX};
+use tether_frames::{test_picture, Ask, Head, Offer, Size, HELLO, PIPE_PREFIX};
 use windows::core::{IUnknown, Interface, Owned, Result, BOOL, GUID, HRESULT, HSTRING, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{
     LocalFree, ERROR_BROKEN_PIPE, ERROR_IO_PENDING, ERROR_PIPE_CONNECTED, HANDLE, HLOCAL, WAIT_OBJECT_0,
@@ -26,6 +26,10 @@ use windows::Win32::System::Threading::{CreateEventW, GetCurrentProcess, OpenPro
 use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 
 pub const P720: Size = Size::P720;
+/// What a Tether gives that says nothing of a rate, and one where 60 was chosen.
+pub const SMALL: Offer = Offer { most: P720, fast: false };
+pub const ALL: Offer = Offer { most: Size::P2160, fast: false };
+pub const FAST_ALL: Offer = Offer { most: Size::P2160, fast: true };
 /// More than any step here needs, also while other builds run.
 pub const LONG: Duration = Duration::from_secs(10);
 
@@ -219,8 +223,12 @@ pub fn start(source: &IMFMediaSource, format: u32) -> Result<()> {
 
 /// Started with one of the formats, and all it says about that taken away.
 pub fn open(pipe: &str, format: u32) -> Open {
+    open_of(ALL, pipe, format)
+}
+
+pub fn open_of(offer: Offer, pipe: &str, format: u32) -> Open {
     ready();
-    let source = source(pipe, &owner(), Size::P2160).unwrap();
+    let source = source(pipe, &owner(), offer).unwrap();
     start(&source, format).unwrap();
     assert_eq!(events(&source, 1), [MESourceStarted]);
     let new = event(&source, LONG).unwrap();

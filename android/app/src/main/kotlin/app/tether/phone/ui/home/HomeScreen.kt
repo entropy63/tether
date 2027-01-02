@@ -52,6 +52,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -478,7 +479,7 @@ private fun Power(ui: HomeUi, wide: Boolean, wake: () -> Unit, run: (Command) ->
                 Modifier
                     .weight(1f)
                     .then(if (solid) Modifier else Modifier.dashedBorder(colors.line, 12.dp)),
-                wake,
+                onClick = wake,
             )
         }
         onPc("Sleep", R.drawable.ic_sleep, Command.Sleep)
@@ -488,17 +489,41 @@ private fun Power(ui: HomeUi, wide: Boolean, wake: () -> Unit, run: (Command) ->
         onPc("Restart", R.drawable.ic_restart, Command.Restart)
         onPc("Lock", R.drawable.ic_lock, Command.Lock)
     }
+    /** A PC that is away, or too old for it, has nothing to press here. */
+    @Composable
+    fun RowScope.screens() {
+        val on = ui.black == true
+        PowerButton(
+            if (on) "Show screens" else "Black screens", if (on) R.drawable.ic_monitor else R.drawable.ic_monitor_off,
+            fill = if (on) colors.accent else colors.raise,
+            ink = if (on) colors.onAccent else colors.text,
+            enabled = ui.black != null,
+            Modifier.weight(1f).semantics {
+                when {
+                    on -> stateDescription = "The PC's screens are black"
+                    ui.enabled && ui.black == null -> stateDescription = "Needs a newer Tether on the PC"
+                }
+            },
+            low = !wide,
+        ) { run(Command.SetBlack(!on)) }
+    }
+    /** All as high as the one with the most lines. */
+    @Composable
+    fun Together(buttons: @Composable RowScope.() -> Unit) =
+        Row(Modifier.height(IntrinsicSize.Min), Arrangement.spacedBy(6.dp), content = buttons)
     Tile(modifier) {
         TileTitle("Power")
         if (wide) {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Together {
                 first()
                 rest()
+                screens()
             }
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { first() }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { rest() }
+                Together { first() }
+                Together { rest() }
+                Together { screens() }
             }
         }
     }
@@ -512,15 +537,29 @@ private fun PowerButton(
     ink: Color,
     enabled: Boolean,
     modifier: Modifier,
+    /** For a row of its own: the words beside the picture. */
+    low: Boolean = false,
     onClick: () -> Unit,
 ) {
+    val button = modifier
+        .fillMaxHeight()
+        .alpha(if (enabled) 1f else FADED)
+        .clip(RoundedCornerShape(12.dp))
+        .background(fill)
+        .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+    if (low) {
+        Row(
+            button.heightIn(min = 48.dp).padding(horizontal = 8.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+        ) {
+            Glyph(icon, 22.dp, ink)
+            TextUpTo { Label(label, inter(10.5f, 600), color = ink, lines = 2) }
+        }
+        return
+    }
     Column(
-        modifier
-            .alpha(if (enabled) 1f else FADED)
-            .clip(RoundedCornerShape(12.dp))
-            .background(fill)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .padding(top = 12.dp, bottom = 10.dp),
+        button.padding(top = 12.dp, bottom = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(5.dp),
     ) {

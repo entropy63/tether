@@ -9,8 +9,10 @@ use std::path::Path;
 use crate::rules::safe;
 
 /// Of the DLL alone: ordinary updates of Tether need no administrator. It goes up
-/// with every change of the DLL: one that is loaded cannot be written over.
-pub const VERSION: u32 = 1;
+/// with every change of the DLL: one that is loaded cannot be written over. 2 can give apps 60
+/// pictures a second. An older one that is in place goes on working: Tether asks it for nothing
+/// that it does not know, and only the person puts a new one in its place.
+pub const VERSION: u32 = 2;
 /// Below "Program Files".
 pub const FOLDER: &str = "Tether Camera";
 /// Where Windows looks for the camera part. The number is the DLL's class.
@@ -35,15 +37,16 @@ fn below(folder: &Path, name: &str) -> Option<String> {
 
 /// Arguments for `cmd.exe` that copy the DLL to its place, check the copy and only then
 /// register it, all in one go, so Windows asks only once. If anything fails, what was
-/// done is undone. `None` for a path `cmd` could read as something else, or a `sha256`
+/// done is undone: an older one that `was` registered before is so again. `None` for a path `cmd` could read as something else, or a `sha256`
 /// that is none.
-pub fn add_arguments(system: &Path, programs: &Path, dll: &Path, sha256: &str) -> Option<String> {
+pub fn add_arguments(system: &Path, programs: &Path, dll: &Path, sha256: &str, was: Option<u32>) -> Option<String> {
     if sha256.len() != 64 || !sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
     let source = quoted(dll)?;
     let folder = below(programs, FOLDER)?;
-    let target = below(programs, &format!(r"{FOLDER}\{}", file(VERSION)))?;
+    let place = |version| below(programs, &format!(r"{FOLDER}\{}", file(version)));
+    let target = place(VERSION)?;
     let (certutil, findstr, reg) =
         (below(system, "certutil.exe")?, below(system, "findstr.exe")?, below(system, "reg.exe")?);
 
@@ -57,10 +60,14 @@ pub fn add_arguments(system: &Path, programs: &Path, dll: &Path, sha256: &str) -
          && {reg} add \"{KEY}\\InprocServer32\" /ve /d {target} /f /reg:64 \
          && {reg} add \"{KEY}\\InprocServer32\" /v ThreadingModel /d Both /f /reg:64"
     );
-    let undo = format!("{reg} delete \"{KEY}\" /f /reg:64 & del /f /q {target} & rmdir {folder} & exit 1");
+    let undo = match was.filter(|was| *was < VERSION) {
+        Some(was) => format!("{reg} add \"{KEY}\\InprocServer32\" /ve /d {} /f /reg:64", place(was)?),
+        None => format!("{reg} delete \"{KEY}\" /f /reg:64"),
+    };
+    let undo = format!("{undo} & del /f /q {target} & rmdir {folder} & exit 1");
     let mut older = String::new();
     for version in (1..=VERSION).rev().skip(1) {
-        older += &format!(" & del /f /q {}", below(programs, &format!(r"{FOLDER}\{}", file(version)))?);
+        older += &format!(" & del /f /q {}", place(version)?);
     }
     // One that is still loaded stays until the next time; that is no failure.
     if !older.is_empty() {
@@ -98,7 +105,7 @@ mod tests {
     #[test]
     fn it_is_registered_only_after_the_copy_was_checked() {
         let dll = Path::new(r"C:\Users\A & B\t\c.dll");
-        let text = add_arguments(Path::new(SYSTEM), Path::new(PROGRAMS), dll, &"ab".repeat(32)).unwrap();
+        let text = add_arguments(Path::new(SYSTEM), Path::new(PROGRAMS), dll, &"ab".repeat(32), None).unwrap();
         let order = [
             "mkdir",
             "copy /y /b",
@@ -110,8 +117,28 @@ mod tests {
         let places: Vec<usize> = order.iter().map(|part| text.rfind(part).unwrap()).collect();
         assert!(places.is_sorted(), "{places:?}");
         // The hash is taken of the copy, where only administrators can write.
-        assert!(text.contains(r#"-hashfile "C:\Program Files\Tether Camera\tether-camera-1.dll" SHA256"#));
+        assert!(text.contains(r#"-hashfile "C:\Program Files\Tether Camera\tether-camera-2.dll" SHA256"#));
         assert!(text.contains("/reg:64"));
+        // An older one goes last, and only after all went well.
+        assert!(
+            text.ends_with(r#"& exit 1) & del /f /q "C:\Program Files\Tether Camera\tether-camera-1.dll" & exit 0""#)
+        );
+    }
+
+    /// An update that fails must not take the camera away that was there.
+    #[test]
+    fn a_failed_update_goes_back_to_the_older_one() {
+        let of = |was| {
+            let dll = Path::new("c.dll");
+            add_arguments(Path::new(SYSTEM), Path::new(PROGRAMS), dll, &"ab".repeat(32), was).unwrap()
+        };
+        let back = r#"|| ("C:\Windows\System32\reg.exe" add "HKLM\Software\Classes\CLSID\{A6443FA2-0E27-40CA-82F3-B7F3EFAA21A5}\InprocServer32" /ve /d "C:\Program Files\Tether Camera\tether-camera-1.dll" /f /reg:64 & del /f /q "C:\Program Files\Tether Camera\tether-camera-2.dll""#;
+        assert!(of(Some(1)).contains(back) && !of(Some(1)).contains("reg.exe\" delete"));
+        for was in [None, Some(VERSION)] {
+            assert!(of(was).contains(r#"|| ("C:\Windows\System32\reg.exe" delete "#));
+        }
+        // Some ways to start a program take no more than 2048 letters.
+        assert!(of(Some(1)).len() < 2_000, "{}", of(Some(1)).len());
     }
 
     #[test]
@@ -124,9 +151,13 @@ mod tests {
                 r#" & del /f /q "C:\Program Files\Tether Camera\tether-camera-1.dll""#,
                 r#" & (if exist "C:\Program Files\Tether Camera\tether-camera-1.dll" ("C:\Windows\System32\net.exe" stop FrameServerMonitor /y"#,
                 r#" & "C:\Windows\System32\net.exe" stop FrameServer /y & del /f /q "C:\Program Files\Tether Camera\tether-camera-1.dll"))"#,
+                r#" & del /f /q "C:\Program Files\Tether Camera\tether-camera-2.dll""#,
+                r#" & (if exist "C:\Program Files\Tether Camera\tether-camera-2.dll" ("C:\Windows\System32\net.exe" stop FrameServerMonitor /y"#,
+                r#" & "C:\Windows\System32\net.exe" stop FrameServer /y & del /f /q "C:\Program Files\Tether Camera\tether-camera-2.dll"))"#,
                 r#" & rmdir "C:\Program Files\Tether Camera" & if exist "C:\Program Files\Tether Camera" (exit 1) else (exit 0)""#,
             )
         );
+        assert!(text.len() < 2_000, "{}", text.len());
         for never in ["*", "%", "/s ", "rd ", "del /s"] {
             assert!(!text.trim_start_matches("/d /s /c").contains(never), "{never}");
         }
@@ -134,7 +165,8 @@ mod tests {
 
     #[test]
     fn odd_paths_and_hashes_are_refused() {
-        let add = |dll: &str, hash: &str| add_arguments(Path::new(SYSTEM), Path::new(PROGRAMS), Path::new(dll), hash);
+        let add =
+            |dll: &str, hash: &str| add_arguments(Path::new(SYSTEM), Path::new(PROGRAMS), Path::new(dll), hash, None);
         let good = "0".repeat(64);
         assert!(add("a.dll", &good).is_some());
         for bad in ["", "a\"b", "%TEMP%\\x", "a!b", "a\nb"] {

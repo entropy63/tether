@@ -16,7 +16,8 @@ use tether_control::camera::{CameraHooks, CameraRoom, Feed};
 use tether_control::downloads::DownloadTimes;
 use tether_frames::{Say, Size, Words};
 use tether_link::camera::{
-    CameraKept, CameraNo, CameraReady, CameraStream, Lens, LensId, LensKind, NoCamera, Packet, USE, VIEW, WANT_KEY,
+    CameraKept, CameraNo, CameraReady, CameraStream, Lens, LensId, LensKind, NoCamera, Packet, Rate, USE, VIEW,
+    WANT_KEY,
 };
 use tether_link::client;
 use tether_link::{Identity, Session};
@@ -55,6 +56,9 @@ impl Feed for App {
     fn show(&self, say: Option<Say>) {
         let _ = self.0.lock().unwrap().send(Got::Show(say.map(|say| say.words)));
     }
+    fn lines(&self) -> u16 {
+        1080
+    }
 }
 
 fn app() -> (Arc<App>, Receiver<Got>) {
@@ -91,6 +95,7 @@ fn ready(seen: u64) -> CameraReady {
         most: 800,
         moves: true,
         sizes: vec![360, 720, 1080],
+        rates: [15, 24, 30, 60].map(|fps| Rate { fps, most: 720 }).into(),
     };
     let lenses = vec![lens("1", true, LensKind::Front, 100), lens("0", false, LensKind::Main, 100)];
     CameraReady { on: true, seen, tablet: false, lenses }
@@ -144,6 +149,18 @@ fn from_the_app_to_the_phone_and_back() {
 
     // What the person does on the PC.
     let id_of = |text: &str| LensId::new(text).unwrap();
+    assert_eq!((stream.info().fps, stream.info().steady, pc.room.rate()), (30, true, 30));
+    for (rate, sent) in [(15, (15, true)), (0, (30, false)), (24, (24, true))] {
+        pc.room.use_rate(phone, rate);
+        says(&mut stream, USE);
+        assert_eq!(((stream.info().fps, stream.info().steady), pc.room.rate()), (sent, sent.0));
+    }
+    // 60: smaller pictures are chosen, but this app takes only 30.
+    pc.room.use_height(phone, 1080);
+    pc.room.use_rate(phone, 60);
+    says(&mut stream, USE);
+    assert_eq!((pc.room.rate(), pc.room.quality(), stream.info().height, stream.info().fps), (60, 720, 720, 30));
+    wait_until(|| pc.heard.kept.lock().unwrap().last().is_some_and(|k| k.devices[0].rates.len() == 1));
     pc.room.use_side(phone, false);
     says(&mut stream, USE);
     assert_eq!(stream.info().lens, id_of("0"));
@@ -185,6 +202,28 @@ fn from_the_app_to_the_phone_and_back() {
     }
     assert!(start.elapsed() > Duration::from_secs(2), "one that comes back soon finds the camera on");
     assert_eq!(called(&mut waits, call), 0);
+}
+
+#[test]
+fn the_rate_is_that_of_the_pictures_that_come() {
+    let pc = pc();
+    let mut waits = pc.rig.connect();
+    let waiting = std::thread::spawn(move || (called(&mut waits, 0), waits));
+    wait_until(|| pc.room.page(pc.rig.store.lock().unwrap().phones(), true).chosen.is_some());
+    let (feed, _sees) = app();
+    let id = pc.room.open(Size::P720, feed);
+    let (call, _waits) = waiting.join().unwrap();
+    assert_eq!(pc.room.coming(), None);
+    let mut stream = pc.rig.connect().camera(call).unwrap().unwrap();
+    let start = Instant::now();
+    for i in 0..30 {
+        stream.swap(&picture(i == 0, 3000)).unwrap();
+        std::thread::sleep((Duration::from_millis(50) * (i + 1)).saturating_sub(start.elapsed()));
+    }
+    let (rate, lines) = pc.room.coming().expect("it is live");
+    assert!((17..=22).contains(&rate) && lines == 1080, "{rate} {lines}");
+    pc.room.close(id);
+    assert_eq!(pc.room.coming(), None);
 }
 
 #[test]

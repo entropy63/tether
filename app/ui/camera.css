@@ -11,6 +11,12 @@
   .cam-pick .bt:has(:checked:focus-visible){outline:6px double Highlight;outline-offset:-2px}
 }
 
+/* What 60 needs first, and the button for it. */
+.cam-old{display:flex;gap:12px;align-items:center}
+.cam-old small{flex:1;min-width:0;margin:0}
+.cam-old .bt{flex:none}
+.cam-old .bt[aria-disabled="true"]{opacity:.42}
+
 /* Settings */
 #cam .cam-pick{gap:6px}
 #cam .cam-pick .bt{padding:8px 11px}
@@ -18,6 +24,7 @@
 #cam .cam-lens .bar{margin:0 1px}
 #cam .cam-quality{flex-wrap:wrap;row-gap:10px}
 #cam .cam-quality>span,#cam .cam-quality>.say{flex:1 1 100%;margin:0}
+#cam .cam-quality>.cam-old{flex:1 1 100%}
 #cam .set>.fr,#cam-devices .fr{min-width:0}
 #cam .fr>span,#cam .fr>label{min-width:0;overflow-wrap:anywhere}
 #cam .fr small{text-wrap:pretty}
@@ -69,6 +76,9 @@
 .cam-caps .key{padding:1px 4px;font-size:11px;background:#1d2547;border-color:#4a568c;color:#fff}
 .cam-words.faded{opacity:0;transition:opacity .4s}
 @media (prefers-reduced-motion:reduce){.cam-words.faded{transition:none}}
+/* Above left, where nothing else ever is: the button is on the right, the words and the map are below. */
+.cam-coming{position:absolute;left:9px;top:9px;display:flex;gap:7px;padding:4px 9px;border-radius:12px;background:#0e1428e0;font-size:12px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap;pointer-events:none}
+.cam-coming>span:empty{display:none}
 .cam-map{position:absolute;right:9px;bottom:9px;width:58px;height:33px;stroke:#fff;stroke-width:6;fill:#0e1428b8;pointer-events:none}
 .cam-map.upright{width:26px;height:44px}
 .cam-map .now{fill:#fff;stroke:none}
@@ -84,6 +94,9 @@
 .cam-choices p{font-size:12px;font-weight:650;color:var(--mu)}
 .cam-choices small{display:block;margin-top:8px;font-size:12px;line-height:1.35;color:var(--tx)}
 .cam-choices small:empty{display:none}
+.cam-choices .cam-old{margin-top:8px}
+.cam-choices .cam-old small{margin:0}
+.cam-choices .cam-old .bt{min-height:32px;padding:6px 11px;font-size:12px}
 /* One row over the whole width; with larger text they go on below. */
 .cam-row{display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin-top:6px}
 .cam-row .bar{height:20px;margin:0 3px}
@@ -100,4 +113,9 @@
   .cam-picture.can .cam-words{max-width:calc(100% - 18px)}
   .cam-words{z-index:1;padding:5px 9px;background:#0e1428}
   .cam-words.keys{max-width:calc(100% - 18px)}
+  #cv-lines{display:none}
+}
+/* No room beside the button: where the map would be, there once the words have gone. */
+@container (max-width:170px){
+  .cam-coming{left:auto;top:auto;right:9px;bottom:9px}
 }

@@ -88,6 +88,11 @@ pub enum Command {
     SetMicMuted {
         muted: bool,
     },
+    /// Every monitor shows only black, or what it shows again; the PC goes on either way. Only to
+    /// a PC whose [`State::black`] is there.
+    SetBlack {
+        on: bool,
+    },
     /// Open one app of the PC's Start menu. `id` must be one the PC listed
     /// ([`Request::Apps`]). Only to a PC whose [`State::apps`] is true.
     OpenApp {
@@ -817,6 +822,14 @@ pub struct State {
     /// has told of its lenses.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub camera_front: Option<bool>,
+    /// The PC takes and gives files on a connection of their own ([`Request::Files`]). `false`
+    /// from an older PC: files then go piece by piece in [`Request::Sync`].
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub files: bool,
+    /// Whether the PC's monitors are black now ([`Command::SetBlack`]): `None` when the PC cannot
+    /// do that, as an older one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub black: Option<bool>,
 }
 
 /// How to wake the PC: read by the PC itself and stored on the phone.
@@ -1005,6 +1018,11 @@ pub enum Request {
         #[serde(default)]
         ask: PadAsk,
     },
+    /// Files: from the phone with `up`, else to it. The connection that asks carries only them
+    /// from then on (see [`crate::files`]). Only to a PC whose [`State::files`] is true.
+    Files {
+        up: bool,
+    },
     /// Mouse and keyboard.
     Input {
         events: Vec<InputEvent>,
@@ -1142,6 +1160,7 @@ impl std::fmt::Debug for Request {
             Request::Input { .. } => f.write_str("Input"),
             Request::Screen { .. } => f.write_str("Screen"),
             Request::Pad { .. } => f.write_str("Pad"),
+            Request::Files { .. } => f.write_str("Files"),
             Request::Stats => f.write_str("Stats"),
             Request::Wait { .. } => f.write_str("Wait"),
             Request::Camera { .. } => f.write_str("Camera"),
@@ -1221,6 +1240,8 @@ pub enum Response {
     },
     /// In answer to [`Request::CameraNo`].
     Noted,
+    /// The files may come, or be asked for.
+    Files,
     Media {
         actions: Vec<MediaAction>,
     },
@@ -1287,6 +1308,7 @@ impl std::fmt::Debug for Response {
             Response::Camera { .. } => f.write_str("Camera"),
             Response::NoCamera { why } => write!(f, "NoCamera {why:?}"),
             Response::Noted => f.write_str("Noted"),
+            Response::Files => f.write_str("Files"),
             Response::Media { actions } => write!(f, "Media {actions:?}"),
             Response::Mixer { .. } => f.write_str("Mixer"),
             Response::Song { .. } => f.write_str("Song"),

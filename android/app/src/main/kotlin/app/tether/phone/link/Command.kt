@@ -106,6 +106,13 @@ sealed class Command(private val name: String) {
         }
     }
 
+    /** Every monitor shows only black, or what is on it again. Only for a PC that tells of it ([PcState.black]). */
+    data class SetBlack(val on: Boolean) : Command("set_black") {
+        override fun JsonObjectBuilder.arguments() {
+            put("on", on)
+        }
+    }
+
     /** An app of the PC's Start menu; `id` is one the PC listed. Only while [PcState.apps]. */
     data class OpenApp(val id: String) : Command("open_app") {
         override fun JsonObjectBuilder.arguments() {

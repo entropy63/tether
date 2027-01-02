@@ -28,6 +28,7 @@ use tether_control::{
 };
 use tether_core::StatusKind;
 use tether_link::screen::{ScreenAsk, ScreenNo, ScreenSizes, ScreenSource};
+use tether_link::server::FileWork;
 use tether_link::song::{Picture, Song};
 use tether_link::types::{MediaAction, PadNo, PhoneMedia, TvLights, TvNote, TvScreen, TvSound};
 use tether_link::{
@@ -126,6 +127,14 @@ impl Hooks for AppHooks {
 
     fn sync(&self, phone: Fingerprint, body: Value) -> Option<Value> {
         crate::sync::handle(&self.0, phone, body)
+    }
+
+    fn has_files(&self) -> bool {
+        true
+    }
+
+    fn files(&self, phone: Fingerprint, up: bool) -> Option<FileWork> {
+        crate::sync::files(&self.0, phone, up)
     }
 
     fn pad_refused(&self, _why: PadNo) {

@@ -9,7 +9,7 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock, TryLockError, Weak};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
-use tether_frames::Size;
+use tether_frames::{Ask, Offer, Size, FAST};
 use tether_link::camera::CameraKept;
 use tether_link::PairedPhone;
 
@@ -18,6 +18,7 @@ use super::{lock, CameraHooks, CameraRoom, Feed, Page};
 const MISSING: &str = "The camera part is missing. Turn the switch off and on again.";
 const NOT_ALLOWED: &str = "Windows did not get permission, so nothing was changed.";
 const NOT_ADDED: &str = "The camera part could not be put in place.";
+const NOT_UPDATED: &str = "The camera part could not be updated. The camera goes on as before.";
 const NOT_REMOVED: &str = "The camera part could not be removed.";
 const ONE_FILE: &str = "The camera is gone. One unused file stays until the apps that used the camera are closed.";
 const IN_USE: &str = "An app still uses the camera. Close it first.";
@@ -32,20 +33,30 @@ pub enum SetupNo {
     Failed,
 }
 
+/// The camera part that is in place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Part {
+    None,
+    /// One from an older Tether. It goes on working, with 30 pictures a second.
+    Old,
+    Now,
+}
+
 /// Windows and the app around it.
 pub trait Place: Send + Sync + Sized + 'static {
     /// The camera, as the PC's apps see it. Dropping it takes it away.
     type Camera: Send;
 
-    /// The camera part is in place. Quick.
-    fn installed(&self) -> bool;
-    /// These two wait for the person, and need their yes before.
+    /// Quick.
+    fn part(&self) -> Part;
+    /// These two wait for the person, and need their yes before. `add` puts the newest one in
+    /// place; if it fails, an older one is there as before.
     fn add(&self) -> Result<(), SetupNo>;
     /// `true`: a file stays that is still in use.
     fn remove(&self) -> Result<bool, SetupNo>;
-    /// Slow. Apps are offered sizes up to `most`. Each that opens the camera goes to
-    /// [`Host::used`]. The error is a sentence for the person.
-    fn make(&self, most: Size, host: &Arc<Host<Self>>) -> Result<Self::Camera, String>;
+    /// Slow. Apps are offered what `offer` says; `fast` only with a part that knows it. Each that
+    /// opens the camera goes to [`Host::used`]. The error is a sentence for the person.
+    fn make(&self, offer: Offer, host: &Arc<Host<Self>>) -> Result<Self::Camera, String>;
     /// A graphics card decodes the largest video. Slow.
     fn card(&self) -> bool;
     /// The switch, to be there again the next time. The error is a sentence for the person.
@@ -70,6 +81,8 @@ pub struct View {
     problem: Option<String>,
     note: Option<&'static str>,
     reopen: bool,
+    /// 60 pictures a second are chosen, and the camera part is one that cannot.
+    update: bool,
     #[serde(flatten)]
     pub page: Page,
 }
@@ -120,8 +133,8 @@ struct State {
     busy: Option<&'static str>,
     problem: Option<String>,
     note: Option<&'static str>,
-    /// The camera is there, and offers sizes up to this one.
-    made: Option<Size>,
+    /// The camera is there, and offers this.
+    made: Option<Offer>,
     /// Its thread is there.
     runs: bool,
     /// Counts what the thread has to look at.
@@ -178,13 +191,14 @@ impl<P: Place> Host<P> {
     /// The switch as it was the last time.
     pub fn start(self: &Arc<Self>, on: bool) {
         lock(&self.state).on = on;
-        self.room.allow(on && self.place.installed());
+        self.room.allow(on && self.place.part() != Part::None);
         self.news();
         self.run();
     }
 
     pub fn view(&self, paired: &[PairedPhone]) -> View {
-        let installed = self.place.installed();
+        let part = self.place.part();
+        let installed = part != Part::None;
         let quality = self.room.quality();
         let mut state = lock(&self.state);
         let card = state.card.unwrap_or(false);
@@ -199,15 +213,18 @@ impl<P: Place> Host<P> {
         let problem = if missing { Some(MISSING.into()) } else { state.problem.clone().filter(|_| on) };
         drop(state);
         let page = self.room.page(paired, card);
-        let reopen = page.using && made.is_some_and(|made| Size::most(quality, card) > made);
-        View { possible: true, on, installed, busy, problem, note, reopen, page }
+        let fast = self.room.rate() >= FAST as u8;
+        let more = |made: Offer| Size::most(quality, card) > made.most || (fast && part == Part::Now && !made.fast);
+        let reopen = page.using && made.is_some_and(more);
+        let update = on && fast && part == Part::Old;
+        View { possible: true, on, installed, busy, problem, note, reopen, update, page }
     }
 
     /// The switch. `install`: the person has read what will happen and said yes.
     pub fn switch(self: &Arc<Self>, on: bool, install: bool) -> Result<(), String> {
         let _one = self.one()?;
         lock(&self.state).note = None;
-        if on && !self.place.installed() {
+        if on && self.place.part() == Part::None {
             if !install {
                 return Err(ASK_FIRST.into());
             }
@@ -217,6 +234,21 @@ impl<P: Place> Host<P> {
             })?;
         }
         self.turn(on)
+    }
+
+    /// This Tether's camera part in the place of an older one. The person pressed for it: nothing
+    /// else ever leads to Windows' question. An app that has the camera open keeps it.
+    pub fn update(&self) -> Result<(), String> {
+        let _one = self.one()?;
+        lock(&self.state).note = None;
+        if self.place.part() == Part::Old {
+            self.while_busy("installing", || self.place.add()).map_err(|no| match no {
+                SetupNo::Refused => NOT_ALLOWED,
+                SetupNo::Failed => NOT_UPDATED,
+            })?;
+            self.news();
+        }
+        Ok(())
     }
 
     fn turn(self: &Arc<Self>, on: bool) -> Result<(), String> {
@@ -285,11 +317,16 @@ impl<P: Place> Host<P> {
 
     /// An app has opened the camera. `start`: its second process. Given up if too many fell over
     /// just now; the camera part has words of its own, and asks again.
-    pub fn used<F: Feed + 'static>(self: &Arc<Self>, size: Size, start: impl FnOnce(Asks, Ended) -> io::Result<F>) {
+    pub fn used<F: Feed + 'static>(
+        self: &Arc<Self>,
+        takes: impl Into<Ask>,
+        start: impl FnOnce(Asks, Ended) -> io::Result<F>,
+    ) {
         if lock(&self.state).rest_until.is_some_and(|until| Instant::now() < until) {
             return;
         }
-        log::info!("camera: an app asks, {}x{}", size.width(), size.height());
+        let takes = takes.into();
+        log::info!("camera: an app asks, {}x{}, {} a second", takes.size.width(), takes.size.height(), takes.fps);
         let app = Arc::new(Mutex::new(App::Comes));
         let (room, goes) = (self.room.clone(), (self.clone(), app.clone()));
         let ended = move |well: bool, lived: Duration| {
@@ -303,7 +340,7 @@ impl<P: Place> Host<P> {
         // So that one that ends at once waits here for its number.
         let mut now = lock(&app);
         match start(Box::new(move || room.want_key()), Box::new(ended)) {
-            Ok(feed) => *now = App::Is(self.room.open(size, Arc::new(feed))),
+            Ok(feed) => *now = App::Is(self.room.open(takes, Arc::new(feed))),
             Err(e) => {
                 drop(now);
                 log::warn!("camera: no second process, {}", e.kind());
@@ -348,7 +385,7 @@ impl<P: Place> Host<P> {
     fn work(self: Arc<Self>) {
         let mut camera: Option<P::Camera> = None;
         // Since when nothing has changed that would need another camera.
-        let mut calm: Option<(Option<Size>, Instant)> = None;
+        let mut calm: Option<(Option<Offer>, Instant)> = None;
         loop {
             let (news, on, ending, made) = {
                 let state = lock(&self.state);
@@ -356,7 +393,8 @@ impl<P: Place> Host<P> {
             };
             self.ask_card(on);
             let using = self.room.using() && !ending;
-            let wish = (on && self.place.installed()).then(|| self.most());
+            let part = self.place.part();
+            let wish = (on && part != Part::None).then(|| self.offer(part));
             let now = Instant::now();
             let due = if wish == made {
                 calm = None;
@@ -385,8 +423,8 @@ impl<P: Place> Host<P> {
                 drop(camera.take());
                 lock(&self.state).made = None;
                 calm = None;
-                if let Some(most) = wish {
-                    camera = self.make(most);
+                if let Some(offer) = wish {
+                    camera = self.make(offer);
                 }
                 continue;
             }
@@ -407,14 +445,15 @@ impl<P: Place> Host<P> {
         }
     }
 
-    fn make(self: &Arc<Self>, most: Size) -> Option<P::Camera> {
+    fn make(self: &Arc<Self>, offer: Offer) -> Option<P::Camera> {
         let begun = Instant::now();
-        let made = self.place.make(most, self);
+        let made = self.place.make(offer, self);
         let mut state = lock(&self.state);
         let camera = match made {
             Ok(camera) => {
-                log::info!("camera: made, up to {} lines, in {} ms", most.height(), begun.elapsed().as_millis());
-                (state.made, state.problem, state.tried, state.tries) = (Some(most), None, None, 0);
+                let (lines, rate) = (offer.most.height(), if offer.fast { " and 60 a second" } else { "" });
+                log::info!("camera: made, up to {lines} lines{rate}, in {} ms", begun.elapsed().as_millis());
+                (state.made, state.problem, state.tried, state.tries) = (Some(offer), None, None, 0);
                 Some(camera)
             }
             Err(why) => {
@@ -429,8 +468,10 @@ impl<P: Place> Host<P> {
         camera
     }
 
-    fn most(&self) -> Size {
-        Size::most(self.room.quality(), lock(&self.state).card.unwrap_or(false))
+    /// An older part is asked for nothing that it does not know.
+    fn offer(&self, part: Part) -> Offer {
+        let most = Size::most(self.room.quality(), lock(&self.state).card.unwrap_or(false));
+        Offer { most, fast: part == Part::Now && self.room.rate() >= FAST as u8 }
     }
 
     /// Once, and only if a device has a lens that would need the card.
@@ -455,7 +496,7 @@ mod tests {
     use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
 
     use tether_frames::Say;
-    use tether_link::camera::{CameraPhones, CameraReady, CameraSink, Lens, LensId, LensKind, Packet};
+    use tether_link::camera::{CameraPhones, CameraReady, CameraSink, Lens, LensId, LensKind, Packet, Rate};
     use tether_link::Fingerprint;
 
     use super::*;
@@ -465,6 +506,12 @@ mod tests {
     #[derive(Default)]
     struct Pc {
         installed: AtomicBool,
+        /// What is installed is of an older Tether.
+        old: AtomicBool,
+        /// Putting one in place does not work.
+        breaks: AtomicBool,
+        /// How often Windows would have asked.
+        questions: AtomicU32,
         refuses: AtomicBool,
         stays: AtomicBool,
         /// Windows lets no app use the camera.
@@ -476,8 +523,10 @@ mod tests {
         kept: AtomicU32,
         cards: AtomicU32,
         tries: AtomicU32,
-        /// Every camera that was made, by its most lines, and how many are there.
+        /// Every camera that was made, by its most lines and the most pictures a second, and how
+        /// many are there.
         made: Mutex<Vec<i32>>,
+        rates: Mutex<Vec<bool>>,
         there: Arc<AtomicU32>,
     }
 
@@ -492,17 +541,26 @@ mod tests {
     impl Place for Arc<Pc> {
         type Camera = Camera;
 
-        fn installed(&self) -> bool {
-            self.installed.load(SeqCst)
+        fn part(&self) -> Part {
+            match (self.installed.load(SeqCst), self.old.load(SeqCst)) {
+                (false, _) => Part::None,
+                (true, true) => Part::Old,
+                (true, false) => Part::Now,
+            }
         }
 
         fn add(&self) -> Result<(), SetupNo> {
+            self.questions.fetch_add(1, SeqCst);
             if let Some(meanwhile) = lock(&self.asks).take() {
                 meanwhile();
             }
             if self.refuses.load(SeqCst) {
                 return Err(SetupNo::Refused);
             }
+            if self.breaks.load(SeqCst) {
+                return Err(SetupNo::Failed);
+            }
+            self.old.store(false, SeqCst);
             self.installed.store(true, SeqCst);
             Ok(())
         }
@@ -513,13 +571,15 @@ mod tests {
             Ok(self.stays.load(SeqCst))
         }
 
-        fn make(&self, most: Size, _host: &Arc<Host<Self>>) -> Result<Camera, String> {
+        fn make(&self, offer: Offer, _host: &Arc<Host<Self>>) -> Result<Camera, String> {
             self.tries.fetch_add(1, SeqCst);
             if self.forbids.load(SeqCst) {
                 return Err("No.".into());
             }
             assert_eq!(self.there.fetch_add(1, SeqCst), 0, "never two");
-            lock(&self.made).push(most.height() as i32);
+            assert!(!offer.fast || self.part() == Part::Now, "an older part does not know it");
+            lock(&self.rates).push(offer.fast);
+            lock(&self.made).push(offer.most.height() as i32);
             Ok(Camera(self.there.clone()))
         }
 
@@ -559,7 +619,7 @@ mod tests {
         rest: Duration::from_millis(150),
     };
 
-    fn kept(sizes: &[u16]) -> CameraKept {
+    fn kept(sizes: &[u16], rates: Vec<Rate>) -> CameraKept {
         let mut phones = CameraPhones::new(CameraKept::default());
         let lens = Lens {
             id: LensId::new("0").unwrap(),
@@ -570,6 +630,7 @@ mod tests {
             most: 800,
             moves: true,
             sizes: sizes.into(),
+            rates,
         };
         let ready = CameraReady { on: true, seen: 0, tablet: false, lenses: vec![lens] };
         phones.comes(PHONE, Some(&ready));
@@ -577,9 +638,18 @@ mod tests {
     }
 
     fn host(installed: bool, sizes: &[u16]) -> (Arc<Pc>, Arc<Host<Arc<Pc>>>) {
+        host_of(installed, kept(sizes, Vec::new()))
+    }
+
+    /// The lens gives 60 as well.
+    fn fast_host(installed: bool, sizes: &[u16]) -> (Arc<Pc>, Arc<Host<Arc<Pc>>>) {
+        host_of(installed, kept(sizes, [(30, 2160), (60, 1080)].map(|(fps, most)| Rate { fps, most }).into()))
+    }
+
+    fn host_of(installed: bool, kept: CameraKept) -> (Arc<Pc>, Arc<Host<Arc<Pc>>>) {
         let pc = Arc::new(Pc::default());
         pc.installed.store(installed, SeqCst);
-        let host = Host::new(kept(sizes), pc.clone(), QUICK).unwrap();
+        let host = Host::new(kept, pc.clone(), QUICK).unwrap();
         (pc, host)
     }
 
@@ -654,6 +724,86 @@ mod tests {
         assert_eq!(host.remove(), Ok(()));
         let view = host.view(&[]);
         assert_eq!((view.installed, view.note), (false, Some(ONE_FILE)));
+    }
+
+    fn choose_rate(host: &Arc<Host<Arc<Pc>>>, rate: u8) {
+        host.room.use_rate(PHONE, rate);
+    }
+
+    fn rates(pc: &Pc) -> Vec<bool> {
+        lock(&pc.rates).clone()
+    }
+
+    /// Made anew as for a higher quality: not under an app, and not while the person still chooses.
+    #[test]
+    fn sixty_is_offered_while_it_is_chosen() {
+        let (pc, host) = fast_host(true, &[720]);
+        host.start(true);
+        until(|| rates(&pc) == [false]);
+        let ended = use_it(&host);
+        choose_rate(&host, 60);
+        assert!(host.view(&[]).reopen && !host.view(&[]).update);
+        std::thread::sleep(Duration::from_millis(80));
+        assert_eq!(rates(&pc), [false]);
+        ended(true, Duration::from_secs(9));
+        until(|| rates(&pc) == [false, true]);
+        assert!(!host.view(&[]).reopen);
+        choose_rate(&host, 30);
+        until(|| rates(&pc) == [false, true, false]);
+        assert_eq!(pc.questions.load(SeqCst), 0);
+    }
+
+    /// With the part of 0.19.0 all goes on at 30, and only a press leads to Windows' question.
+    #[test]
+    fn an_older_part_goes_on_until_the_person_updates_it() {
+        let (pc, host) = fast_host(true, &[720, 1080]);
+        pc.old.store(true, SeqCst);
+        host.start(true);
+        until(|| rates(&pc) == [false]);
+        assert!(!host.view(&[]).update, "nothing of 60 was chosen");
+        choose_rate(&host, 60);
+        host.switch(false, false).unwrap();
+        assert!(!host.view(&[]).update, "nothing to be said while it is off");
+        until(|| pc.there.load(SeqCst) == 0);
+        host.switch(true, false).unwrap();
+        until(|| rates(&pc) == [false, false]);
+        host.room.use_height(PHONE, 1080);
+        until(|| made(&pc) == [720, 720, 1080]);
+        let view = host.view(&[]);
+        assert!(view.update && view.installed && view.problem.is_none() && !view.reopen);
+        assert_eq!((rates(&pc), pc.questions.load(SeqCst)), (vec![false; 3], 0));
+
+        // Said no, and then it does not work: both change nothing.
+        pc.refuses.store(true, SeqCst);
+        assert_eq!(host.update(), Err(NOT_ALLOWED.into()));
+        pc.refuses.store(false, SeqCst);
+        pc.breaks.store(true, SeqCst);
+        assert_eq!(host.update(), Err(NOT_UPDATED.into()));
+        pc.breaks.store(false, SeqCst);
+        assert!(host.view(&[]).update && host.view(&[]).busy.is_none() && pc.there.load(SeqCst) == 1);
+
+        // Yes, while an app has the camera: it keeps it, and the next time there is 60.
+        let ended = use_it(&host);
+        assert_eq!(host.update(), Ok(()));
+        let view = host.view(&[]);
+        assert!(!view.update && view.reopen);
+        std::thread::sleep(Duration::from_millis(80));
+        assert_eq!(rates(&pc), [false; 3]);
+        ended(true, Duration::from_secs(9));
+        until(|| rates(&pc) == [false, false, false, true]);
+        // Once.
+        assert_eq!((host.update(), pc.questions.load(SeqCst)), (Ok(()), 3));
+    }
+
+    /// A PC that never had a part gets the newest one with the one question it has anyway.
+    #[test]
+    fn a_new_pc_is_asked_once() {
+        let (pc, host) = fast_host(false, &[720]);
+        choose_rate(&host, 60);
+        host.switch(true, true).unwrap();
+        until(|| rates(&pc) == [true]);
+        assert!(!host.view(&[]).update);
+        assert_eq!(pc.questions.load(SeqCst), 1);
     }
 
     /// Microsoft's page wants all settings before the camera starts, so it is made anew.
@@ -784,7 +934,10 @@ mod tests {
         let lens = |id: &str, front, kind, zoom, sizes: &[u16]| {
             let (least, most) = if kind == LensKind::Auto { (60, 3000) } else { (100, 800) };
             let moves = kind != LensKind::Auto;
-            Lens { id: LensId::new(id).unwrap(), front, kind, zoom, least, most, moves, sizes: sizes.into() }
+            let mut rates: Vec<_> = [15, 24, 30].map(|fps| Rate { fps, most: 2160 }).into();
+            // No device of the owner's can do it, but one may.
+            rates.extend((kind == LensKind::Main).then_some(Rate { fps: 60, most: 1080 }));
+            Lens { id: LensId::new(id).unwrap(), front, kind, zoom, least, most, moves, sizes: sizes.into(), rates }
         };
         let phone = CameraReady {
             on: true,
@@ -798,7 +951,9 @@ mod tests {
                 lens("1", true, LensKind::Front, 100, &[360, 540, 720, 1080]),
             ],
         };
-        let middle_only = Lens { moves: false, most: 400, ..lens("0", false, LensKind::Main, 100, &[360, 540, 720]) };
+        let mut middle_only = lens("0", false, LensKind::Main, 100, &[360, 540, 720]);
+        (middle_only.moves, middle_only.most) = (false, 400);
+        middle_only.rates.retain(|rate| [15, 30].contains(&rate.fps));
         let tablet = CameraReady { on: true, seen: 0, tablet: true, lenses: vec![middle_only] };
         let off = |ready: &CameraReady| CameraReady { on: false, ..ready.clone() };
         let said = Arc::new(Mutex::new(Vec::new()));
@@ -853,6 +1008,11 @@ mod tests {
         host.room.use_height(PHONE, 2160);
         until(|| host.view(&two).reopen && lock(&host.state).card == Some(true));
         live(&mut *line, "a higher quality during a call");
+        host.room.use_rate(PHONE, 60);
+        live(&mut *line, "60 pictures a second");
+        assert_eq!((host.room.rate(), host.room.quality()), (60, 1080));
+        host.room.use_height(PHONE, 2160);
+        host.room.use_rate(PHONE, 0);
         drop(line);
         until(|| host.view(&two).page.sees.is_some());
         say("the Wi-Fi dropped", host.view(&two));
@@ -905,7 +1065,7 @@ mod tests {
         let mut names: Vec<_> = json.as_object().unwrap().keys().map(String::as_str).collect();
         names.sort_unstable();
         let all = ["busy", "chosen", "controls", "devices", "installed", "note", "on", "possible", "problem"];
-        assert_eq!(names, [&all[..], &["reopen", "sees", "using"]].concat());
+        assert_eq!(names, [&all[..], &["reopen", "sees", "update", "using"]].concat());
         assert_eq!(serde_json::to_value(View::default()).unwrap()["possible"], false);
     }
 }

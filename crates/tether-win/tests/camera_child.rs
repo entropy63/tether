@@ -17,6 +17,8 @@ use tether_frames::{test_picture, Ask, Say, Size, Words, FPS};
 use tether_win::camera::{probe_card, serve_camera, Child, Listener, Used, Who};
 
 const ROLE: &str = "TETHER_TEST_CAMERA_CHILD";
+/// A file for its processor time in microseconds, ten times a second.
+const SPENT: &str = "TETHER_TEST_CAMERA_SPENT";
 const LONG: Duration = Duration::from_secs(8);
 
 /// This test program once more, as the second process.
@@ -30,6 +32,12 @@ fn child_command() -> Command {
 #[test]
 fn the_second_process() {
     if std::env::var_os(ROLE).is_some() {
+        if let Some(file) = std::env::var_os(SPENT) {
+            std::thread::spawn(move || loop {
+                let _ = std::fs::write(&file, spent().as_micros().to_string());
+                std::thread::sleep(Duration::from_millis(100));
+            });
+        }
         std::process::exit(serve_camera());
     }
 }
@@ -53,11 +61,15 @@ fn used(size: Size) -> (Listener, File, Used) {
 }
 
 fn rig(size: Size) -> Rig {
+    rig_of(size, child_command())
+}
+
+fn rig_of(size: Size, command: Command) -> Rig {
     let (listener, pipe, used) = used(size);
     let asked = Arc::new(AtomicU32::new(0));
     let (count, (end, ended)) = (asked.clone(), channel());
     let child = Child::start(
-        child_command(),
+        command,
         used,
         Box::new(move || {
             count.fetch_add(1, Ordering::SeqCst);
@@ -183,6 +195,7 @@ fn a_new_size_in_the_video_keeps_the_apps_size() {
         if apart(&first, &last, app) >= 6.0 {
             rig.until(&last, app, 6.0);
         }
+        assert_eq!(usize::from(rig.child.lines()), size.height());
     }
     assert_eq!(rig.asked.load(Ordering::SeqCst), 0);
 }
@@ -265,8 +278,9 @@ fn only_black_is_said() {
     let black: Vec<u8> = std::iter::repeat_n(16, size.width() * size.height())
         .chain(std::iter::repeat_n(128, size.nv12() / 3))
         .collect();
-    // Few pictures, far apart.
-    for (i, data) in clip(size, 2_000_000, (0..8).map(|_| black.clone())).iter().enumerate() {
+    // Few pictures, far apart. It is said after two seconds of black, counted from the first one that came out,
+    // and a decoder may take half a second to begin.
+    for (i, data) in clip(size, 2_000_000, (0..11).map(|_| black.clone())).iter().enumerate() {
         rig.child.picture(i == 0, data);
         std::thread::sleep(Duration::from_millis(300));
     }
@@ -355,14 +369,140 @@ fn the_popup_sees_what_the_app_gets() {
     rig.child.show(Some(Say { words: Words::Reconnecting, tablet: false }));
     let (second, other) = rig.child.preview(first).expect("it is not told");
     assert!(second != first && other != jpeg);
-    // And not more than ten a second, however often one asks.
+    // What comes between two questions is made all the same, and the next one gets the newest of it at once.
+    let say = |words| rig.child.show(Some(Say { words, tablet: false }));
+    for words in [Words::Starting, Words::Off, Words::Reconnecting] {
+        say(words);
+        std::thread::sleep(Duration::from_millis(100));
+    }
     let begun = Instant::now();
-    (0..3).for_each(|_| assert!(rig.child.preview(0).is_some()));
-    assert!(begun.elapsed() >= Duration::from_millis(280), "{:?}", begun.elapsed());
-    // Nobody asks: nothing is made.
+    let (third, newest) = rig.child.preview(second).expect("it waits to be asked");
+    assert!(begun.elapsed() < Duration::from_millis(50), "{:?}", begun.elapsed());
+    assert_eq!((third, newest == other), (second + 3, true));
+    // Nobody asks: a second later nothing is made any more.
+    std::thread::sleep(Duration::from_millis(1100));
+    for words in [Words::Starting, Words::Off, Words::Starting] {
+        say(words);
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let (last, seen) = rig.child.preview(0).expect("no preview");
+    assert_eq!((last, seen == jpeg), (third + 1, true));
+}
+
+#[test]
+fn previews_keep_to_sixty_a_second_and_the_last_one_is_not_left_out() {
+    let rig = rig(Size::P360);
     rig.child.show(Some(Say { words: Words::Starting, tablet: false }));
-    rig.child.show(Some(Say { words: Words::Off, tablet: false }));
-    std::thread::sleep(Duration::from_millis(300));
-    let (last, _) = rig.child.preview(0).expect("no preview");
-    assert!(last <= second + 5, "{last} after {second}");
+    let (first, jpeg) = rig.child.preview(0).expect("no preview");
+    // Much faster than that.
+    let begun = Instant::now();
+    for i in 0..200 {
+        let words = if i % 2 == 0 { Words::Reconnecting } else { Words::Starting };
+        rig.child.show(Some(Say { words, tablet: false }));
+        rig.child.preview(first);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    // The words may still be on their way.
+    let (mut last, mut newest, mut took) = (first, Vec::new(), 0.0);
+    while let Some((number, now)) = rig.child.preview(last) {
+        (last, newest, took) = (number, now, begun.elapsed().as_secs_f64());
+    }
+    let made = f64::from(last - first);
+    assert!(made <= (took + 0.1) * 60.0 + 3.0, "{made} in {took} s");
+    assert!(newest == jpeg, "the last words are not seen");
+}
+
+/// Processor time of this process so far.
+fn spent() -> Duration {
+    use windows::Win32::Foundation::FILETIME;
+    use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
+    let [mut begun, mut ended, mut kernel, mut user] = [FILETIME::default(); 4];
+    unsafe { GetProcessTimes(GetCurrentProcess(), &mut begun, &mut ended, &mut kernel, &mut user) }.unwrap();
+    let of = |t: FILETIME| u64::from(t.dwHighDateTime) << 32 | u64::from(t.dwLowDateTime);
+    Duration::from_nanos((of(kernel) + of(user)) * 100)
+}
+
+/// Previews a second as a page gets them that draws for `DRAWS`, how old the newest picture is then,
+/// and processor time in hundredths of one core: of the second process and of this one.
+fn preview_costs(rate: u32, looks: bool, next: impl Fn(&Child, u32) + Sync) -> (f64, Duration, f64, f64) {
+    const LENGTH: Duration = Duration::from_secs(5);
+    const DRAWS: Duration = Duration::from_millis(4);
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("spent");
+    let mut command = child_command();
+    command.env(SPENT, &file);
+    let rig = rig_of(Size::P720, command);
+    // It may be read just while it is written.
+    let of_child = || loop {
+        let text = std::fs::read_to_string(&file).unwrap_or_default();
+        if let Ok(micros) = text.parse() {
+            return Duration::from_micros(micros);
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    let sent = std::sync::Mutex::new(Instant::now());
+    let over = std::sync::atomic::AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let start = Instant::now();
+            for i in 0.. {
+                if over.load(Ordering::SeqCst) {
+                    return;
+                }
+                *sent.lock().unwrap() = Instant::now();
+                next(&rig.child, i);
+                std::thread::sleep((Duration::from_secs(1) * (i + 1) / rate).saturating_sub(start.elapsed()));
+            }
+        });
+        rig.next();
+        std::thread::sleep(Duration::from_secs(1));
+        let (begun, child, own) = (Instant::now(), of_child(), spent());
+        let (mut after, mut late) = (0, Vec::new());
+        while begun.elapsed() < LENGTH {
+            if !looks {
+                std::thread::sleep(Duration::from_millis(100));
+            } else if let Some((number, _)) = rig.child.preview(after) {
+                late.push(sent.lock().unwrap().elapsed());
+                after = number;
+                std::thread::sleep(DRAWS);
+            }
+            while rig.came.try_recv().is_ok() {}
+        }
+        let all = begun.elapsed().as_secs_f64();
+        let (child, own) = ((of_child() - child).as_secs_f64(), (spent() - own).as_secs_f64());
+        over.store(true, Ordering::SeqCst);
+        late.sort();
+        let half = late.get(late.len() / 2).copied().unwrap_or_default();
+        (late.len() as f64 / all, half, 100.0 * child / all, 100.0 * own / all)
+    })
+}
+
+fn print_costs(next: impl Fn(&Child, u32) + Sync) {
+    for rate in [15, 24, 30, 60] {
+        let (_, _, child, own) = preview_costs(rate, false, &next);
+        let (shown, late, with_child, with_own) = preview_costs(rate, true, &next);
+        println!(
+            "{rate} in: {shown:.1} previews a second, half of them within {late:?}; \
+             processor {child:.1} + {own:.1} % unseen, {with_child:.1} + {with_own:.1} % seen"
+        );
+    }
+}
+
+#[test]
+#[ignore = "measures for a minute: built as for a release"]
+fn what_previews_cost_without_video() {
+    print_costs(|child, i| {
+        let words = if i % 2 == 0 { Words::Starting } else { Words::Reconnecting };
+        child.show(Some(Say { words, tablet: false }));
+    });
+}
+
+#[test]
+#[ignore = "decodes video, on the graphics card too: only when the PC is free"]
+fn what_previews_cost() {
+    let video = moving(Size::P720, 0, 300);
+    print_costs(|child, i| {
+        let at = i as usize % video.len();
+        child.picture(at == 0, &video[at]);
+    });
 }

@@ -31,9 +31,12 @@ internal class FakeEye : Eye {
     /** The camera goes away under the next [look]. */
     @Volatile var lostAtLook = false
 
-    override fun open(lens: Lens, fps: Int, view: CameraView, target: Surface) {
+    val videos = CopyOnWriteArrayList<Video>()
+
+    override fun open(lens: Lens, video: Video, view: CameraView, target: Surface) {
         breaks?.let { throw it }
         opened.add(lens)
+        videos.add(video)
         looks.add(view)
         open = true
         events.opened()

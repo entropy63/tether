@@ -47,6 +47,7 @@ data class PlacedSmall(val id: Int, val kind: SmallKind, val buttons: List<Widge
 fun shortLabel(button: WidgetButton, on: Boolean): String = when (button) {
     WidgetButton.PlayPause -> "Play"
     WidgetButton.PhoneSound -> if (on) "Paused" else "Audio"
+    WidgetButton.Black -> if (on) "Show" else "Black"
     else -> button.label
 }
 
@@ -115,7 +116,7 @@ fun smallViews(context: Context, model: WidgetModel, kind: SmallKind, id: Int, r
         }
         views.setImageViewResource(circles[i], if (quiet) R.drawable.widget_circle_dashed else R.drawable.widget_circle)
         colour(circles[i], "setColorFilter") { if (quiet) it.line else if (filled) it.accent else it.raise }
-        views.setImageViewResource(icons[i], button.icon)
+        views.setImageViewResource(icons[i], WidgetButtons.icon(button, seen))
         colour(icons[i], "setColorFilter") {
             when {
                 filled -> it.onAccent

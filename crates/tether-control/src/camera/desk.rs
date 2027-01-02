@@ -3,11 +3,13 @@
 
 use std::time::{Duration, Instant};
 
-use tether_frames::{Say, Size, Words};
+use tether_frames::{Ask, Say, Size, Words, FPS};
 use tether_link::camera::{
     CameraCall, CameraInfo, CameraKept, CameraNo, CameraPhones, CameraReady, CameraView, NoCamera, Stands,
 };
 use tether_link::Fingerprint;
+
+use super::rate::Rate;
 
 /// Some apps open a camera only to look at it. Nobody is called for that.
 const PEEK: Duration = Duration::from_millis(300);
@@ -58,10 +60,12 @@ pub(super) struct Desk {
     allowed: bool,
     pub phones: CameraPhones,
     /// The apps that have the camera open, and what each takes.
-    apps: Vec<(u64, Size)>,
+    apps: Vec<(u64, Ask)>,
     opened: u64,
     /// The largest of those; the last one's while none has it.
     size: Size,
+    /// The same for the pictures a second.
+    fps: u16,
     /// The last app let go then, and the phone is not told yet.
     free: Option<Instant>,
     call: Option<u64>,
@@ -74,6 +78,8 @@ pub(super) struct Desk {
     pub turn: u8,
     /// Where the picture was when it was taken hold of.
     held: Option<CameraView>,
+    /// Of the connection that counts.
+    rate: Rate,
 }
 
 fn words_for(why: CameraNo) -> Words {
@@ -94,6 +100,7 @@ impl Desk {
             apps: Vec::new(),
             opened: 0,
             size: Size::P720,
+            fps: FPS,
             free: None,
             call: None,
             last_call: 0,
@@ -102,6 +109,7 @@ impl Desk {
             settles: None,
             turn: 0,
             held: None,
+            rate: Rate::default(),
         }
     }
 
@@ -128,16 +136,18 @@ impl Desk {
     /// What `phone` is to send, if it is the one that is called.
     pub fn wanted_of(&self, phone: Fingerprint) -> Option<(u64, CameraInfo)> {
         let call = self.call.filter(|_| self.phones.chosen() == Some(phone))?;
-        Some((call, self.phones.info(phone, self.size.height() as u16)?))
+        // No more pictures than the app that takes most of them: they would only be thrown away.
+        Some((call, self.phones.info(phone, self.size.height() as u16, self.fps as u8)?))
     }
 
     pub fn news(&self, phone: Fingerprint, ready: &CameraReady) -> Option<CameraCall> {
         ready.news(self.wanted_of(phone).map(|(call, info)| CameraCall::new(call, &info)))
     }
 
-    pub fn app_opens(&mut self, size: Size, now: Instant) -> u64 {
+    /// `takes`: a [`Size`] alone is one with 30 pictures a second.
+    pub fn app_opens(&mut self, takes: impl Into<Ask>, now: Instant) -> u64 {
         self.opened += 1;
-        self.sizes(now, |apps, opened| apps.push((opened, size)));
+        self.sizes(now, |apps, opened| apps.push((opened, takes.into())));
         self.free = None;
         if self.phase == Phase::Idle {
             self.phase = Phase::Peek { since: now };
@@ -157,11 +167,12 @@ impl Desk {
         }
     }
 
-    fn sizes(&mut self, now: Instant, change: impl FnOnce(&mut Vec<(u64, Size)>, u64)) {
+    fn sizes(&mut self, now: Instant, change: impl FnOnce(&mut Vec<(u64, Ask)>, u64)) {
         self.changing(now, |desk| {
             change(&mut desk.apps, desk.opened);
-            if let Some(most) = desk.apps.iter().map(|(_, size)| *size).max() {
-                desk.size = most;
+            let takes = || desk.apps.iter().map(|(_, takes)| takes);
+            if let (Some(size), Some(fps)) = (takes().map(|t| t.size).max(), takes().map(|t| t.fps).max()) {
+                (desk.size, desk.fps) = (size, fps);
             }
         });
     }
@@ -253,6 +264,7 @@ impl Desk {
         let (_, info) = self.wanted_of(phone).ok_or(NoCamera::Taken)?;
         let again = matches!(self.phase, Phase::Live { .. } | Phase::Lost { .. } | Phase::Opened { again: true, .. });
         self.links += 1;
+        self.rate = Rate::default();
         self.settles = None;
         self.phase = Phase::Opened { link: self.links, since: now, again };
         Ok((self.links, info))
@@ -267,8 +279,15 @@ impl Desk {
         let counts = self.counts(link);
         if counts {
             self.phase = Phase::Live { link, last: now };
+            self.rate.comes(now);
         }
         counts
+    }
+
+    /// How many pictures a second the phone sends. `None`: the app does not see its video.
+    pub fn rate(&self, now: Instant) -> Option<u16> {
+        let live = self.using() && matches!(self.phase, Phase::Live { .. }) && self.shown(now).is_none();
+        self.rate.now(now).filter(|_| live)
     }
 
     pub fn closed(&mut self, link: u64, now: Instant) {
@@ -371,7 +390,7 @@ impl Desk {
 mod tests {
     use std::sync::OnceLock;
 
-    use tether_link::camera::{Lens, LensId, LensKind};
+    use tether_link::camera::{Lens, LensId, LensKind, Rate};
 
     use super::*;
 
@@ -386,7 +405,8 @@ mod tests {
     fn lens(id: &str, front: bool, sizes: &[u16]) -> Lens {
         let kind = if front { LensKind::Front } else { LensKind::Main };
         let id = LensId::new(id).unwrap();
-        Lens { id, front, kind, zoom: 100, least: 100, most: 800, moves: true, sizes: sizes.into() }
+        let rates = [15, 24, 30, 60].map(|fps| Rate { fps, most: 1080 }).into();
+        Lens { id, front, kind, zoom: 100, least: 100, most: 800, moves: true, sizes: sizes.into(), rates }
     }
 
     fn ready(on: bool, seen: u64, tablet: bool) -> CameraReady {
@@ -513,6 +533,36 @@ mod tests {
         assert_eq!(sees(&desk, 3_000), Some(Words::Reconnecting));
         desk.picture(link, at(3_100));
         assert_eq!(sees(&desk, 3_100), None);
+    }
+
+    #[test]
+    fn the_rate_is_told_only_of_video_that_is_seen() {
+        let mut desk = desk();
+        let (app, call, link) = live(&mut desk);
+        assert_eq!(desk.rate(at(600)), None, "it has only just begun");
+        (1..60).for_each(|i| assert!(desk.picture(link, at(600 + i * 1000 / 30))));
+        assert_eq!(desk.rate(at(2_600)), Some(30));
+        // Nothing comes: it falls, and is gone with the words.
+        assert!(desk.rate(at(3_500)).unwrap() < 30);
+        assert_eq!((sees(&desk, 3_600), desk.rate(at(3_600))), (Some(Words::Reconnecting), None));
+        // A new lens takes its time, without words: then it is really 0.
+        desk.picture(link, at(4_000));
+        desk.changing(at(4_000), |desk| desk.phones.use_side(A, false));
+        assert_eq!((sees(&desk, 6_500), desk.rate(at(6_500))), (None, Some(0)));
+        // The line is cut: gone at once, and the next one counts for itself.
+        desk.picture(link, at(6_600));
+        desk.closed(link, at(6_700));
+        assert_eq!((sees(&desk, 6_700), desk.rate(at(6_700))), (None, None));
+        let (link, _) = desk.opens(A, call, at(6_800)).unwrap();
+        (0..15).for_each(|i| assert!(desk.picture(link, at(6_900 + i * 1000 / 15))));
+        assert_eq!((desk.rate(at(7_300)), desk.rate(at(7_880))), (None, Some(15)));
+        desk.ended(link, CameraNo::InUse);
+        assert_eq!(desk.rate(at(7_880)), None);
+        // Nobody looks any more, though the phone still sends for a moment.
+        let (link, _) = desk.opens(A, call, at(8_000)).unwrap();
+        (0..15).for_each(|i| assert!(desk.picture(link, at(8_000 + i * 1000 / 15))));
+        desk.app_closes(app, at(8_950));
+        assert_eq!(desk.rate(at(8_960)), None);
     }
 
     #[test]
@@ -646,17 +696,46 @@ mod tests {
         let (_, call, link) = live(&mut desk);
         assert_eq!(desk.wanted_of(A).unwrap().1.height, 720);
         let more = desk.app_opens(Size::P1080, at(700));
-        assert_eq!(desk.wanted_of(A).unwrap(), (call, CameraInfo::new(LensId::new("0").unwrap(), 1080)));
+        assert_eq!(desk.wanted_of(A).unwrap(), (call, CameraInfo::new(LensId::new("0").unwrap(), 1080).held(30)));
         assert_eq!((sees(&desk, 3_600), sees(&desk, 3_700)), (None, Some(Words::Reconnecting)));
         desk.picture(link, at(3_000));
         desk.changing(at(3_000), |desk| desk.phones.use_side(A, true));
         assert_eq!((sees(&desk, 5_900), desk.next(at(5_900))), (None, Some(at(6_000))));
+        // Another rate opens the phone's camera anew, as another size does.
+        desk.picture(link, at(6_500));
+        desk.changing(at(6_500), |desk| desk.phones.use_rate(A, LensId::new("1").unwrap(), 15));
+        assert_eq!((desk.wanted_of(A).unwrap().1.fps, sees(&desk, 9_400)), (15, None));
+        // No app takes 60 here.
+        desk.phones.use_rate(A, LensId::new("1").unwrap(), 60);
+        assert_eq!(desk.wanted_of(A).unwrap().1.fps, 30);
         // Zooming changes nothing of that kind.
         desk.picture(link, at(10_000));
         desk.changing(at(10_000), |desk| desk.phones.look(A, CameraView { zoom: 300, x: 0, y: 0 }));
         assert_eq!(sees(&desk, 11_000), Some(Words::Reconnecting));
         desk.app_closes(more, at(11_000));
         assert_eq!(desk.wanted_of(A).unwrap().1.height, 720);
+    }
+
+    /// The phone sends 60 only while an app takes 60, whatever else is open.
+    #[test]
+    fn no_more_pictures_than_an_app_takes() {
+        let mut desk = desk();
+        let lens = LensId::new("1").unwrap();
+        let asked = |desk: &mut Desk, chosen| {
+            desk.phones.use_rate(A, lens, chosen);
+            desk.phones.info(A, 360, desk.fps as u8).unwrap().fps
+        };
+        let slow = desk.app_opens(Size::P1080, at(0));
+        assert_eq!((asked(&mut desk, 60), asked(&mut desk, 30), asked(&mut desk, 15)), (30, 30, 15));
+        let fast = desk.app_opens(Ask { size: Size::P360, fps: 60 }, at(10));
+        assert_eq!((asked(&mut desk, 60), asked(&mut desk, 30), desk.size), (60, 30, Size::P1080));
+        desk.app_closes(fast, at(20));
+        assert_eq!(asked(&mut desk, 60), 30);
+        // The last one's stays until the phone is let go.
+        let fast = desk.app_opens(Ask { size: Size::P360, fps: 60 }, at(30));
+        desk.app_closes(slow, at(40));
+        desk.app_closes(fast, at(50));
+        assert_eq!((asked(&mut desk, 60), desk.size), (60, Size::P360));
     }
 
     #[test]

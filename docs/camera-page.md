@@ -41,6 +41,9 @@ and numbers in the examples are made up.
     "lens": "0",
     "qualities": [360, 540, 720, 1080, 1440, 2160],
     "quality": 720,
+    "rates": [0, 15, 24, 30, 60],
+    "rate": 30,
+    "rate_most": null,
     "auto": false,
     "zoom": { "now": 240, "least": 100, "most": 800 },
     "moves": true,
@@ -60,8 +63,10 @@ and numbers in the examples are made up.
 | `using` | an app on the PC has the camera open, whether a picture comes or not |
 | `sees` | what that app shows **in place of the video** now ("Connecting to your phone", "Reconnecting..."). `null` while `using`: it has the video. Always `null` while not `using` |
 | `reopen` | a higher quality was chosen than the app was offered: "The app sees it after you open the camera again". Goes away by itself |
+| `update` | 60 pictures a second are chosen, but the camera part in place is one from before that can only do 30. All works, at 30. Show "60 needs a small update of the camera part. Windows asks once." and a button "Update" |
 | `chosen` | the id of the device that is the camera, or `null`: none yet |
 | `devices` | the paired ones that count, in the order of the page. One: nothing to choose. None: the switch may be on, and the page says what to do |
+| `update` | `true`: 60 is chosen, and the camera part that is in place knows only 30. Shown below the rates: "60 needs a small update of the camera part. Windows asks once." with the button "Update". Missing: no |
 | `controls` | what the chosen device can do. `null`: it has never said |
 
 `stands` of a device, for the dot and the line beside it:
@@ -82,6 +87,8 @@ and numbers in the examples are made up.
 | `lenses` | of that side, the widest first. `zoom` in hundredths: 60 is "0.6x", 100 "1x". Fewer than two: no buttons |
 | `lens` | the one to mark. While the phone changes the lens by itself: the one its zoom is in now, so from 3x on the 3x lens |
 | `qualities`, `quality` | lines, only those that this lens has and this PC can show. 2160 is "4K" |
+| `rates`, `rate` | "Frames per second": those at which this lens can be held, and 0 for "Auto", which slows down in a dim room for a brighter picture. Fewer than two: no row. Empty and `null`: the app on the phone is too old to choose |
+| `rate_most` | lines, while 60 is chosen: "60 works up to 1080p." Else `null` |
 | `auto` | "Switch lens by itself": on or off. `null`: this side cannot, so there is no switch |
 | `zoom` | `null` while no app uses the camera. Else what the person sees, the **total** in hundredths (a 3x lens zoomed 2x is 600): `now`, and the ends of the slider. `least` = `most`: it cannot zoom |
 | `moves` | the picture can be moved once it is zoomed in. `false` with `auto` false or `null`: "This phone zooms only into the middle". `false` with `auto` true: "Always the middle" |
@@ -99,10 +106,13 @@ camera by then, nothing is changed and the view comes back as it is now.
 | `camera_state()` | the view. Quick; asks nobody |
 | `camera_switch({ on, install })` | the switch. On while not `installed`: **ask first** ("Windows will ask you to allow this once", Continue, Cancel), then send `install: true`; without it nothing is done and the answer is an error. May take as long as the person looks at Windows' question; `busy` says so to both pages. Refused there: an error, and the switch stays off |
 | `camera_remove()` | switch off and take the camera part away. Ask first here too |
+| `camera_update()` | the button "Update", and **nothing else ever calls it**: Windows asks. May take as long as `camera_switch`, with `busy` `"installing"`. Refused or failed: an error with the words to show, and the camera goes on at 30. Does nothing if there is nothing to update |
 | `camera_choose({ id })` | this device is the camera from now on |
 | `camera_side({ device, front })` | also for "Flip": `front: !controls.front`. It goes to the lens last used there |
 | `camera_lens({ device, lens })` | with `auto` on, this goes to the zoom of that lens, and `auto` stays on |
-| `camera_quality({ device, lines })` | for the lens in use; each keeps its own |
+| `camera_quality({ device, lines })` | for the lens in use; each keeps its own. Too large for 60: then `rate` is 30 after it |
+| `camera_rate({ device, rate })` | pictures a second, one of `rates`, for the lens in use; each keeps its own. 60 with too high a quality: then `quality` is the best that can do it |
+| `camera_update()` | the new camera part in place of the old one. Only after "Update" was pressed: Windows asks the person. The button is off until it answers |
 | `camera_auto({ device, on })` | "Switch lens by itself". Kept for each device |
 | `camera_zoom({ device, total })` | hundredths as in `zoom.now`; kept within its ends. What is in the middle of the picture stays there |
 | `camera_move({ device, right, down, begin })` | the picture was dragged: see below |
@@ -129,16 +139,31 @@ one must always be sent.
 
 `camera_picture({ after })` gives bytes (an `ArrayBuffer`), not JSON:
 
-- 4 bytes, little-endian: the number of this picture. Ask with it the next time. The first time: 0.
-- then a JPEG of 640x360. Make a `Blob` of it, or `createImageBitmap`.
-- Or **nothing at all** (length 0): there was no new one for a second, or no app uses the camera.
+- 8 bytes, little-endian: the number of this picture (4), **how many pictures a second the phone sends** (2;
+  65535: no video is seen now) and the lines of that video (2; 0: not known yet).
+- then a JPEG of 640x360. Make a `Blob` of it, or `createImageBitmap`. Not there: no new one for a second. The
+  8 bytes count all the same, so the rate goes on being right when no picture comes, and nobody has to ask for it.
+- Ask with the number the next time. The first time: 0.
+- Or **nothing at all** (length 0): no app uses the camera.
 
-The command waits until there is one, and gives at most 10 a second by itself. So the page asks, draws, and asks
-again. Ask only while the camera view of the popup is open, the popup shows, and `using` is true; stop, and
-nothing more is made. Two pages at once are not needed.
+The command waits until there is one, and answers at once if one has come since `after`: always the newest, those in
+between are left out. While somebody asks, one is made of every picture of the video, up to 60 a second
+(`MOST_A_SECOND` in `crates/tether-win/src/camera/preview.rs`). So the page asks, draws, waits for the next
+`requestAnimationFrame`, and asks again: never more than its screen shows. Ask only while the camera view of the
+popup is open, the popup shows, and `using` is true; stop, and a second later at most nothing more is made. Two
+pages at once are not needed. Zoom and place are commands of their own and do not wait for a picture.
 
 It is the picture that the app gets, with the words and black edges where it has them. So no words of `sees` are
 to be drawn on it. Nothing of it is saved or logged.
+
+### The rate on the picture
+
+"720p  26 fps": what arrives from the phone, not how many previews are drawn, nor what was chosen. Counted over the
+last two seconds, from half a second after the first picture of a connection; written once a second. It is there
+while the app sees the video, and gone with `sees`, without `using`, and with 65535; "0 fps" is said only while the
+video is to be there and nothing comes. It stands above left, which nothing else uses; with large text without the
+size, and with the largest below right. It takes no clicks and does not fade. A screen reader gets it as part of the
+picture's description, never by itself, and not anew while the picture has the focus.
 
 ## Example answers
 
@@ -164,5 +189,6 @@ What is not shown is as in the full example above. What the app really says in e
 | A device that cannot move it | `"auto": null, "moves": false, "zoom": {"now": 200, "least": 100, "most": 400}` |
 | The Wi-Fi dropped | `"using": true, "sees": "Reconnecting..."`; the device stays `"on"` |
 | Higher quality during a call | `"reopen": true` |
+| 60 a second | `"rate": 60, "rate_most": 1080, "quality": 1080`, with an older camera part also `"update": true` |
 | Windows forbids cameras | `"problem": "Windows does not let apps use the camera. Check Settings > Privacy > Camera."` |
 | The camera part was removed by another program | `"on": true, "installed": false, "problem": "The camera part is missing. Turn the switch off and on again."` |

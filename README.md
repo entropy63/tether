@@ -2,7 +2,7 @@
 
 One app for the PC and the phone. This repository holds both.
 
-## What works now (PC 0.19.0, phone and tablet 0.16.1)
+## What works now (PC 0.20.0, phone and tablet 0.17.0)
 
 - Icon near the clock with a small menu, one copy at a time, optional start with Windows.
 - Phone audio: the PC plays the phone's sound over Bluetooth, connects by itself at
@@ -21,6 +21,9 @@ One app for the PC and the phone. This repository holds both.
 - While the phone shows the PC's screen, it can also give that screen another resolution, or the
   phone's own shape in full screen. The PC goes back to its own when the preview closes, and also
   before Tether lets it sleep, restart or shut down. Off until you allow it in Tether on the PC.
+- "Black screens" in the phone's Power box: all monitors show only black while you go on using the PC
+  from the phone. Press it again, or Esc on the PC, to go back. The monitors stay on. The pointer, the
+  Start menu, notifications and Windows' own questions can still be seen on them.
 - The phone is an Xbox 360 controller for the PC's games. That needs the driver ViGEmBus on the
   PC, which you install yourself; the settings say when it is missing and where to get it.
 - Clipboard sync with the paired phone, over the encrypted link on the home network. The
@@ -44,12 +47,13 @@ One app for the PC and the phone. This repository holds both.
 - "Stop Tether in the background" in the phone's settings: no sync, no notice and no waiting for the PC until you
   turn it on again. Tether still controls the PC while it is open.
 - The phone or tablet as this PC's webcam, for the apps on the PC that use a camera: front or back, each lens by
-  itself, 360p to 4K as far as that lens gives it, zoom, and moving the picture while zoomed in. Home
+  itself, 360p to 4K and up to 60 pictures a second as far as that lens gives it, zoom, and moving the
+  picture while zoomed in. Home
   network only. The phone starts its camera only while an app on the PC uses it, and shows that it is on. Of
   several devices it is the one that was chosen last. Off until you switch it on, in Tether's settings on the PC
   and in those of the phone. It needs Windows 11, and Windows asks once for an administrator's yes, to put the
-  camera part in its place (`docs/camera.md`). **No real camera has run with it yet:** it was tried only with
-  pretend ones, see `docs/NOT-TESTED.md`.
+  camera part in its place (`docs/camera.md`). What was not tried yet is in
+  `docs/NOT-TESTED.md`.
 - Optional, off at first, each with Windows' administrator question: windows that run as
   administrator controlled from the phone, and the processor's temperature (needs the driver PawnIO).
 - Settings window. The theme follows Windows, or is Dark, Black or Light.

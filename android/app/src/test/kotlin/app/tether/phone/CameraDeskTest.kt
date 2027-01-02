@@ -8,6 +8,7 @@ import app.tether.phone.camera.Lens
 import app.tether.phone.camera.LensKind
 import app.tether.phone.camera.Lenses
 import app.tether.phone.camera.Notice
+import app.tether.phone.camera.Rate
 import app.tether.phone.camera.Video
 import app.tether.phone.camera.VideoSize
 import app.tether.phone.link.CameraCall
@@ -362,6 +363,88 @@ class CameraDeskTest {
         assertTrue(Do.OpenCamera(front, Video(VideoSize(3840, 2160), 30, 28_000_000)) in desk.use(large, now))
         // Warm: one size down from what is wanted now.
         assertTrue(Do.OpenCamera(front, Video(VideoSize(2560, 1440), 30, 14_000_000)) in desk.heat(Heat.Warm, now))
+    }
+
+    @Test
+    fun another_rate_opens_the_camera_anew() {
+        lenses = Lenses(listOf(back, front.copy(rates = listOf(Rate(15, 2160), Rate(30, 2160)))))
+        ready()
+        // Opened early at the rate of the call: the PC then says the same, and nothing is opened twice.
+        val first = desk.called(CameraCall(7, "1", 1280, 720, 15, steady = true), false, Heat.Fine, now)
+        val slow = Video(VideoSize(1280, 720), 15, 2_400_000, steady = true)
+        assertTrue(Do.OpenCamera(lenses.all[1], slow) in first)
+        val held = info.copy(fps = 15, bitrate = 2_400_000, steady = true)
+        assertFalse(desk.connected(held, now).any { it is Do.OpenCamera })
+        assertTrue(Do.OpenCamera(lenses.all[1], small.copy(steady = true)) in desk.use(info.copy(steady = true), now))
+        // "Auto" is another thing than 30.
+        assertTrue(Do.OpenCamera(lenses.all[1], small) in desk.use(info, now))
+        assertEquals(emptyList<Do>(), desk.use(info, now))
+    }
+
+    private val quick = front.copy(rates = listOf(Rate(15, 2160), Rate(30, 2160), Rate(60, 1080)))
+    private val sixty = info.copy(fps = 60, bitrate = 6_000_000, steady = true)
+    private val fast = Video(VideoSize(1280, 720), 60, 6_000_000, steady = true)
+    private val held = small.copy(steady = true)
+
+    private fun liveAtSixty(heat: Heat = Heat.Fine) {
+        lenses = Lenses(listOf(back, quick))
+        ready()
+        call(7, heat = heat)
+        desk.cameraOpened(now)
+        assertTrue(desk.connected(sixty, now).any { it is Do.OpenCamera && it.video.fps == 60 })
+        desk.cameraOpened(now)
+        desk.firstPicture(now)
+    }
+
+    @Test
+    fun too_slow_for_sixty() {
+        liveAtSixty()
+        assertEquals(
+            listOf(Do.OpenCamera(quick, held), Do.CannotHold("1"), Do.Wake(5_000)), desk.tooSlow(now).orders(),
+        )
+        desk.cameraOpened(now)
+        desk.firstPicture(now)
+        // The PC says 60 until it has heard of it, and then 30: both are what is made.
+        assertEquals(emptyList<Do>(), desk.use(sixty.copy(view = CameraView()), now))
+        assertEquals(emptyList<Do>(), desk.use(info.copy(steady = true), now))
+        assertEquals("at 30 there is nothing to learn", emptyList<Do>(), desk.tooSlow(now))
+        // It counts for this call; for later ones the lens does not tell 60 any more.
+        desk.over()
+        assertTrue(Do.OpenCamera(quick, fast) in desk.called(CameraCall(8, "1", 1280, 720, 60, steady = true), false, Heat.Fine, now))
+    }
+
+    @Test
+    fun a_hot_phone_learns_nothing_but_goes_slower() {
+        liveAtSixty(Heat.Warm)
+        val orders = desk.tooSlow(now).orders()
+        assertEquals(Do.OpenCamera(quick, Video(VideoSize(960, 540), 30, 2_000_000, steady = true)), orders.first())
+        assertFalse(orders.any { it is Do.CannotHold })
+    }
+
+    @Test
+    fun a_session_that_android_refuses_at_sixty() {
+        lenses = Lenses(listOf(back, quick))
+        ready()
+        desk.called(CameraCall(7, "1", 1280, 720, 60, steady = true), false, Heat.Fine, now)
+        desk.cameraOpened(now)
+        val orders = desk.failed("SESSION_REFUSED", now).orders()
+        assertEquals(listOf(Do.OpenCamera(quick, held), Do.CannotHold("1")), orders.take(2))
+        // That was no try: the next one is the first, and only the one after it gives up.
+        desk.cameraOpened(now)
+        assertTrue(Do.OpenCamera(quick, held) in desk.failed("SESSION_REFUSED", now))
+        desk.cameraOpened(now)
+        assertTrue(Do.Show(Notice.Tap) in desk.failed("SESSION_REFUSED", now))
+    }
+
+    @Test
+    fun another_fault_at_sixty_teaches_nothing() {
+        lenses = Lenses(listOf(back, quick))
+        ready()
+        desk.called(CameraCall(7, "1", 1280, 720, 60, steady = true), false, Heat.Fine, now)
+        desk.cameraOpened(now)
+        val orders = desk.failed("no picture", now).orders()
+        assertEquals(Do.OpenCamera(quick, held), orders.first())
+        assertFalse(orders.any { it is Do.CannotHold })
     }
 
     @Test

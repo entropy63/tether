@@ -233,8 +233,8 @@ pub mod camera_setup {
     pub use super::firewall::Error;
     use super::Path;
 
-    pub fn installed() -> bool {
-        false
+    pub fn installed() -> Option<u32> {
+        None
     }
     pub fn add(_dll: &[u8], _work: &Path) -> Result<(), Error> {
         Err(Error::Failed)

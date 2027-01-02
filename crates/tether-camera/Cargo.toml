@@ -1,8 +1,9 @@
 [package]
 name = "tether-camera"
 description = "The camera part that Windows' camera service loads. It only copies pictures."
-# Its own: ordinary updates of Tether need no administrator.
-version = "1.0.0"
+# Its own: ordinary updates of Tether need no administrator. The first number is that of
+# tether_control::camera_files::VERSION.
+version = "2.0.0"
 edition.workspace = true
 publish.workspace = true
 

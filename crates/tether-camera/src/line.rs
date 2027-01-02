@@ -1,6 +1,6 @@
 //! The client end of the pipe: finds Tether, says what is wanted, takes pictures in.
 
-use tether_frames::{Ask, Head, FPS, HEAD, PIPE_PREFIX};
+use tether_frames::{Ask, Format, Head, HEAD, PIPE_PREFIX};
 use windows::core::{Error, Owned, Result, HSTRING, PCWSTR};
 use windows::Win32::Foundation::{
     LocalFree, ERROR_IO_PENDING, E_ABORT, E_ACCESSDENIED, E_INVALIDARG, HANDLE, HLOCAL, WAIT_OBJECT_0,
@@ -99,13 +99,14 @@ fn open(name: &HSTRING, owner: &str) -> Result<Owned<HANDLE>> {
 
 fn take(core: &Core, run: &Run, pipe: Owned<HANDLE>) -> Result<()> {
     let end = End { pipe, ended: &run.ended, moved: Event::new()? };
-    end.write(&Ask { size: run.size, fps: FPS }.to_bytes())?;
+    let Format { size, fps, .. } = run.format;
+    end.write(&Ask { size, fps }.to_bytes())?;
     let mut spare = None;
     let mut any = false;
     loop {
         let mut head = [0; HEAD];
         end.read(&mut head)?;
-        let head = Head::from_bytes(&head, run.size).ok_or_else(|| Error::from(E_INVALIDARG))?;
+        let head = Head::from_bytes(&head, size).ok_or_else(|| Error::from(E_INVALIDARG))?;
         if head.length == 0 {
             // Without a picture on this pipe, the last one is of an older pipe.
             if any {
@@ -113,7 +114,7 @@ fn take(core: &Core, run: &Run, pipe: Owned<HANDLE>) -> Result<()> {
             }
             continue;
         }
-        let mut picture = spare.take().unwrap_or_else(|| vec![0; run.size.nv12()]);
+        let mut picture = spare.take().unwrap_or_else(|| vec![0; size.nv12()]);
         end.read(&mut picture)?;
         spare = core.picture(run, picture);
         any = true;

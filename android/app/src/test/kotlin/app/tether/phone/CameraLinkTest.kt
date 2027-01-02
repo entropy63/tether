@@ -33,8 +33,24 @@ class CameraLinkTest {
     fun a_size_of_a_later_pc_is_no_reason_to_miss_the_call() {
         assertEquals(
             Answer.Ok(WokenAll(null, null, CameraCall(7, "0", 1280, 720, 30))),
-            woken("""{"camera":{"call":7,"width":3840,"height":2160,"fps":60,"lens":"0"}}"""),
+            woken("""{"camera":{"call":7,"width":3840,"height":2160,"fps":120,"lens":"0"}}"""),
         )
+    }
+
+    @Test
+    fun a_rate_that_is_held() {
+        assertEquals(
+            Answer.Ok(WokenAll(null, null, CameraCall(7, "0", 1920, 1080, 60, steady = true))),
+            woken("""{"camera":{"call":7,"width":1920,"height":1080,"fps":60,"steady":true,"lens":"0"}}"""),
+        )
+        fun info(fps: Int, more: String) =
+            CameraAnswers.info("""{"ok":{"lens":"0","width":1280,"height":720,"fps":$fps,"bitrate":4000000$more}}""")
+        for (fps in listOf(15, 24, 30, 60)) {
+            val info = CameraInfo("0", 1280, 720, fps, 4_000_000, steady = true)
+            assertEquals(Answer.Ok(info), info(fps, ""","steady":true"""))
+        }
+        assertEquals(Answer.Ok(CameraInfo("0", 1280, 720, 30, 4_000_000)), info(30, ""","steady":false"""))
+        assertEquals(Answer.Error(LinkCode.Protocol), info(25, ""","steady":true"""))
     }
 
     @Test

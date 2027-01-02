@@ -303,6 +303,8 @@ fn main() {
             #[cfg(windows)]
             camera::camera_remove,
             #[cfg(windows)]
+            camera::camera_update,
+            #[cfg(windows)]
             camera::camera_choose,
             #[cfg(windows)]
             camera::camera_side,
@@ -310,6 +312,8 @@ fn main() {
             camera::camera_lens,
             #[cfg(windows)]
             camera::camera_quality,
+            #[cfg(windows)]
+            camera::camera_rate,
             #[cfg(windows)]
             camera::camera_auto,
             #[cfg(windows)]

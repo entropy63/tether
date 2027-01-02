@@ -65,7 +65,7 @@ class CameraStopTest {
                     eye = { _, events -> eye.also { it.events = events } },
                     encoder = { _, events -> encoder.also { it.events = events } },
                     body = { _, events -> body.also { it.events = events } },
-                    show = hooks::show, forget = hooks::forget, looper = Looper.getMainLooper(),
+                    show = hooks::show, forget = hooks::forget, cannotHold = hooks::cannotHold, looper = Looper.getMainLooper(),
                 )
             },
             startService = { starts.incrementAndGet() > 0 },

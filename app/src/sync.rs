@@ -9,6 +9,7 @@ use std::time::Duration;
 use serde_json::Value;
 use tauri::{AppHandle, Manager};
 use tether_clip::{Limits, Store};
+use tether_link::server::FileWork;
 use tether_link::Fingerprint;
 use tether_sync::{Effects, Hub, Library, Sending, Sent, Transfer};
 
@@ -70,6 +71,16 @@ pub fn handle(app: &AppHandle, phone: Fingerprint, body: Value) -> Option<Value>
     let (reply, effects) = sync.hub.handle(phone, body, now_ms);
     act(app, &sync, effects);
     Some(reply)
+}
+
+/// A connection for files from this paired phone (`up`) or to it, until either side ends it.
+pub fn files(app: &AppHandle, phone: Fingerprint, up: bool) -> Option<FileWork> {
+    app.try_state::<Sync>()?;
+    let app = app.clone();
+    Some(Box::new(move |line| {
+        let Some(sync) = app.try_state::<Sync>() else { return Ok(()) };
+        sync.hub.lane(phone, up, line, &|effects| act(&app, &sync, effects))
+    }))
 }
 
 fn act(app: &AppHandle, sync: &Sync, effects: Effects) {

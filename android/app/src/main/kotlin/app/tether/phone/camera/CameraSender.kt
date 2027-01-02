@@ -78,8 +78,11 @@ class CameraSender(
         true
     }
 
-    /** What comes next is of another camera or size. */
-    fun anew() = synchronized(lock) { needKey = true }
+    /** What comes next is of another camera, size or rate. */
+    fun anew(fps: Int) = synchronized(lock) {
+        needKey = true
+        window.rate(fps)
+    }
 
     /** The PC hears why, and then it is over. */
     fun end(why: CameraNo) = synchronized(lock) {

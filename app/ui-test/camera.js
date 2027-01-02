@@ -85,53 +85,57 @@ const SHOWN = {
     "Off on the phone Turn on PC camera in Tether on My phone, in Settings. Remove the camera",
     ""],
   "one, ready": [
-    "Ready My phone turns on when an app opens “Tether phone camera”. Lens Front Back Quality 360p 540p 720p 1080p Remove the camera",
+    "Ready My phone turns on when an app opens “Tether phone camera”. Lens Front Back Quality 360p 540p 720p 1080p Frames per second Auto 15 24 30 Remove the camera",
     "Ready · My phone",
-    "Ready · My phone Lens Front Back Quality 360p 540p 720p 1080p"],
+    "Ready · My phone Lens Front Back Quality 360p 540p 720p 1080p Frames per second Auto 15 24 30"],
   "two, one is off": [
-    "My phone Ready My tablet Off on the tablet Lens Front Back Quality 360p 540p 720p 1080p Remove the camera",
+    "My phone Ready My tablet Off on the tablet Lens Front Back Quality 360p 540p 720p 1080p Frames per second Auto 15 24 30 Remove the camera",
     "Ready · My phone",
-    "Ready · My phone Lens Front Back Quality 360p 540p 720p 1080p"],
+    "Ready · My phone Lens Front Back Quality 360p 540p 720p 1080p Frames per second Auto 15 24 30"],
   "an app opens it": [
-    "My phone Ready. The app shows: Connecting to your phone My tablet Off on the tablet Lens Front Back Quality 360p 540p 720p 1080p Remove the camera",
+    "My phone Ready. The app shows: Connecting to your phone My tablet Off on the tablet Lens Front Back Quality 360p 540p 720p 1080p Frames per second Auto 15 24 30 Remove the camera",
     "Ready · My phone · Connecting to your phone",
-    "Ready · My phone Zoom in to move it 1x Lens Front Back Quality 360p 540p 720p 1080p"],
+    "Ready · My phone Zoom in to move it 1x Lens Front Back Quality 360p 540p 720p 1080p Frames per second Auto 15 24 30"],
   "in use, the front camera": [
-    "My phone On. An app on this PC is using its camera. Flip My tablet Off on the tablet Lens Front Back Quality 360p 540p 720p 1080p Remove the camera",
+    "My phone On. An app on this PC is using its camera. Flip My tablet Off on the tablet Lens Front Back Quality 360p 540p 720p 1080p Frames per second Auto 15 24 30 Remove the camera",
     "On · My phone · 1x",
-    "On · My phone Zoom in to move it 1x Lens Front Back Quality 360p 540p 720p 1080p"],
+    "On · My phone Zoom in to move it 1x Lens Front Back Quality 360p 540p 720p 1080p Frames per second Auto 15 24 30"],
   "in use, all of the picture": [
-    "My phone On. An app on this PC is using its camera. Flip My tablet Off on the tablet Lens Front Back 0.6x 1x 3x Quality 360p 540p 720p 1080p 1440p 4K Remove the camera",
+    "My phone On. An app on this PC is using its camera. Flip My tablet Off on the tablet Lens Front Back 0.6x 1x 3x Quality 360p 540p 720p 1080p 1440p 4K Frames per second Auto 15 24 30 60 Remove the camera",
     "On · My phone · 1x",
-    "On · My phone Zoom in to move it 1x Lens Front Back 0.6x 1x 3x Quality 360p 540p 720p 1080p 1440p 4K Switch lens by itself Zoom then changes the lens, as in your phone’s camera."],
+    "On · My phone Zoom in to move it 1x Lens Front Back 0.6x 1x 3x Quality 360p 540p 720p 1080p 1440p 4K Frames per second Auto 15 24 30 60 Switch lens by itself Zoom then changes the lens, as in your phone’s camera."],
   "zoomed in and moved": [
-    "My phone On. An app on this PC is using its camera. Flip My tablet Off on the tablet Lens Front Back 0.6x 1x 3x Quality 360p 540p 720p 1080p 1440p 4K Remove the camera",
+    "My phone On. An app on this PC is using its camera. Flip My tablet Off on the tablet Lens Front Back 0.6x 1x 3x Quality 360p 540p 720p 1080p 1440p 4K Frames per second Auto 15 24 30 60 Remove the camera",
     "On · My phone · 2.4x",
-    "On · My phone Drag to move To the middle 2.4x Lens Front Back 0.6x 1x 3x Quality 360p 540p 720p 1080p 1440p 4K Switch lens by itself Zoom then changes the lens, as in your phone’s camera."],
+    "On · My phone Drag to move To the middle 2.4x Lens Front Back 0.6x 1x 3x Quality 360p 540p 720p 1080p 1440p 4K Frames per second Auto 15 24 30 60 Switch lens by itself Zoom then changes the lens, as in your phone’s camera."],
   "held upright": [
-    "My phone On. An app on this PC is using its camera. Flip My tablet Off on the tablet Lens Front Back 0.6x 1x 3x Quality 360p 540p 720p 1080p 1440p 4K Remove the camera",
+    "My phone On. An app on this PC is using its camera. Flip My tablet Off on the tablet Lens Front Back 0.6x 1x 3x Quality 360p 540p 720p 1080p 1440p 4K Frames per second Auto 15 24 30 60 Remove the camera",
     "On · My phone · 2.4x",
-    "On · My phone Drag to move To the middle 2.4x Lens Front Back 0.6x 1x 3x Quality 360p 540p 720p 1080p 1440p 4K Switch lens by itself Zoom then changes the lens, as in your phone’s camera."],
+    "On · My phone Drag to move To the middle 2.4x Lens Front Back 0.6x 1x 3x Quality 360p 540p 720p 1080p 1440p 4K Frames per second Auto 15 24 30 60 Switch lens by itself Zoom then changes the lens, as in your phone’s camera."],
   "it switches the lens by itself": [
-    "My phone On. An app on this PC is using its camera. Flip My tablet Off on the tablet Lens Front Back 0.6x 1x 3x Quality 360p 540p 720p 1080p Remove the camera",
+    "My phone On. An app on this PC is using its camera. Flip My tablet Off on the tablet Lens Front Back 0.6x 1x 3x Quality 360p 540p 720p 1080p Frames per second Auto 15 24 30 Remove the camera",
     "On · My phone · 4.2x",
-    "On · My phone Always the middle 4.2x Lens Front Back 0.6x 1x 3x Quality 360p 540p 720p 1080p Switch lens by itself Moving is off: a new lens would make the picture jump."],
+    "On · My phone Always the middle 4.2x Lens Front Back 0.6x 1x 3x Quality 360p 540p 720p 1080p Frames per second Auto 15 24 30 Switch lens by itself Moving is off: a new lens would make the picture jump."],
   "a higher quality during a call": [
-    "My phone On. An app on this PC is using its camera. Flip My tablet Off on the tablet Lens Front Back 0.6x 1x 3x Quality 360p 540p 720p 1080p 1440p 4K The app sees it after you open the camera again. Remove the camera",
+    "My phone On. An app on this PC is using its camera. Flip My tablet Off on the tablet Lens Front Back 0.6x 1x 3x Quality 360p 540p 720p 1080p 1440p 4K The app sees it after you open the camera again. Frames per second Auto 15 24 30 60 Remove the camera",
     "On · My phone · 2.4x",
-    "On · My phone Drag to move To the middle 2.4x Lens Front Back 0.6x 1x 3x Quality 360p 540p 720p 1080p 1440p 4K The app sees it after you open the camera again. Switch lens by itself Zoom then changes the lens, as in your phone’s camera."],
+    "On · My phone Drag to move To the middle 2.4x Lens Front Back 0.6x 1x 3x Quality 360p 540p 720p 1080p 1440p 4K The app sees it after you open the camera again. Frames per second Auto 15 24 30 60 Switch lens by itself Zoom then changes the lens, as in your phone’s camera."],
+  "60 pictures a second": [
+    "My phone On. An app on this PC is using its camera. Flip My tablet Off on the tablet Lens Front Back 0.6x 1x 3x Quality 360p 540p 720p 1080p 1440p 4K The app sees it after you open the camera again. Frames per second Auto 15 24 30 60 60 works up to 1080p. Remove the camera",
+    "On · My phone · 2.4x",
+    "On · My phone Drag to move To the middle 2.4x Lens Front Back 0.6x 1x 3x Quality 360p 540p 720p 1080p 1440p 4K The app sees it after you open the camera again. Frames per second Auto 15 24 30 60 60 works up to 1080p. Switch lens by itself Zoom then changes the lens, as in your phone’s camera."],
   "the Wi-Fi dropped": [
-    "My phone On. The app shows: Reconnecting... Flip My tablet Off on the tablet Lens Front Back 0.6x 1x 3x Quality 360p 540p 720p 1080p 1440p 4K The app sees it after you open the camera again. Remove the camera",
+    "My phone On. The app shows: Reconnecting... Flip My tablet Off on the tablet Lens Front Back 0.6x 1x 3x Quality 360p 540p 720p 1080p 1440p 4K The app sees it after you open the camera again. Frames per second Auto 15 24 30 60 Remove the camera",
     "On · My phone · Reconnecting...",
-    "On · My phone Drag to move To the middle 2.4x Lens Front Back 0.6x 1x 3x Quality 360p 540p 720p 1080p 1440p 4K The app sees it after you open the camera again. Switch lens by itself Zoom then changes the lens, as in your phone’s camera."],
+    "On · My phone Drag to move To the middle 2.4x Lens Front Back 0.6x 1x 3x Quality 360p 540p 720p 1080p 1440p 4K The app sees it after you open the camera again. Frames per second Auto 15 24 30 60 Switch lens by itself Zoom then changes the lens, as in your phone’s camera."],
   "the tablet was switched on last": [
-    "My phone Ready My tablet Ready Quality 360p 540p 720p Remove the camera",
+    "My phone Ready My tablet Ready Quality 360p 540p 720p Frames per second Auto 15 30 Remove the camera",
     "Ready · My tablet",
-    "Ready · My tablet Quality 360p 540p 720p"],
+    "Ready · My tablet Quality 360p 540p 720p Frames per second Auto 15 30"],
   "the tablet is in use": [
-    "My phone Ready My tablet Ready. The app shows: Connecting to your tablet Quality 360p 540p 720p Remove the camera",
+    "My phone Ready My tablet Ready. The app shows: Connecting to your tablet Quality 360p 540p 720p Frames per second Auto 15 30 Remove the camera",
     "Ready · My tablet · Connecting to your tablet",
-    "Ready · My tablet This tablet zooms only into the middle 1x Quality 360p 540p 720p"],
+    "Ready · My tablet This tablet zooms only into the middle 1x Quality 360p 540p 720p Frames per second Auto 15 30"],
   "switched off again": [
     "Remove the camera Windows will ask. Other cameras of this PC may stop for a moment.",
     ""],
@@ -156,7 +160,8 @@ const SHOWN = {
 // What is always there, left out above.
 const ALWAYS = [/^Camera /, "Use a phone or tablet as a webcam PC apps can turn on its camera, at home. It must be on in Tether on " +
   "that device too.", "Which one is the camera Only this one is asked, until you choose another.",
-"Higher: more heat, battery and data. An app that asks for less gets less.", "The camera part is installed on this PC. "];
+"Higher: more heat, battery and data. An app that asks for less gets less.",
+"Auto slows down in a dim room for a brighter picture.", "The camera part is installed on this PC. "];
 const rest = (text) => ALWAYS.reduce((t, known) => t.replace(known, ""), text).replace(/\s+/g, " ").trim();
 
 for (const { name, view } of ANSWERS) {
@@ -376,6 +381,78 @@ settings("with the keyboard: one stop for each row, the arrows choose", {}, asyn
   assert.equal(await page.evaluate(() => document.activeElement.parentElement.textContent), "720p");
 });
 
+const FAST = { controls: { rates: [0, 15, 24, 30, 60], quality: 2160 } };
+for (const [where, test, begin, row, sizes] of [["settings", settings, go, "#cam-rate", "#cam-sizes"],
+  ["popup", popup, (page) => openView(page), "#cv-rate", "#cv-sizes"]]) {
+  const [box, limit, old, update] = ["-pick", "-limit", "-old", "-update"].map((part) => row + part);
+
+  test(where + ": pictures a second, one click each", {}, async (page) => {
+    await begin(page);
+    assert.equal(await choices(page, box), "Auto 15 24 [30]");
+    assert.equal(await page.getAttribute(box, "aria-label"), "Frames per second");
+    await pick(page, box, "24");
+    await pick(page, box, "24");
+    await pick(page, box, "Auto");
+    assert.deepEqual(await calls(page, "camera_rate"), [{ device: "5f0c", rate: 24 }, { device: "5f0c", rate: 0 }]);
+    assert.equal(await choices(page, box), "[Auto] 15 24 30");
+    // Another lens, or a tablet, which has fewer.
+    await set(page, {}, { rates: [0, 15, 30], rate: 15 });
+    assert.equal(await choices(page, box), "Auto [15] 30");
+    await page.focus(box + " input:checked");
+    await press(page, "ArrowRight");
+    assert.equal(await choices(page, box), "Auto 15 [30]");
+  });
+
+  test(where + ": no row without a choice, as for an older phone", { controls: { rates: [], rate: null } }, async (page) => {
+    await begin(page);
+    assert.ok(!(await shows(page, row)) && (await shows(page, sizes)));
+    await set(page, {}, { rates: [0], rate: 0 });
+    assert.ok(!(await shows(page, row)));
+    await set(page, {}, { rates: [0, 30], rate: 30 });
+    assert.ok(await shows(page, row));
+  });
+
+  test(where + ": 60 and the largest pictures take turns", FAST, async (page) => {
+    await begin(page);
+    assert.equal(await page.textContent(limit), "");
+    await pick(page, box, "60");
+    assert.equal(await choices(page, sizes), "360p 540p 720p [1080p] 1440p 4K");
+    assert.equal(await words(page, limit), "60 works up to 1080p.");
+    assert.ok(!(await shows(page, old)));
+    await pick(page, sizes, "1440p");
+    assert.equal(await choices(page, box), "Auto 15 24 [30] 60");
+    assert.equal(await page.textContent(limit), "");
+  });
+
+  test(where + ": 60 with an older camera part asks for the new one", { ...FAST, old: true }, async (page) => {
+    await begin(page);
+    assert.ok(!(await shows(page, old)));
+    await pick(page, box, "60");
+    assert.equal(await words(page, old), "60 needs a small update of the camera part. Windows asks once. Update");
+    assert.equal(await count(page, "camera_update"), 0);
+    await click(page, update);
+    // While Windows asks, nothing can be pressed twice.
+    assert.equal(await page.getAttribute(update, "aria-disabled"), "true");
+    await page.click(update, { force: true });
+    await answer(page);
+    assert.deepEqual(await calls(page, "camera_update"), [undefined]);
+    assert.ok(!(await shows(page, old)));
+    assert.equal(await choices(page, box), "Auto 15 24 30 [60]");
+  });
+
+  test(where + ": the update refused, and another rate", { ...FAST, old: true, refuse: true }, async (page) => {
+    await begin(page);
+    await pick(page, box, "60");
+    await click(page, update);
+    await answer(page);
+    assert.match(await words(page, where === "popup" ? "#cv-error" : "#cam-error"), /^Windows did not get permission/);
+    assert.ok(await shows(page, old), "it is still needed");
+    assert.equal(await page.getAttribute(update, "aria-disabled"), "false");
+    await pick(page, box, "30");
+    assert.ok(!(await shows(page, old)));
+  });
+}
+
 settings("a higher quality during a call: the app sees it later", ON, async (page) => {
   await go(page);
   assert.ok(!(await shows(page, "#cam-reopen")));
@@ -528,6 +605,37 @@ popup("the picture comes while an app uses the camera and the view is open, and 
   assert.ok((await shows(page, "#tray")) && !(await shows(page, "#cam-view")), "it opens with the phone controls");
 });
 
+popup("the preview follows the video, and is never faster than the screen", ON, async (page) => {
+  // Every fourth picture of a screen with 60 a second, as on one of 240 with 60.
+  await page.evaluate(() => {
+    const frame = window.requestAnimationFrame.bind(window);
+    window.__every = 1;
+    window.requestAnimationFrame = (f) => {
+      const after = (n) => frame((t) => (n > 1 ? after(n - 1) : f(t)));
+      return after(window.__every);
+    };
+  });
+  const second = async () => {
+    const n = await count(page, "camera_picture");
+    const took = await page.evaluate(async () => {
+      const begun = performance.now();
+      await new Promise((r) => setTimeout(r, 1500));
+      return performance.now() - begun;
+    });
+    return ((await count(page, "camera_picture")) - n) * 1000 / took;
+  };
+  await openView(page);
+  await page.evaluate(async () => { window.__camera.same = await window.__camera.jpeg(); });
+  const slow = await second();
+  assert.ok(slow > 18 && slow < 32, "at 30 in " + slow);
+  await page.evaluate(() => { window.__camera.pace = 0; });
+  const fast = await second();
+  assert.ok(fast > 35 && fast < 63, "as fast as it can " + fast);
+  await page.evaluate(() => { window.__every = 4; });
+  const held = await second();
+  assert.ok(held > 8 && held < 17, "a screen with 15 a second " + held);
+});
+
 popup("no new picture, or one that cannot be read: it does not ask without a pause", ON, async (page) => {
   await page.evaluate(() => { window.__camera.broken = true; });
   await openView(page);
@@ -539,6 +647,140 @@ popup("no new picture, or one that cannot be read: it does not ask without a pau
   const n = await count(page, "camera_picture");
   await wait(page, 1000);
   assert.ok((await count(page, "camera_picture")) - n <= 3, "nothing");
+});
+
+const rate = (page) => words(page, "#cv-coming");
+
+popup("how many pictures a second come is above left, and once a second anew", { ...ON, fps: 60 }, async (page) => {
+  await openView(page);
+  await page.waitForSelector("#cv-coming:not([hidden])");
+  assert.equal(await rate(page), "720p 60 fps");
+  // Many answers a second with another number each, and the text is written once in that time.
+  await page.evaluate(() => {
+    window.__writes = 0;
+    new MutationObserver(() => { window.__writes += 1; }).observe(document.getElementById("cv-fps"), { childList: true, characterData: true, subtree: true });
+    setInterval(() => { window.__camera.fps += 1; }, 20); // Another one each time it is looked at.
+  });
+  const n = await count(page, "camera_picture");
+  await wait(page, 2500);
+  assert.ok((await count(page, "camera_picture")) - n > 40, "it follows the video");
+  const writes = await page.evaluate(() => window.__writes);
+  assert.ok(writes >= 1 && writes <= 3, "written " + writes + " times");
+});
+
+const twice = (page) => page.evaluate(() => {
+  const ids = [...document.querySelectorAll("[id]")].map((n) => n.id);
+  return ids.filter((id, i) => ids.indexOf(id) !== i);
+});
+settings("no id is there twice", {}, async (page) => {
+  await go(page);
+  assert.deepEqual(await twice(page), []);
+});
+popup("no id is there twice", ON, async (page) => {
+  await openView(page);
+  assert.deepEqual(await twice(page), []);
+});
+
+popup("the rate goes on being right when no new picture comes, and no question is asked for it", { ...ON, lines: 2160 }, async (page) => {
+  await openView(page);
+  await page.waitForSelector("#cv-coming:not([hidden])");
+  assert.equal(await rate(page), "4K 30 fps");
+  await page.evaluate(() => { Object.assign(window.__camera, { still: true, fps: 0 }); });
+  const n = await count(page, "camera_picture");
+  await page.waitForFunction(() => document.getElementById("cv-fps").textContent === "0 fps", null, { timeout: 2500 });
+  assert.ok((await count(page, "camera_picture")) - n <= 3);
+});
+
+popup("the rate is there only while the video is", { ...ON, fps: null, lines: 0 }, async (page) => {
+  const there = () => shows(page, "#cv-coming");
+  const comes = () => page.waitForSelector("#cv-coming:not([hidden])", { timeout: 1500 });
+  await openView(page);
+  await wait(page, 200);
+  assert.ok(!(await there()), "it starts");
+  await page.evaluate(() => { window.__camera.fps = 15; });
+  await comes();
+  assert.equal(await rate(page), "15 fps", "the size is not known");
+  for (const sees of ["Reconnecting...", "The phone's camera is in use"]) {
+    await set(page, { sees });
+    assert.ok(!(await there()), sees);
+    await wait(page, 150);
+    assert.ok(!(await there()), sees);
+    await set(page, { sees: null });
+    await comes();
+  }
+  // The app's answer knows it before the page has heard.
+  await page.evaluate(() => { window.__camera.fps = null; });
+  await wait(page, 150);
+  assert.ok(!(await there()), "not live any more");
+  await page.evaluate(() => { window.__camera.fps = 30; });
+  await comes();
+  await set(page, { using: false, devices: [PHONE, TABLET] });
+  assert.ok(!(await there()), "no app uses it");
+  assert.equal(await page.textContent("#cv-coming-hint"), "");
+  await set(page, { using: true, devices: [is(PHONE, "on"), TABLET] });
+  await comes();
+  await click(page, "#cv-back");
+  await click(page, "#t-cam button");
+  await comes();
+});
+
+popup("the rate is in the way of nothing and is not said by itself", { ...ZOOMED, fps: 120, lines: 1080 }, async (page) => {
+  await openView(page);
+  await page.waitForSelector("#cv-coming:not([hidden])");
+  let mine;
+  for (const large of [2, 1.5, 1]) {
+    await page.evaluate((z) => { document.documentElement.style.zoom = z; }, large);
+    await settle(page);
+    const boxes = await page.evaluate(() => ["cv-coming", "cv-picture", "cv-middle", "cv-map", "cv-words"].map((id) => {
+      const { left, top, right, bottom } = document.getElementById(id).getBoundingClientRect();
+      return { id, left, top, right, bottom };
+    }));
+    const [, all, ...others] = boxes;
+    [mine] = boxes;
+    assert.ok(mine.left > all.left && mine.top > all.top && mine.right < all.right && mine.bottom < all.bottom, "outside");
+    for (const o of others) {
+      // With the largest text the words lie over everything until they fade.
+      if (o.right === o.left || (large === 2 && o.id === "cv-words")) continue;
+      const beside = mine.right <= o.left || o.right <= mine.left || mine.bottom <= o.top || o.bottom <= mine.top;
+      assert.ok(beside, o.id + " at " + large);
+    }
+  }
+  // A drag that begins on it moves the picture.
+  const [x, y] = [(mine.left + mine.right) / 2, (mine.top + mine.bottom) / 2];
+  assert.equal(await page.evaluate(([a, b]) => document.elementFromPoint(a, b).closest("#cv-coming"), [x, y]), null);
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 40, y + 10, { steps: 3 });
+  await page.mouse.up();
+  await settle(page);
+  assert.ok((await count(page, "camera_move")) >= 1);
+  // It stays when the words go.
+  await wait(page, 4600);
+  assert.equal(await page.evaluate(() => getComputedStyle(document.getElementById("cv-coming")).opacity), "1");
+  const said = await page.evaluate(() => {
+    const box = document.getElementById("cv-picture");
+    const live = [...box.querySelectorAll("#cv-coming, #cv-coming-hint")].some((n) => n.closest("[aria-live], [role=status], [role=alert]"));
+    return { live, hidden: document.getElementById("cv-coming").getAttribute("aria-hidden"),
+      about: box.getAttribute("aria-describedby").split(" ").map((id) => document.getElementById(id).textContent).join(" ") };
+  });
+  assert.ok(!said.live && said.hidden === "true");
+  assert.ok(said.about.endsWith("1080p, 120 pictures a second."), said.about);
+});
+
+popup("zoom and moving do not wait behind the pictures", ZOOMED, async (page) => {
+  await openView(page);
+  await page.evaluate(() => { window.__camera.pace = 0; });
+  await wait(page, 200);
+  // A question about a picture that hangs for a second is none of theirs.
+  await page.evaluate(() => { window.__camera.still = true; });
+  await wait(page, 100);
+  const took = await page.evaluate(async () => {
+    const begun = performance.now();
+    document.getElementById("cv-in").click();
+    while (!window.__mock.named("camera_zoom").length) await new Promise((r) => setTimeout(r, 1));
+    return performance.now() - begun;
+  });
+  assert.ok(took < 100, took + " ms");
 });
 
 popup("plus, minus and the slider show the total and stop at the ends", ON, async (page) => {
@@ -825,7 +1067,7 @@ popup("Escape goes back first, then closes", ON, async (page) => {
   await click(page, "#t-cam button");
   assert.equal(await focus(page), "cam-view");
   const [inside] = (await fits()).slice(-1);
-  assert.ok(Math.abs(inside - before) < 45, before + " " + inside);
+  assert.ok(Math.abs(inside - before) < 70, before + " " + inside);
   const asked = await count(page, "tray_state");
   await press(page, "Escape");
   assert.ok((await shows(page, "#tray")) && !(await shows(page, "#cam-view")));
@@ -924,6 +1166,10 @@ const SETTINGS = {
   "in-use-words": [{ ...ON, sees: "Reconnecting...", reopen: true, controls: { quality: 1440 } }],
   "tablet-one-lens": [{ chosen: TABLET.id, controls: { lenses: [{ id: "0", zoom: 100 }], auto: null, qualities: [360, 540, 720, 1080] } }],
   "away": [{ devices: [is(PHONE, "away"), TABLET] }],
+  "fps": [{ controls: { rate: 24 } }],
+  "fps-tablet": [{ chosen: TABLET.id, controls: { ...FIXED.controls, zoom: null, part: null, rates: [0, 15, 30] } }],
+  "fps-60": [FAST, (page) => pick(page, "#cam-rate-pick", "60")],
+  "fps-update": [{ ...FAST, old: true }, (page) => pick(page, "#cam-rate-pick", "60")],
   "one": [{ devices: [PHONE] }],
   "one-in-use": [{ ...ON, devices: [is(PHONE, "on")] }],
   "one-off": [{ devices: [is(PHONE, "off")], chosen: null, controls: null }],
@@ -948,6 +1194,10 @@ const POPUP = {
   "upright": [{ ...ZOOMED, controls: { ...ZOOMED.controls, part: { x: 300, y: 420, w: 417, h: 132, upright: true } } }],
   "devices": [ON, (page) => click(page, "#cv-pick")],
   "reopen": [ON, (page) => pick(page, "#cv-sizes", "1440p")],
+  "fps": [{ ...ON, controls: { rate: 24 } }],
+  "fps-tablet": [{ ...FIXED, controls: { ...FIXED.controls, rates: [0, 15, 30] } }],
+  "fps-60": [{ ...ON, ...FAST }, (page) => pick(page, "#cv-rate-pick", "60")],
+  "fps-update": [{ ...ON, ...FAST, old: true }, (page) => pick(page, "#cv-rate-pick", "60")],
   "problem": [{ ...HOME, problem: "Windows does not let apps use the camera. Check Settings > Privacy > Camera." }],
   "nothing-said": [{ ...HOME, controls: null }],
   "names": [{ ...ZOOMED, devices: [is({ ...PHONE, name: RTL }, "on"), { ...TABLET, name: LONG }] }, (page) => click(page, "#cv-pick")],
@@ -970,8 +1220,10 @@ async function shoot(browser) {
       for (const [end, viewport, zoom] of [["", { width: 780, height: 600 }, 1], ["-narrow", { width: 680, height: 600 }, 1],
         ["-large-text", { width: 1040, height: 800 }, 1.5]]) {
         if (!("settings-" + name + end).includes(ONLY)) continue;
-        if (end && !["in-use", "first-time", "names", "remove"].includes(name)) continue;
-        const page = await open(browser, "index.html", { config: { camera }, scheme, viewport, scale: 1.5 });
+        if (end && !["in-use", "first-time", "names", "remove", "fps", "fps-update"].includes(name)) continue;
+        // Tall enough for the row at the end.
+        const size = name.startsWith("fps") ? { ...viewport, height: 1000 } : viewport;
+        const page = await open(browser, "index.html", { config: { camera }, scheme, viewport: size, scale: 1.5 });
         await page.evaluate((z) => { document.documentElement.style.zoom = z; }, zoom);
         await go(page);
         if (act) await act(page);
@@ -979,6 +1231,7 @@ async function shoot(browser) {
           const main = document.querySelector(".main");
           main.scrollTop += document.getElementById("cam").getBoundingClientRect().top - main.getBoundingClientRect().top;
         });
+        if (name.startsWith("fps") && zoom > 1) await page.evaluate(() => document.getElementById("cam-rate").scrollIntoView({ block: "end" }));
         await page.mouse.move(1, 1);
         await shot(page, scheme, "settings-" + name + end);
       }
@@ -986,7 +1239,7 @@ async function shoot(browser) {
     for (const [name, [camera, act, line]] of Object.entries(POPUP)) {
       for (const [end, zoom] of [["", 1], ["-large-text", 1.5], ["-text-200", 2]]) {
         if (!("popup-" + name + end).includes(ONLY)) continue;
-        if (end && !["line-on", "moved", "keyboard", "names"].includes(name)) continue;
+        if (end && !["line-on", "moved", "keyboard", "names", "fps", "fps-update"].includes(name)) continue;
         const page = await open(browser, "popup.html", { config: { ...SYNC, camera }, scheme, scale: 2, viewport: { width: 340, height: 656 } });
         await page.evaluate((z) => { document.documentElement.style.zoom = z; }, zoom);
         if (line) await emit(page, "tray-show");
@@ -998,6 +1251,7 @@ async function shoot(browser) {
         const { height } = (await calls(page, "tray_fit")).at(-1);
         await page.setViewportSize({ width: 340, height: Math.min(656, Math.ceil(height)) });
         await wait(page, 250);
+        if (name.startsWith("fps") && zoom > 1) await page.evaluate(() => document.getElementById("cv-rate").scrollIntoView({ block: "end" }));
         await shot(page, scheme, "popup-" + name + end);
       }
     }

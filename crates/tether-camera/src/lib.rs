@@ -34,6 +34,10 @@ pub const ATTR_OWNER: GUID = GUID::from_u128(0x9e14f451_a08e_45cd_bb01_9753ea273
 /// Number: lines of the largest size that apps are offered.
 pub const ATTR_MOST: GUID = GUID::from_u128(0x3c0f5e0a_7d6b_4b1e_9a52_61c4f0d83b97);
 
+/// Number: 60, if apps are offered that many pictures a second. Not given: 30, as before there
+/// was this one.
+pub const ATTR_RATE: GUID = GUID::from_u128(0x95c78166_c955_4266_8702_4b5ce143f6f7);
+
 /// A Media Foundation object kept in one of ours, with what belongs to it.
 pub(crate) struct Safe<T>(pub T);
 // SAFETY: every object kept here (event queue, attribute store, descriptors, samples,
@@ -53,8 +57,8 @@ pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// The source without the way there, for tests.
 #[doc(hidden)]
-pub fn source(pipe: &str, owner: &str, most: tether_frames::Size) -> Result<IMFMediaSource> {
-    source::Source::make(source::Settings::new(pipe.into(), owner.into()), Some(most), None)
+pub fn source(pipe: &str, owner: &str, offer: tether_frames::Offer) -> Result<IMFMediaSource> {
+    source::Source::make(source::Settings::new(pipe.into(), owner.into()), offer, None)
 }
 
 #[implement(IClassFactory)]

@@ -27,13 +27,67 @@ class LensesTest {
         ordinary: Boolean = true, orientation: Int = if (facing == Facing.Front) 270 else 90,
         behind: List<CameraFacts> = emptyList(), crop: Float = 8f, moves: Boolean = true,
         across: ClosedFloatingPointRange<Float>? = null, cropsBehind: Boolean = false,
+        holds: List<Int> = emptyList(), fast: List<Pair<Int, Int>> = emptyList(),
     ) = CameraFacts(
         // As if every sensor were of the old film's size: then [mm] is what makers write on the box.
         id, facing, ordinary, mm, 36f, 24f, orientation,
-        sizes.map { (w, h) -> VideoSize(w, h) to rate }, crop, moves, across, cropsBehind, behind,
+        sizes.map { (w, h) -> VideoSize(w, h) to rate }, crop, moves, across, cropsBehind, behind, holds,
+        fast.map { (w, h) -> VideoSize(w, h) },
     )
 
-    private fun everything(size: VideoSize) = size.pixels <= 3840L * 2160
+    private fun everything(size: VideoSize, fps: Int) = size.pixels <= 3840L * 2160 && fps <= 60
+
+    @Test
+    fun the_rates_at_which_a_lens_can_be_held() {
+        fun rates(camera: CameraFacts, encodes: (VideoSize, Int) -> Boolean = ::everything) =
+            lensesOf(listOf(camera), encodes).all.associate { lens -> lens.id to lens.rates.map { it.fps to it.most } }
+        // As the phone's and the tablet's own cameras say it.
+        assertEquals(
+            mapOf("0" to listOf(15 to 2160, 24 to 2160, 30 to 2160)),
+            rates(camera("0", Facing.Back, 23f, holds = listOf(30, 10, 15, 24))),
+        )
+        assertEquals(
+            mapOf("1" to listOf(15 to 1080, 30 to 1080)), rates(camera("1", Facing.Front, 25f, upTo1080, holds = listOf(10, 15, 30))),
+        )
+        assertEquals(mapOf("0" to emptyList<Pair<Int, Int>>()), rates(camera("0", Facing.Back, 23f)))
+        // 60: only as large as the camera and the encoder both can, and 1080 at the most.
+        val fast = camera("0", Facing.Back, 23f, holds = listOf(30, 60)).let { one ->
+            one.copy(sizes = one.sizes.map { (size, _) -> size to if (size.height <= 1440) 60.0 else 30.0 })
+        }
+        assertEquals(mapOf("0" to listOf(30 to 2160, 60 to 1080)), rates(fast))
+        assertEquals(mapOf("0" to listOf(30 to 2160, 60 to 720)), rates(fast) { size, fps -> fps <= 30 || size.height <= 720 })
+        assertEquals(mapOf("0" to listOf(30 to 2160)), rates(fast) { _, fps -> fps <= 30 })
+        assertEquals(mapOf("0" to listOf(30 to 2160)), rates(camera("0", Facing.Back, 23f, holds = listOf(30, 60))))
+        // One behind another: the one that is opened must do it too.
+        val behind = listOf(camera("2", Facing.Back, 13f, holds = listOf(15, 24, 30)))
+        assertEquals(
+            listOf(15 to 2160, 30 to 2160),
+            rates(camera("0", Facing.Back, 23f, behind = behind, holds = listOf(15, 30)))["0.2"],
+        )
+    }
+
+    @Test
+    fun sixty_that_android_does_not_list() {
+        fun rates(camera: CameraFacts, encodes: (VideoSize, Int) -> Boolean = ::everything) =
+            lensesOf(listOf(camera), encodes).all.single().rates.map { it.fps to it.most }
+        val listed = listOf(10, 15, 24, 30)
+        // As the phone's main camera says it: 30 at the most, and 120 in high-speed sessions.
+        val main = camera("0", Facing.Back, 23f, holds = listed, fast = listOf(1280 to 720, 1920 to 1080, 3840 to 2160))
+        assertEquals(listOf(15 to 2160, 24 to 2160, 30 to 2160, 60 to 1080), rates(main))
+        assertEquals(60 to 720, rates(main.copy(fast = listOf(VideoSize(1280, 720)))).last())
+        assertEquals("the encoder cannot", 30 to 2160, rates(main) { _, fps -> fps <= 30 }.last())
+        // As the long lenses and the tablet: no such sessions.
+        assertEquals(30 to 2160, rates(main.copy(fast = emptyList())).last())
+    }
+
+    @Test
+    fun a_lens_that_did_not_do_sixty_is_told_without_it() {
+        val fast = camera("0", Facing.Back, 23f, holds = listOf(30, 60), fast = listOf(1280 to 720))
+        val found = lensesOf(listOf(fast, fast.copy(id = "1", facing = Facing.Front)), ::everything)
+        val told = found.without(setOf("0", "9"))
+        assertEquals(mapOf("0" to listOf(30), "1" to listOf(30, 60)), told.all.associate { it.id to it.rates.map { rate -> rate.fps } })
+        assertEquals(found, found.without(emptySet()))
+    }
 
     @Test
     fun a_phone_with_four_lenses_and_a_front_camera() {
@@ -112,18 +166,18 @@ class LensesTest {
     @Test
     fun only_sizes_that_the_encoder_can_do_as_well() {
         val large = upTo4k + (7680 to 4320)
-        fun sizes(encodes: (VideoSize) -> Boolean) =
+        fun sizes(encodes: (VideoSize, Int) -> Boolean) =
             lensesOf(listOf(camera("0", Facing.Back, 23f, large)), encodes).all.single().sizes
-        assertEquals(VideoSize.STEPS + VideoSize(7680, 4320), sizes { true })
+        assertEquals(VideoSize.STEPS + VideoSize(7680, 4320), sizes { _, _ -> true })
         assertEquals(VideoSize.STEPS, sizes(::everything))
-        assertEquals(VideoSize.STEPS.take(3), sizes { it.height <= 720 })
+        assertEquals(VideoSize.STEPS.take(3), sizes { size, _ -> size.height <= 720 })
     }
 
     @Test
     fun as_the_pc_is_told() {
         val found = lensesOf(
             listOf(
-                camera("0", Facing.Back, 23f, listOf(1920 to 1080, 1280 to 720)), camera("1", Facing.Front, 25f, listOf(1280 to 720), crop = 4f),
+                camera("0", Facing.Back, 23f, listOf(1920 to 1080, 1280 to 720)), camera("1", Facing.Front, 25f, listOf(1280 to 720), crop = 4f, holds = listOf(15, 30)),
                 camera("2", Facing.Back, 13f, listOf(640 to 360), crop = 10f, moves = false),
                 // A name that the PC would not take.
                 camera("the long one of them", Facing.Back, 69f),
@@ -133,7 +187,8 @@ class LensesTest {
         assertEquals(
             """[{"id":"2","front":false,"kind":"wide","zoom":60,"most":800,"sizes":[360]},""" +
                 """{"id":"0","front":false,"kind":"main","zoom":100,"most":800,"moves":true,"sizes":[720,1080]},""" +
-                """{"id":"1","front":true,"kind":"front","zoom":100,"most":400,"moves":true,"sizes":[720]}]""",
+                """{"id":"1","front":true,"kind":"front","zoom":100,"most":400,"moves":true,"sizes":[720],""" +
+                """"rates":[{"fps":15,"most":720},{"fps":30,"most":720}]}]""",
             found.toJson(),
         )
         assertEquals("[]", lensesOf(emptyList(), ::everything).toJson())

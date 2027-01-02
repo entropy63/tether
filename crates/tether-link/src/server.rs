@@ -16,6 +16,7 @@ use crate::camera::{self, CameraCall, CameraChosen, CameraInfo, CameraNo, Camera
 use crate::downloads::{
     DownloadsAnswer, DownloadsAsk, DownloadsCard, DownloadsDone, DownloadsNow, MAX_DOWNLOADS_WAIT_SECS,
 };
+use crate::files::{self, Felt, FileLine};
 use crate::identity::{Fingerprint, Identity};
 use crate::invite::{By, Door, ANSWER_TIME};
 use crate::pad::{self, PadSeat};
@@ -75,6 +76,9 @@ pub struct Woken {
     pub camera: Option<CameraCall>,
 }
 
+/// Gives or takes files on a connection until either side ends it.
+pub type FileWork = Box<dyn FnOnce(&mut FileLine) -> io::Result<()> + Send>;
+
 /// What the PC part of the app provides.
 pub trait Handler: Send + Sync + 'static {
     fn state(&self) -> State;
@@ -112,6 +116,11 @@ pub trait Handler: Send + Sync + 'static {
     /// minute (long poll); each connection has its own thread. `None` means this
     /// PC does not sync.
     fn sync(&self, _phone: Fingerprint, _body: Value) -> Option<Value> {
+        None
+    }
+    /// A connection for files from the paired phone `phone` (`up`) or to it. `None`: this PC has
+    /// none for them, and [`State::files`] is false.
+    fn files(&self, _phone: Fingerprint, _up: bool) -> Option<FileWork> {
         None
     }
     /// Mouse and keyboard from a paired phone, on its connection `connection` (a
@@ -697,6 +706,9 @@ fn serve(stream: TcpStream, config: Arc<ServerConfig>, shared: &Shared, id: u64)
                         } else if !InputEvent::batch_is_valid(&events) {
                             Response::Refused { why: Refusal::Command(CommandError::Invalid) }
                         } else {
+                            if !events.is_empty() {
+                                files::touched();
+                            }
                             input.phone = Some(phone);
                             match shared.handler.input(phone, id, &events) {
                                 Ok(blocked) => Response::Input { blocked },
@@ -713,6 +725,7 @@ fn serve(stream: TcpStream, config: Arc<ServerConfig>, shared: &Shared, id: u64)
                         match source {
                             Ok(mut source) => {
                                 reply(&mut tls, message.seq, Response::Screen { info: source.info() })?;
+                                let _live = Felt::new();
                                 // Taken off the list ("Remove"), the socket is shut and this ends.
                                 return screen::serve(&mut tls, source.as_mut(), &|| {
                                     shared.stop.load(Ordering::SeqCst)
@@ -736,6 +749,7 @@ fn serve(stream: TcpStream, config: Arc<ServerConfig>, shared: &Shared, id: u64)
                         match seat {
                             Some(Ok(seat)) => {
                                 reply(&mut tls, message.seq, Response::Pad)?;
+                                let _live = Felt::new();
                                 return pad::serve(&mut tls, seat, &|step| {
                                     let mut done = Err(PadNo::NotAllowed);
                                     paired(&mut || done = step());
@@ -746,6 +760,14 @@ fn serve(stream: TcpStream, config: Arc<ServerConfig>, shared: &Shared, id: u64)
                             _ => Response::Refused { why: Refusal::NotPaired },
                         }
                     }
+                    Request::Files { up } => match shared.handler.files(phone, up) {
+                        Some(work) => {
+                            reply(&mut tls, message.seq, Response::Files)?;
+                            // Taken off the list ("Remove"), the socket is shut and this ends.
+                            return work(&mut FileLine::new(tls.conn, tls.sock.sock)?);
+                        }
+                        None => Response::Refused { why: Refusal::Command(CommandError::Unavailable) },
+                    },
                     Request::Stats => match shared.handler.stats() {
                         Some(stats) => Response::Stats { stats },
                         None => Response::Refused { why: Refusal::Command(CommandError::Unavailable) },
@@ -765,6 +787,7 @@ fn serve(stream: TcpStream, config: Arc<ServerConfig>, shared: &Shared, id: u64)
                     Request::Camera { call } => match camera_for(shared, phone, call, away) {
                         Ok((info, mut sink)) => {
                             reply(&mut tls, message.seq, Response::Camera { info })?;
+                            let _live = Felt::new();
                             // Taken off the list ("Remove"), the socket is shut and this ends.
                             return camera::serve(&mut tls, sink.as_mut(), &|| shared.stop.load(Ordering::SeqCst));
                         }
@@ -1003,6 +1026,7 @@ fn name_of(command: &Command) -> &'static str {
         Command::SetScale { .. } => "display scale",
         Command::KeepScale => "keep display scale",
         Command::KeepShape { .. } => "keep monitor shape",
+        Command::SetBlack { .. } => "black screens",
         Command::SetTvMode { .. } => "TV mode",
         Command::SetTvSettings { .. } => "TV mode settings",
         Command::SetPhoneAudioPaused { .. } => "phone audio",

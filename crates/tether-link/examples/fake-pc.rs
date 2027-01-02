@@ -43,7 +43,7 @@
 //! `camera-none` this PC has no such thing. These are done once, and vanish: `camera-key` asks
 //! for a picture that stands on its own, `camera-flip` for the other side, `camera-lens` for
 //! the lens with the id in the file, `camera-quality` for so many lines from the lens in use,
-//! `camera-view` for its zoom and place ("250 -1000 0"), and `camera-auto` lets the phone
+//! `camera-rate` for so many pictures a second from it (0: "Auto"), `camera-view` for its zoom and place ("250 -1000 0"), and `camera-auto` lets the phone
 //! change the lens by itself, or no more if there is a 0 in it.
 //! What comes is written to `<folder>/camera.log`, a line each: `open <call> <lens> <lines>`,
 //! `look <turn> <front> <warm>`, `picture <key> <bytes>`, `end <why>`, `closed`, and
@@ -439,6 +439,7 @@ impl Handler for Fake {
                 s.timer = Some(tether_link::types::TimerState { then: *then, total_secs: secs, remaining_secs: secs });
             }
             Command::CancelTimer => s.timer = None,
+            Command::SetBlack { on } => s.black = Some(*on),
             Command::SetPhoneAudioPaused { paused } => s.phone_audio_paused = Some(*paused),
             Command::SetAppVolume { id, percent } => self.change_app(id, |a| a.volume = *percent)?,
             Command::SetAppMuted { id, muted } => self.change_app(id, |a| a.muted = *muted)?,
@@ -677,9 +678,11 @@ fn main() {
         downloads: None,
         // As the files in the folder say.
         camera: None,
+        files: false,
         // The server fills these in.
         camera_chosen: None,
         camera_front: None,
+        black: Some(false),
     };
     let log = folder.join("camera.log");
     let camera = camera::Camera::new(move |line| {

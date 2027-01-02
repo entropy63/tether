@@ -98,7 +98,7 @@ fn nothing_stays_whatever_the_order() {
         for (tether, stream_first) in [(false, false), (false, true), (true, false), (true, true)] {
             let name = new_name();
             let pretend = tether.then(|| Pretend::new(&name));
-            let source = source(&name, &owner(), P720).unwrap();
+            let source = source(&name, &owner(), SMALL).unwrap();
             let mut stream = None;
             for step in &order {
                 // After `Shutdown` it is refused; that must hold nothing either.

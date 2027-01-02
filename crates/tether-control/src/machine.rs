@@ -87,6 +87,16 @@ pub trait Machine: Send + Sync + 'static {
     fn shut_down(&self) -> Result<(), CommandError>;
     fn lock(&self) -> Result<(), CommandError>;
 
+    /// Whether the monitors show only black now; `None`: this PC cannot do that. They can go
+    /// back by themselves, as when someone presses Esc at the PC.
+    fn black(&self) -> Option<bool> {
+        None
+    }
+    /// Back once they are black, or are not any more.
+    fn set_black(&self, _on: bool) -> Result<(), CommandError> {
+        Err(CommandError::Unavailable)
+    }
+
     /// Volume (0 to 100) and mute of the sound output in use; `None` without one.
     fn volume(&self) -> Option<(u8, bool)>;
     fn set_volume(&self, percent: u8) -> Result<(), CommandError>;

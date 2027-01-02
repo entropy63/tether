@@ -65,7 +65,7 @@ class CuttingEyeTest {
 
     /** In the middle first, then moved; the first cut picture is drawn. */
     private fun cutting(): FakeCutter {
-        eye.open(lens, 30, CameraView(300), encoder)
+        eye.open(lens, at(30), CameraView(300), encoder)
         eye.look(moved)
         cutter.events.ready(cutter.whole)
         cutter.events.drew()
@@ -74,7 +74,7 @@ class CuttingEyeTest {
 
     @Test
     fun in_the_middle_the_camera_does_it_alone() {
-        eye.open(lens, 30, CameraView(), encoder)
+        eye.open(lens, at(30), CameraView(), encoder)
         for (zoom in 100..800 step 100) eye.look(CameraView(zoom))
         // Nothing to be moved.
         eye.look(CameraView(100, 1000, 1000))
@@ -86,7 +86,7 @@ class CuttingEyeTest {
 
     @Test
     fun one_that_moves_by_itself_goes_on_as_before() {
-        eye.open(lens.copy(moves = true, wholes = emptyList()), 30, moved, encoder)
+        eye.open(lens.copy(moves = true, wholes = emptyList()), at(30), moved, encoder)
         eye.look(CameraView(500, -1000, 1000))
         assertEquals(listOf(Did.Close, Did.Open(encoder, moved), Did.Look(CameraView(500, -1000, 1000))), camera.did.toList())
         assertTrue(cutters.isEmpty())
@@ -94,7 +94,7 @@ class CuttingEyeTest {
 
     @Test
     fun the_first_move_changes_the_way_and_opens_nothing_anew() {
-        eye.open(lens, 30, CameraView(300), encoder)
+        eye.open(lens, at(30), CameraView(300), encoder)
         eye.look(moved)
         assertEquals(VideoSize(3840, 2160), cutter.from)
         assertSame(encoder, cutter.to)
@@ -116,7 +116,7 @@ class CuttingEyeTest {
 
     @Test
     fun what_comes_while_it_changes_is_not_lost() {
-        eye.open(lens, 30, CameraView(300), encoder)
+        eye.open(lens, at(30), CameraView(300), encoder)
         eye.look(moved)
         eye.look(CameraView(300, 900, 0))
         assertEquals(listOf(moved, CameraView(300, 900, 0)), cutter.views.toList())
@@ -162,7 +162,7 @@ class CuttingEyeTest {
 
     @Test
     fun in_the_middle_again_before_the_first_cut_picture() {
-        eye.open(lens, 30, CameraView(300), encoder)
+        eye.open(lens, at(30), CameraView(300), encoder)
         eye.look(moved)
         eye.look(CameraView(300))
         pass(1_500)
@@ -195,7 +195,7 @@ class CuttingEyeTest {
 
     @Test
     fun opened_with_a_part_off_the_middle() {
-        eye.open(lens, 30, moved, encoder)
+        eye.open(lens, at(30), moved, encoder)
         assertTrue("not before there is something to draw on", camera.did.none { it is Did.Open })
         cutter.events.ready(cutter.whole)
         assertEquals(Did.Open(cutter.whole, CameraView()), camera.did.last())
@@ -207,10 +207,10 @@ class CuttingEyeTest {
 
     @Test
     fun moved_while_the_camera_is_still_opening() {
-        eye.open(lens, 30, CameraView(300), encoder)
+        eye.open(lens, at(30), CameraView(300), encoder)
         eye.close()
         camera.opens = false
-        eye.open(lens, 30, CameraView(300), encoder)
+        eye.open(lens, at(30), CameraView(300), encoder)
         eye.look(moved)
         cutter.events.ready(cutter.whole)
         assertEquals(Did.Open(cutter.whole, CameraView()), camera.did.last())
@@ -229,7 +229,7 @@ class CuttingEyeTest {
         eye.look(CameraView(400, 1000, 1000))
         assertEquals(Did.Look(CameraView(400)), camera.did.last())
         // Also opened anew with the lens as it was known before.
-        eye.open(lens, 30, moved, encoder)
+        eye.open(lens, at(30), moved, encoder)
         assertEquals(Did.Open(encoder, CameraView(300)), camera.did.last())
         assertEquals(made, cutters.size)
         assertTrue(cutters.all { it.stopped })
@@ -237,7 +237,7 @@ class CuttingEyeTest {
 
     @Test
     fun no_opengl_while_it_runs() {
-        eye.open(lens, 30, CameraView(300), encoder)
+        eye.open(lens, at(30), CameraView(300), encoder)
         eye.look(moved)
         cutter.events.failed("EGL_DISPLAY")
         assertTrue(camera.did.none { it is Did.Switch })
@@ -247,7 +247,7 @@ class CuttingEyeTest {
 
     @Test
     fun no_opengl_when_it_is_opened() {
-        eye.open(lens, 30, moved, encoder)
+        eye.open(lens, at(30), moved, encoder)
         cutter.events.failed("EGL_DISPLAY")
         assertEquals(Did.Open(encoder, CameraView(300)), camera.did.last())
         assertMiddleOnly("EGL_DISPLAY")
@@ -262,7 +262,7 @@ class CuttingEyeTest {
 
     @Test
     fun the_camera_refuses_its_large_picture() {
-        eye.open(lens, 30, CameraView(300), encoder)
+        eye.open(lens, at(30), CameraView(300), encoder)
         eye.look(moved)
         camera.refuses = "SESSION_REFUSED"
         cutter.events.ready(cutter.whole)
@@ -272,7 +272,7 @@ class CuttingEyeTest {
 
     @Test
     fun no_cut_picture_comes() {
-        eye.open(lens, 30, moved, encoder)
+        eye.open(lens, at(30), moved, encoder)
         cutter.events.ready(cutter.whole)
         pass(2_100)
         cutter.letsGo!!()
@@ -294,7 +294,7 @@ class CuttingEyeTest {
         eye.look(CameraView(300, 1, 1))
         assertEquals(Did.Close, camera.did.last())
         assertEquals(emptyList<String>(), refused)
-        eye.open(lens, 30, moved, encoder)
+        eye.open(lens, at(30), moved, encoder)
         assertEquals(2, cutters.size)
     }
 
@@ -311,7 +311,7 @@ class CuttingEyeTest {
         val first = cutting()
         val other = Surface(SurfaceTexture(0))
         eye.close()
-        eye.open(lens.copy(id = "1", camera = "1"), 60, CameraView(300, -1000, 0), other)
+        eye.open(lens.copy(id = "1", camera = "1"), at(60), CameraView(300, -1000, 0), other)
         assertTrue(first.stopped)
         assertSame(other, cutter.to)
         assertEquals(VideoSize(1920, 1080), cutter.from)
@@ -327,7 +327,7 @@ class CuttingEyeTest {
         )
         for (count in 0..steps.size) {
             camera.atOnce = true
-            eye.open(lens, 30, CameraView(300), encoder)
+            eye.open(lens, at(30), CameraView(300), encoder)
             steps.take(count).forEach { it() }
             eye.close()
             assertTrue("$count", cutters.all { it.stopped })

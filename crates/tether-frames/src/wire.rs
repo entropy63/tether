@@ -38,6 +38,11 @@ impl Size {
         up_to(Kind::Nv12, self).chain(up_to(Kind::Yuy2, self.min(Size::P1080))).collect()
     }
 
+    /// Whether it is ever offered with [`FAST`]: larger ones would be too much for many apps.
+    pub fn can_be_fast(self) -> bool {
+        self <= Size::P1080
+    }
+
     pub fn width(self) -> usize {
         self.height() * 16 / 9
     }
@@ -63,7 +68,37 @@ impl Size {
     }
 }
 
+/// What apps are offered: every size up to `most`, and if `fast` those up to 1080 lines
+/// with [`FAST`] pictures a second too.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Offer {
+    pub most: Size,
+    pub fast: bool,
+}
+
+/// One line of the list that an app chooses from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Format {
+    pub kind: Kind,
+    pub size: Size,
+    pub fps: u16,
+}
+
+impl Offer {
+    /// The order of [`Size::formats`]. For each size the fast one is first, because some apps take
+    /// the first that fits, and the other after it, because some refuse the fast one.
+    pub fn formats(self) -> Vec<Format> {
+        let rates =
+            |size: Size| [FAST, FPS].into_iter().filter(move |fps| *fps == FPS || (self.fast && size.can_be_fast()));
+        let all = self.most.formats().into_iter();
+        all.flat_map(|(kind, size)| rates(size).map(move |fps| Format { kind, size, fps })).collect()
+    }
+}
+
+/// Pictures a second: what every app can have,
 pub const FPS: u16 = 30;
+/// and what it is offered besides while the person has chosen it.
+pub const FAST: u16 = 60;
 pub const HELLO: usize = 12;
 pub const HEAD: usize = 16;
 pub const PIPE_PREFIX: &str = r"\\.\pipe\tether-camera-";
@@ -77,6 +112,13 @@ const VERSION: u16 = 1;
 pub struct Ask {
     pub size: Size,
     pub fps: u16,
+}
+
+/// Of a size alone: as every app can have it.
+impl From<Size> for Ask {
+    fn from(size: Size) -> Self {
+        Ask { size, fps: FPS }
+    }
 }
 
 impl Ask {
@@ -94,8 +136,9 @@ impl Ask {
     /// `None` unless every field is one we would send ourselves.
     pub fn from_bytes(bytes: &[u8; HELLO]) -> Option<Ask> {
         let size = Size::of(u16_at(bytes, 6).into(), u16_at(bytes, 8).into())?;
-        let ask = Ask { size, fps: FPS };
-        (ask.to_bytes() == *bytes).then_some(ask)
+        let fps = u16_at(bytes, 10);
+        let ask = Ask { size, fps };
+        ((fps == FPS || (fps == FAST && size.can_be_fast())) && ask.to_bytes() == *bytes).then_some(ask)
     }
 }
 
@@ -168,10 +211,15 @@ mod tests {
         let bytes = ask.to_bytes();
         assert_eq!(bytes, [b'T', b'C', b'A', b'M', 1, 0, 0x00, 0x05, 0xD0, 0x02, 30, 0]);
         assert_eq!(Ask::from_bytes(&bytes), Some(ask));
-        for (at, value) in [(0, b'X'), (4, 2), (6, 1), (8, 0), (10, 60)] {
+        for (at, value) in [(0, b'X'), (4, 2), (6, 1), (8, 0), (10, 24), (10, 0), (11, 1)] {
             let mut odd = bytes;
             odd[at] = value;
             assert_eq!(Ask::from_bytes(&odd), None, "byte {at}");
+        }
+        // Twice as many, in the sizes that are offered so.
+        for size in Size::ALL {
+            let fast = Ask { size, fps: 60 };
+            assert_eq!(Ask::from_bytes(&fast.to_bytes()), (size <= Size::P1080).then_some(fast), "{size:?}");
         }
     }
 
@@ -213,6 +261,30 @@ mod tests {
             (all[0], all[5], all[6], all[9]),
             ((nv12, Size::P720), (nv12, Size::P2160), (yuy2, Size::P720), (yuy2, Size::P1080))
         );
+    }
+
+    /// Without the choice of 60 exactly the list of before; with it 60 first for each size up to
+    /// 1080 lines, and the same size at 30 after it.
+    #[test]
+    fn sixty_is_offered_only_when_it_was_chosen() {
+        for most in [Size::P720, Size::P1080, Size::P2160] {
+            let of = |fast| Offer { most, fast }.formats();
+            let list = |formats: Vec<Format>| formats.into_iter().map(|f| (f.kind, f.size)).collect::<Vec<_>>();
+            assert!(of(false).iter().all(|f| f.fps == 30));
+            assert_eq!(list(of(false)), most.formats());
+            let slow = of(true).into_iter().filter(|f| f.fps == 30).collect();
+            assert_eq!(list(slow), most.formats());
+        }
+        let all: Vec<_> = Offer { most: Size::P1440, fast: true }
+            .formats()
+            .iter()
+            .map(|f| (f.kind, f.size.height(), f.fps))
+            .collect();
+        let of = |kind, heights: &[usize]| -> Vec<_> {
+            heights.iter().flat_map(|h| [(kind, *h, 60), (kind, *h, 30)]).collect()
+        };
+        let sizes = [720, 360, 540, 1080];
+        assert_eq!(all, [of(Kind::Nv12, &sizes), vec![(Kind::Nv12, 1440, 30)], of(Kind::Yuy2, &sizes)].concat());
     }
 
     #[test]

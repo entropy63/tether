@@ -26,9 +26,10 @@ use crate::camera_files::{self, FOLDER, KEY, VERSION};
 /// Two services of Windows may have to end first, and each may take half a minute.
 const PATIENCE: Duration = Duration::from_secs(180);
 
-/// Is the camera part of this version there and registered?
-pub fn installed() -> bool {
-    program_files().is_ok_and(|programs| in_place(KEY, &programs))
+/// Which version of the camera part is there and registered: [`VERSION`], or an older one that
+/// goes on working.
+pub fn installed() -> Option<u32> {
+    in_place(KEY, &program_files().ok()?)
 }
 
 /// Where the file goes, to be shown to the person before.
@@ -36,7 +37,8 @@ pub fn file() -> Result<PathBuf, Error> {
     Ok(below(&program_files()?, VERSION))
 }
 
-/// Put `dll` in place and register it. If that very one is there already, nothing is done.
+/// Put `dll` in place and register it, also in the place of an older version, which stays in
+/// use if that fails. If that very one is there already, nothing is done.
 /// `work` is a folder of Tether's own, for the moment between here and the copy.
 pub fn add(dll: &[u8], work: &Path) -> Result<(), Error> {
     put(KEY, &program_files()?, dll, work, as_administrator)
@@ -83,7 +85,7 @@ fn put(
         fs::File::create_new(&source)?.write_all(dll)
     };
     let done = written().map_err(|_| Error::Failed).and_then(|()| {
-        let text = camera_files::add_arguments(&system_folder()?, programs, &source, &wanted);
+        let text = camera_files::add_arguments(&system_folder()?, programs, &source, &wanted, in_place(key, programs));
         run(&text.ok_or(Error::Failed)?)
     });
     let _ = fs::remove_file(&source);
@@ -132,17 +134,18 @@ fn below(programs: &Path, version: u32) -> PathBuf {
     programs.join(FOLDER).join(camera_files::file(version))
 }
 
-fn in_place(key: &str, programs: &Path) -> bool {
-    let file = below(programs, VERSION);
+fn in_place(key: &str, programs: &Path) -> Option<u32> {
     let of_the_dll = format!(r"{key}\InprocServer32");
-    text(&of_the_dll, "").is_some_and(|found| found.eq_ignore_ascii_case(&file.to_string_lossy()))
-        && text(&of_the_dll, "ThreadingModel").as_deref() == Some("Both")
-        && file.is_file()
+    let found = text(&of_the_dll, "").filter(|_| text(&of_the_dll, "ThreadingModel").as_deref() == Some("Both"))?;
+    (1..=VERSION).find(|version| {
+        let file = below(programs, *version);
+        found.eq_ignore_ascii_case(&file.to_string_lossy()) && file.is_file()
+    })
 }
 
 /// In place, and the file is the very one with this hash.
 fn complete(key: &str, programs: &Path, sha: &str) -> bool {
-    in_place(key, programs)
+    in_place(key, programs) == Some(VERSION)
         && fs::read(below(programs, VERSION)).is_ok_and(|bytes| sha256(&bytes).as_deref() == Ok(sha))
 }
 
@@ -260,7 +263,7 @@ mod tests {
 
         fn add(&self, source: &Path, hash: &str) -> u32 {
             let system = system_folder().unwrap();
-            self.run(&camera_files::add_arguments(&system, self.folder.path(), source, hash).unwrap())
+            self.run(&camera_files::add_arguments(&system, self.folder.path(), source, hash, None).unwrap())
         }
 
         /// All that `add` does, with a program that runs in the place of `cmd` as administrator.
@@ -277,7 +280,20 @@ mod tests {
         }
 
         fn file(&self) -> PathBuf {
-            self.folder.path().join(FOLDER).join("tether-camera-1.dll")
+            self.folder.path().join(FOLDER).join("tether-camera-2.dll")
+        }
+
+        /// As 0.19.0 has put version 1 in place.
+        fn first_version(&self) -> PathBuf {
+            let file = self.file().with_file_name("tether-camera-1.dll");
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(&file, "the first one").unwrap();
+            let key = windows_registry::CURRENT_USER.create(self.key.trim_start_matches(r"HKCU\")).unwrap();
+            key.set_string("", "Tether phone camera").unwrap();
+            let of_the_dll = key.create("InprocServer32").unwrap();
+            of_the_dll.set_string("", file.to_str().unwrap()).unwrap();
+            of_the_dll.set_string("ThreadingModel", "Both").unwrap();
+            file
         }
 
         /// As a program that has the DLL loaded.
@@ -286,7 +302,7 @@ mod tests {
         }
 
         fn in_place(&self) -> bool {
-            in_place(&self.key, self.folder.path())
+            in_place(&self.key, self.folder.path()) == Some(VERSION)
         }
 
         fn nothing_left(&self) -> bool {
@@ -373,6 +389,51 @@ mod tests {
         fs::write(trial.file(), "z").unwrap();
         trial.add_with(b"x", |text| Ok(trial.run(text))).unwrap();
         assert_eq!(fs::read(trial.file()).unwrap(), b"x");
+    }
+
+    /// The first version stays as it is until the person wants the new one.
+    #[test]
+    fn a_new_version_takes_the_place_of_the_first() {
+        let trial = Trial::new();
+        let first = trial.first_version();
+        let version = || in_place(&trial.key, trial.folder.path());
+        assert_eq!(version(), Some(1));
+        // The person says no, a copy goes wrong, or registering does: the first one is there as before.
+        let broken_copy = |text: &str| Ok(trial.run(&text.replace("copy /y /b", "where /q")));
+        let half_registered = |text: &str| Ok(trial.run(&text.replace("/v ThreadingModel", "/v ThreadingModel /x")));
+        assert_eq!(trial.add_with(b"new", |_| Err(Error::Refused)), Err(Error::Refused));
+        assert_eq!(version(), Some(1));
+        assert_eq!(trial.add_with(b"new", broken_copy), Err(Error::Failed));
+        assert_eq!(version(), Some(1));
+        assert_eq!(trial.add_with(b"new", half_registered), Err(Error::Failed));
+        assert_eq!((version(), fs::read(&first).unwrap()), (Some(1), b"the first one".to_vec()));
+        assert!(!trial.file().exists());
+
+        // Windows still has the first one loaded: it is not used any more, and goes with the rest.
+        let held = fs::OpenOptions::new().read(true).share_mode(1).open(&first).unwrap();
+        assert_eq!(trial.add_with(b"new", |text| Ok(trial.run(text))), Ok(()));
+        assert_eq!((version(), fs::read(trial.file()).unwrap()), (Some(2), b"new".to_vec()));
+        assert!(first.exists());
+        assert_eq!(trial.remove(), Ok(Removed::FileStays));
+        assert!(!trial.file().exists() && version().is_none());
+        drop(held);
+        assert_eq!(trial.remove(), Ok(Removed::All));
+        assert!(trial.nothing_left());
+
+        // Not loaded: it goes with the update.
+        let first = trial.first_version();
+        assert_eq!(trial.add_with(b"new", |text| Ok(trial.run(text))), Ok(()));
+        assert!(version() == Some(2) && !first.exists());
+        assert_eq!(trial.remove(), Ok(Removed::All));
+        assert!(trial.nothing_left());
+    }
+
+    #[test]
+    fn the_first_version_alone_is_taken_away_too() {
+        let trial = Trial::new();
+        trial.first_version();
+        assert_eq!(trial.remove(), Ok(Removed::All));
+        assert!(trial.nothing_left());
     }
 
     /// The answer is what is really there, not only what the commands say.

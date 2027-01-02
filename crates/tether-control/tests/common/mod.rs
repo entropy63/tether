@@ -62,6 +62,8 @@ pub struct Pc {
     pub mute_fails: bool,
     pub mic: Option<Mic>,
     pub projection: Option<Projection>,
+    /// The monitors are black; `None`: this PC cannot do that.
+    pub black: Option<bool>,
     pub output: &'static str,
     /// The TV's sound output is there.
     pub tv: bool,
@@ -126,6 +128,7 @@ impl Default for Pc {
             mute_fails: false,
             mic: Some(Mic { volume: 70, muted: false }),
             projection: Some(Projection::Extend),
+            black: None,
             output: "speakers",
             tv: false,
             signalrgb: true,
@@ -525,6 +528,13 @@ impl Machine for FakeMachine {
     }
     fn lock(&self) -> Result<(), CommandError> {
         self.note("lock")
+    }
+    fn black(&self) -> Option<bool> {
+        self.pc().black
+    }
+    fn set_black(&self, on: bool) -> Result<(), CommandError> {
+        self.pc().black = Some(on);
+        self.note(if on { "black" } else { "not black" })
     }
     fn volume(&self) -> Option<(u8, bool)> {
         while self.pc().volume_stuck {

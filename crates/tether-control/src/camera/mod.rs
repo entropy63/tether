@@ -5,20 +5,23 @@
 mod desk;
 mod host;
 mod page;
+mod rate;
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use tether_frames::{Say, Size, Words};
+use tether_frames::{Ask, Say, Words};
+#[cfg(doc)]
+use tether_frames::{Offer, Size};
 use tether_link::camera::{
     CameraCall, CameraInfo, CameraKept, CameraNo, CameraPhones, CameraReady, CameraSink, CameraView, LensId, NoCamera,
-    Packet, Stands, Told, WANT_KEY,
+    Packet, Stands, Told, AUTO, FIRST_RATE, WANT_KEY,
 };
 use tether_link::{Fingerprint, PairedPhone};
 
 use desk::Desk;
-pub use host::{Asks, Ended, Host, Place, SetupNo, Times, View};
+pub use host::{Asks, Ended, Host, Part as CameraPart, Place, SetupNo, Times, View};
 pub use page::{Controls, Lens, Page, Paired, Part, Zoom};
 
 /// One app that has the camera open. None of these may wait for long.
@@ -28,10 +31,15 @@ pub trait Feed: Send + Sync {
     fn picture(&self, key: bool, data: &[u8]);
     /// Words in place of the video, or the video.
     fn show(&self, say: Option<Say>);
-    /// For the popup: what the app gets, as a small JPEG, newer than number `after`; 0: the one
-    /// that is there now. May wait a second for it. Nothing is made before it is asked for.
+    /// For the popup: what the app gets, as a small JPEG, newer than number `after`; 0: the words
+    /// that stand there, or the next picture of the video. May wait a second for it. Nothing is made
+    /// before it is asked for.
     fn preview(&self, _after: u32) -> Option<(u32, Vec<u8>)> {
         None
+    }
+    /// How many lines the video has that comes, whatever the app takes. 0: not known yet.
+    fn lines(&self) -> u16 {
+        0
     }
 }
 
@@ -139,10 +147,10 @@ impl CameraRoom {
         lock(&self.shared.desk).allowed()
     }
 
-    /// An app has opened the camera and takes pictures of this size. The number for
-    /// [`CameraRoom::close`].
-    pub fn open(&self, size: Size, feed: Arc<dyn Feed>) -> u64 {
-        let app = self.change(|desk, now| desk.app_opens(size, now));
+    /// An app has opened the camera and takes these pictures; a [`Size`] alone is one with 30 a
+    /// second. The number for [`CameraRoom::close`].
+    pub fn open(&self, takes: impl Into<Ask>, feed: Arc<dyn Feed>) -> u64 {
+        let app = self.change(|desk, now| desk.app_opens(takes, now));
         {
             let mut feeds = lock(&self.shared.feeds);
             feed.look(feeds.turn);
@@ -175,6 +183,13 @@ impl CameraRoom {
         feed.preview(after)
     }
 
+    /// How many pictures of the video came in a second, and its lines (0: not known). `None`: no app
+    /// sees video now.
+    pub fn coming(&self) -> Option<(u16, u16)> {
+        let rate = lock(&self.shared.desk).rate(Instant::now())?;
+        Some((rate, lock(&self.shared.feeds).all.last().map_or(0, |(_, feed)| feed.lines())))
+    }
+
     /// The quality the person chose for the lens in use, whatever the app takes: for
     /// [`Size::most`].
     pub fn quality(&self) -> u16 {
@@ -182,6 +197,15 @@ impl CameraRoom {
         let device = desk.phones.chosen().and_then(|phone| desk.phones.device(phone));
         let chosen = device.and_then(|device| device.height(device.lens()?));
         chosen.unwrap_or(tether_link::camera::FIRST_HEIGHT)
+    }
+
+    /// The pictures a second the person chose for the lens in use, whatever the app takes: one of
+    /// [`tether_link::camera::RATES`]. "Auto" is up to 30, so it counts as that.
+    pub fn rate(&self) -> u8 {
+        let desk = lock(&self.shared.desk);
+        let device = desk.phones.chosen().and_then(|phone| desk.phones.device(phone));
+        let chosen = device.and_then(|device| device.rate(device.lens()?));
+        chosen.filter(|rate| *rate != AUTO).unwrap_or(FIRST_RATE)
     }
 
     /// The most lines that any lens of a known device gives; 0: none is known.
@@ -236,6 +260,16 @@ impl CameraRoom {
         self.set(phone, |phones| {
             if let Some(lens) = phones.device(phone).and_then(|d| d.lens()).map(|l| l.id) {
                 phones.use_height(phone, lens, height);
+            }
+        });
+    }
+
+    /// As [`CameraRoom::rate`], or 0 for "Auto". Too large pictures for that become smaller, and a larger quality
+    /// later on brings 30 back: `CameraPhones` sees to both.
+    pub fn use_rate(&self, phone: Fingerprint, rate: u8) {
+        self.set(phone, |phones| {
+            if let Some(lens) = phones.device(phone).and_then(|d| d.lens()).map(|l| l.id) {
+                phones.use_rate(phone, lens, rate);
             }
         });
     }

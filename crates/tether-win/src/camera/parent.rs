@@ -5,6 +5,7 @@ use std::io::{self, Write};
 use std::os::windows::io::{AsHandle, AsRawHandle, IntoRawHandle, OwnedHandle};
 use std::os::windows::process::CommandExt;
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -16,17 +17,15 @@ use windows::Win32::System::Threading::{GetCurrentProcess, TerminateProcess, CRE
 use super::child::{begins, hear};
 use super::pipe::Used;
 use super::preview;
-use super::wire::{Order, KEY_PLEASE, PREVIEW};
+use super::wire::{Order, KEY_PLEASE, LINES, PREVIEW};
 
 /// Pictures that wait here at most, and how long one waits for room. The phone hears of a picture
 /// only when it is in, so it sends fewer if this PC is slow.
 const WAITING: usize = 4;
 const PATIENCE: Duration = Duration::from_secs(1);
 
-/// A preview is asked for so much after the last one, at the soonest,
-const PACE: Duration = Duration::from_millis(100);
-/// and waited for so long.
-const NO_NEWS: Duration = Duration::from_secs(1);
+/// A preview is waited for so long. The second process makes them for as long after each question.
+const NO_NEWS: Duration = preview::LOOKS;
 
 /// Of the second process: see [`Child::start`].
 pub type Asks = Box<dyn Fn() + Send>;
@@ -43,6 +42,8 @@ pub struct Child {
 struct Seen {
     last: Mutex<Preview>,
     came: Condvar,
+    /// Of the video. 0: none was decoded yet.
+    lines: AtomicU16,
 }
 
 #[derive(Default)]
@@ -50,7 +51,6 @@ struct Preview {
     /// 0: none came yet.
     number: u32,
     jpeg: Vec<u8>,
-    at: Option<Instant>,
     /// The second process has gone.
     over: bool,
 }
@@ -111,8 +111,13 @@ impl Child {
                         KEY_PLEASE => asks(),
                         PREVIEW => seen.change(|last| {
                             let number = last.number.wrapping_add(1).max(1);
-                            *last = Preview { number, jpeg: body, at: Some(Instant::now()), over: false };
+                            *last = Preview { number, jpeg: body, over: false };
                         }),
+                        LINES => {
+                            if let Ok(lines) = body.try_into() {
+                                seen.lines.store(u16::from_le_bytes(lines), Ordering::Relaxed);
+                            }
+                        }
                         _ => {}
                     }
                 }
@@ -134,25 +139,22 @@ impl Child {
     }
 
     /// What the app gets, small, and its number: a newer one than `after`, or for 0 the one that is
-    /// there now. Waits for it. `None`: nothing new for a second. At most ten a second are made,
-    /// and none that nobody asks for.
+    /// there now. Waits for it. `None`: nothing new for a second. One is made of every picture, up to
+    /// 60 a second, until a second after the last question, so that a picture that comes between
+    /// two questions is there for the next one.
     pub fn preview(&self, after: u32) -> Option<(u32, Vec<u8>)> {
-        let given = |last: &Preview| Some((last.number, last.jpeg.clone()));
-        let (had, at) = {
-            let last = self.seen.last();
-            if after != 0 && last.number != 0 && last.number != after {
-                return given(&last);
-            }
-            (last.number, last.at)
-        };
-        if let Some(at) = at {
-            std::thread::sleep((at + PACE).saturating_duration_since(Instant::now()));
-        }
+        // For 0 whatever was there before is old: looked up before it is asked.
+        let had = if after == 0 { self.seen.last().number } else { after };
         self.line.put(Order::Peek { again: after == 0 }.to_bytes(), false);
-        let old = |last: &mut Preview| last.number == had && !last.over;
-        let waited = self.seen.came.wait_timeout_while(self.seen.last(), NO_NEWS, old);
+        let fresh = |last: &Preview| last.number != 0 && last.number != had;
+        let waited = self.seen.came.wait_timeout_while(self.seen.last(), NO_NEWS, |last| !fresh(last) && !last.over);
         let last = waited.unwrap_or_else(|p| p.into_inner()).0;
-        (last.number != had).then(|| given(&last)).flatten()
+        fresh(&last).then(|| (last.number, last.jpeg.clone()))
+    }
+
+    /// How many lines the video has that comes. 0: not known yet.
+    pub fn lines(&self) -> u16 {
+        self.seen.lines.load(Ordering::Relaxed)
     }
 
     /// May wait a moment for room. One that takes nothing for a second is ended.

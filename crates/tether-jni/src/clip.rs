@@ -5,14 +5,15 @@
 //! Every answer is `{"ok": …}` or `{"error": "<code>"}`, as in [`crate::api`].
 //! Nothing that was copied is ever put into an error.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::Deserialize;
 use serde_json::{json, Value};
 use tether_clip::{Capture, Content, Device, Item, KeyProtector, Limits, OpenError, Store, Tab};
-use tether_sync::{wire, Progress, Replica, SyncError};
+use tether_sync::{wire, FetchLane, GiveLane, Library, Moved, Progress, Replica, SyncError, Wanted};
 
 use crate::api;
 
@@ -26,6 +27,36 @@ static CLIP: Mutex<Option<Clip>> = Mutex::new(None);
 /// The same clean-up rules as the PC starts with.
 const LIMITS: Limits =
     Limits { text_days: 30, photo_days: 7, video_days: 7, file_days: 7, max_bytes: 2048 * 1024 * 1024 };
+
+/// The history for a connection of files: locked only to look something up or to note what has
+/// arrived, never while the network is waited for.
+struct Shared;
+
+impl Library for Shared {
+    fn with_store(&self, work: &mut dyn FnMut(&mut Store)) -> bool {
+        lock().as_mut().map(|clip| work(&mut clip.store)).is_some()
+    }
+    fn limits(&self) -> Limits {
+        LIMITS
+    }
+}
+
+enum Lane {
+    Fetch(FetchLane),
+    Give(GiveLane),
+}
+
+type Lanes = Mutex<HashMap<i64, Arc<Mutex<Lane>>>>;
+
+/// Held only to look a handle up.
+fn lanes() -> MutexGuard<'static, HashMap<i64, Arc<Mutex<Lane>>>> {
+    static LANES: OnceLock<Lanes> = OnceLock::new();
+    LANES.get_or_init(Mutex::default).lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// How long a step on such a connection takes at most, and so how often a transfer moves on the
+/// screen.
+const STEP: Duration = Duration::from_millis(250);
 
 /// Most rows of the list handed over at once.
 const PAGE: usize = 200;
@@ -110,12 +141,39 @@ enum Call {
         id: String,
         folder: PathBuf,
     },
+    /// Turn this connection into one for files: to the PC with `up`, else from it. `ok` is
+    /// `{"own":true}`; false from an older PC, and then the connection is closed.
+    FilesOpen {
+        handle: i64,
+        up: bool,
+    },
+    /// Fetch these on it for a moment. `ok` is a list of what has become of them:
+    /// `{"id":…,"state":"going","done":…,"total":…}`, or `done` (with a `note` for the log),
+    /// `cancelled`, `gone`, `failed`. One that has ended must not be asked for again.
+    FilesFetch {
+        handle: i64,
+        items: Vec<Fetch>,
+    },
+    /// The same for these, to the PC.
+    FilesGive {
+        handle: i64,
+        ids: Vec<String>,
+    },
     /// As `CancelDownload`, for a file the PC sent: the PC is told.
     RefuseOffer {
         handle: i64,
         id: String,
         folder: PathBuf,
     },
+}
+
+#[derive(Deserialize)]
+struct Fetch {
+    id: String,
+    folder: PathBuf,
+    /// Also files that were here once and are gone.
+    #[serde(default)]
+    again: bool,
 }
 
 fn ok(value: Value) -> String {
@@ -282,6 +340,57 @@ fn synced(result: Result<Value, SyncError>) -> String {
     }
 }
 
+fn files_open(handle: i64, up: bool) -> String {
+    let Some(mut session) = api::take(handle) else { return error("unreachable") };
+    let lane = session.state().and_then(|state| {
+        if !state.files {
+            return Ok(None);
+        }
+        let (line, lib) = (session.files(up)?, Arc::new(Shared));
+        Ok(Some(if up { Lane::Give(GiveLane::new(line, lib)) } else { Lane::Fetch(FetchLane::new(line, lib)) }))
+    });
+    let answer = match lane {
+        Ok(Some(lane)) => {
+            lanes().insert(handle, Arc::new(Mutex::new(lane)));
+            if api::is_open(handle) {
+                return ok(json!({ "own": true }));
+            }
+            // Closed while the PC was answering: nobody would ever close this one.
+            error("unreachable")
+        }
+        Ok(None) => ok(json!({ "own": false })),
+        Err(e) => error(e.code()),
+    };
+    api::close(handle);
+    answer
+}
+
+/// Go on with a connection for files. After an error it is closed.
+fn files_step(handle: i64, step: impl FnOnce(&mut Lane) -> Result<Vec<Moved>, SyncError>) -> String {
+    let Some(lane) = lanes().get(&handle).cloned() else { return error("unreachable") };
+    let moved = step(&mut lane.lock().unwrap_or_else(|p| p.into_inner()));
+    if moved.is_err() {
+        api::close(handle);
+    }
+    synced(moved.map(|all| {
+        let one = |moved: Moved| {
+            let mut row = progress(moved.now).unwrap_or_else(|_| json!({ "state": "failed" }));
+            row["id"] = moved.id.into();
+            if let Some(note) = moved.note {
+                row["note"] = note.into();
+            }
+            row
+        };
+        all.into_iter().map(one).collect()
+    }))
+}
+
+pub(crate) fn forget(handle: i64) {
+    let gone = lanes().remove(&handle);
+    // After the list is free again: closing may take a moment.
+    drop(gone);
+}
+
 /// Do one thing; `request` is such as `{"op":"list","tab":"history",…}`.
 pub fn call(request: &str) -> String {
     let Ok(call) = serde_json::from_str::<Call>(request) else { return error("invalid") };
@@ -359,6 +468,18 @@ pub fn call(request: &str) -> String {
                 };
                 synced(progress(step))
             })
+        }),
+        Call::FilesOpen { handle, up } => files_open(handle, up),
+        Call::FilesFetch { handle, items } => files_step(handle, |lane| match lane {
+            Lane::Fetch(lane) => {
+                let wanted = |f: Fetch| Wanted { id: f.id, folder: f.folder, again: f.again };
+                lane.step(&items.into_iter().map(wanted).collect::<Vec<_>>(), STEP)
+            }
+            Lane::Give(_) => Err(SyncError::Protocol),
+        }),
+        Call::FilesGive { handle, ids } => files_step(handle, |lane| match lane {
+            Lane::Give(lane) => lane.step(&ids, STEP),
+            Lane::Fetch(_) => Err(SyncError::Protocol),
         }),
         Call::RefuseOffer { handle, id, folder } => api::with_session(handle, |session| {
             with(|c| synced(c.replica.refuse_offer(session, &id, &folder, &now).map(|()| Value::Null)))

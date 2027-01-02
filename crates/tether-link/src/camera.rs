@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 use rustls::{ClientConnection, ServerConnection, StreamOwned};
 use serde::{Deserialize, Serialize};
 
+use crate::files::Felt;
 use crate::identity::Fingerprint;
 use crate::store::PairedPhone;
 use crate::timed::Timed;
@@ -128,6 +129,18 @@ pub struct Lens {
     /// The heights of the pictures, 16:9, that the lens and the encoder can do 30 times a
     /// second, smallest first.
     pub sizes: Vec<u16>,
+    /// Those of [`RATES`] at which it can be held, whatever the light is. None: an older phone,
+    /// which takes nothing but 30 and must not be told that a rate is to be held.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rates: Vec<Rate>,
+}
+
+/// Pictures a second at which a lens can be held.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rate {
+    pub fps: u8,
+    /// The height of the largest picture that it can do so often.
+    pub most: u16,
 }
 
 fn whole() -> u16 {
@@ -154,6 +167,11 @@ impl Lens {
         u16::try_from(zoom).unwrap_or(u16::MAX).clamp(self.least, self.most)
     }
 
+    /// The height of the largest picture at this rate. `None`: it cannot be held at it.
+    pub fn most_at(&self, fps: u8) -> Option<u16> {
+        self.rates.iter().find(|rate| rate.fps == fps).map(|rate| rate.most)
+    }
+
     /// The largest one that is not above `height`, or else the smallest there is.
     pub fn fit(&self, height: u16) -> Option<u16> {
         self.sizes.iter().rev().find(|h| **h <= height).or(self.sizes.first()).copied()
@@ -169,6 +187,13 @@ pub const HEIGHTS: [u16; 6] = [360, 540, 720, 1080, 1440, 2160];
 /// Until the person chooses.
 pub const FIRST_HEIGHT: u16 = 720;
 
+/// Pictures a second that the PC offers the person, where the lens can be held at them.
+pub const RATES: [u8; 4] = [15, 24, 30, 60];
+/// In place of one of them: up to 30, and fewer in dim light, for a brighter picture.
+pub const AUTO: u8 = 0;
+/// Until the person chooses.
+pub const FIRST_RATE: u8 = 30;
+
 /// Only what makes sense of the lenses a phone has told.
 pub fn clean(lenses: Vec<Lens>) -> Vec<Lens> {
     let mut good: Vec<Lens> = Vec::new();
@@ -177,6 +202,10 @@ pub fn clean(lenses: Vec<Lens>) -> Vec<Lens> {
         lens.sizes.sort_unstable();
         lens.sizes.dedup();
         lens.sizes.truncate(MAX_SIZES);
+        let smallest = lens.sizes.first().copied().unwrap_or_default();
+        lens.rates.retain(|rate| RATES.contains(&rate.fps) && rate.most >= smallest);
+        lens.rates.sort_unstable_by_key(|rate| (rate.fps, std::cmp::Reverse(rate.most)));
+        lens.rates.dedup_by_key(|rate| rate.fps);
         if lens.kind == LensKind::Auto {
             (lens.least, lens.most) = (lens.least.clamp(20, WHOLE), lens.most.clamp(WHOLE, MAX_AUTO_ZOOM));
             // Its zoom is the total, and the picture would jump with each change of the lens.
@@ -230,6 +259,9 @@ pub struct CameraCall {
     pub width: u16,
     pub height: u16,
     pub fps: u8,
+    /// As in [`CameraInfo`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub steady: bool,
     /// Only while there is a call.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lens: Option<LensId>,
@@ -237,7 +269,8 @@ pub struct CameraCall {
 
 impl CameraCall {
     pub fn new(call: u64, info: &CameraInfo) -> Self {
-        Self { call, width: info.width, height: info.height, fps: info.fps, lens: Some(info.lens) }
+        let CameraInfo { lens, width, height, fps, steady, .. } = *info;
+        Self { call, width, height, fps, steady, lens: Some(lens) }
     }
 
     /// With a size that can be: only for what the phone opens its camera with at first, since
@@ -246,7 +279,7 @@ impl CameraCall {
         if self.call == 0 || is_size(self.width, self.height, self.fps) {
             return self;
         }
-        Self { width: width(FIRST_HEIGHT), height: FIRST_HEIGHT, fps: FPS, ..self }
+        Self { width: width(FIRST_HEIGHT), height: FIRST_HEIGHT, fps: FIRST_RATE, steady: false, ..self }
     }
 }
 
@@ -337,6 +370,10 @@ pub struct CameraInfo {
     pub width: u16,
     pub height: u16,
     pub fps: u8,
+    /// Always so many, also in dim light. Else the lens may slow down there. Only to a phone that
+    /// has told [`Lens::rates`], as any `fps` but 30.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub steady: bool,
     /// The most the video may use, in bits a second.
     pub bitrate: u32,
     #[serde(flatten)]
@@ -347,7 +384,19 @@ impl CameraInfo {
     /// For pictures of this height, 16:9, not zoomed.
     pub fn new(lens: LensId, height: u16) -> Self {
         let view = CameraView::default();
-        Self { lens, width: width(height), height, fps: FPS, bitrate: bitrate(height), view }
+        Self { lens, width: width(height), height, fps: FIRST_RATE, steady: false, bitrate: bitrate(height), view }
+    }
+
+    /// The same, held at this one of [`RATES`]. The fewer pictures, the fewer bits; but the more for
+    /// each, since more has moved from one to the next.
+    pub fn held(self, rate: u8) -> Self {
+        let percent = match rate {
+            ..=15 => 60,
+            16..=24 => 85,
+            25..=30 => 100,
+            _ => 150,
+        };
+        Self { fps: rate, steady: true, bitrate: bitrate(self.height) / 100 * percent, ..self }
     }
 
     pub fn is_valid(&self) -> bool {
@@ -395,8 +444,6 @@ impl Told {
     }
 }
 
-const FPS: u8 = 30;
-
 /// 16:9 with whole and even sides.
 fn is_height(height: u16) -> bool {
     (360..=4320).contains(&height) && height.is_multiple_of(18)
@@ -407,13 +454,13 @@ fn width(height: u16) -> u16 {
 }
 
 fn is_size(w: u16, height: u16, fps: u8) -> bool {
-    is_height(height) && w == width(height) && fps == FPS
+    is_height(height) && w == width(height) && RATES.contains(&fps)
 }
 
 /// Above what [`bitrate`] gives, so that a later PC may ask for more.
 const MAX_BITRATE: u32 = 50_000_000;
 
-/// The most the video may use at this height, in bits a second.
+/// The most the video may use at this height and 30 pictures a second, in bits a second.
 pub fn bitrate(height: u16) -> u32 {
     let mbit = match height {
         ..=360 => 1,
@@ -763,11 +810,12 @@ pub struct CameraStream {
     heard: Instant,
     /// The phone has said its last word.
     over: bool,
+    _live: Felt,
 }
 
 impl CameraStream {
     pub(crate) fn new(tls: StreamOwned<ClientConnection, Timed>, info: CameraInfo) -> Self {
-        Self { tls, words: Words::new(info), heard: Instant::now(), over: false }
+        Self { tls, words: Words::new(info), heard: Instant::now(), over: false, _live: Felt::new() }
     }
 
     /// What is to be sent, as the PC said last.
@@ -898,12 +946,15 @@ pub struct Device {
     pub used: Vec<LensId>,
     /// The heights chosen for lenses.
     pub heights: Vec<(LensId, u16)>,
+    /// The rates chosen for lenses, [`AUTO`] among them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rates: Vec<(LensId, u8)>,
 }
 
 impl Device {
     fn new(phone: Fingerprint) -> Self {
-        let (lenses, used, heights) = (Vec::new(), Vec::new(), Vec::new());
-        Self { phone, tablet: false, lenses, front: true, auto: false, used, heights }
+        let (lenses, used, heights, rates) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        Self { phone, tablet: false, lenses, front: true, auto: false, used, heights, rates }
     }
 
     fn named(&self, id: LensId) -> Option<&Lens> {
@@ -934,6 +985,31 @@ impl Device {
     pub fn height(&self, lens: &Lens) -> Option<u16> {
         let chosen = self.heights.iter().find(|(id, _)| *id == lens.id);
         lens.fit(chosen.map_or(FIRST_HEIGHT, |(_, height)| *height))
+    }
+
+    /// The pictures a second the person chose for this lens, as far as it has them at
+    /// [`Device::height`], or [`AUTO`]. `None`: it has told of none, so there is nothing to choose.
+    pub fn rate(&self, lens: &Lens) -> Option<u8> {
+        if lens.rates.is_empty() {
+            return None;
+        }
+        let height = self.height(lens)?;
+        let chosen = self.rates.iter().find(|(id, _)| *id == lens.id).map(|(_, rate)| *rate);
+        let has = |rate: &u8| *rate == AUTO || lens.most_at(*rate).is_some_and(|most| height <= most);
+        chosen.filter(has).or(Some(FIRST_RATE).filter(has)).or(Some(AUTO))
+    }
+
+    /// Keeps this height for a lens, and nothing of one that is not there any more.
+    fn keep_height(&mut self, lens: LensId, height: u16) {
+        let heights = std::mem::take(&mut self.heights);
+        let other = |(id, _): &(LensId, u16)| *id != lens && self.named(*id).is_some();
+        self.heights = heights.into_iter().filter(other).chain([(lens, height)]).collect();
+    }
+
+    fn keep_rate(&mut self, lens: LensId, rate: u8) {
+        let rates = std::mem::take(&mut self.rates);
+        let other = |(id, _): &(LensId, u8)| *id != lens && self.named(*id).is_some();
+        self.rates = rates.into_iter().filter(other).chain([(lens, rate)]).collect();
     }
 }
 
@@ -1025,13 +1101,17 @@ impl CameraPhones {
         *device != before
     }
 
-    /// What `phone` is to send while an app has opened pictures of `app` lines: never more than
-    /// the app takes. `None`: it has told of no lens.
-    pub fn info(&self, phone: Fingerprint, app: u16) -> Option<CameraInfo> {
+    /// What `phone` is to send while an app has opened pictures of `app` lines, `fps` a second: never
+    /// more than the app takes. `None`: it has told of no lens.
+    pub fn info(&self, phone: Fingerprint, app: u16, fps: u8) -> Option<CameraInfo> {
         let device = self.device(phone)?;
         let lens = device.lens()?;
         let height = lens.fit(device.height(lens)?.min(app))?;
-        Some(CameraInfo { view: self.view_of(phone, lens), ..CameraInfo::new(lens.id, height) })
+        let info = CameraInfo { view: self.view_of(phone, lens), ..CameraInfo::new(lens.id, height) };
+        // For an app that takes fewer: the most that it does.
+        let fewer = || lens.rates.iter().rev().find(|r| r.fps <= fps && height <= r.most).map(|r| r.fps);
+        let rate = device.rate(lens).and_then(|rate| if rate > fps { fewer() } else { Some(rate) });
+        Some(rate.filter(|rate| *rate != AUTO).map_or(info, |rate| info.held(rate)))
     }
 
     fn view_of(&self, phone: Fingerprint, lens: &Lens) -> CameraView {
@@ -1061,10 +1141,10 @@ impl CameraPhones {
     }
 
     /// Let `phone` change its lens by itself, or not. Nothing if it cannot. The picture stays
-    /// about as large as it was. `true`: it has changed.
+    /// about as large and as smooth as it was. `true`: it has changed.
     pub fn use_auto(&mut self, phone: Fingerprint, on: bool) -> bool {
-        let before = self.device(phone).and_then(|d| Some((d.lens()?, d.height(d.lens()?)?)));
-        let Some((lens, height)) = before else { return false };
+        let before = self.device(phone).and_then(|d| Some((d.lens()?, d.height(d.lens()?)?, d.rate(d.lens()?))));
+        let Some((lens, height, rate)) = before else { return false };
         let zoom = lens.total(self.view_of(phone, lens).zoom);
         let changed = self.change(phone, |device| {
             if on && !device.can_auto() {
@@ -1074,6 +1154,9 @@ impl CameraPhones {
             let auto = device.lens().filter(|l| l.kind == LensKind::Auto).map(|l| l.id);
             if let Some(auto) = auto.filter(|auto| device.heights.iter().all(|(id, _)| id != auto)) {
                 device.heights.push((auto, height));
+            }
+            if let (Some(auto), Some(rate)) = (auto.filter(|a| device.rates.iter().all(|(id, _)| id != a)), rate) {
+                device.rates.push((auto, rate));
             }
         });
         if changed && on {
@@ -1119,14 +1202,37 @@ impl CameraPhones {
     }
 
     /// Pictures of this height from that lens from now on. Nothing if the lens has no such ones,
-    /// or they are not among [`HEIGHTS`]. `true`: it has changed.
+    /// or they are not among [`HEIGHTS`]. If they are too large for the rate that is chosen, it is
+    /// [`FIRST_RATE`] again. `true`: it has changed.
     pub fn use_height(&mut self, phone: Fingerprint, lens: LensId, height: u16) -> bool {
         self.change(phone, |device| {
-            if HEIGHTS.contains(&height) && device.named(lens).is_some_and(|l| l.sizes.contains(&height)) {
-                let heights = std::mem::take(&mut device.heights);
-                let other = |(id, _): &(LensId, u16)| *id != lens && device.named(*id).is_some();
-                device.heights = heights.into_iter().filter(other).chain([(lens, height)]).collect();
+            let Some(one) = device.named(lens).filter(|l| HEIGHTS.contains(&height) && l.sizes.contains(&height))
+            else {
+                return;
+            };
+            let rate = device.rates.iter().find(|(id, _)| *id == lens).and_then(|(_, rate)| one.most_at(*rate));
+            let too_large = rate.is_some_and(|most| height > most);
+            device.keep_height(lens, height);
+            if too_large {
+                device.keep_rate(lens, FIRST_RATE);
             }
+        })
+    }
+
+    /// So many pictures a second from that lens from now on, or [`AUTO`]. If its pictures are too large
+    /// for that, they are the largest that are not. Nothing if the lens cannot be held at them.
+    /// `true`: it has changed.
+    pub fn use_rate(&mut self, phone: Fingerprint, lens: LensId, rate: u8) -> bool {
+        self.change(phone, |device| {
+            let Some(one) = device.named(lens).filter(|l| !l.rates.is_empty()) else { return };
+            let most = if rate == AUTO { Some(u16::MAX) } else { one.most_at(rate) };
+            let Some(most) = most else { return };
+            let too_large = device.height(one).is_some_and(|height| height > most);
+            if too_large {
+                let height = HEIGHTS.into_iter().rev().find(|h| *h <= most && one.sizes.contains(h));
+                device.keep_height(lens, height.unwrap_or(most));
+            }
+            device.keep_rate(lens, rate);
         })
     }
 
@@ -1349,7 +1455,23 @@ mod tests {
         let gb = |height| f64::from(bitrate(height)) * 3600.0 / 8e9;
         assert!((1.7..=1.9).contains(&gb(720)) && (3.5..=3.7).contains(&gb(1080)) && gb(2160) < 13.0);
         assert_eq!(HEIGHTS.map(|h| bitrate(h) / 1_000_000), [1, 2, 4, 8, 14, 28]);
-        assert_eq!((window(30), window(15), window(5)), (12, 6, 4));
+        assert_eq!([60, 30, 24, 15, 5].map(window), [24, 12, 9, 6, 4]);
+    }
+
+    /// Fewer pictures need fewer bits, but each has more to tell of what has moved meanwhile.
+    #[test]
+    fn fewer_pictures_are_fewer_bits_and_none_is_worse() {
+        for height in HEIGHTS {
+            let whole = CameraInfo::new(id("0"), height);
+            assert_eq!((whole.fps, whole.steady, whole.bitrate), (30, false, bitrate(height)));
+            assert_eq!(whole.held(30), CameraInfo { steady: true, ..whole });
+            let each = |rate: u8| f64::from(whole.held(rate).bitrate) / f64::from(rate);
+            assert!(each(15) > each(24) && each(24) > each(30), "{height}");
+            let bits = RATES.map(|rate| whole.held(rate).bitrate);
+            assert!(bits.is_sorted() && bits[3] <= MAX_BITRATE, "{height}");
+        }
+        let small = CameraInfo::new(id("0"), 720);
+        assert_eq!(RATES.map(|rate| small.held(rate).bitrate), [2_400_000, 3_400_000, 4_000_000, 6_000_000]);
     }
 
     #[test]
@@ -1367,8 +1489,13 @@ mod tests {
 
     #[test]
     fn only_sizes_of_sixteen_to_nine() {
-        let call = |width, height, fps| CameraCall { call: 7, width, height, fps, lens: Some(id("0")) };
+        let call = |width, height, fps| CameraCall { call: 7, width, height, fps, steady: false, lens: Some(id("0")) };
         let small = call(1280, 720, 30);
+        for rate in RATES {
+            let held = CameraCall { steady: true, ..call(1920, 1080, rate) };
+            assert_eq!(held.fit(), held);
+        }
+        assert_eq!(CameraCall { steady: true, ..call(1920, 1080, 29) }.fit(), small, "as from a PC of before");
         for known in [small, call(640, 360, 30), call(960, 540, 30), call(1920, 1080, 30), call(2560, 1440, 30)] {
             assert_eq!(known.fit(), known);
         }
@@ -1378,7 +1505,7 @@ mod tests {
         for odd in [
             call(0, 0, 0),
             call(u16::MAX, u16::MAX, 255),
-            call(1280, 720, 60),
+            call(1280, 720, 50),
             call(720, 1280, 30),
             call(1282, 721, 30),
         ] {
@@ -1386,12 +1513,14 @@ mod tests {
         }
         let info = CameraInfo::new(id("0"), 720);
         assert_eq!((info.width, info.bitrate), (1280, 4_000_000));
-        assert!(info.is_valid());
+        assert!(info.is_valid() && RATES.iter().all(|rate| info.held(*rate).is_valid()));
         for odd in [
             CameraInfo { bitrate: 0, ..info },
             CameraInfo { bitrate: MAX_BITRATE + 1, ..info },
             CameraInfo { width: 1920, ..info },
             CameraInfo { fps: 0, ..info },
+            CameraInfo { fps: 25, ..info },
+            CameraInfo { fps: 120, steady: true, ..info },
         ] {
             assert!(!odd.is_valid(), "{odd:?}");
         }
@@ -1425,6 +1554,15 @@ mod tests {
         assert_eq!(good[0].sizes, [720, 1080, 2160, 4320]);
         assert_eq!(good[1].sizes.len(), MAX_SIZES);
         assert_eq!(clean(good.clone()), good);
+        // Rates that are not offered, and a phone that tells of none.
+        let told = |rates: &[(u8, u16)]| {
+            let rates = rates.iter().map(|(fps, most)| Rate { fps: *fps, most: *most }).collect();
+            let rates = clean(vec![Lens { rates, ..front() }]).remove(0).rates;
+            rates.iter().map(|r| (r.fps, r.most)).collect::<Vec<_>>()
+        };
+        let odd = [(60, 720), (30, 1080), (10, 1080), (24, 360), (15, 1080), (24, 1080), (0, 1080), (255, 1080)];
+        assert_eq!(told(&odd), [(15, 1080), (24, 1080), (30, 1080), (60, 720)]);
+        assert_eq!((told(&[(10, 1080), (60, 359)]), told(&[])), (vec![], vec![]), "60 is for none of its sizes");
         let many = (0..20).map(|i| lens(&i.to_string(), false, LensKind::Main, 100, &[720])).collect();
         assert_eq!(clean(many).len(), MAX_LENSES);
     }
@@ -1465,10 +1603,15 @@ mod tests {
         let bytes = told.say(at(300, 199), start + Duration::from_millis(1045));
         phone.understand(&bytes).unwrap();
         assert_eq!(phone.info, at(300, 199));
-        // Another lens or size does not wait, and has the place with it.
-        let other = CameraInfo { lens: id("2"), ..at(200, 7) };
-        let bytes = told.say(other, start + Duration::from_millis(1046));
-        assert_eq!((phone.understand(&bytes).unwrap(), phone.info), (vec![USE], other));
+        // Another lens, size or rate does not wait, and has the place with it.
+        for other in [CameraInfo { lens: id("2"), ..at(200, 7) }, at(200, 7).held(24), at(200, 7).held(30)] {
+            let bytes = told.say(other, start + Duration::from_millis(1046));
+            assert_eq!((phone.understand(&bytes).unwrap(), phone.info), (vec![USE], other));
+        }
+        // The longest there can be goes into its one byte of length.
+        let view = CameraView { zoom: MAX_AUTO_ZOOM, x: -EDGE, y: -EDGE };
+        let long = CameraInfo { view, ..CameraInfo::new(id("1234567890123456"), 4320).held(30) };
+        assert_eq!(usize::from(long.to_bytes(USE)[1]), long.to_bytes(USE).len() - 2);
         for view in [
             CameraView { zoom: 0, x: 0, y: 0 },
             CameraView { zoom: MAX_AUTO_ZOOM + 1, x: 0, y: 0 },
@@ -1545,7 +1688,7 @@ mod tests {
         (still.moves, still.most) = (false, 300);
         let mut phones = with(vec![front(), back()[0].clone(), still]);
         let view = |zoom, x, y| CameraView { zoom, x, y };
-        let sent = |phones: &CameraPhones| phones.info(A, 720).unwrap().view;
+        let sent = |phones: &CameraPhones| phones.info(A, 720, 30).unwrap().view;
         phones.look(A, view(250, 500, -2000));
         assert_eq!(sent(&phones), view(250, 500, -1000));
         // Another lens begins with the whole picture; this one cannot go off the middle.
@@ -1576,7 +1719,7 @@ mod tests {
         phones.use_height(A, id("0"), 1440);
         phones.look(A, CameraView { zoom: 300, x: 500, y: 0 });
         assert!(phones.device(A).unwrap().can_auto() && phones.use_auto(A, true) && !phones.use_auto(A, true));
-        let info = phones.info(A, 2160).unwrap();
+        let info = phones.info(A, 2160, 30).unwrap();
         assert_eq!((info.lens, info.height), (id("a"), 1080));
         assert_eq!(info.view, CameraView { zoom: 300, x: 0, y: 0 });
         phones.look(A, CameraView { zoom: 60, x: 500, y: 0 });
@@ -1586,12 +1729,12 @@ mod tests {
         assert!(!phones.device(A).unwrap().can_auto());
         assert_eq!(sends(&phones, 720), Some(("1", 720)));
         phones.use_side(A, false);
-        assert_eq!(phones.info(A, 720).unwrap().lens, id("a"));
+        assert_eq!(phones.info(A, 720, 30).unwrap().lens, id("a"));
         // It is no lens to choose. Choosing one goes to its zoom.
         assert!(!phones.use_lens(A, id("a")));
         assert!(!phones.use_lens(A, id("3")));
-        assert_eq!(phones.info(A, 720).unwrap().view.zoom, 1000);
-        assert_eq!(phones.info(A, 720).unwrap().lens, id("a"));
+        assert_eq!(phones.info(A, 720, 30).unwrap().view.zoom, 1000);
+        assert_eq!(phones.info(A, 720, 30).unwrap().lens, id("a"));
         phones.use_side(A, true);
         assert!(phones.use_lens(A, id("0")), "the other side");
         assert_eq!(phones.view(A), Some(CameraView { zoom: 100, x: 0, y: 0 }));
@@ -1600,7 +1743,7 @@ mod tests {
         assert!(phones.use_auto(A, true) && phones.use_auto(A, false));
         assert_eq!(sends(&phones, 720), Some(("3", 540)));
         // A phone that tells of nothing else.
-        assert_eq!(with(vec![auto()]).info(A, 720).unwrap().lens, id("a"));
+        assert_eq!(with(vec![auto()]).info(A, 720, 30).unwrap().lens, id("a"));
     }
 
     #[test]
@@ -1617,6 +1760,127 @@ mod tests {
         let short = r#"{"id":"0","front":false,"kind":"main","zoom":100,"sizes":[720]}"#;
         let short: Lens = serde_json::from_str(short).unwrap();
         assert_eq!((short.least, short.most, short.moves), (100, 100, false));
+        assert!(short.rates.is_empty() && !serde_json::to_string(&short).unwrap().contains("rates"));
+    }
+
+    /// The lens with these rates, as its phone tells them.
+    fn at_rates(name: &str, rates: &[u8]) -> Lens {
+        let most = |fps| if fps == 60 { 1080 } else { 2160 };
+        let rates = rates.iter().map(|fps| Rate { fps: *fps, most: most(*fps) }).collect();
+        Lens { rates, ..lens(name, false, LensKind::Main, 100, &[720, 1080, 2160]) }
+    }
+
+    fn rate_of(phones: &CameraPhones) -> (u8, bool) {
+        let info = phones.info(A, 2160, 60).unwrap();
+        (info.fps, info.steady)
+    }
+
+    #[test]
+    fn sixty_and_the_largest_pictures_take_turns() {
+        let mut phones = with(vec![at_rates("0", &[15, 24, 30, 60])]);
+        let sent = |phones: &CameraPhones, app, fps| {
+            let info = phones.info(A, app, fps).unwrap();
+            (info.height, info.fps)
+        };
+        phones.use_rate(A, id("0"), 60);
+        assert_eq!(sent(&phones, 2160, 60), (720, 60), "what fits stays");
+        phones.use_height(A, id("0"), 2160);
+        assert_eq!(sent(&phones, 2160, 60), (2160, 30));
+        // For good: a smaller one does not bring it back.
+        phones.use_height(A, id("0"), 1080);
+        assert_eq!(sent(&phones, 2160, 60), (1080, 30));
+        phones.use_height(A, id("0"), 2160);
+        assert!(phones.use_rate(A, id("0"), 60));
+        assert_eq!(sent(&phones, 2160, 60), (1080, 60), "the best that can do it");
+        assert_eq!(phones.info(A, 2160, 60).unwrap().bitrate, 12_000_000);
+        // An app that takes 30 gets 30, and it stays chosen.
+        assert_eq!((sent(&phones, 2160, 30), sent(&phones, 720, 60)), ((1080, 30), (720, 60)));
+        assert!(phones.info(A, 2160, 30).unwrap().steady);
+        // The others can do all of them.
+        phones.use_height(A, id("0"), 2160);
+        for rate in [15, 24, AUTO] {
+            phones.use_rate(A, id("0"), rate);
+            assert_eq!(sent(&phones, 2160, 30), (2160, if rate == AUTO { 30 } else { rate }));
+        }
+        // It does so many only in sizes that are not offered by themselves.
+        let odd = Lens { rates: vec![Rate { fps: 60, most: 900 }], sizes: vec![900, 1080], ..at_rates("0", &[]) };
+        let mut phones = with(vec![odd]);
+        phones.use_height(A, id("0"), 1080);
+        phones.use_rate(A, id("0"), 60);
+        assert_eq!((sent(&phones, 2160, 60), sent(&phones, 2160, 30)), ((900, 60), (900, 30)));
+        assert!(!phones.info(A, 2160, 30).unwrap().steady, "it told of no 30");
+    }
+
+    #[test]
+    fn each_lens_keeps_its_rate() {
+        let wide = Lens { kind: LensKind::Wide, zoom: 60, ..at_rates("2", &[15, 30]) };
+        let mut phones = with(vec![at_rates("0", &[15, 24, 30]), wide]);
+        assert_eq!(rate_of(&phones), (30, true), "held at 30 until something is chosen");
+        assert!(phones.use_rate(A, id("0"), 24) && !phones.use_rate(A, id("0"), 24));
+        assert_eq!((rate_of(&phones), phones.info(A, 720, 30).unwrap().bitrate), ((24, true), 3_400_000));
+        phones.use_lens(A, id("2"));
+        assert_eq!(rate_of(&phones), (30, true));
+        // Not of that lens, not one that is offered, not a lens, not a phone.
+        assert!(!phones.use_rate(A, id("2"), 24) && !phones.use_rate(A, id("2"), 60));
+        assert!(!phones.use_rate(A, id("9"), 15) && !phones.use_rate(B, id("2"), 15));
+        assert!(phones.use_rate(A, id("2"), AUTO));
+        assert_eq!(rate_of(&phones), (30, false), "as it was before there was a choice");
+        phones.use_lens(A, id("0"));
+        assert_eq!(rate_of(&phones), (24, true));
+        // After a restart too.
+        let kept = serde_json::to_string(phones.kept()).unwrap();
+        let mut phones = CameraPhones::new(serde_json::from_str(&kept).unwrap());
+        assert_eq!(rate_of(&phones), (24, true));
+        // That lens has it no more: 30, or what there is.
+        let told = |rates: &[u8]| CameraReady { on: true, lenses: vec![at_rates("0", rates)], ..Default::default() };
+        phones.comes(A, Some(&told(&[15, 30])));
+        assert_eq!(rate_of(&phones), (30, true));
+        phones.comes(A, Some(&told(&[15])));
+        assert_eq!(rate_of(&phones), (30, false));
+        phones.comes(A, Some(&told(&[15, 24, 30])));
+        assert_eq!(rate_of(&phones), (24, true), "it is back");
+    }
+
+    /// Phone 0.16.0 throws away any other rate, and its camera.json is there already.
+    #[test]
+    fn a_phone_that_tells_no_rate_is_asked_as_before() {
+        let mut phones = with(vec![at_rates("0", &[])]);
+        assert!(!phones.use_rate(A, id("0"), 15) && !phones.use_rate(A, id("0"), AUTO));
+        let device = phones.device(A).unwrap();
+        assert_eq!(device.rate(device.lens().unwrap()), None);
+        let info = phones.info(A, 720, 60).unwrap();
+        let said = [serde_json::to_string(&info).unwrap(), serde_json::to_string(&CameraCall::new(7, &info)).unwrap()];
+        assert!(said.iter().all(|s| s.contains(r#""fps":30"#) && !s.contains("steady")), "{said:?}");
+        // An older app on a phone that told them once.
+        let mut phones = with(vec![at_rates("0", &[15, 24, 30])]);
+        phones.use_rate(A, id("0"), 15);
+        phones.comes(A, Some(&CameraReady { on: true, lenses: vec![at_rates("0", &[])], ..Default::default() }));
+        assert_eq!((rate_of(&phones), phones.info(A, 720, 30).unwrap().bitrate), ((30, false), 4_000_000));
+        // What PC 0.19.0 has saved: nobody has to choose anew.
+        let kept = concat!(
+            r#"{"chosen":"0101010101010101010101010101010101010101010101010101010101010101","devices":[{"phone":"#,
+            r#""0101010101010101010101010101010101010101010101010101010101010101","tablet":false,"lenses":[{"id":"0","#,
+            r#""front":false,"kind":"main","zoom":100,"least":100,"most":800,"moves":true,"sizes":[720,1080]}],"#,
+            r#""front":false,"auto":false,"used":["0"],"heights":[["0",1080]]}]}"#
+        );
+        let phones = CameraPhones::new(serde_json::from_str(kept).unwrap());
+        let info = phones.info(A, 2160, 30).unwrap();
+        assert_eq!((phones.chosen(), info.height, info.fps, info.steady), (Some(A), 1080, 30, false));
+        assert_eq!(serde_json::to_string(phones.kept()).unwrap(), kept, "and PC 0.19.0 reads what is saved now");
+    }
+
+    #[test]
+    fn all_lenses_together_begin_with_the_rate_of_the_last() {
+        let all = Lens { rates: at_rates("a", &[15, 24, 30]).rates, ..auto() };
+        let mut phones = with(vec![at_rates("0", &[15, 24, 30]), all]);
+        phones.use_rate(A, id("0"), 15);
+        phones.use_auto(A, true);
+        assert_eq!((phones.info(A, 720, 30).unwrap().lens, rate_of(&phones)), (id("a"), (15, true)));
+        phones.use_rate(A, id("a"), 24);
+        phones.use_auto(A, false);
+        assert_eq!(rate_of(&phones), (15, true));
+        phones.use_auto(A, true);
+        assert_eq!(rate_of(&phones), (24, true));
     }
 
     fn id(text: &str) -> LensId {
@@ -1624,7 +1888,8 @@ mod tests {
     }
 
     fn lens(name: &str, front: bool, kind: LensKind, zoom: u16, sizes: &[u16]) -> Lens {
-        Lens { id: id(name), front, kind, zoom, least: 100, most: 800, moves: true, sizes: sizes.into() }
+        let (sizes, rates) = (sizes.into(), vec![]);
+        Lens { id: id(name), front, kind, zoom, least: 100, most: 800, moves: true, sizes, rates }
     }
 
     fn front() -> Lens {
@@ -1647,7 +1912,7 @@ mod tests {
     }
 
     fn sends(phones: &CameraPhones, app: u16) -> Option<(&'static str, u16)> {
-        let info = phones.info(A, app)?;
+        let info = phones.info(A, app, 30)?;
         let known = ["0", "1", "2", "3"].into_iter().find(|n| id(n) == info.lens)?;
         Some((known, info.height))
     }
@@ -1692,7 +1957,7 @@ mod tests {
         assert_eq!((sends(&phones, 720), phones.front(A)), (Some(("1", 720)), Some(true)));
         assert!(!phones.use_side(A, false), "there is none");
         phones.comes(A, Some(&told(vec![])));
-        assert_eq!((phones.info(A, 720), phones.front(A)), (None, None));
+        assert_eq!((phones.info(A, 720, 30), phones.front(A)), (None, None));
         assert_eq!(phones.stands(Instant::now()), Some(Stands::Cannot));
     }
 

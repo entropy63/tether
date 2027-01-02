@@ -14,6 +14,8 @@ const PEEK: u8 = 8;
 pub const KEY_PLEASE: u8 = b'k';
 /// A JPEG of what the app gets.
 pub const PREVIEW: u8 = b'j';
+/// Two bytes, little-endian: how many lines the video has, as soon as it has others.
+pub const LINES: u8 = b'l';
 
 /// What Tether tells the second process.
 #[derive(Debug, PartialEq)]
@@ -24,8 +26,8 @@ pub enum Order {
         ask: Ask,
     },
     Say(Option<Say>),
-    /// A [`PREVIEW`] of the next picture, or of the one that stands there if that has not been
-    /// seen yet. `again`: also if it has.
+    /// A [`PREVIEW`] of each picture for the next second, and of the words that stand there if none was
+    /// made of them yet. `again`: also if it was.
     Peek {
         again: bool,
     },

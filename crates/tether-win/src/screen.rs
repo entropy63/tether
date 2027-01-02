@@ -551,6 +551,26 @@ pub fn seen_size(at: (i32, i32)) -> std::result::Result<(u32, u32), String> {
     }
 }
 
+/// How bright the main screen is to each way of looking at it, for the trial of the black screens:
+/// 16 is black. It looks for a moment and keeps nothing.
+pub fn seen_brightness() -> Vec<(&'static str, std::result::Result<u8, String>)> {
+    let look = |method: Method| {
+        let all = outputs::list();
+        let screen = all.first().ok_or("no screen there")?;
+        let mut capture = Capture::new(method, screen, 720, 30).map_err(|e| e.message())?;
+        let until = Instant::now() + SECOND_CHANCE;
+        while Instant::now() < until && capture.grab().is_ok() {
+            std::thread::sleep(POINTER);
+        }
+        if !capture.seen_anything() {
+            return Err("no picture came".to_string());
+        }
+        let seen = capture.picture().and_then(|picture| capture.brightness(&picture));
+        seen.map(|(average, _)| average).map_err(|e| e.message())
+    };
+    Method::ALL.into_iter().map(|method| (method.name(), look(method))).collect()
+}
+
 /// For trying it on a PC without Tether: each stage by itself, then the whole way
 /// as the app goes, to nobody. Nothing is written anywhere. `bare`: without the way of
 /// looking that draws a border on the screen.

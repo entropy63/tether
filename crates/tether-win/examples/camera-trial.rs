@@ -35,10 +35,12 @@ mod trial {
     use std::thread;
     use std::time::{Duration, Instant};
 
-    use tether_control::camera_files::{FOLDER, KEY};
+    use tether_control::camera_files::{FOLDER, KEY, VERSION};
     use tether_control::camera_setup::{self, Error, Removed};
-    use tether_frames::{own_words, test_picture, Ask, Head, Size};
-    use tether_win::camera::{Address, Device, Listener, Used, Who, ATTR_MOST, ATTR_OWNER, ATTR_PIPE, CLSID, NAME};
+    use tether_frames::{own_words, test_picture, Ask, Head, Offer, Size};
+    use tether_win::camera::{
+        Address, Device, Listener, Used, Who, ATTR_MOST, ATTR_OWNER, ATTR_PIPE, ATTR_RATE, CLSID, NAME,
+    };
     use windows::core::{s, IUnknown, Interface, Result, BOOL, GUID, HRESULT, HSTRING};
     use windows::Win32::Foundation::{FreeLibrary, E_FAIL};
     use windows::Win32::Media::MediaFoundation::*;
@@ -123,7 +125,9 @@ mod trial {
                 LoadLibraryW(&HSTRING::from(path.as_os_str())).map_err(|e| format!("it does not load: {e}"))?;
             let found = GetProcAddress(library, s!("DllGetClassObject")).ok_or("it is no COM DLL")?;
             let get = std::mem::transmute::<unsafe extern "system" fn() -> isize, GetClass>(found);
-            let seen = look(get).map_err(|e| format!("failed: {e}"))?;
+            // A DLL from before there were 60 says the same to both.
+            let seen = look(get, 30).and_then(|usual| Ok(format!("{usual}; with 60: {}", look(get, 60)?)));
+            let seen = seen.map_err(|e| format!("failed: {e}"))?;
             FreeLibrary(library).map_err(|e| e.to_string())?;
             seen
         };
@@ -141,10 +145,10 @@ mod trial {
     }
 
     fn installed() -> &'static str {
-        if camera_setup::installed() {
-            "yes"
-        } else {
-            "no"
+        match camera_setup::installed() {
+            Some(VERSION) => "yes",
+            Some(_) => "an older one",
+            None => "no",
         }
     }
 
@@ -226,12 +230,13 @@ mod trial {
     }
 
     fn run(time: Option<Duration>) -> Answer {
-        if !camera_setup::installed() {
+        let Some(version) = camera_setup::installed() else {
             return Err("the camera part is not installed: camera-trial install <dll>".into());
-        }
+        };
         let (_listener, address) = listen(Who::CameraService, say).map_err(|e| format!("no pipe: {e}"))?;
         let log = Box::new(|word: &str| say(&format!("windows: {word}")));
-        let device = Device::make(&address, Size::P2160, Some(log)).map_err(|e| format!("no camera: {e}"))?;
+        let device = Device::make(&address, Offer { most: Size::P2160, fast: version == VERSION }, Some(log))
+            .map_err(|e| format!("no camera: {e}"))?;
         say(&format!("camera made: \"{NAME}\". Press Enter to end"));
 
         let (tell, told) = channel();
@@ -286,8 +291,9 @@ mod trial {
     }
 
     /// Use the DLL as Windows' camera service would, inside this program, with our own
-    /// pipe at the other end: count the formats, take three pictures.
-    pub fn look(get: GetClass) -> Result<String> {
+    /// pipe at the other end: count the formats, take three pictures. `rate`: the most that is
+    /// offered.
+    pub fn look(get: GetClass, rate: u32) -> Result<String> {
         if !KEY.ends_with(&format!(r"\{{{CLSID:?}}}")) {
             return Err(windows::core::Error::new(E_FAIL, "the registry key is not that of the class"));
         }
@@ -303,6 +309,7 @@ mod trial {
             activate.SetString(&ATTR_PIPE, &HSTRING::from(&address.suffix))?;
             activate.SetString(&ATTR_OWNER, &HSTRING::from(&address.owner))?;
             activate.SetUINT32(&ATTR_MOST, Size::P2160.height() as u32)?;
+            activate.SetUINT32(&ATTR_RATE, rate)?;
             let source: IMFMediaSource = activate.ActivateObject()?;
             let seen = pictures(&source);
             let shut = source.Shutdown();
@@ -381,7 +388,7 @@ mod tests {
     /// Windows may ask nothing, so all of it is said before, and only a clear yes goes on.
     #[test]
     fn it_says_all_and_waits_for_a_yes() {
-        let file = PathBuf::from(r"C:\Program Files\Tether Camera\tether-camera-1.dll");
+        let file = PathBuf::from(r"C:\Program Files\Tether Camera\tether-camera-2.dll");
         let key = r"HKLM\Software\Classes\CLSID\{A6443FA2-0E27-40CA-82F3-B7F3EFAA21A5}";
         for text in [will_install(&file), will_remove(&file)] {
             for part in ["administrator rights", "Tether Camera", key, file.to_str().unwrap()] {
@@ -398,6 +405,10 @@ mod tests {
     /// moving picture arrives. Nothing is registered.
     #[test]
     fn the_picture_goes_the_whole_way_inside_this_program() {
-        assert_eq!(look(tether_camera::DllGetClassObject).unwrap(), "class ok, 10 formats, 3 pictures");
+        let look = |rate| look(tether_camera::DllGetClassObject, rate).unwrap();
+        assert_eq!(
+            (look(30), look(60)),
+            ("class ok, 10 formats, 3 pictures".into(), "class ok, 18 formats, 3 pictures".into())
+        );
     }
 }

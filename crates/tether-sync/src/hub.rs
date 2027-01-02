@@ -1,7 +1,7 @@
 //! The PC's side of sync. The PC decides how changes merge; the phone only asks.
 
 use std::collections::{BTreeMap, HashMap};
-use std::fs::File;
+use std::fs::{File, Metadata};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
@@ -10,10 +10,14 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 use serde::Serialize;
 use serde_json::Value;
 use tether_clip::{content_hash, Applied, Arrived, Change, ChangeBody, Content, Limits, Policy, Store, Tab};
+use tether_link::client::Closer;
 use tether_link::Fingerprint;
 
 use crate::files;
+use crate::lane::Took;
 use crate::wire::{self, Answer, Ask, Need, Part, Reply, Request, Why};
+
+mod lane;
 
 const DAY_MS: u64 = 86_400_000;
 /// Content being received is held in memory; more than this and it starts over.
@@ -77,6 +81,9 @@ pub struct Sent {
     pub state: Sending,
 }
 
+/// Items named in one [`Reply::News`], of each kind.
+const NEWS: usize = 100;
+
 /// A phone that has not asked for a piece this long is told again.
 const OFFER_AGAIN: Duration = Duration::from_secs(30);
 
@@ -84,6 +91,8 @@ struct Offer {
     sent: Sent,
     told: Option<Instant>,
     asked: Option<Instant>,
+    /// Since its first piece, when it goes piece by piece.
+    took: Option<Took>,
 }
 
 impl Offer {
@@ -122,6 +131,10 @@ struct Want {
     /// For each file: the staged path and how much of it is here, and whether that is all.
     files: BTreeMap<u32, (PathBuf, u64, bool)>,
     failed: bool,
+    /// All of it is here and is being given its name.
+    finishing: bool,
+    /// Since its first piece, when it comes piece by piece.
+    took: Option<Took>,
     /// Who has the content: known from the item, or the first that began to send it.
     home: Option<Fingerprint>,
     /// Whom it can be asked of, and who has said that it cannot send it.
@@ -166,6 +179,8 @@ struct State {
     /// By the device that is to fetch it, and the item.
     offers: HashMap<(Fingerprint, String), Offer>,
     devices: HashMap<Fingerprint, Device>,
+    /// The connections for files, one for each device and way: see [`Hub::lane`].
+    lanes: HashMap<(Fingerprint, bool), Closer>,
     /// Goes up with everything a waiting phone should look at.
     news: u64,
 }
@@ -176,6 +191,7 @@ pub struct Hub<L> {
     folder: PathBuf,
     state: Mutex<State>,
     news: Condvar,
+    lane_over: Condvar,
 }
 
 fn no(why: Why) -> Reply {
@@ -185,7 +201,7 @@ fn no(why: Why) -> Reply {
 impl<L: Library> Hub<L> {
     pub fn new(lib: L, folder: PathBuf) -> Self {
         files::discard_old(&folder);
-        Self { lib, folder, state: Mutex::default(), news: Condvar::new() }
+        Self { lib, folder, state: Mutex::default(), news: Condvar::new(), lane_over: Condvar::new() }
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -256,7 +272,7 @@ impl<L: Library> Hub<L> {
             return false;
         }
         let sent = Sent { done: 0, total, state: Sending::Waiting };
-        state.offers.insert((to, id.to_owned()), Offer { sent, told: None, asked: None });
+        state.offers.insert((to, id.to_owned()), Offer { sent, told: None, asked: None, took: None });
         self.wake(&mut state);
         true
     }
@@ -376,19 +392,23 @@ impl<L: Library> Hub<L> {
                     offer.sent.state = Sending::Cancelled;
                     effects.transfers = true;
                 }
-                let State { wanted, devices, parts, .. } = &mut *state;
-                // From another than the one that is asked it counts for nothing.
-                if let Some(want) = wanted.get_mut(&id).filter(|w| w.takes(who)) {
-                    want.failed |= want.refuse(who, devices);
-                    self.drop_what_came(&id, want, parts);
-                    effects.transfers = true;
-                    // Another one may be asked now.
-                    self.wake(&mut state);
-                }
+                effects.transfers |= self.cannot(who, &id, &mut state);
                 Reply::Pushed { done: vec![id], need: Vec::new(), renamed: Vec::new() }
             }
             Ask::Wait { .. } => no(Why::Bad),
         }
+    }
+
+    /// `who` cannot or will not send this item. `true`: that changes something.
+    fn cannot(&self, who: Fingerprint, id: &str, state: &mut State) -> bool {
+        let State { wanted, devices, parts, .. } = state;
+        // From another than the one that is asked it counts for nothing.
+        let Some(want) = wanted.get_mut(id).filter(|w| !w.finishing && w.takes(who)) else { return false };
+        want.failed |= want.refuse(who, devices);
+        self.drop_what_came(id, want, parts);
+        // Another one may be asked now.
+        self.wake(state);
+        true
     }
 
     fn wait(&self, who: Fingerprint, epoch: &str, cursor: u64, secs: u32) -> Reply {
@@ -407,10 +427,10 @@ impl<L: Library> Hub<L> {
         loop {
             let (seen, off, wanted, due) = {
                 let state = self.state();
-                let asked = state.wanted.iter().filter(|(_, w)| !w.failed && w.takes(who));
-                let wanted: Vec<String> = asked.map(|(id, _)| id.clone()).take(20).collect();
+                let asked = state.wanted.iter().filter(|(_, w)| !w.failed && !w.finishing && w.takes(who));
+                let wanted: Vec<String> = asked.map(|(id, _)| id.clone()).take(NEWS).collect();
                 let mine = state.offers.iter().filter(|((to, _), o)| *to == who && o.due());
-                let due: Vec<String> = mine.map(|((_, id), _)| id.clone()).take(20).collect();
+                let due: Vec<String> = mine.map(|((_, id), _)| id.clone()).take(NEWS).collect();
                 (state.news, state.off, wanted, due)
             };
             if !off {
@@ -582,8 +602,11 @@ impl<L: Library> Hub<L> {
                 Reply::Data { total, data, .. } => {
                     let end = offset + wire::decode(data).map_or(0, |d| d.len() as u64);
                     offer.sent = Sent { done: end, total: *total, state: Sending::Moving };
+                    let took = offer.took.get_or_insert_with(Took::start);
+                    took.bytes += end - offset;
                     if end >= *total {
                         offer.sent.state = Sending::Done;
+                        log::info!("{}", took.in_pieces("to a phone"));
                     }
                 }
                 _ => offer.sent.state = Sending::Failed,
@@ -716,7 +739,7 @@ impl<L: Library> Hub<L> {
     ) -> Reply {
         let Some(names) = self.store(|s| s.away(id)).flatten() else { return no(Why::Gone) };
         let mut state = self.state();
-        let Some(want) = state.wanted.get_mut(id).filter(|w| !w.failed && w.takes(who)) else {
+        let Some(want) = state.wanted.get_mut(id).filter(|w| !w.failed && !w.finishing && w.takes(who)) else {
             return no(Why::Cancelled);
         };
         want.home = Some(who);
@@ -744,13 +767,16 @@ impl<L: Library> Hub<L> {
         if result.is_ok() {
             let whole = here == total && path.is_file();
             want.files.insert(n, (path, here, whole));
+            want.took.get_or_insert_with(Took::start).bytes += piece.len() as u64;
             if want.files.len() == names.len() && want.files.values().all(|f| f.2) {
                 let staged: Vec<PathBuf> = want.files.values().map(|f| f.0.clone()).collect();
                 drop(state);
                 result = self.finish(id, &staged, &names);
                 state = self.state();
                 if result.is_ok() {
-                    state.wanted.remove(id);
+                    if let Some(took) = state.wanted.remove(id).and_then(|w| w.took) {
+                        log::info!("{}", took.in_pieces("from a phone"));
+                    }
                     effects.changed = true;
                 }
             }
@@ -844,13 +870,18 @@ pub(crate) fn read_piece(path: &Path, offset: u64) -> std::io::Result<(u64, u64,
     if !data.is_file() || data.len() > wire::MAX_FILE {
         return Err(std::io::ErrorKind::InvalidInput.into());
     }
-    let changed = data.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis());
-    let tag = (changed as u64).rotate_left(20) ^ data.len();
+    let tag = version(&data);
     let mut file = File::open(path)?;
     file.seek(SeekFrom::Start(offset))?;
     let mut piece = Vec::with_capacity(wire::CHUNK);
     file.take(wire::CHUNK as u64).read_to_end(&mut piece)?;
     Ok((data.len(), tag, piece))
+}
+
+/// A number that changes when the file does.
+pub(crate) fn version(data: &Metadata) -> u64 {
+    let changed = data.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis());
+    (changed as u64).rotate_left(20) ^ data.len()
 }
 
 enum Arrival {

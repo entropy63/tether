@@ -79,6 +79,8 @@ data class HomeUi(
     val gamepadShown: Boolean = false,
     /** The PC shows its downloads: a switch there. */
     val downloadsShown: Boolean = false,
+    /** Whether the PC's monitors are black now. `null`: it cannot be changed, as from an older PC. */
+    val black: Boolean? = null,
 ) {
     /** The boxes there is something to show in. */
     val boxes: Set<HomeBox>
@@ -184,6 +186,7 @@ fun homeUi(link: LinkUi): HomeUi {
         appsShown = shape.apps,
         gamepadShown = shape.gamepad,
         downloadsShown = shape.downloads == true,
+        black = live?.black,
     )
 }
 

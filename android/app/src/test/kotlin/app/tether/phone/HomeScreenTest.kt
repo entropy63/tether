@@ -32,7 +32,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import kotlin.math.roundToInt
 
 /** What a tap on the real home screen asks for. */
 @RunWith(RobolectricTestRunner::class)
@@ -119,7 +118,9 @@ class HomeScreenTest {
             .map { label to it.boundsInRoot }
     }.sortedBy { it.second.left }.also { all ->
         assertEquals("all in one row", 1, all.map { it.second.top }.distinct().size)
-        assertEquals("all as wide", 1, all.map { it.second.width.roundToInt() }.distinct().size)
+        // A row that five do not fill evenly gives some of them one pixel more.
+        val widths = all.map { it.second.width }
+        assertEquals("all as wide", widths.max(), widths.min(), 1.1f)
     }.map { it.first }
 
     @Test

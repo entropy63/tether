@@ -96,7 +96,7 @@ fun widgetViews(context: Context, model: WidgetModel): RemoteViews {
         val label = WidgetButtons.label(button, seen)
         views.setImageViewResource(circles[i], if (quiet) R.drawable.widget_circle_dashed else R.drawable.widget_circle)
         colour(circles[i], "setColorFilter") { if (quiet) it.line else if (filled) it.accent else it.raise }
-        views.setImageViewResource(icons[i], button.icon)
+        views.setImageViewResource(icons[i], WidgetButtons.icon(button, seen))
         colour(icons[i], "setColorFilter") {
             when {
                 filled -> it.onAccent
@@ -107,7 +107,11 @@ fun widgetViews(context: Context, model: WidgetModel): RemoteViews {
         }
         views.setTextViewText(labels[i], label)
         colour(labels[i], "setTextColor") { it.text }
-        val on = if (WidgetButtons.isOn(button, seen)) ", on" else ""
+        val on = when {
+            !WidgetButtons.isOn(button, seen) -> ""
+            button == WidgetButton.Black -> ", the screens are black"
+            else -> ", on"
+        }
         views.setContentDescription(slots[i], label + on)
         views.setOnClickPendingIntent(slots[i], tap(context, button))
     }

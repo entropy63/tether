@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
@@ -26,7 +27,8 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 
-private class PrefsCameraMemory(context: Context) : CameraMemory {
+/** [build]: of Android. */
+internal class PrefsCameraMemory(context: Context, private val build: String = Build.FINGERPRINT) : CameraMemory {
     private val kept = context.getSharedPreferences("camera", Context.MODE_PRIVATE)
 
     override var stopped: Long
@@ -42,6 +44,15 @@ private class PrefsCameraMemory(context: Context) : CameraMemory {
     var press: Long
         get() = kept.getLong("press", 0)
         set(value) = kept.edit { putLong("press", value) }
+
+    /** Lenses that did not do 60. Another Android may do better, so it is tried again there. */
+    val slow: Set<String>
+        get() = if (kept.getString("slow_build", null) == build) kept.getStringSet("slow", null).orEmpty().toSet() else emptySet()
+
+    fun addSlow(lens: String) {
+        val all = slow + lens
+        kept.edit { putStringSet("slow", all).putString("slow_build", build) }
+    }
 }
 
 /**
@@ -198,6 +209,13 @@ class CameraHooks(
         app.pcWait.restart()
     }
 
+    /** From the runner's thread. The PC hears with the next wait that 60 is no choice for this lens any more. */
+    fun cannotHold(lens: String) {
+        memory.addSlow(lens)
+        found = null
+        app.pcWait.restart()
+    }
+
     fun noticeCleared() {
         if (state.value.on) notices.show(state.value, service)
     }
@@ -261,7 +279,8 @@ class CameraHooks(
     @Volatile private var found: Lenses? = null
 
     /** Asked of Android once. Blocks for a moment. */
-    fun lenses(): Lenses = found ?: androidLenses(app) { VideoEncoders.nameFor(it) != null }
+    fun lenses(): Lenses = found ?: androidLenses(app) { size, fps -> VideoEncoders.nameFor(size, fps) != null }
+        .without(memory.slow)
         // None at all is more likely a camera service that is just starting.
         .also { if (it.all.isNotEmpty()) found = it }
 
@@ -318,6 +337,7 @@ class CameraHooks(
                 body = { handler, events -> AndroidBody(app, handler, events, hooks::prefs) },
                 show = hooks::show,
                 forget = hooks::forget,
+                cannotHold = hooks::cannotHold,
             )
         }
     }

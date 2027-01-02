@@ -1,4 +1,6 @@
-//! A small JPEG of a finished picture, for the popup.
+//! A small JPEG of a finished picture, for the popup, and when one is made.
+
+use std::time::{Duration, Instant};
 
 use windows::core::Result;
 use windows::Win32::Foundation::E_FAIL;
@@ -16,6 +18,33 @@ pub const HEIGHT: usize = 360;
 /// Far above what a picture of this size ever has.
 pub const MOST: usize = 1 << 20;
 const QUALITY: f32 = 0.75;
+
+/// Somebody looks for so long after asking. The popup asks again with every picture.
+pub const LOOKS: Duration = Duration::from_secs(1);
+/// The only place with this limit: most screens show no more.
+const MOST_A_SECOND: u64 = 60;
+const STEP: Duration = Duration::from_nanos(1_000_000_000 / MOST_A_SECOND);
+
+/// Keeps to [`STEP`] over time, and not from one picture to the next: what comes over Wi-Fi is late
+/// by a part of a step now and then, and the one after it is not to be left out for that.
+#[derive(Default)]
+pub struct Pace {
+    /// The next one would be due then.
+    due: Option<Instant>,
+}
+
+impl Pace {
+    /// `None`: now, and it counts. Else so much later.
+    pub fn wait(&mut self, now: Instant) -> Option<Duration> {
+        let due = self.due.unwrap_or(now);
+        let early = due.saturating_duration_since(now);
+        if early > STEP {
+            return Some(early - STEP);
+        }
+        self.due = Some(due.max(now) + STEP);
+        None
+    }
+}
 
 /// Of a picture in NV12, 16:9 and at least as large. Needs COM on this thread.
 pub fn jpeg(nv12: &[u8], size: (usize, usize)) -> Result<Vec<u8>> {
@@ -60,21 +89,24 @@ fn small(nv12: &[u8], (width, height): (usize, usize)) -> Option<Vec<u8>> {
         return None;
     }
     let (light, colour) = nv12.split_at(width * height);
-    let columns: Vec<_> = (0..WIDTH)
-        .map(|x| ((2 * x) * width / (2 * WIDTH), (2 * x + 1) * width / (2 * WIDTH), x * width / WIDTH / 2 * 2))
-        .collect();
-    let mut out = Vec::with_capacity(WIDTH * HEIGHT * 3);
-    for y in 0..HEIGHT {
-        let row = |at: usize| light[at * height / (2 * HEIGHT) * width..].split_at(width).0;
+    let columns: Vec<_> =
+        (0..WIDTH).map(|x| (x * width / WIDTH, (2 * x + 1) * width / (2 * WIDTH), x * width / WIDTH / 2 * 2)).collect();
+    // Written out, without iterators in the innermost part: a release is built to be small, and then
+    // they cost five times as much. This runs for every picture.
+    let mut out = vec![0; WIDTH * HEIGHT * 3];
+    for (y, to) in out.as_chunks_mut::<{ WIDTH * 3 }>().0.iter_mut().enumerate() {
+        let row = |at: usize| &light[at * height / (2 * HEIGHT) * width..][..width];
         let (above, below) = (row(2 * y), row(2 * y + 1));
-        let colour = colour[y * height / HEIGHT / 2 * width..].split_at(width).0;
-        for &(left, right, pair) in &columns {
-            let light = [above[left], above[right], below[left], below[right]].map(i32::from).iter().sum::<i32>();
+        let colour = &colour[y * height / HEIGHT / 2 * width..][..width];
+        for (to, &(left, right, pair)) in to.as_chunks_mut::<3>().0.iter_mut().zip(&columns) {
+            let light =
+                i32::from(above[left]) + i32::from(above[right]) + i32::from(below[left]) + i32::from(below[right]);
             // BT.709, 16 to 235, in 1/256; the light is four times itself.
             let light = (light - 64) * 298 / 4 + 128;
             let (cb, cr) = (i32::from(colour[pair]) - 128, i32::from(colour[pair + 1]) - 128);
-            let points = [light + 541 * cb, light - 55 * cb - 136 * cr, light + 459 * cr];
-            out.extend(points.map(|p| (p >> 8).clamp(0, 255) as u8));
+            to[0] = ((light + 541 * cb) >> 8).clamp(0, 255) as u8;
+            to[1] = ((light - 55 * cb - 136 * cr) >> 8).clamp(0, 255) as u8;
+            to[2] = ((light + 459 * cr) >> 8).clamp(0, 255) as u8;
         }
     }
     Some(out)
@@ -90,6 +122,38 @@ mod tests {
         let mut picture = vec![y; size.0 * size.1];
         picture.extend([cb, cr].repeat(size.0 * size.1 / 4));
         picture
+    }
+
+    /// How many of the pictures that come then, in milliseconds, get a preview at once.
+    fn made(comes: impl Iterator<Item = u64>) -> usize {
+        let (start, mut pace) = (Instant::now(), Pace::default());
+        comes.filter(|ms| pace.wait(start + Duration::from_millis(*ms)).is_none()).count()
+    }
+
+    #[test]
+    fn every_picture_up_to_sixty_a_second_gets_one() {
+        assert_eq!(made((0..150).map(|i| i * 1000 / 15)), 150);
+        assert_eq!(made((0..240).map(|i| i * 1000 / 24)), 240);
+        assert_eq!(made((0..300).map(|i| i * 1000 / 30)), 300);
+        assert_eq!(made((0..600).map(|i| i * 1000 / 60)), 600);
+        // Every third one is late by most of a step.
+        assert_eq!(made((0..600).map(|i| i * 1000 / 60 + if i % 3 == 0 { 12 } else { 0 })), 600);
+    }
+
+    #[test]
+    fn more_than_sixty_a_second_do_not() {
+        for rate in [90, 120, 1000] {
+            let made = made((0..10 * rate).map(|i| i * 1000 / rate));
+            assert!((590..=603).contains(&made), "{made} at {rate}");
+        }
+        // And one that is left out hears when it may come.
+        let (now, mut pace) = (Instant::now(), Pace::default());
+        assert_eq!([pace.wait(now), pace.wait(now)], [None, None]);
+        let later = pace.wait(now).unwrap();
+        assert_eq!((later, pace.wait(now + later)), (STEP, None));
+        // After a pause there is nothing to catch up with.
+        let much_later = now + Duration::from_secs(60);
+        assert_eq!((0..10).filter(|_| pace.wait(much_later).is_none()).count(), 2);
     }
 
     #[test]

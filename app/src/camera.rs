@@ -9,10 +9,11 @@ use std::time::{Duration, Instant};
 
 use tauri::ipc::Response;
 use tauri::{AppHandle, Emitter, Manager};
-use tether_control::camera::{Asks, CameraRoom, Ended, Feed, Host, Place, SetupNo, Times, View};
+use tether_control::camera::{Asks, CameraPart, CameraRoom, Ended, Feed, Host, Place, SetupNo, Times, View};
+use tether_control::camera_files::VERSION;
 use tether_control::camera_setup::{self, Removed};
 use tether_core::files;
-use tether_frames::{Say, Size};
+use tether_frames::{Offer, Say};
 use tether_link::camera::{CameraKept, LensId};
 use tether_link::Fingerprint;
 use tether_win::camera::{Address, Child, Device, Listener, Who};
@@ -52,8 +53,12 @@ pub struct TheCamera {
 impl Place for ThisPc {
     type Camera = TheCamera;
 
-    fn installed(&self) -> bool {
-        camera_setup::installed()
+    fn part(&self) -> CameraPart {
+        match camera_setup::installed() {
+            Some(VERSION) => CameraPart::Now,
+            Some(_) => CameraPart::Old,
+            None => CameraPart::None,
+        }
     }
 
     fn add(&self) -> Result<(), SetupNo> {
@@ -64,15 +69,15 @@ impl Place for ThisPc {
         camera_setup::remove().map(|left| left == Removed::FileStays).map_err(no)
     }
 
-    fn make(&self, most: Size, host: &Arc<Host<Self>>) -> Result<TheCamera, String> {
+    fn make(&self, offer: Offer, host: &Arc<Host<Self>>) -> Result<TheCamera, String> {
         let weak = Arc::downgrade(host);
         let used = Box::new(move |used: tether_win::camera::Used| {
             if let Some(host) = weak.upgrade() {
-                host.used(used.ask.size, |asks, ended| second(used, asks, ended));
+                host.used(used.ask, |asks, ended| second(used, asks, ended));
             }
         });
         let made = Listener::start(Who::CameraService, used).and_then(|(listener, address): (_, Address)| {
-            Ok(TheCamera { _device: Device::make(&address, most, None)?, _listener: listener })
+            Ok(TheCamera { _device: Device::make(&address, offer, None)?, _listener: listener })
         });
         made.map_err(|e| {
             let code = e.code().0 as u32;
@@ -173,6 +178,10 @@ impl Feed for Second {
     fn preview(&self, after: u32) -> Option<(u32, Vec<u8>)> {
         self.0.preview(after)
     }
+
+    fn lines(&self) -> u16 {
+        self.0.lines()
+    }
 }
 
 /// This Tether was built with the camera part, and this Windows has such cameras.
@@ -237,6 +246,13 @@ pub fn camera_remove(app: AppHandle) -> Result<View, String> {
     Ok(view(&app))
 }
 
+/// The person pressed "Update": Windows asks once.
+#[tauri::command(async)]
+pub fn camera_update(app: AppHandle) -> Result<View, String> {
+    host(&app)?.update()?;
+    Ok(view(&app))
+}
+
 /// What the person did with the device that they saw as the camera.
 fn with(app: &AppHandle, device: &str, what: impl FnOnce(&CameraRoom, Fingerprint)) -> Result<View, String> {
     let phone = Fingerprint::from_hex(device).ok_or("Unknown device")?;
@@ -272,6 +288,12 @@ pub fn camera_quality(app: AppHandle, device: String, lines: u16) -> Result<View
     with(&app, &device, |room, phone| room.use_height(phone, lines))
 }
 
+/// `rate`: pictures a second, 0 for "Auto".
+#[tauri::command(async)]
+pub fn camera_rate(app: AppHandle, device: String, rate: u8) -> Result<View, String> {
+    with(&app, &device, |room, phone| room.use_rate(phone, rate))
+}
+
 #[tauri::command(async)]
 pub fn camera_auto(app: AppHandle, device: String, on: bool) -> Result<View, String> {
     with(&app, &device, |room, phone| room.use_auto(phone, on))
@@ -292,24 +314,43 @@ pub fn camera_middle(app: AppHandle, device: String) -> Result<View, String> {
     with(&app, &device, |room, phone| room.middle(phone))
 }
 
-/// The preview of the popup: 4 bytes of its number and a JPEG, or nothing. It waits up to a second.
-/// Nothing of it is saved or logged.
+/// In place of a rate: no video is seen now.
+const NO_RATE: u16 = u16::MAX;
+
+/// The preview of the popup, and with it how the video comes: 8 bytes, little-endian, and a JPEG if
+/// there is a new one. Nothing at all while no app uses the camera. It waits up to a second. Nothing of
+/// it is saved or logged.
 #[tauri::command(async)]
 pub fn camera_picture(app: AppHandle, after: u32) -> Response {
     let Ok(host) = host(&app) else { return Response::new(Vec::new()) };
-    let Some((number, jpeg)) = host.room.preview(after) else {
-        if !host.room.using() {
-            // A page that has not heard of it yet would ask without end.
-            std::thread::sleep(Duration::from_millis(250));
-        }
+    let fresh = host.room.preview(after);
+    if fresh.is_none() && !host.room.using() {
+        // A page that has not heard of it yet would ask without end.
+        std::thread::sleep(Duration::from_millis(250));
         return Response::new(Vec::new());
-    };
-    Response::new([&number.to_le_bytes()[..], &jpeg].concat())
+    }
+    Response::new(answer(after, fresh, host.room.coming()))
+}
+
+/// The number of the picture (the last one's if there is no new one), the pictures a second and the
+/// lines of the video, the picture.
+fn answer(after: u32, fresh: Option<(u32, Vec<u8>)>, rate: Option<(u16, u16)>) -> Vec<u8> {
+    let (number, jpeg) = fresh.unwrap_or((after, Vec::new()));
+    let (rate, lines) = rate.unwrap_or((NO_RATE, 0));
+    [&number.to_le_bytes()[..], &rate.to_le_bytes(), &lines.to_le_bytes(), &jpeg].concat()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_rate_rides_on_the_preview_and_comes_without_one() {
+        let with = answer(7, Some((258, vec![0xFF, 0xD8])), Some((26, 720)));
+        assert_eq!(with, [2, 1, 0, 0, 26, 0, 0xD0, 2, 0xFF, 0xD8]);
+        assert_eq!(answer(7, None, Some((0, 2160))), [7, 0, 0, 0, 0, 0, 0x70, 8]);
+        assert_eq!(answer(7, None, None), [7, 0, 0, 0, 0xFF, 0xFF, 0, 0]);
+    }
 
     /// Run both ways before a release: with the camera part in the program the pages get a camera, and
     /// without it they get what hides it.

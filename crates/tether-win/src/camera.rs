@@ -23,7 +23,7 @@ pub use parent::{Asks, Child, Ended};
 
 pub use device::{Device, Hear, NAME};
 #[doc(hidden)]
-pub use device::{ATTR_MOST, ATTR_OWNER, ATTR_PIPE, CLSID};
+pub use device::{ATTR_MOST, ATTR_OWNER, ATTR_PIPE, ATTR_RATE, CLSID};
 #[doc(hidden)]
 pub use pipe::FRAME_SERVER;
 pub use pipe::{my_sid, Address, Listener, Used, Who};

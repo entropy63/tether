@@ -201,6 +201,8 @@ data class PcState(
     val cameraChosen: ChosenCamera? = null,
     /** Which side of this one it uses. */
     val cameraFront: Boolean? = null,
+    /** Whether the PC's monitors are black now; `null` from a PC that cannot do that. */
+    val black: Boolean? = null,
 ) {
     /** The same JSON the core sends, for remembering the last state. */
     fun toJson(): String = buildJsonObject {
@@ -266,6 +268,7 @@ data class PcState(
         put("song", song)
         downloads?.let { put("downloads", it) }
         camera?.let { put("camera", it) }
+        black?.let { put("black", it) }
         cameraChosen?.let {
             putJsonObject("camera_chosen") {
                 put("here", it.here)
@@ -622,6 +625,7 @@ object Answers {
             ChosenCamera(it.flag("here") ?: return@let null, it.text("name").orEmpty())
         },
         cameraFront = o.flag("camera_front"),
+        black = o.flag("black"),
     )
 
     private fun JsonObject.percent(key: String) = number(key)?.coerceIn(0, 100)?.toInt()

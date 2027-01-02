@@ -2,7 +2,7 @@
 //! --example camera-cost`. Encodes a moving test picture, and then, 30 times a second as in a
 //! call, decodes it, runs it through the video processor, reads it back and sends it through a
 //! pipe to a thread that copies it as an app's sample. No camera, no window, no phone, and
-//! nothing is installed or kept.
+//! nothing is installed or kept. With `60` behind it: 60 times a second, up to 1080 lines.
 
 #[cfg(not(windows))]
 fn main() {}
@@ -20,6 +20,7 @@ mod cost {
     use std::io::{Read, Write};
     use std::mem::ManuallyDrop;
     use std::os::windows::io::FromRawHandle;
+    use std::sync::OnceLock;
     use std::time::{Duration, Instant};
 
     use tether_link::camera::bitrate;
@@ -35,7 +36,11 @@ mod cost {
     use windows::Win32::System::Threading::{GetCurrentProcess, GetCurrentThread, GetProcessTimes, GetThreadTimes};
     use windows::Win32::System::Variant::VARIANT;
 
-    const FPS: u32 = 30;
+    /// Pictures a second.
+    fn fps() -> u32 {
+        static FPS: OnceLock<u32> = OnceLock::new();
+        *FPS.get_or_init(|| if std::env::args().any(|word| word == "60") { 60 } else { 30 })
+    }
     /// Pictures in a clip, played again and again: each clip begins with a key picture.
     const CLIP: usize = 60;
     const LENGTH: Duration = Duration::from_secs(6);
@@ -101,7 +106,7 @@ mod cost {
             t.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
             t.SetGUID(&MF_MT_SUBTYPE, subtype)?;
             t.SetUINT64(&MF_MT_FRAME_SIZE, pack(width, height))?;
-            t.SetUINT64(&MF_MT_FRAME_RATE, pack(FPS, 1))?;
+            t.SetUINT64(&MF_MT_FRAME_RATE, pack(fps(), 1))?;
             t.SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32)?;
             Ok(t)
         }
@@ -290,7 +295,7 @@ mod cost {
 
     impl Turn {
         fn new(card: &Card, (width, height): (u32, u32)) -> Result<Self> {
-            let rate = DXGI_RATIONAL { Numerator: FPS, Denominator: 1 };
+            let rate = DXGI_RATIONAL { Numerator: fps(), Denominator: 1 };
             let content = D3D11_VIDEO_PROCESSOR_CONTENT_DESC {
                 InputFrameFormat: D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE,
                 InputFrameRate: rate,
@@ -472,7 +477,7 @@ mod cost {
             }
             longest = longest.max(began.elapsed());
             number += 1;
-            std::thread::sleep((Duration::from_secs(1) / FPS * number).saturating_sub(start.elapsed()));
+            std::thread::sleep((Duration::from_secs(1) / fps() * number).saturating_sub(start.elapsed()));
         }
         let used = of_thread() - used;
         let took = start.elapsed();
@@ -497,8 +502,8 @@ mod cost {
             CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;
             MFStartup(MF_VERSION, MFSTARTUP_FULL)?;
         }
-        let pace = Some(Duration::from_secs(1) / FPS);
-        for height in [720u32, 1080, 1440, 2160] {
+        let pace = Some(Duration::from_secs(1) / fps());
+        for height in [720u32, 1080, 1440, 2160].into_iter().filter(|height| fps() == 30 || *height <= 1080) {
             let size = (height / 9 * 16, height);
             let clip = clip(size)?;
             let (largest, all) =
@@ -509,7 +514,7 @@ mod cost {
                 size.1,
                 clip.len(),
                 largest >> 10,
-                all as f64 * 8.0 * f64::from(FPS) / clip.len() as f64 / 1e6
+                all as f64 * 8.0 * f64::from(fps()) / clip.len() as f64 / 1e6
             );
             for (hard, pace) in [(true, pace), (true, None), (false, pace), (false, None)] {
                 if let Err(e) = play(size, &clip, hard, pace) {

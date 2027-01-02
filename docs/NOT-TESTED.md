@@ -755,6 +755,14 @@ seen this camera yet.** What that did not show:
 - The uninstaller's question, and the checks for the camera part in `ci/build-pc.sh`, which need its tools.
 - That a phone over Tailscale is refused: the decision is a unit test, no such connection was made.
 - Two real devices, one of which is chosen while the other is the camera.
+- **60 pictures a second in a real app.** That apps see the sizes with 60 and take them, which of them take 30
+  all the same, and that Windows' camera service passes 60 on. The list, the pipe, the decoding and the
+  camera part's own code ran at 60 inside a test program.
+- **The update of the camera part from version 1 to 2 with administrator rights** ("Update"). The commands ran
+  in a test folder and a test key. Not seen: whether Windows' camera service takes the new file at once, or only
+  after it has let go of the old one (then the camera may offer 30 until no app has used it for a
+  while, or until a restart), and an app that has the camera open meanwhile.
+- 60 from a phone over real Wi-Fi: how many arrive, the heat, and what an app with 30 gets beside one with 60.
 
 ### The phone app
 
@@ -777,6 +785,14 @@ been opened by this code.** Only a real phone and tablet show:
 - "Light up the screen" on a dark phone, with and without "Appear on top", and that it goes dark again by
   itself; "Vibrate", and that the tablet has no such row if it cannot.
 - Ask first: the tap on a locked phone starts the camera without unlocking it.
+- Each of "Frames per second" with each lens: that 15, 24 and 30 really arrive at that rate, also in a dim room,
+  that Auto goes down there and the picture is brighter for it, and how long the picture stands still when it is
+  changed. What a video at 15 and 24 looks like in Discord and the like. That the phone lists 15, 24 and 30 and
+  the tablet 15 and 30: taken from what Android says of them, not from these lists.
+- 60 in Tether itself. A trial app got 59.6 a second from the phone's main camera for two minutes, at 720 and 1080.
+  Not known: the wide ("2") and the front ("1") camera, which had 40 to 44 in only 1.2 s with the start in it, and
+  2x ("0+"). If one of them is too slow: that the video goes on at 30 after about five seconds, and that the 60 goes
+  away on the PC. That a warm phone does not lose its 60 for good.
 - Delay, heat and battery in half an hour of video in each size, and one size less when it gets warm.
 - Wi-Fi gone for two seconds and for a minute, and a Wi-Fi that Android calls metered: there the phone does
   not wait for the camera.
@@ -818,6 +834,9 @@ says in every state (`camera-answers.json`). What that did not show:
   zooming feel when the phone answers over Wi-Fi.
 - The popup as a real window: its height when the camera's view opens and closes, and that the
   preview goes on after the window has slept.
+- The preview as often as the video comes, up to 60 a second: how smooth it looks in the real popup, and what
+  WebView2 takes for it. The number on the picture beside what the phone really sends, and what a screen reader
+  says of it.
 - Windows' own text size and its high contrast, a real screen reader, touch.
 
 ## The folder for files from the PC (phone, after 0.16.0)
@@ -836,3 +855,47 @@ Tested with a pretend storage provider over real files. Only a real phone or tab
 - How long a big file takes into a chosen folder, which goes through one more layer of Android than Download.
 - That the system tells an app at once that its permission was taken back: a file there then reads as "cannot be
   reached". In the tests the permission is missing, but the pretend storage would still have given the file.
+
+## Files on a connection of their own (after PC 0.19.0 and phone 0.16.0)
+
+The speeds in `sync-protocol.md` come from one PC with a made-up line in between. What that cannot show:
+
+- Real Wi-Fi: how fast it is in the same room and two walls away, on 5 and 6 GHz, and over Tailscale. Each
+  finished transfer leaves one line in the log of the PC and in the phone's (`adb logcat -s TetherFiles`): size,
+  seconds, MB/s, and how long it waited for the network, for its own storage and for the other side's.
+- Lost packets: the numbers for them are worked out by a formula, not measured.
+- The phone's processor and storage: a phone may write or decrypt more slowly than the network brings it.
+- The touchpad, the preview, the sound and a game while a big file goes: files give way then, which is tried
+  only with a made-up line.
+- The screen off for the whole of a big file: whether Wi-Fi's saving of power slows it down or ends it.
+- Going out of the Wi-Fi and back, or over to Tailscale, in the middle of a file.
+- Warmth and battery during some GB.
+## Black screens (after PC 0.19.0 and phone 0.16.1)
+
+A black window lies on every monitor, above the others. What can be seen all the same, by design:
+
+- The pointer. Windows can hide it for everybody, but nowhere says that it brings it back when the program that
+  hid it dies, so Tether leaves it alone.
+- What Windows draws above every program: the Start menu, search, notifications, the volume display, Alt+Tab,
+  the touch keyboard. Also the lock screen, the question about administrator rights, and games in exclusive
+  full screen. A new monitor, or a window that puts itself on top, shows for a moment before it is covered.
+- The monitors stay lit: in a dark room black still glows, except on OLED.
+- While a program with administrator rights has the keyboard, Windows does not let Tether hear the Esc at the PC.
+  The phone's button works, and so does locking the PC (Win+L).
+
+The tests made the windows only on a desktop that is never shown: that they cover each monitor, are marked to be
+left out of pictures, come above a window that was put above them, go at sleep, lock, sign-out and closing, and
+are gone when the process is killed. **No real monitor was black.** Only the real PC shows:
+
+- That every monitor is black to its edges, also with HDR, at different scales, and above the taskbar.
+- **That the phone's preview goes on** in all its three ways, and smoothly: with the windows left out, and with
+  programs that stop drawing when they believe they are covered (browsers, video).
+  `black-trial.exe --black` (`cargo build -p tether-control --example black-trial`) makes the monitors black for
+  8 seconds and tells how bright each of the three ways saw the main one before and meanwhile. Only with the yes of
+  whoever sits there.
+- That clicks, the wheel, touches and keys from the phone reach the programs below, and that Esc from the phone
+  goes to them and not to Tether.
+- The Esc key itself: the rule for it is tested, a real key was never pressed. It is kept from the program below.
+- Sleep, lock, sign-out, a monitor plugged in and switched off, and "Match phone" while black: each was only a
+  message sent to the windows.
+- On phone and tablet: that the button follows within three seconds when the PC shows its screens by itself.

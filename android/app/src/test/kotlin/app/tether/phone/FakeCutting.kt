@@ -5,9 +5,13 @@ import app.tether.phone.camera.Cutter
 import app.tether.phone.camera.Eye
 import app.tether.phone.camera.Lens
 import app.tether.phone.camera.SwitchEye
+import app.tether.phone.camera.Video
 import app.tether.phone.camera.VideoSize
 import app.tether.phone.link.CameraView
 import java.util.concurrent.CopyOnWriteArrayList
+
+/** As a PC asks for it, as far as it matters here. */
+fun at(fps: Int) = Video(VideoSize(1280, 720), fps, 4_000_000, steady = true)
 
 /** A camera that notes on which surface it draws, and which part. Sessions are ready when the test says so. */
 internal class FakeSwitchEye(val events: Eye.Events) : SwitchEye {
@@ -27,7 +31,7 @@ internal class FakeSwitchEye(val events: Eye.Events) : SwitchEye {
     @Volatile var refuses: String? = null
     private var done: (() -> Unit)? = null
 
-    override fun open(lens: Lens, fps: Int, view: CameraView, target: Surface) {
+    override fun open(lens: Lens, video: Video, view: CameraView, target: Surface) {
         did += Did.Open(target, view)
         this.target = target
         if (opens) events.opened()

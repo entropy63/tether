@@ -8,8 +8,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use common::*;
-use tether_camera::{source, DllGetClassObject, ATTR_MOST, ATTR_OWNER, ATTR_PIPE, CLSID_TETHER_CAMERA};
-use tether_frames::{own_words, put, test_picture, Ask, Head, Kind, Size, FPS};
+use tether_camera::{source, DllGetClassObject, ATTR_MOST, ATTR_OWNER, ATTR_PIPE, ATTR_RATE, CLSID_TETHER_CAMERA};
+use tether_frames::{own_words, put, test_picture, Ask, Format, Head, Kind, Offer, Size, FAST, FPS};
 use windows::core::{IUnknown, Interface, GUID, HSTRING};
 use windows::Win32::Foundation::{CLASS_E_CLASSNOTAVAILABLE, CLASS_E_NOAGGREGATION, E_INVALIDARG};
 use windows::Win32::Media::KernelStreaming::KSCAMERAPROFILE_Legacy;
@@ -41,7 +41,7 @@ fn the_factory_makes_only_our_class() {
 #[test]
 fn it_offers_what_it_was_told() {
     ready();
-    let source = source(&new_name(), &owner(), Size::P2160).unwrap();
+    let source = source(&new_name(), &owner(), ALL).unwrap();
     unsafe {
         let handler = media_types(&source.CreatePresentationDescriptor().unwrap());
         assert_eq!(handler.GetMediaTypeCount().unwrap(), 10);
@@ -106,6 +106,66 @@ fn a_size_that_was_not_offered_is_refused() {
     }
 }
 
+/// 60 first for each size that has it, and only if Tether says so: see `Offer`.
+#[test]
+fn sixty_is_offered_when_tether_says_so() {
+    ready();
+    for (rate, fast) in [(None, false), (Some(60), true), (Some(30), false), (Some(61), false), (Some(0), false)] {
+        unsafe {
+            let activate: IMFActivate = factory().CreateInstance(None).unwrap();
+            activate.SetUINT32(&ATTR_MOST, 1440).unwrap();
+            if let Some(rate) = rate {
+                activate.SetUINT32(&ATTR_RATE, rate).unwrap();
+            }
+            let source: IMFMediaSourceEx = activate.ActivateObject().unwrap();
+            assert_eq!(code(source.GetSourceAttributes().unwrap().GetUINT32(&ATTR_RATE)), MF_E_ATTRIBUTENOTFOUND);
+            let handler = media_types(&source.CreatePresentationDescriptor().unwrap());
+            let wanted = Offer { most: Size::P1440, fast }.formats();
+            assert_eq!(handler.GetMediaTypeCount().unwrap(), wanted.len() as u32, "{rate:?}");
+            for (i, format) in wanted.into_iter().enumerate() {
+                let kind = handler.GetMediaTypeByIndex(i as u32).unwrap();
+                let (w, h, fps) = (format.size.width() as u64, format.size.height() as u64, u64::from(format.fps));
+                assert_eq!(kind.GetUINT64(&MF_MT_FRAME_SIZE).unwrap(), w << 32 | h, "{i}");
+                assert_eq!(kind.GetUINT64(&MF_MT_FRAME_RATE).unwrap(), fps << 32 | 1, "{i}");
+                let bits = if format.kind == Kind::Nv12 { 12 } else { 16 };
+                assert_eq!(u64::from(kind.GetUINT32(&MF_MT_AVG_BITRATE).unwrap()), w * h * bits * fps, "{i}");
+            }
+            source.Shutdown().unwrap();
+        }
+    }
+}
+
+/// An app, or Windows for it, may write the rate in its own way. What it asks is never more than
+/// was offered.
+#[test]
+fn an_apps_own_idea_of_a_rate() {
+    ready();
+    for (offer, (w, h), rate, fps) in [
+        (FAST_ALL, (1280, 720), (60_000, 1_001), FAST),
+        (FAST_ALL, (1280, 720), (30_000, 1_001), FPS),
+        (FAST_ALL, (1280, 720), (15, 1), FPS),
+        (FAST_ALL, (2560, 1440), (60, 1), FPS),
+        (ALL, (1280, 720), (60, 1), FPS),
+    ] {
+        let name = new_name();
+        let pretend = Pretend::new(&name);
+        let source = source(&name, &owner(), offer).unwrap();
+        unsafe {
+            let descriptor = source.CreatePresentationDescriptor().unwrap();
+            let handler = media_types(&descriptor);
+            let own = MFCreateMediaType().unwrap();
+            handler.GetMediaTypeByIndex(0).unwrap().CopyAllItems(&own).unwrap();
+            own.SetUINT64(&MF_MT_FRAME_SIZE, w << 32 | h).unwrap();
+            own.SetUINT64(&MF_MT_FRAME_RATE, rate.0 << 32 | rate.1).unwrap();
+            handler.SetCurrentMediaType(&own).unwrap();
+            source.Start(&descriptor, &GUID::zeroed(), &PROPVARIANT::default()).unwrap();
+            assert!(pretend.connected(LONG));
+            assert_eq!(pretend.ask(), Ask { size: Size::of(w as u32, h as u32).unwrap(), fps }, "{rate:?}");
+            source.Shutdown().unwrap();
+        }
+    }
+}
+
 #[test]
 fn looking_at_it_opens_nothing() {
     ready();
@@ -163,28 +223,32 @@ fn what_windows_gave_is_found_at_the_source() {
 #[test]
 fn its_one_profile_has_all_formats() {
     ready();
-    let source = source("", "", P720).unwrap();
-    unsafe {
-        let store = source.cast::<IMFMediaSourceEx>().unwrap().GetSourceAttributes().unwrap();
-        let profiles: IMFSensorProfileCollection = store.GetUnknown(&MF_DEVICEMFT_SENSORPROFILE_COLLECTION).unwrap();
-        assert_eq!(profiles.GetProfileCount(), 1);
-        let profile = profiles.GetProfile(0).unwrap();
-        let mut id = SENSORPROFILEID::default();
-        profile.GetProfileId(&mut id).unwrap();
-        assert_eq!(id.Type, KSCAMERAPROFILE_Legacy);
-        let types = media_types(&source.CreatePresentationDescriptor().unwrap());
-        for i in 0..types.GetMediaTypeCount().unwrap() {
-            let kind = types.GetMediaTypeByIndex(i).unwrap();
-            assert!(profile.IsMediaTypeSupported(0, &kind).unwrap().as_bool(), "{i}");
+    for (offer, count) in [(SMALL, 6), (FAST_ALL, 18)] {
+        let source = source("", "", offer).unwrap();
+        unsafe {
+            let store = source.cast::<IMFMediaSourceEx>().unwrap().GetSourceAttributes().unwrap();
+            let profiles: IMFSensorProfileCollection =
+                store.GetUnknown(&MF_DEVICEMFT_SENSORPROFILE_COLLECTION).unwrap();
+            assert_eq!(profiles.GetProfileCount(), 1);
+            let profile = profiles.GetProfile(0).unwrap();
+            let mut id = SENSORPROFILEID::default();
+            profile.GetProfileId(&mut id).unwrap();
+            assert_eq!(id.Type, KSCAMERAPROFILE_Legacy);
+            let types = media_types(&source.CreatePresentationDescriptor().unwrap());
+            assert_eq!(types.GetMediaTypeCount().unwrap(), count);
+            for i in 0..count {
+                let kind = types.GetMediaTypeByIndex(i).unwrap();
+                assert!(profile.IsMediaTypeSupported(0, &kind).unwrap().as_bool(), "{i}");
+            }
+            source.Shutdown().unwrap();
         }
-        source.Shutdown().unwrap();
     }
 }
 
 #[test]
 fn start_says_what_microsoft_asks() {
     ready();
-    let source = source("", "", P720).unwrap();
+    let source = source("", "", SMALL).unwrap();
     start(&source, 0).unwrap();
     assert_eq!(events(&source, 1), [MESourceStarted]);
     let new = event(&source, LONG).unwrap();
@@ -205,7 +269,7 @@ fn start_says_what_microsoft_asks() {
 #[test]
 fn odd_calls_are_refused() {
     ready();
-    let source = source(&new_name(), &owner(), P720).unwrap();
+    let source = source(&new_name(), &owner(), SMALL).unwrap();
     let nowhere = PROPVARIANT::default();
     unsafe {
         assert_eq!(code(source.Start(None, &GUID::zeroed(), &nowhere)), E_INVALIDARG);
@@ -241,12 +305,13 @@ fn odd_calls_are_refused() {
 
 #[test]
 fn pictures_come_through_with_their_token() {
-    for (format, (kind, size)) in Size::P2160.formats().into_iter().enumerate() {
+    // The list with 60 has all of the other one in it.
+    for (format, Format { kind, size, fps }) in FAST_ALL.formats().into_iter().enumerate() {
         let name = new_name();
         let pretend = Pretend::new(&name);
-        let open = open(&name, format as u32);
+        let open = open_of(FAST_ALL, &name, format as u32);
         assert!(pretend.connected(LONG));
-        assert_eq!(pretend.ask(), Ask { size, fps: FPS });
+        assert_eq!(pretend.ask(), Ask { size, fps });
 
         // Any object can be a token; the request comes before the picture.
         let token: IUnknown = unsafe { MFCreateSample().unwrap().cast().unwrap() };
@@ -259,7 +324,7 @@ fn pictures_come_through_with_their_token() {
         assert!(bytes(&sample) == wanted, "{format}");
         unsafe {
             assert_eq!(sample.GetUnknown::<IUnknown>(&MFSampleExtension_Token).unwrap(), token);
-            assert_eq!(sample.GetSampleDuration().unwrap(), 333_333);
+            assert_eq!(sample.GetSampleDuration().unwrap(), if fps == FAST { 166_666 } else { 333_333 });
         }
         // One answer to one request.
         assert!(event(&open.stream, Duration::from_millis(100)).is_none());
@@ -362,7 +427,7 @@ fn a_pipe_of_someone_else_is_not_used() {
     ready();
     let name = new_name();
     let pretend = Pretend::new(&name);
-    let source = source(&name, "S-1-5-18", P720).unwrap();
+    let source = source(&name, "S-1-5-18", SMALL).unwrap();
     start(&source, 0).unwrap();
     assert!(pretend.connected(LONG));
     // Closed, and not one byte of a hello before that.
@@ -446,7 +511,7 @@ fn a_stream_nobody_chose_opens_nothing() {
     ready();
     let name = new_name();
     let pretend = Pretend::new(&name);
-    let source = source(&name, &owner(), P720).unwrap();
+    let source = source(&name, &owner(), SMALL).unwrap();
     unsafe {
         let descriptor = source.CreatePresentationDescriptor().unwrap();
         descriptor.DeselectStream(0).unwrap();

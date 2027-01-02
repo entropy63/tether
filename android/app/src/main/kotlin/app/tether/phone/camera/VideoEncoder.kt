@@ -55,11 +55,11 @@ object VideoEncoders {
         }.getOrDefault(emptyList())
     }
 
-    /** The one for this size at 30 pictures a second. */
-    fun nameFor(size: VideoSize): String? = all.firstOrNull { info ->
+    /** The one for this size at so many pictures a second. */
+    fun nameFor(size: VideoSize, fps: Int): String? = all.firstOrNull { info ->
         runCatching {
             info.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC).videoCapabilities
-                ?.areSizeAndRateSupported(size.width, size.height, 30.0)
+                ?.areSizeAndRateSupported(size.width, size.height, fps.toDouble())
         }.getOrNull() == true
     }?.name
 }
@@ -114,7 +114,7 @@ class VideoEncoder(private val handler: Handler, private val events: Encoder.Eve
 
     override fun start(video: Video): Surface {
         stop()
-        val name = VideoEncoders.nameFor(video.size)
+        val name = VideoEncoders.nameFor(video.size, maxOf(video.fps, RATE))
         val made = if (name != null) MediaCodec.createByCodecName(name)
         else MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
         codec = made

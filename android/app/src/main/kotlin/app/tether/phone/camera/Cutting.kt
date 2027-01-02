@@ -80,6 +80,9 @@ fun wholesOf(camera: CameraFacts): List<Pair<VideoSize, Double>> = if (camera.of
  */
 fun Lens.wholeFor(fps: Int): VideoSize = (wholes.lastOrNull { it.second >= fps - 0.5 } ?: wholes.first()).first
 
+/** Not in the middle, on a lens that can only zoom there. */
+fun Lens.cuts(view: CameraView) = wholes.isNotEmpty() && view.zoom > ZOOM_UNIT && (view.x != 0 || view.y != 0)
+
 /** An [Eye] that can go over to another surface while it is open. */
 interface SwitchEye : Eye {
     /** [done]: nothing is drawn on the one before any more. Not told if it fails or is closed. */
@@ -140,7 +143,7 @@ class CuttingEye(
 
     private var way = Way.Camera
     private var lens: Lens? = null
-    private var fps = 0
+    private var video: Video? = null
     private var view = CameraView()
     private var target: Surface? = null
     private var opened = false
@@ -163,16 +166,16 @@ class CuttingEye(
 
     private fun toCut(view: CameraView): Boolean {
         val lens = lens ?: return false
-        return lens.wholes.isNotEmpty() && lens.id !in no && view.zoom > ZOOM_UNIT && (view.x != 0 || view.y != 0)
+        return lens.id !in no && lens.cuts(view)
     }
 
     /** What the camera can do of it alone. */
     private fun own(view: CameraView) = if (lens?.wholes.isNullOrEmpty()) view else CameraView(view.zoom)
 
-    override fun open(lens: Lens, fps: Int, view: CameraView, target: Surface) {
+    override fun open(lens: Lens, video: Video, view: CameraView, target: Surface) {
         close()
         this.lens = lens
-        this.fps = fps
+        this.video = video
         this.view = view
         this.target = target
         if (toCut(view)) begin() else openAlone()
@@ -180,7 +183,7 @@ class CuttingEye(
 
     private fun openAlone() {
         asked = true
-        camera.open(lens ?: return, fps, own(view), target ?: return)
+        camera.open(lens ?: return, video ?: return, own(view), target ?: return)
     }
 
     override fun look(view: CameraView) {
@@ -205,6 +208,7 @@ class CuttingEye(
 
     private fun begin() {
         val (lens, target) = (lens ?: return) to (target ?: return)
+        val video = video ?: return
         way = Way.Starting
         given = false
         lateinit var made: Cutter
@@ -216,7 +220,7 @@ class CuttingEye(
                     later(silent, SILENT_MS)
                     camera.switch(whole, CameraView(), ::stopLast)
                 } else {
-                    camera.open(lens, fps, CameraView(), whole)
+                    camera.open(lens, video, CameraView(), whole)
                 }
             }
 
@@ -232,7 +236,7 @@ class CuttingEye(
             }
         })
         cutting = made
-        made.start(lens.wholeFor(fps), target, view)
+        made.start(lens.wholeFor(video.fps), target, view)
     }
 
     private fun giveUp(error: String) {

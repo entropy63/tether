@@ -6,6 +6,7 @@ mod adlx;
 pub mod admin;
 mod art;
 mod audio;
+mod black;
 pub mod camera_setup;
 mod com;
 mod display;
@@ -56,6 +57,8 @@ pub struct SystemMachine {
     pub admin: AdminInput,
     /// Nothing until its switch is on.
     pub heat: CpuHeat,
+    /// There only while a phone has the screens black.
+    black: black::Curtain,
 }
 
 impl SystemMachine {
@@ -91,6 +94,12 @@ impl Machine for SystemMachine {
     }
     fn lock(&self) -> Result<(), CommandError> {
         power::lock()
+    }
+    fn black(&self) -> Option<bool> {
+        Some(self.black.on())
+    }
+    fn set_black(&self, on: bool) -> Result<(), CommandError> {
+        self.black.set(on)
     }
     fn volume(&self) -> Option<(u8, bool)> {
         audio::volume()

@@ -185,7 +185,7 @@ class CutTest {
                 camera("3", 69f, upTo1440), camera("4", 230f, small), camera("5", 46f, upTo4k, moves = true),
                 camera("6", 115f, upTo4k, crop = 1f),
             ),
-        ) { true }.all.associateBy { it.id }
+        ) { _, _ -> true }.all.associateBy { it.id }
         fun from(id: String) = found.getValue(id).let { if (it.wholes.isEmpty()) null else it.wholeFor(30).height }
         assertEquals(2160, from("0"))
         assertEquals(2160, from("1"))
@@ -207,7 +207,7 @@ class CutTest {
 
     @Test
     fun the_pc_is_told_of_it_as_of_any_that_moves() {
-        val told = lensesOf(listOf(camera("0", 23f, listOf(720, 1080)), camera("1", 25f, small, Facing.Front))) { true }.toJson()
+        val told = lensesOf(listOf(camera("0", 23f, listOf(720, 1080)), camera("1", 25f, small, Facing.Front))) { _, _ -> true }.toJson()
         assertEquals(
             """[{"id":"0","front":false,"kind":"main","zoom":100,"most":800,"moves":true,"sizes":[720,1080]},""" +
                 """{"id":"1","front":true,"kind":"front","zoom":100,"most":800,"sizes":[360,540,720]}]""",
@@ -219,7 +219,7 @@ class CutTest {
     fun one_behind_another_only_where_it_can_be_zoomed() {
         fun behind(crops: Boolean) = lensesOf(
             listOf(camera("0", 23f, upTo4k, behind = listOf(camera("2", 13f, upTo4k, cropsBehind = crops)))),
-        ) { true }.all.first { it.id == "0.2" }
+        ) { _, _ -> true }.all.first { it.id == "0.2" }
         assertTrue(behind(true).movable)
         assertFalse(behind(false).movable)
     }
@@ -235,12 +235,12 @@ class CutTest {
                     ),
                 ),
             ),
-        ) { true }.all.single()
+        ) { _, _ -> true }.all.single()
         assertEquals("no larger than 4K", VideoSize(3840, 2160), lens.wholeFor(30))
         assertEquals(VideoSize(3840, 2160), lens.wholeFor(15))
         assertEquals(VideoSize(1920, 1080), lens.wholeFor(60))
         // The S23 Ultra's main camera: 60 works up to 1080 lines, and Android lists 30 for every size.
-        val unlisted = lensesOf(listOf(camera("0", 23f, upTo4k))) { true }.all.single()
+        val unlisted = lensesOf(listOf(camera("0", 23f, upTo4k))) { _, _ -> true }.all.single()
         assertEquals("softer, but not slower", VideoSize(1920, 1080), unlisted.wholeFor(60))
         assertEquals(VideoSize(3840, 2160), unlisted.wholeFor(30))
     }

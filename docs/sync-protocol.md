@@ -117,3 +117,122 @@ A change:
 `body` is absent for a deletion. Other bodies: `{"type":"image","hash","len","width",
 "height","thumb":bytes}` and `{"type":"files","files":[{"name","size"}]}`. `hash` is
 SHA-256 of `"t"` + text or `"i"` + PNG. Text over 8 KB is not inline: it is a `text` part.
+
+## Files on a connection of their own
+
+Since the PC after 0.19.0 and the phone after 0.16.0. Before, each piece of a file was a question and an
+answer with 45,000 bytes as base64 in JSON, so a file went no faster than one piece for each way there and back,
+however fast the network was.
+
+**How.** `State.files` says that the PC can do it. The phone then opens another connection to the PC (the same
+pairing, certificates and check of the list of devices as every other) and sends `Request::Files { up }`. After
+`Response::Files` that connection carries only frames: 1 byte of kind, 4 bytes of number, 4 bytes of length, then
+the bytes. Kind 0 is a word (JSON, at most 4 KB), kind 1 is a part of a file as it is, at most 256 KB. TLS 1.3
+encrypts them; nothing is base64, nothing is packed. One connection carries files one way only, so that the two
+sides can never both wait for the other to read. Code: `tether-link/src/files.rs` (frames and how much may be on
+its way), `tether-sync/src/lane.rs` (words), `lane/fetch.rs` and `lane/give.rs` (phone), `hub/lane.rs` (PC).
+
+| word | from | means |
+|---|---|---|
+| `get {n, id, part, offset, tag}` | phone | send this; it has `offset` bytes of the version `tag` |
+| `head {n, total, tag, from}` | PC | here it comes, from `from` on (0 when the file is another by now) |
+| `put {n, id, part, total, tag}` | phone | this is to come |
+| `have {n, from}` | PC | send it from here on |
+| `end {n, same, storage}` | sender | that was all; not `same`: the file changed meanwhile, throw it away |
+| `kept {n, storage}` | receiver | all of it is here |
+| `told {bytes}` | receiver | so many bytes of data since the connection began: every 256 KB, or from 64 KB on when nothing more is there to read |
+| `no {n, why}` | either | this one is over: cancelled, gone, sync off, full |
+| `arrived {id, storage}` | phone | all files of the item have their names |
+| `cannot {id}` | phone | it cannot send this item (any more) |
+
+`n` stands for one file going once; `storage` is milliseconds, for the log. Unknown words are passed over.
+
+**No waiting.** The sender never waits for an answer to a piece. Up to 32 files are asked for or announced before
+the first is through, so small ones follow each other without a pause. A file is opened once. Giving a whole item
+its names, with the wait until the disk really has it, goes on beside the connection.
+
+**The same rules.** Only what the history holds and shares is opened, only what someone at the PC asked for is
+taken; names, the 16 MiB a file may have grown, the largest size, room on the phone, and the sync switch are as
+above. The version (`tag`: size and time of change) is looked at when a file is opened and again at its end.
+
+**Broken off.** What has arrived stays under its `.part` name. The next connection says how much of which version
+is there and goes on from that byte. A new connection for the same device and way ends the one before it first, so
+two never write to one file. When the phone's network changes it closes the connection and makes a new one. Nothing
+comes for 20 s while something should: the connection is given up.
+
+**Stopped.** Either side says `no`; the sender hears it between two pieces and at most 8 MB more arrive, which the
+receiver throws away. The connection stays for the other files, and ends 10 s after the last.
+
+**Memory.** Each side holds one piece (256 KB), one buffer for the socket (256 KB), and what is encrypted and not
+yet sent (at most one piece twice). The sender stops when 8 MB are on their way that the receiver has not told of:
+that is the most a slow disk or phone can make the systems hold. 8 MB fill 1 Gbit/s up to 64 ms there and back.
+
+**Giving way.** Each connection has its own thread and its own socket; the clipboard, the touchpad and the streams
+never wait behind a file in Tether. In the network they would: TCP fills every queue on the way. So while a
+preview, a gamepad or the camera runs, or a finger has moved in the last two seconds, the sender keeps less on its
+way: as much as makes the answers come about 8 ms later than the quickest one so far, never under 256 KB, and in
+pieces of 64 KB. That costs little speed on a line that does nothing else (table below).
+
+**Progress** is said at most four times a second. **The log** of both sides gets one line for each finished
+transfer: how many files, MB, seconds, MB/s, which way was used, and the seconds spent waiting for the network,
+for the own storage and for the other side's. No names, ids or addresses.
+
+**Addresses.** The connection is made like every other of the phone, to whatever address reaches the PC: home
+Wi-Fi, Tailscale, or later a direct Wi-Fi between the two. Nothing in it knows which.
+
+**Measured** on one PC (Ryzen 7 7800X3D), with a program in between that adds the delay (there and
+back) and holds the line to its speed: `cargo test --release -p tether-sync --test speed -- --ignored --nocapture
+--test-threads 1` and the same with `-p tether-link --test shapes`. One file of 200 MB (the old way with fewer
+where it takes long), MB/s, to the phone; to the PC it is the same within 3 %.
+
+| there and back | 1 Gbit/s, before | now | 300 Mbit/s, before | now |
+|---|---|---|---|---|
+| 0 ms | 28.2 | 119.7 | 16.7 | 37.0 |
+| 2 ms | 11.1 | 119.4 | 8.8 | 36.9 |
+| 5 ms | 6.2 | 119.0 | 5.6 | 36.9 |
+| 10 ms | 3.7 | 117.0 | 3.4 | 36.9 |
+| 30 ms | 1.4 | 115.8 | 1.4 | 36.6 |
+
+The PC's processor for 1 GB: before 8 to 16 s, now 0.3 to 1.4 s. Allocations for 1 MB: before 1,470 to 2,030, now 77.
+
+What the line could carry, and why there is one connection and not several (MB/s, 1 Gbit/s). **Loss is worked out,
+not measured**: a program in between cannot lose a packet of a TCP connection, so it holds each sender to what the
+formula of CUBIC (RFC 9438) allows with that loss.
+
+| there and back | lost | 1 stream | 2 streams | 4 streams |
+|---|---|---|---|---|
+| 0 / 5 / 30 ms | 0 | 125 / 124 / 122 | 125 / 124 / 122 | 125 / 124 / 122 |
+| 2 ms | 0.5 % | 5.0 | 10.4 | 20.3 |
+| 5 ms | 0.5 % | 3.4 | 6.1 | 12.0 |
+| 30 ms | 0.5 % | 1.4 | 2.4 | 4.5 |
+| 2 ms | 2 % | 2.0 | 3.9 | 7.8 |
+| 5 ms | 2 % | 1.5 | 2.8 | 5.6 |
+| 30 ms | 2 % | 0.5 | 1.0 | 1.7 |
+
+Without loss one stream is as fast as four. With real loss more streams would win, by taking a bigger share from
+everything else on the network. Wi-Fi sends a lost frame again by itself, so TCP should see little of it at home. If
+the log shows much waiting for the network at a low speed on a good signal, several streams are the next thing to try.
+
+What encrypting and copying cost, without a line in between (seconds of processor for 1 GB, sending / receiving):
+
+| | MB/s | sending | receiving |
+|---|---|---|---|
+| **AES-256-GCM, records of 16 KB, 256 KB at a time** (this way) | 2208 | 0.41 | 0.26 |
+| AES-128-GCM | 2095 | 0.39 | 0.24 |
+| ChaCha20-Poly1305 | 961 | 0.76 | 0.66 |
+| records of 4 KB | 2161 | 0.41 | 0.25 |
+| 16 / 64 / 128 / 1024 KB at a time | 981 / 1572 / 2080 / 1651 | 1.00 / 0.53 / 0.45 / 0.46 | 0.63 / 0.37 / 0.26 / 0.31 |
+| each record written by itself | 1101 | 0.90 | 0.63 |
+| read 4 KB at a time, as rustls does by itself | 1525 | 0.43 | 0.38 |
+
+256 KB are therefore read, encrypted and written at once. AES stays: both the PC and the phone have it in the
+processor; only the PC's could be measured here. The release build is made small (`opt-level = "s"`); with 3 a file
+went no faster (119.0 MB/s at 5 ms) and encrypting only some 6 % (2334 MB/s).
+
+A small question beside a file (5 ms there and back, middle of 100; 6 ms with no file):
+
+| | 1 Gbit/s | 300 Mbit/s |
+|---|---|---|
+| file before | 6.1 ms, file 6.3 MB/s | 5.8 ms, file 5.6 MB/s |
+| file now, nothing else in use | 33.8 ms, file 118 MB/s | 111.8 ms, file 36.7 MB/s |
+| file now, giving way | 13.1 ms, file 101 MB/s | 16.1 ms, file 36.8 MB/s |

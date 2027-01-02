@@ -26,7 +26,8 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 /// else 1 if the switch of its camera is on, and 2 more if it is a tablet. `camera_seen` is the
 /// last call it knows, 0 for none. `lenses`: a JSON list of [`Lens`]. `ok` is `{"ring":…,
 /// "paused":…,"downloads":{"mark":…,"count":1},"camera":{"call":7,"width":1280,"height":720,
-/// "fps":30,"lens":"0"}}`, each null when it was not that; `call` 0: none any more.
+/// "fps":30,"lens":"0"}}`, each null when it was not that; `call` 0: none any more. With
+/// `"steady":true` the lens is to be held at `fps`.
 #[allow(clippy::too_many_arguments)]
 pub fn wait_all(
     handle: i64,

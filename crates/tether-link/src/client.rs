@@ -14,6 +14,7 @@ use serde_json::Value;
 use crate::downloads::{
     torrent_part, DownloadsAnswer, DownloadsAsk, DownloadsCard, DownloadsNow, Why, MAX_DOWNLOADS_WAIT_SECS, MAX_TORRENT,
 };
+use crate::files::{self, Felt, FileLine};
 use crate::identity::{Fingerprint, Identity};
 use crate::pad::{PadFrame, PadReply, PadState, Parts, LEAVE, MOST_UNANSWERED, SILENCE};
 use crate::pairing::PairCode;
@@ -32,6 +33,10 @@ use crate::{discovery, frame, tls, Command, DISCOVERY_PORT, PROTOCOL};
 pub struct Closer(TcpStream);
 
 impl Closer {
+    pub(crate) fn new(sock: TcpStream) -> Self {
+        Self(sock)
+    }
+
     pub fn close(&self) {
         let _ = self.0.shutdown(std::net::Shutdown::Both);
     }
@@ -166,6 +171,7 @@ pub struct Session {
 pub struct ScreenStream {
     tls: StreamOwned<ClientConnection, Timed>,
     pub info: ScreenInfo,
+    _live: Felt,
 }
 
 impl ScreenStream {
@@ -207,6 +213,7 @@ pub struct PadStream {
     last: PadReply,
     delay: Duration,
     left: bool,
+    _live: Felt,
 }
 
 /// What [`PadStream::send`] did, with the newest answer there is.
@@ -237,6 +244,7 @@ impl PadStream {
             last: PadReply::default(),
             delay: Duration::ZERO,
             left: false,
+            _live: Felt::new(),
         })
     }
 
@@ -546,6 +554,9 @@ impl Session {
     }
 
     pub fn input(&mut self, events: Vec<InputEvent>) -> Result<Option<Blocked>, LinkError> {
+        if !events.is_empty() {
+            files::touched();
+        }
         match self.request(Request::Input { events })? {
             Response::Input { blocked } => Ok(blocked),
             _ => Err(LinkError::Protocol),
@@ -837,8 +848,17 @@ impl Session {
     pub fn watch(mut self, ask: ScreenAsk) -> Result<Result<ScreenStream, ScreenNo>, LinkError> {
         let limit = if ask.shape.is_some() || ask.size.is_some() { SHAPE_TIMEOUT } else { REPLY_TIMEOUT };
         match self.request_within(Request::Screen { ask }, limit)? {
-            Response::Screen { info } => Ok(Ok(ScreenStream { tls: self.tls, info })),
+            Response::Screen { info } => Ok(Ok(ScreenStream { tls: self.tls, info, _live: Felt::new() })),
             Response::NoScreen { why } => Ok(Err(why)),
+            _ => Err(LinkError::Protocol),
+        }
+    }
+
+    /// Send files (`up`) or fetch them. This session then carries them and nothing else. Only
+    /// when its state says `files`.
+    pub fn files(mut self, up: bool) -> Result<FileLine, LinkError> {
+        match self.request(Request::Files { up })? {
+            Response::Files => FileLine::new(self.tls.conn, self.tls.sock.sock).map_err(|_| LinkError::Unreachable),
             _ => Err(LinkError::Protocol),
         }
     }

@@ -95,6 +95,7 @@ class CommandTest {
         Command.SetAppMuted("a1", true) to """{"do":"set_app_muted","id":"a1","muted":true}""",
         Command.SetMicVolume(40) to """{"do":"set_mic_volume","percent":40}""",
         Command.SetMicMuted(true) to """{"do":"set_mic_muted","muted":true}""",
+        Command.SetBlack(true) to """{"do":"set_black","on":true}""",
         Command.OpenApp("9f2c51d07a3be846") to """{"do":"open_app","id":"9f2c51d07a3be846"}""",
     )
 
@@ -221,6 +222,11 @@ class WidgetButtonsTest {
         assertEquals(Command.SetLights(false), command(WidgetButton.Lights, SampleState))
         assertEquals(Command.SetMuted(true), command(WidgetButton.Mute, SampleState))
         assertEquals(Command.SetPhoneAudioPaused(true), command(WidgetButton.PhoneSound, SampleState))
+        assertEquals(Command.SetBlack(true), command(WidgetButton.Black, SampleState.copy(black = false)))
+        assertEquals(Command.SetBlack(false), command(WidgetButton.Black, SampleState.copy(black = true)))
+        assertNull(command(WidgetButton.Black, SampleState))
+        fun icon(black: Boolean) = WidgetButtons.icon(WidgetButton.Black, SampleState.copy(black = black))
+        assertEquals(R.drawable.ic_monitor_off to R.drawable.ic_monitor, icon(false) to icon(true))
         assertNull(command(WidgetButton.TvMode, PcState()))
         assertNull(command(WidgetButton.Lights, PcState()))
         assertEquals(Command.Sleep, command(WidgetButton.Sleep, PcState()))
@@ -232,7 +238,7 @@ class WidgetButtonsTest {
         WidgetButton.entries.forEach { assertEquals(it in asking, WidgetButtons.needsConfirm(it)) }
         assertEquals("Shut down My-PC?", confirmationFor(Command.ShutDown, "My-PC")?.question)
         assertEquals("Restart My-PC?", confirmationFor(Command.Restart, "My-PC")?.question)
-        listOf(Command.Sleep, Command.Lock, Command.CancelTimer, Command.PlayPause)
+        listOf(Command.Sleep, Command.Lock, Command.SetBlack(true), Command.CancelTimer, Command.PlayPause)
             .forEach { assertNull(confirmationFor(it, "My-PC")) }
     }
 }

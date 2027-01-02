@@ -12,7 +12,8 @@
   const ALL = { x: 0, y: 0, w: 1000, h: 1000, upright: false };
   const CONTROLS = {
     front: false, sides: ["front", "back"], lenses: LENSES, lens: "0",
-    qualities: [360, 540, 720, 1080, 1440, 2160], quality: 720, auto: false, zoom: null, moves: true, part: null,
+    qualities: [360, 540, 720, 1080, 1440, 2160], quality: 720,
+    rates: [0, 15, 24, 30], rate: 30, rate_most: null, auto: false, zoom: null, moves: true, part: null,
   };
   // `controls` of a test are laid over these; `null` stays null. `exact`: this view as it is.
   const view = config.exact ? copy(config.exact) : {
@@ -24,6 +25,9 @@
     view.controls.zoom = view.controls.zoom || { now: 100, least: 100, most: 800 };
     view.controls.part = view.controls.part || copy(ALL);
   }
+
+  const SIXTY = 1080; // the most lines at 60
+  let oldPart = !!config.old; // the camera part that is in place knows only 30
 
   let from = null; // the part when the drag began
   const lensZoom = () => (view.controls.lenses.find((l) => l.id === view.controls.lens) || { zoom: 100 }).zoom;
@@ -70,6 +74,16 @@
     return copy(view);
   };
   let number = 0;
+  // As app/src/camera.rs: the number, the rate (none while words stand) and the lines, the picture.
+  function answer(of, picture) {
+    const out = new Uint8Array(8 + picture.length);
+    const head = new DataView(out.buffer);
+    head.setUint32(0, of, true);
+    head.setUint16(4, view.sees || mock.fps === null ? 0xffff : mock.fps, true);
+    head.setUint16(6, mock.lines, true);
+    out.set(picture, 8);
+    return out.buffer;
+  }
   const commands = {
     camera_state: () => copy(view),
     async camera_switch({ on, install }) {
@@ -84,6 +98,16 @@
       }
       view.on = on;
       if (on) view.problem = null;
+      return copy(view);
+    },
+    // The join with the new camera part brings it; until then only here.
+    async camera_update() {
+      view.busy = "installing";
+      window.__mock.emit("camera");
+      await new Promise((r) => { mock.windows = r; });
+      view.busy = null;
+      if (config.refuse) throw "Windows did not get permission, so nothing was changed.";
+      oldPart = view.update = false;
       return copy(view);
     },
     async camera_remove() {
@@ -111,6 +135,14 @@
     camera_quality: change(({ lines }, c) => {
       view.reopen = view.using && lines > c.quality;
       c.quality = lines;
+      if (c.rate === 60 && lines > SIXTY) Object.assign(c, { rate: 30, rate_most: null });
+      view.update = oldPart && c.rate === 60;
+    }),
+    camera_rate: change(({ rate }, c) => {
+      c.rate = rate;
+      c.rate_most = rate === 60 ? SIXTY : null;
+      if (rate === 60) c.quality = Math.min(c.quality, SIXTY);
+      view.update = oldPart && rate === 60;
     }),
     camera_auto: change(({ on }, c) => {
       Object.assign(c, { auto: on, moves: !on, zoom: { ...c.zoom, least: on ? 60 : 100, most: on ? 3000 : 800 } });
@@ -130,14 +162,11 @@
     async camera_picture() {
       if (!view.using || mock.still) {
         if (mock.still) await new Promise((r) => setTimeout(r, 1000));
-        return new ArrayBuffer(0);
+        return view.using ? answer(number, []) : new ArrayBuffer(0);
       }
-      await new Promise((r) => setTimeout(r, 100));
-      const picture = mock.broken ? new Uint8Array([1, 2, 3]) : await jpeg();
-      const out = new Uint8Array(4 + picture.length);
-      new DataView(out.buffer).setUint32(0, ++number, true);
-      out.set(picture, 4);
-      return out.buffer;
+      await new Promise((r) => setTimeout(r, mock.pace));
+      const picture = mock.broken ? new Uint8Array([1, 2, 3]) : mock.same || await jpeg();
+      return answer(++number, picture);
     },
   };
 
@@ -173,6 +202,11 @@
     takes: 0, // how long a zoom or a move takes
     open: 0, // those without an answer yet, and the most there ever were
     most: 0,
+    pace: 33, // milliseconds from one picture to the next
+    same: null, // the same picture each time, which costs nothing to make
+    fps: config.fps === undefined ? 30 : config.fps, // of the video; null: not live
+    lines: config.lines === undefined ? 720 : config.lines,
+    jpeg,
     still: false, // no new picture comes
     broken: false, // what comes is none
     windows: null, // answers Windows' question

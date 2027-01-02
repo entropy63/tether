@@ -83,7 +83,8 @@ class CameraNativeTest {
     }
 
     private companion object {
-        const val LENSES = """[{"id":"0","front":false,"kind":"main","zoom":100,"most":800,"moves":true,"sizes":[720,1080,2160]},""" +
+        const val LENSES = """[{"id":"0","front":false,"kind":"main","zoom":100,"most":800,"moves":true,"sizes":[720,1080,2160],""" +
+            """"rates":[{"fps":15,"most":2160},{"fps":30,"most":2160},{"fps":60,"most":1080}]},""" +
             """{"id":"0+","front":false,"kind":"auto","zoom":100,"least":60,"most":3000,"sizes":[720,1080]},""" +
             """{"id":"1","front":true,"kind":"front","zoom":100,"sizes":[360,720,1080]}]"""
     }
@@ -124,7 +125,7 @@ class CameraNativeTest {
         // Chosen here, and back again there.
         assertTrue(port.side(front = false))
         assertTrue(line.hear('u'))
-        assertEquals(CameraInfo("0", 1280, 720, 30, 4_000_000), line.use())
+        assertEquals(CameraInfo("0", 1280, 720, 30, 4_000_000, steady = true), line.use())
         val asking = session()
         val state = (Answers.state(link.state(asking)) as Answer.Ok).value
         assertEquals(false to true, state.cameraFront to state.cameraChosen?.here)
@@ -132,11 +133,20 @@ class CameraNativeTest {
         write("camera-quality", "2160")
         assertTrue(line.hear('u'))
         // No more than the app has opened.
-        assertEquals(CameraInfo("0", 1920, 1080, 30, 8_000_000), line.use())
+        assertEquals(CameraInfo("0", 1920, 1080, 30, 8_000_000, steady = true), line.use())
+        for ((rate, info) in listOf(
+            "60" to CameraInfo("0", 1920, 1080, 60, 12_000_000, steady = true),
+            "0" to CameraInfo("0", 1920, 1080, 30, 8_000_000),
+            "15" to CameraInfo("0", 1920, 1080, 15, 4_800_000, steady = true),
+        )) {
+            write("camera-rate", rate)
+            assertTrue(line.hear('u'))
+            assertEquals(info, line.use())
+        }
         // Another part of it, and only that.
         write("camera-view", "250 -1000 40")
         assertTrue(line.hear('v'))
-        assertEquals(CameraInfo("0", 1920, 1080, 30, 8_000_000, CameraView(250, -1000, 40)), line.use())
+        assertEquals(CameraInfo("0", 1920, 1080, 15, 4_800_000, CameraView(250, -1000, 40), steady = true), line.use())
         write("camera-auto", "1")
         assertTrue(line.hear('u'))
         assertEquals("0+", line.use()!!.lens)
@@ -168,7 +178,7 @@ class CameraNativeTest {
                     listOf(720, 1080, 2160).map { VideoSize(it / 9 * 16, it) to 30.0 }, mostCrop = 8f, offCentre = false,
                 ),
             ),
-        ) { true }
+        ) { _, _ -> true }
         val waiting = session()
         put("camera-call")
         val call = waitAll(waiting, 20, on = 1, seen = 0, lenses.toJson())!!
@@ -192,7 +202,7 @@ class CameraNativeTest {
             },
             encoder = { _, events -> encoder.also { it.events = events } },
             body = { _, events -> FakeBody().also { it.events = events } },
-            show = {}, forget = {}, looper = thread.looper, clock = { System.nanoTime() / 1_000_000 },
+            show = {}, forget = {}, cannotHold = {}, looper = thread.looper, clock = { System.nanoTime() / 1_000_000 },
         )
         val hand = android.os.Handler(thread.looper)
         var giving = true

@@ -8,7 +8,7 @@ use std::sync::mpsc::{sync_channel, Receiver};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use tether_frames::{Head, Say, Size, HEAD};
+use tether_frames::{Ask, Head, Say, Size, Thin, HEAD};
 use tether_link::camera::Packet;
 use windows::core::Result;
 use windows::Win32::Foundation::{ERROR_IO_PENDING, E_ABORT, HANDLE, WAIT_FAILED, WAIT_OBJECT_0, WAIT_TIMEOUT};
@@ -23,7 +23,7 @@ use super::decode::{Card, Decoder, Frame};
 use super::fit::{is_black, place, Plain};
 use super::pipe::Event;
 use super::turn::Turn;
-use super::wire::{Order, KEY_PLEASE, PREVIEW};
+use super::wire::{Order, KEY_PLEASE, LINES, PREVIEW};
 use super::{preview, words};
 
 /// Pictures that wait to be decoded. More of them wait in Tether, and then on the phone.
@@ -55,7 +55,7 @@ pub fn serve_camera() -> i32 {
         std::process::exit(0);
     });
     let working = std::thread::Builder::new().name("camera-video".into()).spawn(move || {
-        let end = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| Work::new(slot, size).run(&work)));
+        let end = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| Work::new(slot, ask).run(&work)));
         std::process::exit(if end.is_ok() { 0 } else { 3 });
     });
     if writing.is_err() || working.is_err() {
@@ -110,10 +110,10 @@ struct Pictures {
     newest: Option<Vec<u8>>,
     /// Memory to use again.
     spare: Vec<Vec<u8>>,
-    /// Tether asks for a preview.
-    peek: bool,
-    /// The last one put here has been a preview.
-    seen: bool,
+    /// Somebody looks at the previews until then.
+    looks: Option<Instant>,
+    /// The last one put here went to the app, and nobody looked at the previews then.
+    passed: bool,
 }
 
 impl Slot {
@@ -129,23 +129,28 @@ impl Slot {
         let mut pictures = self.pictures();
         let late = pictures.newest.replace(picture);
         pictures.spare.extend(late);
-        pictures.seen = false;
+        pictures.passed = false;
         self.fresh.set();
     }
 
-    /// And whether it is to be a preview.
-    fn take(&self) -> Option<(Vec<u8>, bool)> {
-        let mut pictures = self.pictures();
-        let picture = pictures.newest.take()?;
-        pictures.seen = std::mem::take(&mut pictures.peek);
-        Some((picture, pictures.seen))
+    fn take(&self) -> Option<Vec<u8>> {
+        self.pictures().newest.take()
     }
 
-    /// The next one is to be a preview. `true`: the one that stands there has been none.
-    fn peek(&self) -> bool {
+    /// Previews are wanted for a while. `true`: the one that stands there has gone without.
+    fn peek(&self, now: Instant) -> bool {
         let mut pictures = self.pictures();
-        pictures.peek = true;
-        !pictures.seen
+        pictures.looks = Some(now + preview::LOOKS);
+        std::mem::take(&mut pictures.passed)
+    }
+
+    /// Whether the last one taken is to be a preview.
+    fn looked_at(&self, now: Instant) -> bool {
+        let mut pictures = self.pictures();
+        let looked_at = pictures.looks.is_some_and(|until| now < until);
+        // A newer one may be here already, and its turn comes.
+        pictures.passed = !looked_at && pictures.newest.is_none();
+        looked_at
     }
 
     fn spare(&self) -> Option<Vec<u8>> {
@@ -197,30 +202,46 @@ fn feed(pipe: &OwnedHandle, size: Size, slot: &Slot) -> Result<()> {
         }
         Ok(())
     };
+    // The app has it, the popup not yet; then it is time for that.
+    let (mut last, mut pace, mut wait) = (None::<Vec<u8>>, preview::Pace::default(), BEAT);
     loop {
         // SAFETY: two events that live as long as this function.
         let first =
-            unsafe { WaitForMultipleObjects(&[gone.handle(), slot.fresh.handle()], false, BEAT.as_millis() as u32) };
+            unsafe { WaitForMultipleObjects(&[gone.handle(), slot.fresh.handle()], false, wait.as_millis() as u32) };
         if first == WAIT_OBJECT_0 || first == WAIT_FAILED {
             return Ok(());
         }
         match slot.take() {
-            Some((picture, peek)) => {
+            Some(picture) => {
                 number = number.wrapping_add(1);
                 let head: [u8; HEAD] = Head::picture(size, number).to_bytes();
                 write(&head)?;
                 write(&picture)?;
-                // After the app has it. Here, where the picture is anyway: no copy, no thread.
-                if peek {
-                    match preview::jpeg(&picture, (size.width(), size.height())) {
-                        Ok(jpeg) => tell(PREVIEW, &jpeg),
-                        Err(e) => log::warn!("camera: no preview: {e}"),
-                    }
+                // Only the newest one is ever of use to the popup.
+                if let Some(late) = last.replace(picture) {
+                    slot.give_back(late);
                 }
-                slot.give_back(picture);
             }
-            None if first == WAIT_TIMEOUT => write(&Head::beat(size).to_bytes())?,
+            None if first == WAIT_TIMEOUT && last.is_none() => write(&Head::beat(size).to_bytes())?,
             None => {}
+        }
+        wait = BEAT;
+        // After the app has it. Here, where the picture is anyway: no copy, no thread.
+        if let Some(picture) = last.take() {
+            let now = Instant::now();
+            if slot.looked_at(now) {
+                if let Some(later) = pace.wait(now) {
+                    // Should no newer one come, this one is not forgotten.
+                    wait = later + Duration::from_millis(1);
+                    last = Some(picture);
+                    continue;
+                }
+                match preview::jpeg(&picture, (size.width(), size.height())) {
+                    Ok(jpeg) => tell(PREVIEW, &jpeg),
+                    Err(e) => log::warn!("camera: no preview: {e}"),
+                }
+            }
+            slot.give_back(picture);
         }
     }
 }
@@ -234,15 +255,15 @@ struct Video {
 }
 
 impl Video {
-    fn new(on_card: bool) -> Result<Self> {
+    fn new(on_card: bool, fps: u16) -> Result<Self> {
         let made = on_card.then(|| {
             let card = Card::new()?;
-            Ok::<_, windows::core::Error>((Decoder::new(Some(&card))?, card))
+            Ok::<_, windows::core::Error>((Decoder::new(Some(&card), fps)?, card))
         });
         if let Some(Ok((decoder, card))) = made {
             return Ok(Self { card: Some(card), decoder, turn: None });
         }
-        Ok(Self { card: None, decoder: Decoder::new(None)?, turn: None })
+        Ok(Self { card: None, decoder: Decoder::new(None, fps)?, turn: None })
     }
 
     /// `frame` upright and in the app's size.
@@ -274,6 +295,8 @@ impl Video {
 struct Work {
     slot: Arc<Slot>,
     size: Size,
+    fps: u16,
+    thin: Thin,
     video: Option<Video>,
     care: Care,
     turn: u8,
@@ -282,20 +305,25 @@ struct Work {
     tablet: bool,
     /// What stands in the app now in place of the video.
     stands: Option<Say>,
+    /// Of the video, as Tether has been told.
+    lines: u16,
 }
 
 impl Work {
-    fn new(slot: Arc<Slot>, size: Size) -> Self {
+    fn new(slot: Arc<Slot>, Ask { size, fps }: Ask) -> Self {
         begin();
         Self {
             slot,
             size,
+            fps,
+            thin: Thin::new(fps),
             video: None,
             care: Care::new(Instant::now()),
             turn: 0,
             say: None,
             tablet: false,
             stands: None,
+            lines: 0,
         }
     }
 
@@ -310,7 +338,7 @@ impl Work {
                 Order::Packet(Packet::Picture { key, data }) => self.picture(key, &data),
                 // Video comes by itself; words stand, so they are put there once more.
                 Order::Peek { again } => {
-                    if let (true, Some(say)) = (self.slot.peek() || again, self.stands) {
+                    if let (true, Some(say)) = (self.slot.peek(Instant::now()) || again, self.stands) {
                         self.slot.put(words::draw(say, self.size));
                     }
                 }
@@ -352,10 +380,19 @@ impl Work {
     /// Also while words stand, so that the video is there as soon as they go.
     fn decode(&mut self, data: &[u8]) -> Result<Option<Vec<u8>>> {
         if self.video.is_none() {
-            self.video = Some(Video::new(self.care.on_card)?);
+            self.video = Some(Video::new(self.care.on_card, self.fps)?);
         }
         let video = self.video.as_mut().ok_or(E_ABORT)?;
         let Some(frame) = video.decoder.feed(data)? else { return Ok(None) };
+        let lines = lines(frame.layout.size());
+        if lines != self.lines {
+            self.lines = lines;
+            tell(LINES, &lines.to_le_bytes());
+        }
+        // Decoded it must be, since the next one leans on it. The dear part comes after that.
+        if !self.thin.takes(Instant::now()) {
+            return Ok(None);
+        }
         let mut picture = self.slot.spare().unwrap_or_else(|| vec![0; self.size.nv12()]);
         video.finish(&frame, self.turn, self.size, &mut picture)?;
         Ok(Some(picture))
@@ -368,6 +405,12 @@ impl Work {
         self.video = None;
         tell(KEY_PLEASE, &[]);
     }
+}
+
+/// As a person calls them. Every size that a phone is asked for is a multiple of 18, and of H.264 one
+/// of 16: some encoders do not say that the last few lines are none, so 1088 is 1080.
+fn lines((width, height): (u32, u32)) -> u16 {
+    (width.min(height) / 18 * 18) as u16
 }
 
 /// Before the first word to Tether. What a driver or a test may print before it is not for us.
@@ -403,4 +446,15 @@ pub fn hear(from: &mut impl Read, most: usize) -> io::Result<(u8, Vec<u8>)> {
     let mut body = vec![0; length];
     from.read_exact(&mut body)?;
     Ok((head[0], body))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn lines_are_called_as_a_person_does() {
+        for (size, lines) in [((1280, 720), 720), ((1920, 1088), 1080), ((640, 368), 360), ((3840, 2160), 2160)] {
+            assert_eq!(super::lines(size), lines);
+            assert_eq!(super::lines((size.1, size.0)), lines);
+        }
+    }
 }

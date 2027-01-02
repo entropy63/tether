@@ -5,7 +5,7 @@ use std::time::Instant;
 
 use serde::Serialize;
 use tether_frames::Size;
-use tether_link::camera::{Device, LensKind, Stands, HEIGHTS, WHOLE};
+use tether_link::camera::{Device, LensKind, Stands, AUTO, FIRST_RATE, HEIGHTS, WHOLE};
 use tether_link::{Fingerprint, PairedPhone};
 
 use super::desk::Desk;
@@ -35,6 +35,9 @@ pub struct Controls {
     pub lens: String,
     pub qualities: Vec<u16>,
     pub quality: u16,
+    pub rates: Vec<u8>,
+    pub rate: Option<u8>,
+    pub rate_most: Option<u16>,
     pub auto: Option<bool>,
     pub zoom: Option<Zoom>,
     pub moves: bool,
@@ -111,6 +114,11 @@ fn controls(desk: &Desk, device: &Device, card: bool) -> Option<Controls> {
     let qualities: Vec<u16> = HEIGHTS.into_iter().filter(|h| *h <= most && lens.sizes.contains(h)).collect();
     // What the lens has may be none of those that are offered.
     let quality = lens.fit(device.height(lens)?.min(most))?;
+    let rate = device.rate(lens);
+    // One that tells no rate has nothing to choose, not even "Auto".
+    let rates = rate.iter().flat_map(|_| [AUTO].into_iter().chain(lens.rates.iter().map(|r| r.fps))).collect();
+    let limit = rate.filter(|rate| *rate > FIRST_RATE).and_then(|rate| lens.most_at(rate));
+    let rate_most = limit.and_then(|limit| qualities.iter().rev().find(|h| **h <= limit).copied());
     let [x, y, w, h] = view.part(desk.turn);
     Some(Controls {
         front: lens.front,
@@ -119,6 +127,9 @@ fn controls(desk: &Desk, device: &Device, card: bool) -> Option<Controls> {
         lens: marked.as_str().into(),
         qualities,
         quality,
+        rates,
+        rate,
+        rate_most,
         auto: device.can_auto().then_some(lens.kind == LensKind::Auto),
         zoom: desk.using().then(|| Zoom { now, least: lens.total(lens.least), most: lens.total(lens.most) }),
         moves: lens.moves,
@@ -131,7 +142,7 @@ const _: () = assert!(WHOLE == 100);
 
 #[cfg(test)]
 mod tests {
-    use tether_link::camera::{CameraKept, CameraReady, CameraView, Lens as Told, LensId};
+    use tether_link::camera::{CameraKept, CameraReady, CameraView, Lens as Told, LensId, Rate};
 
     use super::*;
 
@@ -140,7 +151,8 @@ mod tests {
     fn lens(id: &str, front: bool, kind: LensKind, zoom: u16, sizes: &[u16]) -> Told {
         let (least, most) = if kind == LensKind::Auto { (60, 3000) } else { (100, 800) };
         let moves = kind != LensKind::Auto;
-        Told { id: LensId::new(id).unwrap(), front, kind, zoom, least, most, moves, sizes: sizes.into() }
+        let rates = [(15, 2160), (24, 2160), (30, 2160), (60, 1080)].map(|(fps, most)| Rate { fps, most }).into();
+        Told { id: LensId::new(id).unwrap(), front, kind, zoom, least, most, moves, sizes: sizes.into(), rates }
     }
 
     fn paired(name: &str, n: u8) -> PairedPhone {
@@ -184,6 +196,9 @@ mod tests {
                 "lens": "0",
                 "qualities": [360, 540, 720, 1080, 1440, 2160],
                 "quality": 720,
+                "rates": [0, 15, 24, 30, 60],
+                "rate": 30,
+                "rate_most": null,
                 "auto": false,
                 "zoom": { "now": 240, "least": 100, "most": 800 },
                 "moves": true,
@@ -194,6 +209,21 @@ mod tests {
         desk.phones.use_height(PHONE, LensId::new("0").unwrap(), 2160);
         let quality = |card| Page::of(&desk, &two, card, now).controls.map(|c| (c.quality, c.qualities.len())).unwrap();
         assert_eq!((quality(true), quality(false)), ((2160, 6), (1440, 5)));
+        // 60 and the largest pictures take turns, and it is said how large they are at 60.
+        let rate = |desk: &Desk, card| {
+            Page::of(desk, &two, card, now).controls.map(|c| (c.quality, c.rate, c.rate_most)).unwrap()
+        };
+        let main = LensId::new("0").unwrap();
+        desk.phones.use_rate(PHONE, main, 60);
+        assert_eq!(
+            (rate(&desk, true), rate(&desk, false)),
+            ((1080, Some(60), Some(1080)), (1080, Some(60), Some(1080)))
+        );
+        desk.phones.use_rate(PHONE, main, 0);
+        assert_eq!(rate(&desk, true), (1080, Some(0), None));
+        desk.phones.use_rate(PHONE, main, 60);
+        desk.phones.use_height(PHONE, main, 1440);
+        assert_eq!(rate(&desk, true), (1440, Some(30), None));
         // The phone changes the lens by itself: the one that the zoom is in is marked.
         desk.phones.use_auto(PHONE, true);
         desk.turn = 1;
@@ -204,6 +234,11 @@ mod tests {
             assert_eq!(controls.zoom, Some(Zoom { now: zoom, least: 60, most: 3000 }));
             assert!(controls.part.unwrap().upright);
         }
+        // An older app on the phone tells of no rate: there is none to choose.
+        let lenses = ready.lenses.into_iter().map(|l| Told { rates: vec![], ..l }).collect();
+        desk.comes(PHONE, Some(&CameraReady { on: true, seen: 0, tablet: false, lenses }), now);
+        let controls = Page::of(&desk, &two, true, now).controls.unwrap();
+        assert_eq!((controls.rates.len(), controls.rate, controls.rate_most), (0, None, None));
         // Removed from Tether, and the word has not come here yet.
         let page = Page::of(&desk, &two[1..], true, now);
         assert_eq!((page.chosen, page.controls, page.devices.len()), (None, None, 1));

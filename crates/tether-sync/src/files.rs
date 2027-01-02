@@ -49,6 +49,34 @@ pub fn staged_len(path: &Path) -> u64 {
     fs::symlink_metadata(path).map_or(0, |m| if m.is_file() { m.len() } else { 0 })
 }
 
+/// Open the staged file of this version to add to it, and say how much of it is here already.
+pub fn open_staged(dir: &Path, id: &str, n: u32, tag: u64, total: u64) -> io::Result<(fs::File, PathBuf, u64)> {
+    fs::create_dir_all(dir)?;
+    let path = staged(dir, id, n, tag);
+    let mut here = staged_len(&path);
+    let mut options = OpenOptions::new();
+    options.append(true);
+    if here == 0 || here > total {
+        match fs::remove_file(&path) {
+            Err(e) if e.kind() != ErrorKind::NotFound => return Err(e),
+            _ => here = 0,
+        }
+        options.create_new(true);
+    }
+    Ok((options.open(&path)?, path, here))
+}
+
+/// The most that is here of the `n`-th file of an item: the tag of its version and the length.
+pub fn find_staged(dir: &Path, id: &str, n: u32) -> Option<(u64, u64)> {
+    let start = format!("{STAGED}{id}-{n}-");
+    let of = |entry: fs::DirEntry| {
+        let name = entry.file_name();
+        let tag = name.to_str()?.strip_prefix(&start)?.strip_suffix(".part")?;
+        Some((u64::from_str_radix(tag, 16).ok()?, staged_len(&entry.path())))
+    };
+    fs::read_dir(dir).ok()?.filter_map(Result::ok).filter_map(of).filter(|f| f.1 > 0).max_by_key(|f| f.1)
+}
+
 /// Add a piece at `offset`, which must be where the file ends. Returns the new end.
 /// On a failure the whole staged file is removed, so nothing half done stays.
 pub fn append(path: &Path, offset: u64, data: &[u8]) -> io::Result<u64> {

@@ -22,6 +22,7 @@ data class CameraCall(
     val width: Int = 1280,
     val height: Int = 720,
     val fps: Int = 30,
+    val steady: Boolean = false,
 )
 
 /**
@@ -30,7 +31,10 @@ data class CameraCall(
  */
 data class CameraView(val zoom: Int = 100, val x: Int = 0, val y: Int = 0)
 
-/** What the PC wants sent. [bitrate] is the most the video may use, in bits a second. */
+/**
+ * What the PC wants sent. [bitrate] is the most the video may use, in bits a second. [steady]: [fps] also in
+ * dim light; otherwise it may be fewer there.
+ */
 data class CameraInfo(
     val lens: String,
     val width: Int,
@@ -38,6 +42,7 @@ data class CameraInfo(
     val fps: Int,
     val bitrate: Int,
     val view: CameraView = CameraView(),
+    val steady: Boolean = false,
 )
 
 /** What ended a wait for everything; each is `null` when it was not that. */
@@ -78,6 +83,7 @@ object CameraAnswers {
                 x = (o.number("x") ?: 0).coerceIn(-1000, 1000).toInt(),
                 y = (o.number("y") ?: 0).coerceIn(-1000, 1000).toInt(),
             ),
+            steady = o.flag("steady") == true,
         )
     }
 
@@ -85,17 +91,18 @@ object CameraAnswers {
         val call = o.number("call")!!
         check(call >= 0)
         val lens = o.text("lens")
-        return if (o.hasKnownSize()) CameraCall(call, lens, o.int("width"), o.int("height"), o.int("fps"))
+        return if (o.hasKnownSize()) CameraCall(call, lens, o.int("width"), o.int("height"), o.int("fps"), o.flag("steady") == true)
         else CameraCall(call, lens)
     }
 
     /** As this phone tells its own: see "Lens and size" in docs/camera.md. */
     private fun JsonObject.hasKnownSize(): Boolean {
         val height = number("height") ?: return false
-        return number("fps") == 30L && height in 360..4320 && height % 18 == 0L && number("width") == height / 9 * 16
+        return number("fps") in RATES && height in 360..4320 && height % 18 == 0L && number("width") == height / 9 * 16
     }
 
     private fun JsonObject.int(key: String) = number(key)!!.toInt()
 
+    private val RATES = listOf(15L, 24L, 30L, 60L)
     private const val MOST_BITS = 100_000_000
 }

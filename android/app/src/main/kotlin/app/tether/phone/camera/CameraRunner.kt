@@ -58,6 +58,8 @@ class CameraRunner(
     body: (Handler, CameraBody.Events) -> CameraBody,
     private val show: (CameraState) -> Unit,
     private val forget: (Long) -> Unit,
+    /** The lens of this name does not do 60. */
+    private val cannotHold: (String) -> Unit,
     private val looper: Looper = HandlerThread("tether-camera").apply { start() }.looper,
     private val clock: () -> Long = SystemClock::elapsedRealtime,
     /** What blocks, one after the other: the PC must not hear an old "no" after a new call. */
@@ -103,6 +105,10 @@ class CameraRunner(
     private var heat = Heat.Fine
     private var fps = 30
     private var gavePicture = false
+    /** Only until it is known, and only at 60. */
+    private var check: RateCheck? = null
+    /** Tether cuts the part out: what comes then says nothing of the camera alone, and a switch takes a moment. */
+    private var cut = false
     private var paused = false
     private var lastLook: Look? = null
     private var gone = false
@@ -161,7 +167,10 @@ class CameraRunner(
     private fun carryOut(order: Do) {
         when (order) {
             is Do.OpenCamera -> openCamera(order.lens, order.video, order.view)
-            is Do.Look -> eye.look(order.view)
+            is Do.Look -> {
+                cut = lens?.cuts(order.view) == true
+                eye.look(order.view)
+            }
             Do.CloseCamera -> closeCamera()
             is Do.Connect -> connect(order.call)
             is Do.Disconnect -> {
@@ -174,6 +183,7 @@ class CameraRunner(
             Do.Sign -> body.sign()
             is Do.Warm -> {
                 heat = order.heat
+                check?.again()
                 look()
             }
             is Do.Show -> {
@@ -186,6 +196,7 @@ class CameraRunner(
                 order.millis?.let { handler.postDelayed(tick, it) }
             }
             is Do.Forget -> forget(order.call)
+            is Do.CannotHold -> cannotHold(order.lens)
             is Do.Note -> record.add(call, clock() - calledAt, order.what, order.error)
         }
     }
@@ -202,12 +213,14 @@ class CameraRunner(
         this.lens = lens
         fps = video.fps
         gavePicture = false
+        check = if (fps > RATE) RateCheck() else null
+        cut = lens.cuts(view)
         paused = false
-        sender?.anew()
+        sender?.anew(fps)
         // Said anew with every lens, also when it is the same: the PC waits for it.
         lastLook = null
         look()
-        eye.open(lens, video.fps, view, encoder.start(video))
+        eye.open(lens, video, view, encoder.start(video))
     }
 
     private fun closeCamera() {
@@ -293,6 +306,13 @@ class CameraRunner(
             // No use in making what cannot be sent.
             paused = true
             encoder.pause(true)
+        }
+        if (paused || cut) {
+            check?.again()
+        } else {
+            val enough = check?.picture(clock()) ?: return
+            check = null
+            if (!enough) act { desk.tooSlow(it) }
         }
     }
 

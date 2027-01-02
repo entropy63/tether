@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use tether_frames::{own_words, put, Kind, Pace, Size, FPS};
+use tether_frames::{own_words, put, Format, Kind, Offer, Pace, FPS};
 use windows::core::{implement, Error, IUnknown, Interface, Ref, Result, Weak, BOOL, GUID, HRESULT};
 use windows::Win32::Foundation::{E_UNEXPECTED, S_OK};
 use windows::Win32::Media::KernelStreaming::PINNAME_VIDEO_CAPTURE;
@@ -28,8 +28,7 @@ pub(crate) struct Core {
     changed: Condvar,
     /// `None`: the settings did not arrive or are not ours.
     settings: Option<Settings>,
-    /// The largest size that is offered.
-    most: Size,
+    offer: Offer,
 }
 
 struct Inner {
@@ -58,8 +57,7 @@ struct Inner {
 /// One use of the camera, from start to stop.
 pub(crate) struct Run {
     pub ended: Event,
-    pub kind: Kind,
-    pub size: Size,
+    pub format: Format,
 }
 
 impl Inner {
@@ -87,8 +85,8 @@ impl Inner {
 }
 
 impl Core {
-    pub fn new(settings: Option<Settings>, most: Size) -> Result<(Arc<Self>, IMFMediaStream2, IMFStreamDescriptor)> {
-        let descriptor = descriptor(most)?;
+    pub fn new(settings: Option<Settings>, offer: Offer) -> Result<(Arc<Self>, IMFMediaStream2, IMFStreamDescriptor)> {
+        let descriptor = descriptor(offer)?;
         let store = attributes(4)?;
         describe(&store)?;
         let inner = Inner {
@@ -106,7 +104,7 @@ impl Core {
             paused: false,
             halted: false,
         };
-        let core = Arc::new(Self { inner: Mutex::new(Safe(inner)), changed: Condvar::new(), settings, most });
+        let core = Arc::new(Self { inner: Mutex::new(Safe(inner)), changed: Condvar::new(), settings, offer });
         let stream: IMFMediaStream2 = Stream { core: core.clone(), _counted: Counted::new() }.into();
         Ok((core, stream, descriptor))
     }
@@ -121,7 +119,7 @@ impl Core {
     }
 
     /// The format an app chose. `None`: it left the stream out.
-    pub fn chosen(&self, given: &IMFPresentationDescriptor) -> Result<Option<(Kind, Size)>> {
+    pub fn chosen(&self, given: &IMFPresentationDescriptor) -> Result<Option<Format>> {
         let (mut selected, mut stream) = (BOOL(0), None);
         // SAFETY: fills the two places.
         unsafe { given.GetStreamDescriptorByIndex(0, &mut selected, &mut stream)? };
@@ -129,26 +127,28 @@ impl Core {
         selected.as_bool().then(|| self.current(&stream)).transpose()
     }
 
-    /// Only what was offered: Media Foundation itself lets a caller set anything.
-    fn current(&self, stream: &IMFStreamDescriptor) -> Result<(Kind, Size)> {
+    /// Only what was offered: Media Foundation itself lets a caller set anything. Of the rate it is
+    /// only looked whether it is the fast one, and a size that has none of it gets the other.
+    fn current(&self, stream: &IMFStreamDescriptor) -> Result<Format> {
         // SAFETY: plain calls on the descriptor's own objects.
-        let (subtype, size) = unsafe {
+        let (subtype, size, rate) = unsafe {
             let current = stream.GetMediaTypeHandler()?.GetCurrentMediaType()?;
-            (current.GetGUID(&MF_MT_SUBTYPE)?, current.GetUINT64(&MF_MT_FRAME_SIZE)?)
+            let rate = current.GetUINT64(&MF_MT_FRAME_RATE).unwrap_or(0);
+            (current.GetGUID(&MF_MT_SUBTYPE)?, current.GetUINT64(&MF_MT_FRAME_SIZE)?, rate)
         };
-        let size = Size::of((size >> 32) as u32, size as u32);
-        let mut offered = self.most.formats().into_iter();
-        offered
-            .find(|(kind, s)| format(*kind) == subtype && Some(*s) == size)
-            .ok_or_else(|| MF_E_INVALIDMEDIATYPE.into())
+        let fast = (rate >> 32) > u64::from(FPS) * (rate & 0xFFFF_FFFF);
+        let same = |f: &Format| guid(f.kind) == subtype && pair(f.size.width(), f.size.height()) == size;
+        let offered: Vec<_> = self.offer.formats().into_iter().filter(same).collect();
+        let found = offered.iter().find(|f| (f.fps > FPS) == fast).or(offered.last());
+        found.copied().ok_or_else(|| MF_E_INVALIDMEDIATYPE.into())
     }
 
-    pub fn start(self: &Arc<Self>, kind: Kind, size: Size, now: &PROPVARIANT) -> Result<()> {
-        let run = Arc::new(Run { ended: Event::new()?, kind, size });
+    pub fn start(self: &Arc<Self>, format: Format, now: &PROPVARIANT) -> Result<()> {
+        let run = Arc::new(Run { ended: Event::new()?, format });
         let mut inner = lock(&self.inner);
         let queue = inner.0.queue()?;
         let left = inner.0.leave();
-        inner.0.pace = Pace::new(FPS);
+        inner.0.pace = Pace::new(format.fps);
         inner.0.first_by = self.settings.as_ref().map(|_| Instant::now() + QUIET);
         inner.0.run = Some(run.clone());
         // Under the lock, so that no picture can come before it.
@@ -270,9 +270,9 @@ fn give(core: &Core, run: &Run) {
         // Copied without the lock: up to 12 MB take a moment, and Stop must not wait for it.
         let bytes = match &picture {
             Some(picture) => &picture[..],
-            None => &words.get_or_insert_with(|| own_words(run.size))[..],
+            None => &words.get_or_insert_with(|| own_words(run.format.size))[..],
         };
-        let made = sample(run.kind, run.size, bytes, token.as_ref());
+        let made = sample(run.format, bytes, token.as_ref());
         // Before the lock, so that its memory can be used again.
         drop(picture);
         inner = lock(&core.inner);
@@ -292,11 +292,12 @@ fn give(core: &Core, run: &Run) {
     }
 }
 
-fn sample(kind: Kind, size: Size, picture: &[u8], token: Option<&IUnknown>) -> Result<IMFSample> {
+fn sample(format: Format, picture: &[u8], token: Option<&IUnknown>) -> Result<IMFSample> {
+    let Format { kind, size, fps } = format;
     // SAFETY: the buffer is ours alone until it is given out; what is made into a slice
     // is exactly the memory that `Lock2DSize` names, and only until `Unlock2D`.
     unsafe {
-        let buffer = MFCreate2DMediaBuffer(size.width() as u32, size.height() as u32, format(kind).data1, false)?;
+        let buffer = MFCreate2DMediaBuffer(size.width() as u32, size.height() as u32, guid(kind).data1, false)?;
         let flat: IMF2DBuffer2 = buffer.cast()?;
         let (mut first, mut pitch) = (std::ptr::null_mut(), 0);
         let (mut start, mut length) = (std::ptr::null_mut(), 0);
@@ -314,7 +315,7 @@ fn sample(kind: Kind, size: Size, picture: &[u8], token: Option<&IUnknown>) -> R
         let sample = MFCreateSample()?;
         sample.AddBuffer(&buffer)?;
         sample.SetSampleTime(MFGetSystemTime())?;
-        sample.SetSampleDuration(10_000_000 / i64::from(FPS))?;
+        sample.SetSampleDuration(10_000_000 / i64::from(fps))?;
         if let Some(token) = token {
             sample.SetUnknown(&MFSampleExtension_Token, token)?;
         }
@@ -322,26 +323,31 @@ fn sample(kind: Kind, size: Size, picture: &[u8], token: Option<&IUnknown>) -> R
     }
 }
 
-fn format(kind: Kind) -> GUID {
+fn guid(kind: Kind) -> GUID {
     match kind {
         Kind::Nv12 => MFVideoFormat_NV12,
         Kind::Yuy2 => MFVideoFormat_YUY2,
     }
 }
 
-fn media_type(kind: Kind, size: Size) -> Result<IMFMediaType> {
-    let pair = |a: u64, b: u64| a << 32 | b;
+/// Two numbers as Media Foundation keeps them in one.
+fn pair(a: usize, b: usize) -> u64 {
+    (a as u64) << 32 | b as u64
+}
+
+fn media_type(format: Format) -> Result<IMFMediaType> {
+    let Format { kind, size, fps } = format;
     let bits = if kind == Kind::Nv12 { 12 } else { 16 };
-    let rate = size.width() as u32 * size.height() as u32 * bits * u32::from(FPS);
+    let rate = size.width() as u32 * size.height() as u32 * bits * u32::from(fps);
     // SAFETY: plain calls on an object made here.
     unsafe {
         let made = MFCreateMediaType()?;
         made.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
-        made.SetGUID(&MF_MT_SUBTYPE, &format(kind))?;
+        made.SetGUID(&MF_MT_SUBTYPE, &guid(kind))?;
         made.SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32)?;
         made.SetUINT32(&MF_MT_ALL_SAMPLES_INDEPENDENT, 1)?;
-        made.SetUINT64(&MF_MT_FRAME_SIZE, pair(size.width() as u64, size.height() as u64))?;
-        made.SetUINT64(&MF_MT_FRAME_RATE, pair(FPS.into(), 1))?;
+        made.SetUINT64(&MF_MT_FRAME_SIZE, pair(size.width(), size.height()))?;
+        made.SetUINT64(&MF_MT_FRAME_RATE, pair(fps.into(), 1))?;
         made.SetUINT32(&MF_MT_AVG_BITRATE, rate)?;
         made.SetUINT64(&MF_MT_PIXEL_ASPECT_RATIO, pair(1, 1))?;
         made.SetUINT32(&MF_MT_VIDEO_PRIMARIES, MFVideoPrimaries_BT709.0 as u32)?;
@@ -351,8 +357,8 @@ fn media_type(kind: Kind, size: Size) -> Result<IMFMediaType> {
     }
 }
 
-fn descriptor(most: Size) -> Result<IMFStreamDescriptor> {
-    let types = most.formats().into_iter().map(|(kind, size)| media_type(kind, size).map(Some));
+fn descriptor(offer: Offer) -> Result<IMFStreamDescriptor> {
+    let types = offer.formats().into_iter().map(|format| media_type(format).map(Some));
     let types = types.collect::<Result<Vec<_>>>()?;
     // SAFETY: plain calls on objects made here.
     unsafe {
@@ -433,9 +439,9 @@ impl IMFMediaStream2_Impl for Stream_Impl {
                     // The format may have been changed in between.
                     let descriptor = inner.0.descriptor.clone();
                     drop(inner);
-                    let (kind, size) = self.core.current(&descriptor)?;
+                    let format = self.core.current(&descriptor)?;
                     // SAFETY: a plain call.
-                    return self.core.start(kind, size, &PROPVARIANT::from(unsafe { MFGetSystemTime() }));
+                    return self.core.start(format, &PROPVARIANT::from(unsafe { MFGetSystemTime() }));
                 }
                 MF_STREAM_STATE_RUNNING => inner.0.paused = false,
                 MF_STREAM_STATE_PAUSED if inner.0.run.is_some() => inner.0.paused = true,

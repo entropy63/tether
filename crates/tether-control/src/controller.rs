@@ -13,7 +13,7 @@ use tether_link::camera::{CameraInfo, CameraNo, CameraSink, NoCamera};
 use tether_link::downloads::{DownloadsAnswer, DownloadsAsk, DownloadsCard, DownloadsNow};
 use tether_link::pad::{PadReply, PadSeat, PadState};
 use tether_link::screen::{ScreenAsk, ScreenNo, ScreenSizes, ScreenSource};
-use tether_link::server::{Paired, WaitAsk, Woken};
+use tether_link::server::{FileWork, Paired, WaitAsk, Woken};
 use tether_link::song::{Picture, Song, SongNow};
 use tether_link::types::{
     AppIcon, AppList, Battery, Blocked, InputEvent, MediaAction, Mixer, PadAsk, PadNo, PhoneMedia, ScaleUndo,
@@ -62,6 +62,14 @@ pub trait Hooks: Send + Sync + 'static {
     /// Answer a clipboard sync message from this paired phone (see `tether-sync`).
     /// `None`: this app does not sync.
     fn sync(&self, _phone: Fingerprint, _body: Value) -> Option<Value> {
+        None
+    }
+    /// Whether this app gives and takes files on a connection of their own.
+    fn has_files(&self) -> bool {
+        false
+    }
+    /// Such a connection, for files from this paired phone (`up`) or to it.
+    fn files(&self, _phone: Fingerprint, _up: bool) -> Option<FileWork> {
         None
     }
     /// Whether phones may watch the screen now; `None` when this app cannot show it.
@@ -360,6 +368,7 @@ impl<M: Machine> Inner<M> {
     /// The screens go back to what they are without a phone, before the PC sleeps or is turned
     /// off. That happens all the same if they do not, or not soon.
     fn before_power(self: &Arc<Self>) {
+        self.not_black();
         let ((done, heard), inner) = (channel(), self.clone());
         let started = std::thread::Builder::new().name("control-screens".into()).spawn(move || {
             inner.hooks.before_power();
@@ -367,6 +376,13 @@ impl<M: Machine> Inner<M> {
         });
         if started.is_ok() && heard.recv_timeout(self.options.power_wait) == Err(RecvTimeoutError::Timeout) {
             log::warn!("control: the screens take too long to go back; not waiting for them");
+        }
+    }
+
+    /// The monitors show what is on them again, if they were black.
+    fn not_black(&self) {
+        if self.machine.black() == Some(true) && self.machine.set_black(false).is_err() {
+            log::warn!("control: the screens could not be shown again");
         }
     }
 
@@ -656,6 +672,7 @@ impl<M: Machine> Controller<M> {
     pub fn stop(&self) {
         self.inner.input.close(&self.inner.machine);
         self.inner.pads.close();
+        self.inner.not_black();
         // Nobody would be left to take it back.
         for (key, undo) in lock(&self.inner.scales).drain() {
             self.inner.unscale(&key, &undo);
@@ -1001,6 +1018,10 @@ impl<M: Machine> Handler for Controller<M> {
         self.inner.hooks.sync(phone, body)
     }
 
+    fn files(&self, phone: Fingerprint, up: bool) -> Option<FileWork> {
+        self.inner.hooks.files(phone, up)
+    }
+
     fn state(&self) -> State {
         let machine = &self.inner.machine;
         let mut saved = lock(&self.inner.saved);
@@ -1053,6 +1074,8 @@ impl<M: Machine> Handler for Controller<M> {
             // The server fills these in as well.
             camera_chosen: None,
             camera_front: None,
+            files: self.inner.hooks.has_files(),
+            black: machine.black(),
         }
     }
 
@@ -1281,7 +1304,15 @@ impl<M: Machine> Handler for Controller<M> {
             Command::Sleep => self.later(M::sleep),
             Command::Restart => self.later(M::restart),
             Command::ShutDown => self.later(M::shut_down),
-            Command::Lock => machine.lock(),
+            Command::Lock => {
+                // For whoever comes to unlock it.
+                self.inner.not_black();
+                machine.lock()
+            }
+            Command::SetBlack { on } => {
+                machine.black().ok_or(CommandError::Unavailable)?;
+                machine.set_black(*on)
+            }
             Command::StartTimer { minutes, then } => self.start_timer(*minutes, *then).map(|_| ()),
             Command::CancelTimer => {
                 self.cancel_timer();
@@ -1350,6 +1381,8 @@ impl<M: Machine> Handler for Controller<M> {
         // The answer is for the person at the PC. A phone that is paired already must not be able
         // to give it, and Windows cannot tell its clicks from real ones.
         let _rest = self.inner.rest();
+        // The person has to see the question.
+        self.inner.not_black();
         // No lock is held here: the person may take a while.
         self.inner.hooks.approve_pairing_as(name, becomes)
     }

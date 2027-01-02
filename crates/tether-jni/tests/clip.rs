@@ -2,12 +2,13 @@
 //! real sync, both histories in temporary folders, sample text only.
 
 use std::net::Ipv4Addr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde_json::{json, Value};
 use tether_clip::{Capture, Content, Device, KeyProtector, Limits, Store, Tab};
 use tether_jni::{api, clip};
-use tether_link::server::{Handler, Server, ServerOptions};
+use tether_link::server::{FileWork, Handler, Server, ServerOptions};
 use tether_link::{Command, CommandError, Fingerprint, Identity, PhoneStore, State, WakeTarget};
 use tether_sync::{Hub, Library};
 
@@ -23,11 +24,11 @@ impl Library for PcHistory {
     }
 }
 
-struct Pc(Hub<PcHistory>);
+struct Pc(Arc<Hub<PcHistory>>, AtomicBool);
 
 impl Handler for Pc {
     fn state(&self) -> State {
-        State::default()
+        State { files: self.1.load(Ordering::SeqCst), ..State::default() }
     }
     fn run(&self, _command: &Command) -> Result<(), CommandError> {
         Err(CommandError::Unavailable)
@@ -44,6 +45,10 @@ impl Handler for Pc {
     fn sync(&self, phone: Fingerprint, body: Value) -> Option<Value> {
         let now = || std::time::UNIX_EPOCH.elapsed().unwrap().as_millis() as u64;
         Some(self.0.handle(phone, body, now).0)
+    }
+    fn files(&self, phone: Fingerprint, up: bool) -> Option<FileWork> {
+        let hub = self.0.clone();
+        Some(Box::new(move |line| hub.lane(phone, up, line, &|_| ())))
     }
 }
 
@@ -76,7 +81,7 @@ fn copies_go_both_ways_over_the_link() {
     pc_store.set_device(Device::Pc);
     let pc_store = Arc::new(Mutex::new(pc_store));
     let hub = Hub::new(PcHistory(pc_store.clone()), dir.path().join("in"));
-    let pc = Arc::new(Pc(hub));
+    let pc = Arc::new(Pc(Arc::new(hub), AtomicBool::new(false)));
     let phones = Arc::new(Mutex::new(PhoneStore::load(dir.path().join("phones.json"))));
     let identity = Identity::generate().unwrap();
     let options = ServerOptions { port: 0, discovery_port: 0, loopback_only: true };
@@ -136,6 +141,54 @@ fn copies_go_both_ways_over_the_link() {
     good(json!({"op":"add_saved","title":"Address","text":"1 Sample Street"}));
     let saved = good(json!({"op":"list","tab":"saved","query":"addr","offset":0,"limit":5}));
     assert_eq!(saved["total"], 1);
+
+    // A file each way, on connections of their own; while one is under way the history answers.
+    let sent = dir.path().join("sent.bin");
+    std::fs::write(&sent, vec![7; 30_000_000]).unwrap();
+    let connect = || {
+        let open: Value = serde_json::from_str(&api::open(&me, &record)).unwrap();
+        open["ok"]["handle"].as_i64().unwrap()
+    };
+    let own = |handle: i64, up: bool| good(json!({"op":"files_open","handle":handle,"up":up}))["own"].clone();
+    let older = connect();
+    assert_eq!(own(older, false), false);
+    assert_eq!(call(json!({"op":"sync","handle":older}))["error"], "unreachable", "an older PC: closed again");
+    pc.1.store(true, Ordering::SeqCst);
+
+    let paths = vec![sent.to_str().unwrap().to_owned()];
+    let copied = Capture { content: Content::Files { paths, bytes: 30_000_000 }, private: false };
+    let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_millis() as u64;
+    let id = pc_store.lock().unwrap().add(copied, now).unwrap().id;
+    good(json!({"op":"sync","handle":handle}));
+    let (down, folder) = (connect(), dir.path().join("phone-in").join(&id));
+    assert_eq!(own(down, false), true);
+    let steps = |ask: Value| loop {
+        let moved = good(ask.clone());
+        for one in moved.as_array().unwrap() {
+            assert_eq!(one["id"], id.as_str());
+            if one["state"] != "going" {
+                return one.clone();
+            }
+            assert!(one["done"].as_u64().unwrap() <= one["total"].as_u64().unwrap());
+        }
+        good(json!({"op":"clean"}));
+    };
+    let done = steps(json!({"op":"files_fetch","handle":down,"items":[{"id":id,"folder":folder}]}));
+    assert_eq!(done["state"], "done");
+    assert!(done["note"].as_str().unwrap().starts_with("files: 1 from the PC, 30.0 MB in "), "{done}");
+    assert_eq!(std::fs::read(folder.join("sent.bin")).unwrap().len(), 30_000_000);
+    // The wrong way round: refused, and closed.
+    assert_eq!(call(json!({"op":"files_give","handle":down,"ids":[id]}))["error"], "protocol");
+    assert_eq!(call(json!({"op":"files_fetch","handle":down,"items":[]}))["error"], "unreachable");
+    // Cut from another thread, as when the network changes.
+    let down = connect();
+    assert_eq!(own(down, false), true);
+    api::cut(down);
+    assert_eq!(call(json!({"op":"files_fetch","handle":down,"items":[]}))["error"], "unreachable");
+    good(json!({"op":"remove","id":id,"tab":"history"}));
+    good(json!({"op":"sync","handle":handle}));
+    let text = list().into_iter().find(|i| i["preview"] == "from the PC").unwrap();
+    assert_eq!(list()[0]["id"], text["id"]);
 
     // The switch on the PC: the phone is told, and the connection stays good.
     pc.0.set_on(false);

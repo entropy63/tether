@@ -272,6 +272,8 @@ class ClipNativeTest {
             assertTrue(offered.getBoolean("away"))
             tell("want.txt", offered.getString("id"))
             until("sent to the PC") { File(pcFolder, "in/up.bin").length() == 100_000L }
+            fun asked() = File(pcFolder, "input.log").takeIf(File::exists)?.readText().orEmpty()
+            assertTrue("on a connection of its own", "files up" in asked())
 
             // A file copied on the PC, fetched with Transfer.
             val source = folder.newFile("down.bin").apply { writeBytes(ByteArray(200_000) { 3 }) }
@@ -282,6 +284,7 @@ class ClipNativeTest {
             until("downloaded") {
                 sync.history().any { it.id == away.id && !it.away } && sync.transfers.value.isEmpty()
             }
+            assertTrue("files down" in asked())
             val arrived = File(app.cacheDir, "media/Download/Tether/down.bin")
             assertEquals(200_000L, arrived.length())
             assertFalse(File(app.noBackupFilesDir, "clip/incoming/down.bin").exists())

@@ -6,7 +6,7 @@
 use std::ffi::c_void;
 use std::sync::{Arc, Mutex};
 
-use tether_frames::{is_pipe_suffix, Size};
+use tether_frames::{is_pipe_suffix, Offer};
 use windows::core::{implement, w, Error, IUnknown, Ref, Result, GUID, HRESULT};
 use windows::Win32::Foundation::{ERROR_SET_NOT_FOUND, E_INVALIDARG, S_OK};
 use windows::Win32::Media::KernelStreaming::{IKsControl, IKsControl_Impl, KSCAMERAPROFILE_Legacy, KSIDENTIFIER};
@@ -16,7 +16,7 @@ use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
 use crate::activate::attributes;
 use crate::stream::Core;
 use crate::used::Counted;
-use crate::{guard, lock, Safe, ATTR_MOST, ATTR_OWNER, ATTR_PIPE};
+use crate::{guard, lock, Safe, ATTR_MOST, ATTR_OWNER, ATTR_PIPE, ATTR_RATE};
 
 /// Where the pictures are.
 #[derive(Clone)]
@@ -96,21 +96,20 @@ impl Source {
     ///
     /// `given` is what Windows and Tether set on the object that makes it. Microsoft's page:
     /// all of it must be found at the source too.
-    pub fn make(
-        settings: Option<Settings>,
-        most: Option<Size>,
-        given: Option<&IMFAttributes>,
-    ) -> Result<IMFMediaSource> {
-        let (core, stream, descriptor) = Core::new(settings, most.unwrap_or(Size::P720))?;
+    pub fn make(settings: Option<Settings>, offer: Offer, given: Option<&IMFAttributes>) -> Result<IMFMediaSource> {
+        let (core, stream, descriptor) = Core::new(settings, offer)?;
         // SAFETY: plain calls that make objects of Media Foundation.
         let state = unsafe {
             let descriptor = MFCreatePresentationDescriptor(Some(&[Some(descriptor)]))?;
             descriptor.SelectStream(0)?;
             State { queue: Some(MFCreateEventQueue()?), descriptor, core: core.clone(), stream, known: false }
         };
-        let source: IMFMediaSourceEx =
-            Self { state: Mutex::new(Safe(state)), attributes: Safe(describe(given)?), _counted: Counted::new() }
-                .into();
+        let source: IMFMediaSourceEx = Self {
+            state: Mutex::new(Safe(state)),
+            attributes: Safe(describe(given, offer)?),
+            _counted: Counted::new(),
+        }
+        .into();
         let source = IMFMediaSource::from(source);
         core.set_source(&source)?;
         Ok(source)
@@ -133,7 +132,7 @@ impl Drop for Source {
 }
 
 /// The source's own store.
-fn describe(given: Option<&IMFAttributes>) -> Result<IMFAttributes> {
+fn describe(given: Option<&IMFAttributes>, offer: Offer) -> Result<IMFAttributes> {
     let store = attributes(8)?;
     // SAFETY: plain calls on objects of Media Foundation, or on the store in `Activate`.
     unsafe {
@@ -143,9 +142,10 @@ fn describe(given: Option<&IMFAttributes>) -> Result<IMFAttributes> {
             store.DeleteItem(&ATTR_PIPE)?;
             store.DeleteItem(&ATTR_OWNER)?;
             store.DeleteItem(&ATTR_MOST)?;
+            store.DeleteItem(&ATTR_RATE)?;
         }
         // Microsoft's own samples have it; the page only recommends it.
-        if let Ok(profiles) = profiles() {
+        if let Ok(profiles) = profiles(offer) {
             store.SetUnknown(&MF_DEVICEMFT_SENSORPROFILE_COLLECTION, &profiles)?;
         }
     }
@@ -153,12 +153,13 @@ fn describe(given: Option<&IMFAttributes>) -> Result<IMFAttributes> {
 }
 
 /// The profile for apps that ask for none, with all our formats in it.
-fn profiles() -> Result<IMFSensorProfileCollection> {
+fn profiles(offer: Offer) -> Result<IMFSensorProfileCollection> {
     // SAFETY: plain calls on objects made here.
     unsafe {
         let profiles = MFCreateSensorProfileCollection()?;
         let profile = MFCreateSensorProfile(&KSCAMERAPROFILE_Legacy, 0, None)?;
-        profile.AddProfileFilter(0, w!("((RES==;FRT<=30,1;SUT==))"))?;
+        let all = if offer.fast { w!("((RES==;FRT<=60,1;SUT==))") } else { w!("((RES==;FRT<=30,1;SUT==))") };
+        profile.AddProfileFilter(0, all)?;
         profiles.AddProfile(&profile)?;
         Ok(profiles)
     }
@@ -208,11 +209,11 @@ impl IMFMediaSource_Impl for Source_Impl {
                 let now = PROPVARIANT::from(MFGetSystemTime());
                 queue.QueueEventParamVar(MESourceStarted.0 as u32, &GUID::zeroed(), S_OK, &now)?;
                 // The stream was left out: nobody is to be called for it.
-                let Some((kind, size)) = chosen else { return state.core.halt() };
+                let Some(format) = chosen else { return state.core.halt() };
                 let what = if state.known { MEUpdatedStream } else { MENewStream };
                 queue.QueueEventParamUnk(what.0 as u32, &GUID::zeroed(), S_OK, &state.stream)?;
                 state.known = true;
-                state.core.start(kind, size, &now)
+                state.core.start(format, &now)
             }
         })
     }

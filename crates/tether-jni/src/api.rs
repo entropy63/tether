@@ -280,6 +280,7 @@ pub fn close(handle: i64) {
     crate::screen::forget(handle);
     crate::pad::forget(handle);
     crate::camera::forget(handle);
+    crate::clip::forget(handle);
 }
 
 /// The session itself, when nothing else is using it, to make something else of. Its

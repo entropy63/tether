@@ -47,7 +47,7 @@ impl Now {
     /// What `phone` is to send, if it is the chosen one.
     fn wanted(&self, phone: Fingerprint) -> Option<(u64, CameraInfo)> {
         let (call, app) = self.call.filter(|_| self.phones.chosen() == Some(phone))?;
-        Some((call, self.phones.info(phone, app)?))
+        Some((call, self.phones.info(phone, app, 60)?))
     }
 }
 
@@ -262,6 +262,12 @@ impl Files {
             camera.set(|phones, phone| {
                 let lens = phones.device(phone).and_then(|d| d.lens()).map(|l| l.id);
                 lens.is_some_and(|lens| phones.use_height(phone, lens, height))
+            });
+        }
+        if let Some(rate) = once("camera-rate").and_then(|text| text.parse().ok()) {
+            camera.set(|phones, phone| {
+                let lens = phones.device(phone).and_then(|d| d.lens()).map(|l| l.id);
+                lens.is_some_and(|lens| phones.use_rate(phone, lens, rate))
             });
         }
     }

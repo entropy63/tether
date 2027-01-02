@@ -4,6 +4,8 @@ import app.tether.phone.camera.CameraRecord
 import app.tether.phone.camera.Heat
 import app.tether.phone.camera.Lens
 import app.tether.phone.camera.LensKind
+import app.tether.phone.camera.Rate
+import app.tether.phone.camera.RateCheck
 import app.tether.phone.camera.SendWindow
 import app.tether.phone.camera.Video
 import app.tether.phone.camera.VideoSize
@@ -51,22 +53,68 @@ class CameraLogicTest {
     @Test
     fun heat_makes_it_smaller_then_slower() {
         val asked = VideoSize(1920, 1080)
-        fun video(heat: Heat) = videoFor(lens(), asked, 8_000_000, heat)
+        fun video(heat: Heat) = videoFor(lens(), asked, 30, false, 8_000_000, heat)
         assertEquals(Video(asked, 30, 8_000_000), video(Heat.Fine))
         assertEquals(Video(VideoSize(1280, 720), 30, 4_000_000), video(Heat.Warm))
         assertEquals(Video(VideoSize(1280, 720), 15, 4_000_000), video(Heat.Hot))
         // There is nothing smaller.
         val one = lens(VideoSize(1280, 720))
-        assertEquals(Video(VideoSize(1280, 720), 30, 4_000_000), videoFor(one, asked, 8_000_000, Heat.Warm))
+        assertEquals(Video(VideoSize(1280, 720), 30, 4_000_000), videoFor(one, asked, 30, false, 8_000_000, Heat.Warm))
+    }
+
+    @Test
+    fun a_rate_that_the_person_chose_is_held() {
+        val lens = lens().copy(rates = listOf(Rate(15, 2160), Rate(24, 2160), Rate(30, 2160), Rate(60, 1080)))
+        val hd = VideoSize(1920, 1080)
+        fun video(fps: Int, size: VideoSize = hd, heat: Heat = Heat.Fine, of: Lens = lens) =
+            videoFor(of, size, fps, true, Int.MAX_VALUE, heat)
+        assertEquals(
+            listOf(4_800_000, 6_800_000, 8_000_000, 12_000_000).zip(listOf(15, 24, 30, 60)) { bits, fps -> Video(hd, fps, bits, true) },
+            listOf(15, 24, 30, 60).map { video(it) },
+        )
+        // Hot: fewer, but not fewer than were asked for, and the bits of what was asked for.
+        val small = VideoSize(1280, 720)
+        assertEquals(Video(small, 15, 3_400_000, true), video(24, heat = Heat.Hot))
+        assertEquals(Video(small, 15, 2_400_000, true), video(15, heat = Heat.Hot))
+        assertEquals(Video(small, 60, 6_000_000, true), video(60, heat = Heat.Warm))
+        // Too large for 60.
+        val large = VideoSize(3840, 2160)
+        assertEquals(Video(large, 30, 28_000_000, true), video(60, large))
+        // A lens in the place of another one, which cannot be held at it.
+        assertEquals(Video(hd, 30, 8_000_000), video(60, of = lens()))
+        assertEquals(Video(hd, 24, 6_800_000), video(24, of = lens()))
     }
 
     @Test
     fun each_size_has_its_bits_and_never_more_than_the_pc_takes() {
         assertEquals(
             listOf(1, 2, 4, 8, 14, 28),
-            VideoSize.STEPS.map { videoFor(lens(), it, Int.MAX_VALUE, Heat.Fine).bitrate / 1_000_000 },
+            VideoSize.STEPS.map { videoFor(lens(), it, 30, false, Int.MAX_VALUE, Heat.Fine).bitrate / 1_000_000 },
         )
-        assertEquals(3_000_000, videoFor(lens(), VideoSize(1280, 720), 3_000_000, Heat.Fine).bitrate)
+        assertEquals(3_000_000, videoFor(lens(), VideoSize(1280, 720), 30, false, 3_000_000, Heat.Fine).bitrate)
+    }
+
+    /** What is known once [millis] have passed with a picture every [every] of them. */
+    private fun RateCheck.after(millis: Long, every: Long, from: Long = 0): Boolean? =
+        (from..from + millis step every).firstNotNullOfOrNull { picture(it) }
+
+    @Test
+    fun sixty_are_counted_after_a_moment() {
+        assertEquals(true, RateCheck().after(6_000, 17))
+        assertEquals(true, RateCheck().after(6_000, 20))
+        assertEquals(false, RateCheck().after(6_000, 21))
+        assertEquals(false, RateCheck().after(6_000, 33))
+        assertEquals("two seconds, and then three", null, RateCheck().after(4_980, 17))
+        // A slow beginning is none of its business.
+        val check = RateCheck()
+        assertEquals(null, check.after(1_900, 100))
+        assertEquals(true, check.after(5_000, 17, from = 1_950))
+        // After a break it begins again.
+        val held = RateCheck()
+        assertEquals(null, held.after(4_500, 33))
+        held.again()
+        assertEquals(null, held.after(4_900, 17, from = 10_000))
+        assertEquals(true, held.after(500, 17, from = 14_910))
     }
 
     @Test
@@ -86,6 +134,12 @@ class CameraLogicTest {
         val slow = SendWindow(5)
         repeat(3) { slow.sent() }
         assertFalse("never fewer than four", slow.full)
+        // It goes with the rate, and those on their way stay counted.
+        slow.rate(60)
+        repeat(20) { slow.sent() }
+        assertFalse(slow.full)
+        slow.sent()
+        assertTrue(slow.full)
     }
 
     @Test

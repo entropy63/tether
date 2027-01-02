@@ -33,6 +33,14 @@ private class FakeNative : ClipNative {
     val news = LinkedBlockingQueue<String>()
     val downloads = ConcurrentLinkedQueue<String>()
     val uploads = ConcurrentLinkedQueue<String>()
+    /** Whether the PC has connections for files; then what each step on one answers. */
+    @Volatile var own = false
+    val steps = LinkedBlockingQueue<String>()
+    /** The same for the connection to the PC. */
+    val stepsUp = LinkedBlockingQueue<String>()
+    /** The items of each such step. */
+    val carried = CopyOnWriteArrayList<List<String>>()
+    val lanes = CopyOnWriteArrayList<Long>()
     /** Whether each sync said that pictures wait. */
     val held = CopyOnWriteArrayList<Boolean>()
 
@@ -60,6 +68,20 @@ private class FakeNative : ClipNative {
             "sync" -> syncError?.let { """{"error":"$it"}""" } ?: """{"ok":{"changed":0,"newest":null}}"""
             "wait" -> news.poll(20, TimeUnit.MILLISECONDS) ?: """{"ok":{"changes":false,"wanted":[]}}"""
             "download" -> downloads.poll() ?: """{"error":"unreachable"}"""
+            "files_open" -> {
+                lanes += JSONObject(request).getLong("handle")
+                """{"ok":{"own":$own}}"""
+            }
+            "files_fetch", "files_give" -> {
+                val asked = JSONObject(request)
+                carried += asked.optJSONArray("items")?.let { all -> List(all.length()) { all.getJSONObject(it).getString("id") } }
+                    ?: asked.getJSONArray("ids").let { all -> List(all.length(), all::getString) }
+                when {
+                    asked.getLong("handle") in closed -> """{"error":"unreachable"}"""
+                    carried.last().isEmpty() -> """{"ok":[]}"""
+                    else -> (if (op == "files_give") stepsUp else steps).poll(20, TimeUnit.MILLISECONDS) ?: """{"ok":[]}"""
+                }
+            }
             "upload" -> uploads.poll() ?: """{"ok":{"state":"done"}}"""
             else -> """{"ok":null}"""
         }
@@ -78,6 +100,7 @@ private class FakeHost : SyncHost {
     val statuses = CopyOnWriteArrayList<SyncStatus>()
     val transfers = CopyOnWriteArrayList<Pair<String, Transfer?>>()
     val downloaded = CopyOnWriteArrayList<String>()
+    val notes = CopyOnWriteArrayList<String>()
     /** On mobile data. */
     @Volatile var data = false
 
@@ -95,6 +118,9 @@ private class FakeHost : SyncHost {
     }
     override fun downloaded(id: String) {
         downloaded += id
+    }
+    override fun note(line: String) {
+        notes += line
     }
 }
 
@@ -264,5 +290,114 @@ class SyncLoopTest {
         until("failed") { host.transfers.any { it.second?.failed == true } }
         assertEquals(3, native.count("download"))
         assertEquals(0, native.count("cancel_download"))
+    }
+
+    // Files on a connection of their own.
+
+    private fun going(id: String, done: Int) = """{"id":"$id","state":"going","done":$done,"total":10}"""
+    private fun done(id: String) = """{"id":"$id","state":"done","note":"files: 1 from the PC"}"""
+
+    private fun wants(id: String) = """{"ok":{"changes":false,"wanted":["$id"]}}"""
+
+    @Test
+    fun files_go_on_their_own_connection_beside_the_clipboard() {
+        native.own = true
+        loop.start()
+        until("synced") { status() == SyncStatus.Synced }
+        native.news.put(offer)
+        loop.want("b")
+        native.steps.put("""{"ok":[${going("a", 5)},${going("b", 1)}]}""")
+        until("both at once") { native.carried.any { it.toSet() == setOf("a", "b") } }
+        // The clipboard does not wait for them.
+        val before = native.count("sync")
+        loop.localChange()
+        until("synced meanwhile") { native.count("sync") > before }
+        native.news.put(wants("c"))
+        until("up and down") { native.carried.any { it == listOf("c") } }
+        native.steps.put("""{"ok":[${done("a")}]}""")
+        until("one is here") { host.downloaded == listOf("a") }
+        native.steps.put("""{"ok":[${done("b")}]}""")
+        native.stepsUp.put("""{"ok":[${done("c")}]}""")
+        until("the rest") { host.downloaded.toSet() == setOf("a", "b") && host.notes.size == 3 }
+        assertEquals(2, native.lanes.size)
+        assertEquals(0, native.count("download") + native.count("upload"))
+        assertTrue(host.notes.contains("files: 1 from the PC"))
+        assertTrue(host.transfers.contains("a" to Transfer(5, 10)))
+    }
+
+    @Test
+    fun a_lost_connection_for_files_goes_on_with_a_new_one() {
+        native.own = true
+        loop.start()
+        until("synced") { status() == SyncStatus.Synced }
+        native.news.put(offer)
+        native.steps.put("""{"ok":[${going("a", 5)}]}""")
+        native.steps.put("""{"error":"unreachable"}""")
+        until("made anew") { native.lanes.size == 2 }
+        assertTrue("the clipboard's connections stay", native.closed.none { it <= 2 })
+        native.steps.put("""{"ok":[${done("a")}]}""")
+        until("arrived") { host.downloaded == listOf("a") }
+        assertTrue(host.transfers.none { it.second?.failed == true })
+    }
+
+    @Test
+    fun a_file_someone_asked_for_is_given_up_after_three_lost_connections() {
+        native.own = true
+        loop.start()
+        until("synced") { status() == SyncStatus.Synced }
+        loop.want("a")
+        repeat(3) { native.steps.put("""{"error":"unreachable"}""") }
+        until("failed") { host.transfers.lastOrNull() == ("a" to Transfer(0, 0, failed = true)) }
+        assertEquals(3, native.lanes.size)
+    }
+
+    @Test
+    fun another_network_takes_the_files_along() {
+        native.own = true
+        loop.start()
+        until("synced") { status() == SyncStatus.Synced }
+        native.news.put(offer)
+        until("under way") { native.carried.isNotEmpty() }
+        val first = native.lanes.single()
+        loop.moved()
+        until("on a new one") { native.lanes.size == 2 && first in native.closed }
+        native.steps.put("""{"ok":[${done("a")}]}""")
+        until("arrived") { host.downloaded == listOf("a") }
+    }
+
+    @Test
+    fun a_cancelled_file_is_taken_off_and_the_rest_goes_on() {
+        native.own = true
+        loop.start()
+        until("synced") { status() == SyncStatus.Synced }
+        loop.want("a")
+        loop.want("b")
+        until("both") { native.carried.any { it.size == 2 } }
+        loop.cancel("a")
+        until("only one") { native.carried.last() == listOf("b") }
+        loop.cancel("b")
+        until("the core hears of it") { native.carried.last().isEmpty() }
+        assertEquals(1, native.lanes.size)
+        until("the list is empty") { host.transfers.last() == ("b" to null) }
+    }
+
+    @Test
+    fun an_older_pc_gets_files_piece_by_piece() {
+        loop.start()
+        until("synced") { status() == SyncStatus.Synced }
+        native.downloads += """{"ok":{"state":"going","done":1000000,"total":9000000}}"""
+        native.downloads += """{"ok":{"state":"going","done":9000000,"total":9000000}}"""
+        native.downloads += """{"ok":{"state":"done"}}"""
+        loop.want("a")
+        until("arrived") { host.downloaded == listOf("a") }
+        assertEquals(1, native.lanes.size)
+        assertTrue(native.lanes.single() in native.closed || native.count("files_fetch") == 0)
+        until("noted") { host.notes.size == 1 }
+        assertTrue(host.notes.single(), host.notes.single().startsWith("files: from the PC, 8.0 MB in "))
+        // Asked once, not for every file.
+        native.downloads += """{"ok":{"state":"done"}}"""
+        loop.want("b")
+        until("arrived too") { host.downloaded == listOf("a", "b") }
+        assertEquals(1, native.lanes.size)
     }
 }

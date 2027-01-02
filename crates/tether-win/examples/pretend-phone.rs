@@ -51,6 +51,7 @@ mod phone {
                 most: 800,
                 moves: true,
                 sizes: vec![720],
+                rates: Vec::new(),
             })
         };
         let lenses = [lens("1", true, LensKind::Front, 100), lens("0", false, LensKind::Main, 100)];

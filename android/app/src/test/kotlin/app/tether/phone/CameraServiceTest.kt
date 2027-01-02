@@ -13,6 +13,7 @@ import app.tether.phone.camera.CameraState
 import app.tether.phone.camera.CameraTapActivity
 import app.tether.phone.camera.Heat
 import app.tether.phone.camera.Notice
+import app.tether.phone.camera.PrefsCameraMemory
 import app.tether.phone.camera.Video
 import app.tether.phone.camera.VideoSize
 import app.tether.phone.clip.BootReceiver
@@ -264,6 +265,17 @@ class CameraServiceTest {
             CameraNotices.SERVICE_ID, CameraNotices.TAP_ID, CameraNotices.SIGN_ID,
         )
         assertEquals(all.size, all.toSet().size)
+    }
+
+    @Test
+    fun a_lens_that_did_not_do_sixty_is_kept_until_android_is_another() {
+        assertEquals(emptySet<String>(), PrefsCameraMemory(app, "one").slow)
+        PrefsCameraMemory(app, "one").addSlow("0")
+        PrefsCameraMemory(app, "one").addSlow("2")
+        assertEquals(setOf("0", "2"), PrefsCameraMemory(app, "one").slow)
+        assertEquals(emptySet<String>(), PrefsCameraMemory(app, "two").slow)
+        PrefsCameraMemory(app, "two").addSlow("1")
+        assertEquals(setOf("1"), PrefsCameraMemory(app, "two").slow)
     }
 
     /** Of the PC's side nothing is there but what it said last. */

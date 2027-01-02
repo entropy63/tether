@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use serde_json::json;
 use tether_link::camera::{
     CameraCall, CameraInfo, CameraNo, CameraReady, CameraSink, CameraStream, CameraView, Lens, LensId, LensKind,
-    NoCamera, Packet, Stands, HERE, SHOWN, STOP, USE, VIEW, WANT_KEY,
+    NoCamera, Packet, Rate, Stands, HERE, SHOWN, STOP, USE, VIEW, WANT_KEY,
 };
 use tether_link::client::{self, LinkError};
 use tether_link::server::{Handler, Server, ServerOptions, WaitAsk, Woken};
@@ -89,7 +89,11 @@ fn id(text: &str) -> LensId {
 }
 
 fn lens(name: &str, front: bool, kind: LensKind, zoom: u16, sizes: &[u16]) -> Lens {
-    Lens { id: id(name), front, kind, zoom, least: 100, most: 800, moves: true, sizes: sizes.into() }
+    Lens { id: id(name), front, kind, zoom, least: 100, most: 800, moves: true, sizes: sizes.into(), rates: vec![] }
+}
+
+fn rates(all: &[u8]) -> Vec<Rate> {
+    all.iter().map(|fps| Rate { fps: *fps, most: 1080 }).collect()
 }
 
 /// As of a phone with one camera in front and three at the back.
@@ -292,6 +296,20 @@ fn old_and_new_understand_each_other() {
         assert_eq!(serde_json::to_value(&response).unwrap(), said);
         assert!(serde_json::from_value::<Response>(said).unwrap() == response);
     }
+    // A rate is said only where the lens has told of some.
+    let rates = Lens { rates: rates(&[15, 60]), ..lens("1", true, LensKind::Front, 100, &[720]) };
+    let said = serde_json::to_string(&rates).unwrap();
+    assert!(said.ends_with(r#""sizes":[720],"rates":[{"fps":15,"most":1080},{"fps":60,"most":1080}]}"#), "{said}");
+    let held = info.held(15);
+    assert_eq!(
+        serde_json::to_value(Response::Camera { info: held }).unwrap(),
+        json!({"type": "camera", "info": {"lens": "1", "width": 1280, "height": 720, "fps": 15, "steady": true,
+            "bitrate": 2_400_000, "zoom": 100, "x": 0, "y": 0}})
+    );
+    assert_eq!(
+        serde_json::to_string(&CameraCall::new(7, &held)).unwrap(),
+        r#"{"call":7,"width":1280,"height":720,"fps":15,"steady":true,"lens":"1"}"#
+    );
     // Words of a later version.
     assert_eq!(serde_json::from_str::<LensKind>(r#""fisheye""#).unwrap(), LensKind::Other);
     assert_eq!(serde_json::from_str::<CameraNo>(r#""on_fire""#).unwrap(), CameraNo::Failed);
@@ -380,6 +398,29 @@ fn with_the_switch_on_the_pc_off_nothing_is_taken() {
     assert_eq!(phone.open().state().unwrap().camera, Some(false));
     assert_eq!(phone.open().camera(call).unwrap().err(), Some(NoCamera::Off));
     assert_eq!(phone.wait(0, on()), None);
+}
+
+/// The rate from the first call on, and another one in the middle of it.
+#[test]
+fn the_rate_is_told_to_a_phone_that_has_some() {
+    let rig = rig();
+    let phone = rig.phone();
+    let has = |seen| {
+        let lenses = lenses().into_iter().map(|l| Lens { rates: rates(&[15, 24, 30, 60, 90]), ..l }).collect();
+        CameraReady { lenses, ..ready(true, seen) }
+    };
+    phone.wait(0, has(0));
+    let choose = |rate| rig.camera.set(|phones, one| phones.use_rate(one, id("1"), rate));
+    choose(24);
+    let call = rig.camera.call(720);
+    assert_eq!(phone.wait(10, has(0)), Some(CameraCall { call, fps: 24, steady: true, ..call_7() }));
+    let mut stream = phone.open().camera(call).unwrap().unwrap();
+    assert_eq!(stream.info(), first().held(24));
+    for (rate, info) in [(15, first().held(15)), (0, first()), (60, first().held(60)), (30, first().held(30))] {
+        choose(rate);
+        hear(&mut stream, &[USE], Duration::from_millis(500));
+        assert_eq!(stream.info(), info);
+    }
 }
 
 #[test]

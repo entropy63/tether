@@ -14,6 +14,7 @@
   const kind = (device) => (device.tablet ? "tablet" : "phone");
   const DOTS = { on: "ok", ready: "ok", away: "warn" };
   const SEES_LATER = "The app sees it after you open the camera again.";
+  const OLD_PART = "60 needs a small update of the camera part. Windows asks once.";
 
   // Text, written only when it changes: a screen reader would say it again. A "%" in it is the name
   // of a device, which may run the other way.
@@ -126,6 +127,24 @@
     return twoSides || manyLenses;
   }
 
+  // Pictures a second: `id` is the row, and its parts begin with it. What goes with what, such as 60 with
+  // smaller pictures, the app decides.
+  function rates(cam, id, free) {
+    const { view } = cam;
+    const c = view.controls;
+    const some = !!c && c.rates.length > 1;
+    $(id).hidden = !some;
+    if (!some) return;
+    choices($(id + "-pick"), c.rates.map((rate) => [String(rate), rate ? String(rate) : "Auto"]), String(c.rate), (rate, same) => {
+      if (!same) cam.tell("camera_rate", { rate: Number(rate) });
+    });
+    put($(id + "-limit"), c.rate_most ? c.rate + " works up to " + quality(c.rate_most) + "." : "");
+    $(id + "-old").hidden = !view.update;
+    $(id + "-update").setAttribute("aria-disabled", String(!free));
+  }
+  const oldPart = (id) => `<div class="cam-old" id="${id}-old" hidden><small id="${id}-why">${OLD_PART}</small>` +
+    `<button type="button" class="bt" id="${id}-update" aria-describedby="${id}-why">Update</button></div>`;
+
   /* ---------- Settings, Phones, Camera ---------- */
 
   function settings(root) {
@@ -156,6 +175,12 @@
           <span>Quality<small>Higher: more heat, battery and data. An app that asks for less gets less.</small></span>
           <div class="cam-pick" id="cam-sizes" role="radiogroup" aria-label="Quality"></div>
           <small class="say" id="cam-reopen" role="status"></small>
+        </div>
+        <div class="fr cam-quality" id="cam-rate" hidden>
+          <span>Frames per second<small>Auto slows down in a dim room for a brighter picture.</small></span>
+          <div class="cam-pick" id="cam-rate-pick" role="radiogroup" aria-label="Frames per second"></div>
+          <small class="say" id="cam-rate-limit" role="status"></small>
+          ${oldPart("cam-rate")}
         </div>
         <div class="fr" id="cam-ask" role="group" aria-labelledby="cam-ask-title" aria-describedby="cam-ask-text" hidden>
           <span><span id="cam-ask-title"></span><small id="cam-ask-text"></small></span>
@@ -280,6 +305,8 @@
       $("cam-lens").hidden = !view.on || !some;
       $("cam-quality").hidden = !view.on || !view.controls;
       put($("cam-reopen"), view.reopen ? SEES_LATER : "");
+      rates(cam, "cam-rate", !locked());
+      if (!view.on) $("cam-rate").hidden = true;
       place();
 
       $("cam-ask").hidden = !asking;
@@ -334,6 +361,10 @@
       else work("camera_remove");
     });
     $("cam-flip").addEventListener("click", flip);
+    // What Windows will ask is said beside the button.
+    $("cam-rate-update").addEventListener("click", () => {
+      if (!locked()) work("camera_update");
+    });
 
     const refresh = () => {
       if (onPage && !document.hidden) cam.ask("camera_state");
@@ -354,6 +385,9 @@
     const GAP = 50; // the phone hears of a zoom or a place at most 20 times a second
     const FADE = 4000; // how long the words stay on the picture
     const REST = 500; // after an answer without a picture
+    const HEAD = 8; // in front of each picture: its number, then the rate and the lines of the video
+    const NO_RATE = 0xffff;
+    const SECOND = 950; // the rate is written so often; a little less, as an answer without a picture takes a second
     const icon = (name, size) => `<svg width="${size}" height="${size}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
     const cap = (key) => `<span class="key">${key}</span>`;
 
@@ -383,10 +417,12 @@
       </header>
       <div class="card cam-devs" id="cv-devices" role="group" aria-label="Devices" hidden></div>
       <p class="banner" id="cv-problem" role="status" hidden></p>
-      <div class="cam-picture" id="cv-picture" role="application" tabindex="0" aria-describedby="cv-hint">
+      <div class="cam-picture" id="cv-picture" role="application" tabindex="0" aria-describedby="cv-hint cv-coming-hint">
         <canvas id="cv-canvas" width="640" height="360" aria-hidden="true"></canvas>
         <span class="cam-words" id="cv-words" aria-hidden="true"><span class="cam-say" id="cv-drag">${icon("move", 14)}</span><span class="cam-say" id="cv-say"></span><span class="cam-caps" id="cv-caps"><span id="cv-arrows">${cap("&#8592;")}${cap("&#8593;")}${cap("&#8594;")}${cap("&#8595;")} move</span> <span>${cap("+")}${cap("&#8722;")} zoom</span></span></span>
         <span id="cv-hint" hidden></span>
+        <span class="cam-coming" id="cv-coming" aria-hidden="true" hidden><span id="cv-lines"></span> <span id="cv-fps"></span></span>
+        <span id="cv-coming-hint" hidden></span>
         <svg class="cam-map" id="cv-map" aria-hidden="true"><rect id="cv-all" rx="10"/><rect class="now" id="cv-now" rx="8"/></svg>
         <button type="button" class="bt" id="cv-middle">To the middle</button>
       </div>
@@ -404,6 +440,8 @@
             <div class="cam-pick" id="cv-lenses" role="radiogroup" aria-label="Lens"></div></div></div>
           <div><p>Quality</p><div class="cam-row"><div class="cam-pick" id="cv-sizes" role="radiogroup" aria-label="Quality"></div></div>
             <small id="cv-reopen" role="status"></small></div>
+          <div id="cv-rate"><p>Frames per second</p><div class="cam-row"><div class="cam-pick" id="cv-rate-pick" role="radiogroup" aria-label="Frames per second"></div></div>
+            <small id="cv-rate-limit" role="status"></small>${oldPart("cv-rate")}</div>
         </div>
         <div class="fr" id="cv-auto-row">
           <span><span id="l-cv-auto">Switch lens by itself</span><small id="cv-auto-about"></small></span>
@@ -418,6 +456,7 @@
     const slider = $("cv-slider");
     const cam = desk(draw);
     const opened = () => !section.hidden;
+    let updating = false; // the camera part has no answer yet
 
     /* how it stands */
 
@@ -559,6 +598,7 @@
       const can = movable();
       if (!can) drag = null;
       picture.classList.toggle("can", can);
+      if (view.sees) drawRate(NO_RATE);
       picture.setAttribute("aria-label", "What the app on this PC gets" + (view.sees ? ": " + view.sees : ""));
       const middle = can && !inMiddle(view.controls.part);
       // The button goes once it is there: the keyboard stays with the picture.
@@ -618,6 +658,27 @@
       drawWords();
     });
 
+    /* how many pictures a second the phone sends: it comes with each answer about the preview */
+
+    let rated = -SECOND; // when it was written last
+
+    function drawRate(rate, lines) {
+      const box = $("cv-coming");
+      const live = rate !== NO_RATE && !!feed && !cam.view.sees;
+      if (!live && box.hidden) return;
+      const time = performance.now();
+      if (live && !box.hidden && time - rated < SECOND) return;
+      const turned = live === box.hidden;
+      rated = time;
+      box.hidden = !live;
+      const size = live && lines ? quality(lines) : "";
+      put($("cv-lines"), size);
+      put($("cv-fps"), live ? rate + " fps" : "");
+      // Some screen readers say a description again when it changes under the keyboard.
+      if (!turned && document.activeElement === picture) return;
+      put($("cv-coming-hint"), live ? (size && size + ", ") + rate + " pictures a second." : "");
+    }
+
     /* the preview: asked for only while it is seen and an app uses the camera */
 
     let feed = 0; // the number of the loop that asks, 0: none
@@ -631,8 +692,9 @@
       const wanted = opened() && !document.hidden && !!cam.view && cam.view.using;
       if (wanted === !!feed) return;
       feed = wanted ? ++feeds : 0;
-      if (feed) look(feed);
-      else clearPicture();
+      if (feed) return look(feed);
+      clearPicture();
+      drawRate(NO_RATE);
     }
 
     async function look(mine) {
@@ -640,16 +702,22 @@
       while (feed === mine) {
         const asked = performance.now();
         const fresh = await invoke("camera_picture", { after }).then(async (bytes) => {
-          if (bytes.byteLength <= 4) return false;
-          after = new DataView(bytes).getUint32(0, true);
-          const image = await createImageBitmap(new Blob([new Uint8Array(bytes, 4)], { type: "image/jpeg" }));
+          if (feed !== mine) return false;
+          const head = bytes.byteLength < HEAD ? null : new DataView(bytes);
+          drawRate(head ? head.getUint16(4, true) : NO_RATE, head && head.getUint16(6, true));
+          if (bytes.byteLength <= HEAD) return false;
+          after = head.getUint32(0, true);
+          const image = await createImageBitmap(new Blob([new Uint8Array(bytes, HEAD)], { type: "image/jpeg" }));
           if (feed === mine) $("cv-canvas").getContext("2d").drawImage(image, 0, 0, 640, 360);
           image.close();
           return true;
         }).catch(() => false);
+        if (feed !== mine) return;
+        // Not more of them than the screen shows, and none while it shows nothing of this window.
+        if (fresh) await new Promise((r) => requestAnimationFrame(r));
         // The app waits for a picture by itself. Without one it may answer at once.
         const rest = fresh ? 0 : REST - (performance.now() - asked);
-        if (rest > 0 && feed === mine) await new Promise((r) => setTimeout(r, rest));
+        if (rest > 0) await new Promise((r) => setTimeout(r, rest));
       }
     }
 
@@ -725,6 +793,7 @@
       if (d) put($("cv-empty"), "% has not said yet what its camera can do.", d.name);
       $("cv-lens").hidden = !lensAndQuality(cam, $("cv-sides"), $("cv-bar"), $("cv-lenses"), $("cv-sizes"));
       put($("cv-reopen"), view.reopen ? SEES_LATER : "");
+      rates(cam, "cv-rate", !updating && !view.busy);
       const auto = !!c && view.using && c.auto !== null;
       $("cv-auto-row").hidden = !auto;
       if (auto) {
@@ -771,6 +840,14 @@
     $("cv-back").addEventListener("click", back);
     $("cv-pick").addEventListener("click", () => list(!listed));
     $("cv-middle").addEventListener("click", () => cam.tell("camera_middle"));
+    $("cv-rate-update").addEventListener("click", async () => {
+      if (updating || cam.view.busy) return;
+      updating = true;
+      draw();
+      await cam.ask("camera_update");
+      updating = false;
+      draw();
+    });
     $("cv-auto").addEventListener("click", () => cam.tell("camera_auto", { on: !cam.view.controls.auto }));
     $("cv-out").addEventListener("click", () => step(false));
     $("cv-in").addEventListener("click", () => step(true));

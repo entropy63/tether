@@ -11,6 +11,7 @@ enum class WidgetButton(val label: String, val icon: Int) {
     Lock("Lock", R.drawable.ic_lock),
     Restart("Restart", R.drawable.ic_restart),
     ShutDown("Shut down", R.drawable.ic_power),
+    Black("Black screens", R.drawable.ic_monitor_off),
     TvMode("TV mode", R.drawable.ic_tv),
     Lights("Lights", R.drawable.ic_bulb),
     Mute("Mute", R.drawable.ic_mute),
@@ -55,6 +56,7 @@ object WidgetButtons {
         WidgetButton.Lock -> Command.Lock
         WidgetButton.Restart -> Command.Restart
         WidgetButton.ShutDown -> Command.ShutDown
+        WidgetButton.Black -> state.black?.let { Command.SetBlack(!it) }
         WidgetButton.TvMode -> state.tvMode?.let { Command.SetTvMode(!it) }
         WidgetButton.Lights -> state.lights?.let { Command.SetLights(!it) }
         WidgetButton.Mute -> state.muted?.let { Command.SetMuted(!it) }
@@ -68,13 +70,19 @@ object WidgetButtons {
 
     /** Drawn filled: a switch that was on when last seen. */
     fun isOn(button: WidgetButton, state: PcState?): Boolean = when (button) {
+        WidgetButton.Black -> state?.black == true
         WidgetButton.TvMode -> state?.tvMode == true
         WidgetButton.Mute -> state?.muted == true
         WidgetButton.PhoneSound -> state?.phoneAudioPaused == true
         else -> false
     }
 
+    fun icon(button: WidgetButton, state: PcState?): Int =
+        if (button == WidgetButton.Black && isOn(button, state)) R.drawable.ic_monitor else button.icon
+
     fun label(button: WidgetButton, state: PcState?): String = when {
+        // As on Home: what the next press does.
+        button == WidgetButton.Black && isOn(button, state) -> "Show screens"
         button != WidgetButton.PhoneSound -> button.label
         state?.phoneAudioPaused == true -> "Audio paused"
         else -> "Pause audio"

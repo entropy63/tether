@@ -16,6 +16,7 @@ pub mod camera;
 pub mod client;
 pub mod discovery;
 pub mod downloads;
+pub mod files;
 pub mod frame;
 pub mod identity;
 mod invite;

@@ -13,6 +13,8 @@ import app.tether.phone.camera.Lens
 import app.tether.phone.camera.LensKind
 import app.tether.phone.camera.Lenses
 import app.tether.phone.camera.Notice
+import app.tether.phone.camera.Rate
+import app.tether.phone.camera.Video
 import app.tether.phone.camera.VideoSize
 import app.tether.phone.link.Answer
 import app.tether.phone.link.CameraCall
@@ -42,7 +44,8 @@ class CameraRunnerTest {
     private val memory = object : CameraMemory {
         override var stopped = 0L
     }
-    private val front = Lens("1", true, LensKind.Front, 1f, VideoSize.STEPS, "1", sensor = 270, most = 800, moves = true)
+    private var front = Lens("1", true, LensKind.Front, 1f, VideoSize.STEPS, "1", sensor = 270, most = 800, moves = true,
+        rates = listOf(Rate(30, 2160), Rate(60, 1080)))
     private val back = Lens("0", false, LensKind.Main, 1f, VideoSize.STEPS, "0", sensor = 90)
     private val port = FakeCameraPort()
     private val eye = FakeEye()
@@ -50,6 +53,7 @@ class CameraRunnerTest {
     private val body = FakeBody()
     private val states = CopyOnWriteArrayList<CameraState>()
     private val forgotten = CopyOnWriteArrayList<Long>()
+    private val slow = CopyOnWriteArrayList<String>()
     private val line = FakeLine()
     private val main = shadowOf(Looper.getMainLooper())
     private lateinit var runner: CameraRunner
@@ -63,7 +67,7 @@ class CameraRunnerTest {
             eye = { _, events -> eye.also { it.events = events } },
             encoder = { _, events -> encoder.also { it.events = events } },
             body = { _, events -> body.also { it.events = events } },
-            show = states::add, forget = forgotten::add, looper = Looper.getMainLooper(),
+            show = states::add, forget = forgotten::add, cannotHold = slow::add, looper = Looper.getMainLooper(),
         )
     }
 
@@ -238,6 +242,85 @@ class CameraRunnerTest {
         assertEquals(listOf(7L), port.opened.toList())
         assertEquals("the sign comes once", 1, body.signs)
         assertEquals(false, runner.front)
+    }
+
+    @Test
+    fun another_rate_reaches_the_camera_and_the_encoder() {
+        live()
+        line.wanted = line.info.copy(fps = 15, bitrate = 2_400_000)
+        line.says = "u"
+        until { eye.videos.size == 2 }
+        assertEquals(Video(VideoSize(1280, 720), 15, 2_400_000), eye.videos.last())
+        assertEquals(eye.videos.toList(), encoder.started.toList())
+        assertEquals("over the same line", listOf(7L), port.opened.toList())
+    }
+
+    private fun fast() {
+        live()
+        line.wanted = line.info.copy(fps = 60, bitrate = 6_000_000, steady = true)
+        line.says = "u"
+        until { eye.videos.last().fps == 60 }
+    }
+
+    /** So many [millis] pass, with a picture every [every] of them. */
+    private fun give(millis: Int, every: Long) {
+        for (n in 0 until millis / every) {
+            main.idleFor(Duration.ofMillis(every))
+            encoder.give(key = n == 0L)
+            // So that none waits for the PC.
+            val sent = line.got.count { it.kind in 1..2 }
+            if (n % 8 == 7L) until { line.got.count { it.kind in 1..2 } >= sent && !encoder.paused }
+        }
+        main.idle()
+    }
+
+    @Test
+    fun sixty_that_come_stay() {
+        fast()
+        give(6_000, 17)
+        assertEquals(60, eye.videos.last().fps)
+        assertEquals(emptyList<String>(), slow.toList())
+        // It was looked at once: later on a slower camera is not its fault.
+        give(6_000, 30)
+        assertEquals(2, eye.videos.size)
+    }
+
+    @Test
+    fun a_moved_picture_says_nothing_of_the_camera() {
+        front = front.copy(moves = false, wholes = listOf(VideoSize(1920, 1080) to 60.0))
+        fast()
+        fun look(view: CameraView) {
+            line.wanted = line.info.copy(fps = 60, bitrate = 6_000_000, steady = true, view = view)
+            line.says = "u"
+            until { eye.looks.lastOrNull() == view }
+        }
+        give(3_000, 17)
+        look(CameraView(300, 500, 0))
+        give(8_000, 30)
+        assertEquals("cut out by Tether", 2, eye.videos.size)
+        look(CameraView(300))
+        give(4_500, 30)
+        assertEquals("counted from the start again", 2, eye.videos.size)
+        give(1_500, 30)
+        assertEquals(30, eye.videos.last().fps)
+        assertEquals(listOf("1"), slow.toList())
+    }
+
+    @Test
+    fun too_few_go_to_thirty_over_the_same_line() {
+        fast()
+        give(4_500, 25)
+        assertEquals("not known yet", 2, eye.videos.size)
+        give(1_500, 25)
+        assertEquals(Video(VideoSize(1280, 720), 30, 4_000_000, steady = true), eye.videos.last())
+        assertEquals(3, eye.videos.size)
+        assertEquals(eye.videos.toList(), encoder.started.toList())
+        assertEquals(listOf("1"), slow.toList())
+        assertEquals(listOf(7L), port.opened.toList())
+        assertEquals(0, line.cuts)
+        // At 30 nothing is counted.
+        give(6_000, 50)
+        assertEquals(3, eye.videos.size)
     }
 
     /** Beats and pictures go on, and one answer of the PC has [said]. */

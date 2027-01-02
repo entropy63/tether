@@ -46,7 +46,7 @@ class CameraEyeTest {
         fun surface() = Surface(SurfaceTexture(0))
 
         eye.switch(surface(), CameraView()) { said += "too early" }
-        eye.open(lens, 30, CameraView(200), surface())
+        eye.open(lens, at(30), CameraView(200), surface())
         main.idle()
         eye.switch(surface(), CameraView()) { said += "first" }
         // Before that one is ready: only the newest counts.

@@ -33,7 +33,7 @@ interface Eye {
     }
 
     /** Closes what was open first. */
-    fun open(lens: Lens, fps: Int, view: CameraView, target: Surface)
+    fun open(lens: Lens, video: Video, view: CameraView, target: Surface)
 
     /** Another part of the picture from now on, while it runs or is still opening. */
     fun look(view: CameraView)
@@ -41,9 +41,13 @@ interface Eye {
     fun watch(on: Boolean)
 }
 
-/** Of the rates that reach [fps], the one that may also be slowest: more light in a dark room. */
-fun bestRange(ranges: List<Range<Int>>, fps: Int): Range<Int>? =
-    ranges.filter { it.upper == fps }.minByOrNull { it.lower }
+/**
+ * Of the rates that reach [fps], the one that may also be slowest: more light in a dark room. [steady]: the one
+ * that is never slower. Above 30 that is asked for also where Android does not list it, see [lensesOf].
+ */
+fun bestRange(ranges: List<Range<Int>>, fps: Int, steady: Boolean): Range<Int>? =
+    Range(fps, fps).takeIf { steady && (fps > RATE || it in ranges) }
+        ?: ranges.filter { it.upper == fps }.minByOrNull { it.lower }
         ?: ranges.minWithOrNull(compareBy({ abs(it.upper - fps) }, { it.lower }))
 
 class CameraEye(context: Context, private val handler: Handler, private val events: Eye.Events) : SwitchEye {
@@ -66,7 +70,7 @@ class CameraEye(context: Context, private val handler: Handler, private val even
 
     // Asked for before the service that holds the camera is started.
     @SuppressLint("MissingPermission")
-    override fun open(lens: Lens, fps: Int, view: CameraView, target: Surface) {
+    override fun open(lens: Lens, video: Video, view: CameraView, target: Surface) {
         close()
         this.lens = lens
         this.view = view
@@ -75,10 +79,10 @@ class CameraEye(context: Context, private val handler: Handler, private val even
             manager.openCamera(lens.camera, handler::post, object : CameraDevice.StateCallback() {
                 override fun onOpened(camera: CameraDevice) {
                     if (mine != turn) return camera.close()
-                    again = { start(camera, lens, fps, it, mine) }
+                    again = { start(camera, lens, video, it, mine) }
                     device = camera
                     events.opened()
-                    trying(mine) { start(camera, lens, fps, target, mine) }
+                    trying(mine) { start(camera, lens, video, target, mine) }
                 }
 
                 override fun onDisconnected(camera: CameraDevice) {
@@ -108,7 +112,7 @@ class CameraEye(context: Context, private val handler: Handler, private val even
         }
     }
 
-    private fun start(camera: CameraDevice, lens: Lens, fps: Int, target: Surface, mine: Int) {
+    private fun start(camera: CameraDevice, lens: Lens, video: Video, target: Surface, mine: Int) {
         val output = OutputConfiguration(target)
         lens.behind?.let(output::setPhysicalCameraId)
         // Writing held up to the front camera is to be read by the others.
@@ -125,7 +129,8 @@ class CameraEye(context: Context, private val handler: Handler, private val even
         }
         asked.apply {
             addTarget(target)
-            facts.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)?.let { bestRange(it.toList(), fps) }
+            facts.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
+                ?.let { bestRange(it.toList(), video.fps, video.steady) }
                 ?.let { set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, it) }
             val focus = facts.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES) ?: intArrayOf()
             if (CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO in focus) {
@@ -144,7 +149,7 @@ class CameraEye(context: Context, private val handler: Handler, private val even
             }
 
             override fun onConfigureFailed(made: CameraCaptureSession) {
-                if (mine == turn && now == round) events.failed("SESSION_REFUSED")
+                if (mine == turn && now == round) events.failed(SESSION_REFUSED)
             }
         }
         camera.createCaptureSession(
@@ -260,8 +265,11 @@ class CameraEye(context: Context, private val handler: Handler, private val even
     }
 }
 
+/** Android has the camera open, but not as it was asked for. */
+const val SESSION_REFUSED = "SESSION_REFUSED"
+
 /** Asks Android for everything that [lensesOf] has to know. Takes a moment: once is enough, lenses do not change. */
-fun androidLenses(context: Context, encodes: (VideoSize) -> Boolean): Lenses {
+fun androidLenses(context: Context, encodes: (VideoSize, Int) -> Boolean): Lenses {
     val manager = context.getSystemService(CameraManager::class.java)
 
     fun facts(id: String, whole: Boolean, cropsBehind: Boolean = false): CameraFacts? = runCatching {
@@ -270,7 +278,8 @@ fun androidLenses(context: Context, encodes: (VideoSize) -> Boolean): Lenses {
         val several = CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_LOGICAL_MULTI_CAMERA in can
         val sensor = said.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)
         val map = said.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
-        val fastest = said.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)?.maxOfOrNull { it.upper } ?: 0
+        val ranges = said.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES).orEmpty()
+        val fastest = ranges.maxOfOrNull { it.upper } ?: 0
         CameraFacts(
             id = id,
             facing = when (said.get(CameraCharacteristics.LENS_FACING)) {
@@ -299,6 +308,10 @@ fun androidLenses(context: Context, encodes: (VideoSize) -> Boolean): Lenses {
             } else {
                 emptyList()
             },
+            holds = ranges.filter { it.lower == it.upper }.map { it.upper },
+            fast = map?.highSpeedVideoSizes.orEmpty()
+                .filter { size -> map!!.getHighSpeedVideoFpsRangesFor(size).any { it.upper >= 60 } }
+                .map { VideoSize(it.width, it.height) },
         )
     }.getOrNull()
 

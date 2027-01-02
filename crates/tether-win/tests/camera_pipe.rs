@@ -12,7 +12,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use tether_frames::{Ask, Size, FPS, HELLO, PIPE_PREFIX};
-use tether_win::camera::{my_sid, Address, Listener, Used, Who, ATTR_MOST, ATTR_OWNER, ATTR_PIPE, CLSID, FRAME_SERVER};
+use tether_win::camera::{
+    my_sid, Address, Listener, Used, Who, ATTR_MOST, ATTR_OWNER, ATTR_PIPE, ATTR_RATE, CLSID, FRAME_SERVER,
+};
 use windows::core::{w, HSTRING, PWSTR};
 use windows::Win32::Foundation::{
     GetLastError, LocalFree, ERROR_ACCESS_DENIED, ERROR_BROKEN_PIPE, ERROR_PIPE_NOT_CONNECTED, FILETIME, HANDLE, HLOCAL,
@@ -109,7 +111,7 @@ fn the_services_sid_is_the_one_windows_gives() {
 fn the_guids_are_the_dlls() {
     use tether_camera as dll;
     assert_eq!((CLSID, ATTR_PIPE, ATTR_OWNER), (dll::CLSID_TETHER_CAMERA, dll::ATTR_PIPE, dll::ATTR_OWNER));
-    assert_eq!(ATTR_MOST, dll::ATTR_MOST);
+    assert_eq!((ATTR_MOST, ATTR_RATE), (dll::ATTR_MOST, dll::ATTR_RATE));
 }
 
 #[test]

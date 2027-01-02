@@ -24,7 +24,7 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use serde_json::{json, Value};
 use tether_clip::{Capture, Content, Device, KeyProtector, Limits, Store, Tab};
-use tether_link::server::{Handler, Server, ServerOptions};
+use tether_link::server::{FileWork, Handler, Server, ServerOptions};
 use tether_link::types::{Blocked, InputEvent, Stats, Usage};
 use tether_link::{Command, CommandError, Fingerprint, Identity, PhoneStore, State, WakeTarget};
 use tether_sync::{Hub, Library};
@@ -53,7 +53,16 @@ fn now() -> u64 {
 
 impl Handler for Pc {
     fn state(&self) -> State {
-        State { input: true, stats: true, modifiers: true, smooth: true, middle: true, p1440: true, ..State::default() }
+        State {
+            input: true,
+            stats: true,
+            modifiers: true,
+            smooth: true,
+            middle: true,
+            p1440: true,
+            files: !self.folder.join("old").exists(),
+            ..State::default()
+        }
     }
     fn input(
         &self,
@@ -111,6 +120,11 @@ impl Handler for Pc {
     }
     fn approve_pairing(&self, _name: &str) -> bool {
         true
+    }
+    fn files(&self, phone: Fingerprint, up: bool) -> Option<FileWork> {
+        self.note(if up { "files up" } else { "files down" });
+        let hub = self.hub.clone();
+        Some(Box::new(move |line| hub.lane(phone, up, line, &|_| ())))
     }
     fn sync(&self, phone: Fingerprint, body: Value) -> Option<Value> {
         let asked = self.requests.fetch_add(1, Ordering::Relaxed) + 1;

@@ -7,7 +7,7 @@ mod picture;
 mod wire;
 mod words;
 
-pub use pace::Pace;
+pub use pace::{Pace, Thin};
 pub use picture::{own_words, put, test_picture, Kind};
-pub use wire::{is_pipe_suffix, Ask, Head, Sealed, Size, FPS, HEAD, HELLO, PIPE_PREFIX};
+pub use wire::{is_pipe_suffix, Ask, Format, Head, Offer, Sealed, Size, FAST, FPS, HEAD, HELLO, PIPE_PREFIX};
 pub use words::{Say, Words};

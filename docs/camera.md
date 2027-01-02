@@ -136,7 +136,8 @@ name of the one that is.
 
 ```json
 [{"id":"1","front":true,"kind":"front","zoom":100,"most":400,"moves":true,"sizes":[360,540,720,1080]},
- {"id":"0","front":false,"kind":"main","zoom":100,"most":800,"moves":true,"sizes":[360,720,1080,2160]},
+ {"id":"0","front":false,"kind":"main","zoom":100,"most":800,"moves":true,"sizes":[360,720,1080,2160],
+  "rates":[{"fps":15,"most":2160},{"fps":24,"most":2160},{"fps":30,"most":2160},{"fps":60,"most":1080}]},
  {"id":"2","front":false,"kind":"wide","zoom":60,"most":800,"moves":true,"sizes":[720,1080,2160]},
  {"id":"a","front":false,"kind":"auto","zoom":100,"least":60,"most":3000,"sizes":[720,1080,2160]}]
 ```
@@ -150,6 +151,7 @@ name of the one that is.
 | `moves` | zoomed in, it can also send a part that is not in the middle: the camera by itself, or Tether cuts it out, see "Moving on a camera that cannot". Missing: no |
 | `least` | only for `auto` |
 | `sizes` | the **heights** of the 16:9 pictures that lens and H.264 encoder can really do 30 times a second. The width is height / 9 * 16. Those the PC offers are 360, 540, 720, 1080, 1440 and 2160; others may be told |
+| `rates` | pictures a second at which the lens can be **held**, in any light: of 15, 24, 30 and 60 those with an Android range from n to n. `most` is the height of the largest picture for it; at 60 both the camera and the encoder must manage that size 60 times a second, and it is 1080 at the most. Missing: an app up to 0.16, see below |
 
 - **`auto` is not one lens but all of a side together**: the phone goes over from one to the next by itself
   while it zooms, as its own camera app does. One for each side that can, with an `id` of its own, other
@@ -159,11 +161,13 @@ name of the one that is.
   and the smallest 12 count. A size that is not a multiple of 18 from 360 to 4320, a lens without a
   size and a second one with the same `id` are left out.
 - With no lens in it the phone is not called.
-- It goes with every wait, about 500 bytes every two minutes, so there is no "tell me again" after a
+- Of `rates`, another number, a `most` below the smallest size and a second one with the same number are
+  left out.
+- It goes with every wait, about 500 bytes (1,500 with `rates`) every two minutes, so there is no "tell me again" after a
   restart of either side.
 
-**Chosen on the PC**, for each device: the side, the lens last used on each side, and the quality of each
-lens. At first the front, its main lens, 720. The phone's own "Front / Back" is the same value: the last
+**Chosen on the PC**, for each device: the side, the lens last used on each side, and the quality and the
+pictures a second of each lens. At first the front, its main lens, 720, 30. The phone's own "Front / Back" is the same value: the last
 change counts.
 
 - To show it: `state.camera_front`. To change it: `cameraSide(handle, front)`, which gives the state
@@ -171,6 +175,27 @@ change counts.
 - Changed while the PC cannot be reached: keep it, show it, and tell it once the PC is there again.
 - Flip on the phone is `cameraSide` with the other side. The phone need not do anything more: the PC
   says `u` on the video connection, as for a change on the PC.
+
+**Pictures a second**: 15, 24, 30 or 60, each held whatever the light is, or "Auto", which is 30 in good
+light and as few as the camera goes down to in a dim room, for a brighter picture.
+
+- Auto is `"fps":30` without `steady`, as always before: Android's range up to 30 that begins lowest. A
+  number is that `fps` with `"steady":true`: the range from n to n.
+- 60 is for smaller pictures only. Choosing it makes the quality the best one it can have; choosing a
+  higher quality later makes it 30 again. `CameraPhones` sees to both.
+- **An app up to 0.16** tells no `rates`. It throws away what has another `fps` than 30, so it is asked for
+  30 without `steady`, as before, and the person has nothing to choose. **A PC up to 0.19** does not read
+  `rates` and asks a new phone for 30 without `steady`.
+- A phone that is hot sends 15 if more were asked for.
+- **60 that Android does not list.** The Galaxy S23 Ultra lists 30 at the most, yet its main camera gives 59.6 a
+  second in an ordinary session that is asked for 60 to 60 (30 to 60 stays at 33). So a lens tells 60 when the
+  range is listed, or when the camera behind it has a "constrained high speed" session of that size: its sensor is
+  then fast enough. Such a session itself is never used.
+- That is no promise of Android, so the phone counts (`RateCheck`): from two seconds after the first picture on,
+  for three seconds. Under 50 a second, or if Android refuses the session, it goes on at 30 in the same call over
+  the same line, keeps in its settings that this lens does not do 60, and tells its lenses anew; the PC then offers
+  60 no more for it. It is tried again after an update of Android. A warm phone slows down by itself: it goes to 30
+  too, but keeps nothing. The dark is no reason: at 60 a picture is exposed for 16.7 ms at the most.
 
 **Zoom and place** are made on the phone, out of the full picture of the sensor, so that it stays sharp.
 `cameraStart` and `cameraUse` give them with the lens:
@@ -228,12 +253,16 @@ is not there any more: the main one on that side; none on that side: the other s
 {"ok":{"lens":"0","width":1280,"height":720,"fps":30,"bitrate":4000000,"zoom":100,"x":0,"y":0}}
 ```
 
-Send this lens in this size. Should it not open, take the main one on that side, and the nearest smaller
-size. `bitrate` is the most the video may use, in bits a second:
+Send this lens in this size, `fps` times a second; with `"steady":true` also in dim light. Should it not open,
+take the main one on that side, and the nearest smaller size. `bitrate` is the most the video may use, in bits a second:
 
 | 360 | 540 | 720 | 1080 | 1440 | 2160 |
 | --- | --- | --- | --- | --- | --- |
 | 1,000,000 | 2,000,000 | 4,000,000 | 8,000,000 | 14,000,000 | 28,000,000 |
+
+That is for 30 a second and for Auto. 15 have 60 % of it, 24 have 85 % and 60 have 150 %: the fewer pictures, the
+more for each, since more has moved from one to the next. The phone has the same table for the time before the
+PC has answered: with another one it would open its camera twice.
 
 From here on the handle takes only `cameraSwap`, `cameraUse`, `cut` and `close`.
 
@@ -282,7 +311,7 @@ Rules:
 - **Something at least every 500 ms**: when there is no picture, `kind` 4. That also fetches what the
   PC has said. 4 seconds without a word from the other side, and either side ends the connection.
 - **Few pictures on the way**: those sent and not yet answered with `a`, at most `fps * 2 / 5` and
-  never fewer than 4, so 12 at 30 pictures a second. When there are as many, leave pictures out, and
+  never fewer than 4, so 12 at 30 pictures a second, 6 at 15 and 24 at 60. When there are as many, leave pictures out, and
   go on with one that stands on its own. So a slow network means fewer pictures and not a growing
   delay.
 - The phone never turns a picture. It says `turn`, and the PC does it.
@@ -323,6 +352,18 @@ Nothing beyond the one connection that waits already: nobody polls, nothing is s
 camera is closed. Only while a phone sends does the PC look every 50 ms whether it has something to
 say.
 
+## The preview in the PC's popup
+
+It shows what the app gets, 640x360, as often as the video comes, up to 60 a second and never more than the
+screen shows; the newest picture only, so nothing is ever waiting. It is made by the second process that
+decodes, and only while the popup's camera view is open: a second after the last question it stops by itself.
+The phone is asked for nothing and hears nothing of it. How the page asks is in `camera-page.md`.
+
+On it stands how many pictures a second really arrive from the phone, and in what size: `CameraRoom::rate`. Every
+`kind` 1 and 2 of the connection that counts is one, by the time it came, over two seconds; a new connection begins
+anew. The size is that of the decoded video. So a slow network, a phone that is warm, and a camera that gives fewer
+pictures in the dark are all seen there.
+
 ## For the PC's side
 
 The server of `tether-link` does the connections; the PC app gives it a `Handler`:
@@ -331,7 +372,7 @@ The server of `tether-link` does the connections; the PC app gives it a `Handler
 | --- | --- |
 | `state().camera` | `None`: cannot. `Some(false)`: the switch is off. `Some(true)`: on |
 | `wait_all(phone, ask, timeout, gone)` | blocks until there is something of all that the phone waits for. `ask.camera.news(call)` says whether that is news for it, with the call that stands *for this phone*: `CameraCall::new(number, info)`. `ask.away`: not at home, never called. `gone()`: the phone has closed this wait; ask it only while a call stands, since each time is a look at the socket. The default body serves ringing and the pause, without a camera |
-| `camera(phone, call)` | the video is offered. `Ok((info, sink))` with `info` from `CameraPhones::info(phone, app)`, `app` being the height the app has opened; or `Off`, `Taken`, `Gone`. **The switch on the PC must be looked at here**: the link itself looks only whether the phone is paired and at home, and that `call` is not 0 |
+| `camera(phone, call)` | the video is offered. `Ok((info, sink))` with `info` from `CameraPhones::info(phone, app, fps)`, `app` being the height the app has opened and `fps` the most pictures a second it takes; or `Off`, `Taken`, `Gone`. **The switch on the PC must be looked at here**: the link itself looks only whether the phone is paired and at home, and that `call` is not 0 |
 | `camera_chosen(phone)` | `CameraPhones::chosen_for(phone)`. The link adds the name from the list of paired phones |
 | `camera_front(phone)`, `camera_side(phone, front)` | `CameraPhones::front` and `use_side` |
 | `camera_no(phone, call, why)` | no video for that call. It may be an old one: then nothing |
@@ -347,14 +388,15 @@ The server of `tether-link` does the connections; the PC app gives it a `Handler
   a newer one has begun: its end must not touch the newer one.
 - `CameraPhones` keeps which phone is the chosen one, and what is chosen for each. `comes` when a wait
   begins (not for one that is away), `goes` when it ends, `pick` from the settings page, `forget` when one
-  is removed; `use_lens`, `use_height`, `use_side` (Flip: `use_side(phone, !front)`), `use_auto`. An id or a size that
-  the device has not told of changes nothing. When one of these gives `true`, save `kept` in the settings,
+  is removed; `use_lens`, `use_height`, `use_rate` (0 is Auto), `use_side` (Flip: `use_side(phone, !front)`), `use_auto`.
+  An id, a size or a rate that the device has not told of changes nothing. When one of these gives `true`, save `kept` in the settings,
   for `new` at the next start. `chosen` is the phone to call.
 - `list(paired, using, now)` is for the settings page: `name`, `chosen`, and `stands`: `Ready`; `InUse`, for
   the one given as `using`; `Off`, on the device; `Away`, not at home or switched off; `Cannot`, an older
   Tether on it, or no lens. `device` is `None` until it has spoken of a camera once, and then also there
-  while it is away: `tablet`, `lenses`, `lens()` the one in use, `height(lens)` the quality of each. Offer
-  what is both in `HEIGHTS` and in `sizes`.
+  while it is away: `tablet`, `lenses`, `lens()` the one in use, `height(lens)` the quality of each and
+  `rate(lens)` its pictures a second, `None` if there is nothing to choose. Offer what is both in `HEIGHTS` and
+  in `sizes`.
 - Zoom and place: `view(phone)` and `look(phone, view)`, for the lens in use; `look` keeps within what the
   lens can. Nothing of it is saved. Call `off()` when the last app lets go. While the picture is dragged:
   `look(phone, begun.dragged(right, down, turn, mirrored))`, `begun` being the view when the pointer went
@@ -378,10 +420,62 @@ The server of `tether-link` does the connections; the PC app gives it a `Handler
 **The sizes apps are offered** (`tether_frames::Size`): NV12 in 1280x720 first, then 640x360, 960x540,
 1920x1080, 2560x1440, 3840x2160; YUY2 up to 1920x1080. `Size::most(quality, card)` is the largest of them
 and the only place with that rule: not above the quality the person chose for the lens in use, 1280x720
-always, and 4K only if a graphics card decodes. It is given to `Device::make`. When it becomes another one,
+always, and 4K only if a graphics card decodes. It is given to `Device::make` in an `Offer`. When that becomes another one,
 drop the `Device` and make it again, but only while no app uses the camera (one that does would lose it),
 else when the last one lets go. So an app sees a higher quality when it opens the camera again. The phone
 is told of none of this: it gets the size to send.
+
+**Apps are told 30 a second, unless 60 is chosen** (below). With fewer from the phone each picture is given again until there is a new
+one (`tether_frames::Pace`). Counted in `crates/tether-frames/tests/rates.rs`, for apps that ask at once and
+apps that ask 30 times a second:
+
+| From the phone | Apps that ask at once: each stays | Apps that ask 30 times: each stays |
+| --- | --- | --- |
+| 15 | 66.7 ms (65 to 70 if pictures come up to 5 ms late) | the same |
+| 24 | 57 and 27 ms in turn | 33 ms three times and then 67, as a film on a screen; 28 to 67 if they come late |
+| 30 | 33.3 ms (31 to 37) | the same |
+
+None is missed and none comes after a newer one. `CameraRoom::rate()` is what the person chose for the lens in
+use, Auto counted as 30.
+
+**60 pictures a second** (`Offer::fast`) are offered only while the person has chosen 60 for the lens in
+use (`CameraRoom::rate`) and the camera part is version 2. Then each size up to 1920x1080 stands in the
+list twice, with 60 and right after it with 30, since some apps refuse 60; larger ones with 30 only. Without
+it the list is exactly the one above, all with 30. The phone is asked for the smaller of two numbers: what was
+chosen, and the most that any app with the camera open takes. If one app takes 60 and another 30, the phone
+sends 60 and the second one gets every second picture (`tether_frames::Thin`): all are decoded, since each
+leans on the one before, and only the others are turned, read back and sent on.
+
+60 is offered without a graphics card too. On the PC where it was measured the processor alone decodes
+1920x1080 295 times a second (1280x720: 651), and at 60 a second it is at 42 % of one core (23 %), the longest
+picture taking 12 of the 16.7 ms there are. With the card it is 2 % of a core. `camera-cost 60` says it for
+another PC; a much slower one without a card was not tried.
+
+## The versions of the camera part
+
+Windows keeps the DLL loaded, so each version has a file of its own, `tether-camera-<version>.dll`
+(`camera_files::VERSION`), and putting one in place needs the person's yes to Windows' question.
+
+| Version | |
+| --- | --- |
+| 1 | 30 pictures a second |
+| 2 | also 60, if Tether sets `ATTR_RATE` to 60. Without it, exactly as version 1 |
+
+- **Tether never asks for it by itself.** With an older part in place (`camera_setup::installed()` says
+  which) all goes on as before at 30, and the new attribute is not set. Only while 60 is chosen do the pages
+  show "60 needs a small update of the camera part. Windows asks once." with a button "Update"
+  (`Host::update`). A PC without any part gets the newest one with the question that it has anyway.
+- The update copies the new file beside the old one, checks the copy, registers it and only then deletes the
+  old one. If anything fails, the old one is registered again and its file was never touched. If Windows still
+  has the old file loaded it stays, unused, until the camera is removed: that takes every version away.
+- An app that has the camera open during the update keeps it. The camera is made anew when it lets go.
+- The pipe between the two is the same (its own `VERSION` stays 1): the app's request always had room for the
+  pictures a second, and only 60 is new in it. So part 2 works with a Tether that knows only 30, and part 1 with
+  this one. But Tether 0.19.0 looks for part 1's file by its name: put back on a PC that has part 2, it
+  says that the camera part is missing, and turning the switch off and on puts its own in place, with
+  one question of Windows.
+- For the next version: raise `camera_files::VERSION` and the first number in the DLL's `Cargo.toml`, and let
+  whatever is new in it be asked for by an attribute that an older one does not see.
 
 ## The pretend PC
 
@@ -394,6 +488,7 @@ are described at its top.
 - `State.camera`, `State.camera_chosen` and `State.camera_front`, as above; `wait` has the optional field `camera` both ways:
   `{"type":"wait","secs":60,"seen":0,"camera":{"on":true,"seen":0}}` →
   `{"type":"wait","ring":null,"paused":null,"camera":{"call":7,"width":1280,"height":720,"fps":30,"lens":"0"}}`.
+  With `"steady":true` after `fps`, here and in `info` below, when the rate is to be held; left out otherwise.
   The phone adds `"lenses":[…]`, and a tablet `"tablet":true`. Without `camera` both are letter for letter what they were.
 - `{"type":"camera","call":7}` → `{"type":"camera","info":{"lens":"0","width":1280,"height":720,"fps":30,"bitrate":4000000,"zoom":100,"x":0,"y":0}}`
   or `{"type":"no_camera","why":"gone"}` (`off`, `taken`, `home`, `gone`).

@@ -70,6 +70,9 @@ data class Connected(val handle: Long, val record: String)
 /** How far a transfer is: `state` is going, done, cancelled or gone. */
 data class Step(val state: String, val done: Long = 0, val total: Long = 0)
 
+/** An item on a connection for files; `state` may also be failed. [note]: a line for the log, when done. */
+data class Carried(val id: String, val step: Step, val note: String? = null)
+
 /**
  * The history and sync in the shared core. The history's key is 32 random bytes,
  * kept only as sealed by the Android Keystore. Every call blocks: never on the main thread.
@@ -343,6 +346,45 @@ class ClipStore(
         }
         if (answer is Reply.Ok && answer.value.state != "going") again -= id
         return answer
+    }
+
+    /** Make this connection one for files; `false` from an older PC, and then it is closed. */
+    fun openFiles(handle: Long, up: Boolean): Reply<Boolean> =
+        call("files_open", { ok -> ok.jsonObject.getValue("own").jsonPrimitive.boolean }) {
+            put("handle", handle)
+            put("up", up)
+        }
+
+    private fun moved(ok: JsonElement) = ok.jsonArray.map { row ->
+        Carried(
+            row.jsonObject.getValue("id").jsonPrimitive.content,
+            step(row),
+            row.jsonObject["note"]?.jsonPrimitive?.content,
+        )
+    }
+
+    /** Fetch these for a moment, each into its folder, and say what has become of them. */
+    fun fetchFiles(handle: Long, items: List<Pair<String, File>>): Reply<List<Carried>> {
+        val answer = call("files_fetch", ::moved) {
+            put("handle", handle)
+            putJsonArray("items") {
+                items.forEach { (id, into) ->
+                    add(buildJsonObject {
+                        put("id", id)
+                        put("folder", into.path)
+                        put("again", id in again)
+                    })
+                }
+            }
+        }
+        answer.value?.forEach { if (it.step.state != "going") again -= it.id }
+        return answer
+    }
+
+    /** The same, to the PC. */
+    fun giveFiles(handle: Long, ids: List<String>): Reply<List<Carried>> = call("files_give", ::moved) {
+        put("handle", handle)
+        putJsonArray("ids") { ids.forEach { add(it) } }
     }
 
     fun cancelDownload(id: String, into: File) {

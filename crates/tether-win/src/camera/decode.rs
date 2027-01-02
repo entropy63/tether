@@ -14,8 +14,8 @@ use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
 
 /// 3840x2160, in whole blocks of a decoder.
 const MOST: (u32, u32) = (3840, 2176);
-/// A 30th of a second in Windows' unit.
-const PERIOD: i64 = 333_333;
+/// A second in Windows' unit.
+const SECOND: i64 = 10_000_000;
 
 /// A graphics card that decodes video.
 pub struct Card {
@@ -148,11 +148,13 @@ pub struct Decoder {
     transform: IMFTransform,
     layout: Layout,
     number: i64,
+    /// From one picture to the next. Only a hint: each is decoded as soon as it comes.
+    period: i64,
 }
 
 impl Decoder {
-    /// `card`: to decode on. `None`: on the processor.
-    pub fn new(card: Option<&Card>) -> Result<Self> {
+    /// `card`: to decode on. `None`: on the processor. `fps`: of the app.
+    pub fn new(card: Option<&Card>, fps: u16) -> Result<Self> {
         // SAFETY: COM calls in the order Media Foundation asks.
         unsafe {
             let transform: IMFTransform = CoCreateInstance(&CMSH264DecoderMFT, None, CLSCTX_INPROC_SERVER)?;
@@ -165,13 +167,13 @@ impl Decoder {
             kind.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_H264)?;
             // Only what it begins with: the video says itself how large it is.
             kind.SetUINT64(&MF_MT_FRAME_SIZE, (1280 << 32) | 720)?;
-            kind.SetUINT64(&MF_MT_FRAME_RATE, (30 << 32) | 1)?;
+            kind.SetUINT64(&MF_MT_FRAME_RATE, (u64::from(fps) << 32) | 1)?;
             kind.SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32)?;
             transform.SetInputType(0, &kind, 0)?;
             let layout = choose(&transform)?;
             transform.ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0)?;
             transform.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0)?;
-            Ok(Self { transform, layout, number: 0 })
+            Ok(Self { transform, layout, number: 0, period: SECOND / i64::from(fps) })
         }
     }
 
@@ -187,8 +189,8 @@ impl Decoder {
             buffer.SetCurrentLength(data.len() as u32)?;
             let sample = MFCreateSample()?;
             sample.AddBuffer(&buffer)?;
-            sample.SetSampleTime(self.number * PERIOD)?;
-            sample.SetSampleDuration(PERIOD)?;
+            sample.SetSampleTime(self.number * self.period)?;
+            sample.SetSampleDuration(self.period)?;
             self.number += 1;
             self.transform.ProcessInput(0, &sample, 0)?;
         }

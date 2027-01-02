@@ -2,7 +2,7 @@
 
 use std::sync::OnceLock;
 
-use tether_frames::Size;
+use tether_frames::{Offer, FAST};
 use windows::core::{implement, s, w, Error, Interface, Ref, Result, BOOL, GUID, HRESULT, HSTRING, PCSTR, PCWSTR};
 use windows::Win32::Foundation::{E_NOTIMPL, E_POINTER, FARPROC};
 use windows::Win32::Media::MediaFoundation::*;
@@ -19,6 +19,7 @@ pub const CLSID: GUID = GUID::from_u128(0xa6443fa2_0e27_40ca_82f3_b7f3efaa21a5);
 pub const ATTR_PIPE: GUID = GUID::from_u128(0x74b5ed47_52b4_4a24_bd5b_660ce71ff14d);
 pub const ATTR_OWNER: GUID = GUID::from_u128(0x9e14f451_a08e_45cd_bb01_9753ea273406);
 pub const ATTR_MOST: GUID = GUID::from_u128(0x3c0f5e0a_7d6b_4b1e_9a52_61c4f0d83b97);
+pub const ATTR_RATE: GUID = GUID::from_u128(0x95c78166_c955_4266_8702_4b5ce143f6f7);
 
 type Create = unsafe extern "system" fn(
     MFVirtualCameraType,
@@ -103,8 +104,9 @@ impl Device {
     }
 
     /// Slow (up to seconds): not on the window's thread. Needs the DLL registered.
-    /// `most`: of [`Size::most`]. Microsoft's page wants all settings before the camera is
-    /// started, so another `most` needs another `Device`. An app that uses the camera would
+    /// `offer`: its `most` is of [`tether_frames::Size::most`], and `fast` only for a camera part
+    /// that knows it, version 2. Microsoft's page wants all settings before the camera is
+    /// started, so another `offer` needs another `Device`. An app that uses the camera would
     /// lose it: wait until none does.
     /// `log` hears what Windows says of the camera: `start`, `stop` and the like. Only
     /// for trials; the pipe says the same.
@@ -112,7 +114,7 @@ impl Device {
     /// `E_NOTIMPL`: this Windows has no virtual cameras. `E_ACCESSDENIED`: Windows'
     /// privacy switch for the camera, or the rights of the DLL's folder.
     /// `REGDB_E_CLASSNOTREG`: the DLL is not registered.
-    pub fn make(pipe: &Address, most: Size, log: Option<Hear>) -> Result<Device> {
+    pub fn make(pipe: &Address, offer: Offer, log: Option<Hear>) -> Result<Device> {
         let (create, _) = functions().ok_or_else(|| Error::from(E_NOTIMPL))?;
         // SAFETY: plain calls, each balanced by a `Drop` above; the texts outlive them.
         unsafe {
@@ -136,7 +138,10 @@ impl Device {
             let device = Device { camera, _foundation: foundation, _com: com };
             device.camera.SetString(&ATTR_PIPE, &HSTRING::from(&pipe.suffix))?;
             device.camera.SetString(&ATTR_OWNER, &HSTRING::from(&pipe.owner))?;
-            device.camera.SetUINT32(&ATTR_MOST, most.height() as u32)?;
+            device.camera.SetUINT32(&ATTR_MOST, offer.most.height() as u32)?;
+            if offer.fast {
+                device.camera.SetUINT32(&ATTR_RATE, FAST.into())?;
+            }
             let callback = log.map(|log| IMFAsyncCallback::from(Told(log)));
             device.camera.Start(callback.as_ref())?;
             Ok(device)

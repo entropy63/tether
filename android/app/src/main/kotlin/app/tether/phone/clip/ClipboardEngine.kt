@@ -20,6 +20,7 @@ import android.os.PowerManager
 import android.os.Process
 import android.os.SystemClock
 import android.provider.Settings
+import android.util.Log
 import android.webkit.MimeTypeMap
 import android.widget.Toast
 import androidx.core.content.edit
@@ -974,6 +975,10 @@ class ClipboardEngine(
             if (arriving.put(id, step) != step) notices.incoming(id, percent, shown.failed)
         }
 
+        override fun note(line: String) {
+            Log.i(FILES_LOG, line)
+        }
+
         // Off the sync thread: moving a big file takes a while.
         override fun downloaded(id: String) {
             io.launch {
@@ -986,6 +991,7 @@ class ClipboardEngine(
 
     private companion object {
         // The name is only a string; the constant is hidden from apps.
+        const val FILES_LOG = "TetherFiles"
         const val READ_LOGS = "android.permission.READ_LOGS"
         const val SEEN = "seen"
         const val LOG_WORKED = "log_worked"

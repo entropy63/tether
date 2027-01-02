@@ -1445,9 +1445,10 @@ class ScreenshotTest(private val theme: String) {
                 Triple(Phase.Online, "Done", listOf(WidgetButton.ShutDown, WidgetButton.Restart)),
                 Triple(Phase.NoNetwork, null, listOf(WidgetButton.PhoneSound, WidgetButton.PlayPause)),
                 Triple(Phase.Online, "Can't reach PC", listOf(WidgetButton.Lights, WidgetButton.Mute)),
+                Triple(Phase.Online, null, listOf(WidgetButton.Black, WidgetButton.Sleep)),
             )
             scenes.forEach { (phase, note, buttons) ->
-                val model = WidgetModel(true, "My-PC", phase, SampleState.copy(tvMode = true), buttons, ThemeChoice.System, note)
+                val model = WidgetModel(true, "My-PC", phase, SampleState.copy(tvMode = true, black = true), buttons, ThemeChoice.System, note)
                 val row = android.widget.LinearLayout(activity)
                 listOf(SmallKind.One to 76, SmallKind.Two to 164).forEach { (kind, width) ->
                     val frame = FrameLayout(activity)
@@ -1457,7 +1458,7 @@ class ScreenshotTest(private val theme: String) {
                 rows.addView(row, android.widget.LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = px(10) })
             }
             activity.setContentView(
-                FrameLayout(activity).apply { addView(rows, FrameLayout.LayoutParams(px(266), px(556))) },
+                FrameLayout(activity).apply { addView(rows, FrameLayout.LayoutParams(px(266), px(664))) },
             )
         }
         compose.waitForIdle()
@@ -1516,6 +1517,18 @@ class ScreenshotTest(private val theme: String) {
 
     @Test
     fun widget_off() = widget("widget-off", Phase.Off, SampleState)
+
+    @Test
+    fun widget_black_screens() {
+        val buttons = listOf(WidgetButton.Wake, WidgetButton.Sleep, WidgetButton.ShutDown, WidgetButton.Black, WidgetButton.Mute)
+        widget("widget-black-off", Phase.Online, SampleState.copy(black = false), buttons)
+    }
+
+    @Test
+    fun widget_black_screens_on() {
+        val buttons = listOf(WidgetButton.Wake, WidgetButton.Sleep, WidgetButton.ShutDown, WidgetButton.Black, WidgetButton.Mute)
+        widget("widget-black-on", Phase.Online, SampleState.copy(black = true), buttons)
+    }
 
     @Test
     fun widget_other_buttons() = widget(

@@ -1,9 +1,11 @@
 package app.tether.phone.clip
 
 import java.io.File
+import java.util.Locale
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.thread
 
 /** The paired PC as sync needs it. [stamp] changes with every new pairing. */
@@ -43,12 +45,16 @@ interface SyncHost {
 
     /** A transfer finished: move its files where the person finds them. */
     fun downloaded(id: String)
+
+    /** How fast a finished transfer was: for the log, without names or addresses. */
+    fun note(line: String) {}
 }
 
 /**
  * Sync with the PC, as docs/sync-protocol.md describes: one thread does the sending,
  * receiving and transfers on one connection, and another only waits for news on a
- * second one. Nothing here polls: with nothing to do, both threads sleep.
+ * second one. Files go on connections of their own ([FilesLane]); only to an older PC do they
+ * go piece by piece on the first one. Nothing here polls: with nothing to do, all threads sleep.
  */
 class SyncLoop(
     private val store: ClipStore,
@@ -68,6 +74,9 @@ class SyncLoop(
         class Cancel(val id: String) : Event
         class Heard(val generation: Int, val news: News) : Event
         class Broken(val generation: Int, val code: String) : Event
+        class OnLane(val lane: FilesLane, val moved: List<Carried>) : Event
+        /** [code] `null`: the PC is too old for such a connection. */
+        class LaneEnded(val lane: FilesLane, val code: String?) : Event
     }
 
     private class Run(val events: LinkedBlockingQueue<Event>) {
@@ -75,6 +84,9 @@ class SyncLoop(
     }
 
     private var run: Run? = null
+
+    private val downTurn = ReentrantLock()
+    private val upTurn = ReentrantLock()
 
     // Kept between runs, so that a transfer asked for just before the start is not lost.
     private var events = LinkedBlockingQueue<Event>()
@@ -154,6 +166,19 @@ class SyncLoop(
         private val refusing = LinkedHashSet<String>()
         private val sent = HashMap<String, Long>()
 
+        /** The connections for files. */
+        private var down: FilesLane? = null
+        private var up: FilesLane? = null
+        /** This PC is too old for them. */
+        private var pieces = false
+        private var laneRetryAt = 0L
+        private val laneBackoff = Backoff()
+        /** One has broken since anything was carried or looked at anew. */
+        private var laneTried = false
+        private var record = ""
+        /** When each transfer that goes piece by piece began, and how far it is. */
+        private val paces = HashMap<String, Pace>()
+
         private val transferring get() = downloads.isNotEmpty() || uploads.isNotEmpty()
 
         fun work() {
@@ -188,15 +213,64 @@ class SyncLoop(
             when {
                 needSync -> sync()
                 refusing.isNotEmpty() -> refuseStep()
+                !transferring -> sleep(null)
+                !pieces -> lanes()
                 downloads.isNotEmpty() -> downloadStep()
-                uploads.isNotEmpty() -> uploadStep()
-                else -> sleep(null)
+                else -> uploadStep()
             }
         }
 
         private fun sleep(millis: Long?) {
             val event = if (millis == null) run.events.take() else run.events.poll(millis, TimeUnit.MILLISECONDS)
             event?.let(::take)
+        }
+
+        /** Everything that is to be carried is on its way; then there is nothing to do here. */
+        private fun lanes() {
+            val wait = laneRetryAt - clock()
+            if (wait > 0) return sleep(wait)
+            val pairing = host.pairing() ?: return sleep(null)
+            downloads.keys.forEach { id -> down = carry(down, false, id, pairing) }
+            uploads.forEach { id -> up = carry(up, true, id, pairing) }
+            sleep(null)
+        }
+
+        private fun carry(lane: FilesLane?, up: Boolean, id: String, pairing: Pairing): FilesLane {
+            if (lane != null && lane.add(id)) return lane
+            return FilesLane(store, up, incoming, pairing.identity, record, if (up) upTurn else downTurn, ears).apply { add(id) }
+        }
+
+        private val ears = object : LaneEars {
+            override fun moved(lane: FilesLane, moved: List<Carried>) = run.events.put(Event.OnLane(lane, moved))
+            override fun lost(lane: FilesLane, code: String) = run.events.put(Event.LaneEnded(lane, code))
+            override fun old(lane: FilesLane) = run.events.put(Event.LaneEnded(lane, null))
+        }
+
+        private fun carried(moved: List<Carried>, up: Boolean) {
+            // It works: the next time it breaks is worth a try at once.
+            laneBackoff.reset()
+            moved.forEach { one ->
+                one.note?.let(host::note)
+                if (up) {
+                    if (one.step.state != "going" && uploads.remove(one.id)) uploaded(one.id)
+                } else if (one.id in downloads) {
+                    downloads[one.id] = 0
+                    arrived(one.id, one.step)
+                }
+            }
+        }
+
+        private fun laneEnded(lane: FilesLane, code: String?) {
+            if (lane === down) down = null else up = null
+            when (code) {
+                null -> pieces = true
+                "not_paired", "protocol" -> failed(code)
+                else -> {
+                    laneRetryAt = clock() + if (laneTried) laneBackoff.next() else 0
+                    laneTried = true
+                    if (lane.up) uploads.clear() else lost(code)
+                }
+            }
         }
 
         /** Look at the conditions; `false` (and disconnected) when the PC is not to be reached. */
@@ -253,6 +327,8 @@ class SyncLoop(
                 }
                 is Event.Cancel -> {
                     downloads.remove(event.id)
+                    down?.remove(event.id)
+                    paces.remove(event.id)
                     if (offered.remove(event.id)) {
                         // The core tells the PC and drops what had arrived.
                         refusing.add(event.id)
@@ -264,6 +340,12 @@ class SyncLoop(
                     check = true
                 }
                 is Event.Heard -> if (event.generation == generation) heard(event.news)
+                // What one says that is given up already counts for nothing.
+                is Event.OnLane -> when (event.lane) {
+                    down -> carried(event.moved, false)
+                    up -> carried(event.moved, true)
+                }
+                is Event.LaneEnded -> if (event.lane === down || event.lane === up) laneEnded(event.lane, event.code)
                 is Event.Broken -> if (event.generation == generation) {
                     if (event.code == "off") show(SyncStatus.OffOnPc) else failed(event.code)
                 }
@@ -275,6 +357,9 @@ class SyncLoop(
             check = true
             retryAt = 0
             backoff.reset()
+            laneRetryAt = 0
+            laneBackoff.reset()
+            laneTried = false
         }
 
         private fun heard(news: News) {
@@ -313,6 +398,8 @@ class SyncLoop(
             }
             listen = first.value.handle
             work = second.value.handle
+            record = second.value.record
+            pieces = false
             host.connected(pairing, second.value.record)
             needSync = true
             proven = false
@@ -331,8 +418,14 @@ class SyncLoop(
             retryAt = if (atOnce) 0 else clock() + backoff.next() * if (host.metered()) METERED_SLOWDOWN else 1
             // The PC asks again for what it still wants.
             uploads.clear()
-            // A file the PC sent goes on from where it stopped, however often the
-            // connection drops.
+            lost(code)
+        }
+
+        /**
+         * A connection that carried the downloads is gone. A file the PC sent goes on from where
+         * it stopped, however often that happens.
+         */
+        private fun lost(code: String) {
             downloads.keys.filterNot { it in offered && code == "unreachable" }.forEach { id ->
                 val lost = downloads.getValue(id) + 1
                 if (lost >= TRANSFER_TRIES || code != "unreachable") fail(id) else downloads[id] = lost
@@ -341,6 +434,9 @@ class SyncLoop(
 
         private fun disconnect() {
             generation++
+            listOfNotNull(down, up).forEach(FilesLane::close)
+            down = null
+            up = null
             permit.release()
             waiter?.interrupt()
             waiter = null
@@ -392,22 +488,9 @@ class SyncLoop(
             val into = File(incoming, id).apply { mkdirs() }
             if (into.usableSpace < CaptureLimits.SPARE_BYTES) return fail(id)
             when (val answer = store.download(handle, id, into)) {
-                is Reply.Ok -> when (answer.value.state) {
-                    "going" -> progress(id, Transfer(answer.value.done, answer.value.total))
-                    "done" -> {
-                        downloads.remove(id)
-                        offered.remove(id)
-                        host.downloaded(id)
-                        host.changed()
-                        check = true
-                    }
-                    // Stopped at the PC.
-                    "cancelled" -> {
-                        downloads.remove(id)
-                        if (offered.remove(id)) host.receiving(id, null) else host.transfer(id, null)
-                        check = true
-                    }
-                    else -> fail(id)
+                is Reply.Ok -> {
+                    pace(id, answer.value, "from the PC")
+                    arrived(id, answer.value)
                 }
                 is Reply.Failed -> when (answer.code) {
                     "unreachable", "not_paired", "protocol" -> failed(answer.code)
@@ -416,21 +499,56 @@ class SyncLoop(
             }
         }
 
+        private fun arrived(id: String, step: Step) {
+            when (step.state) {
+                "going" -> progress(id, Transfer(step.done, step.total))
+                "done" -> {
+                    downloads.remove(id)
+                    offered.remove(id)
+                    host.downloaded(id)
+                    host.changed()
+                    check = true
+                }
+                // Stopped at the PC.
+                "cancelled" -> {
+                    downloads.remove(id)
+                    if (offered.remove(id)) host.receiving(id, null) else host.transfer(id, null)
+                    check = true
+                }
+                else -> fail(id)
+            }
+        }
+
+        /** One line for the log about a transfer that went piece by piece. */
+        private fun pace(id: String, step: Step, way: String) {
+            if (step.state == "going") {
+                paces.getOrPut(id) { Pace(clock(), step.done) }.done = step.done
+            } else {
+                paces.remove(id)?.takeIf { step.state == "done" }?.let { host.note(it.line(way, clock())) }
+            }
+        }
+
+        private fun uploaded(id: String) {
+            sent[id] = clock()
+            check = true
+        }
+
         private fun uploadStep() {
             val handle = work ?: return
             val id = uploads.first()
             when (val answer = store.upload(handle, id)) {
-                is Reply.Ok -> if (answer.value.state != "going") {
-                    uploads.remove(id)
-                    sent[id] = clock()
-                    check = true
+                is Reply.Ok -> {
+                    pace(id, answer.value, "to the PC")
+                    if (answer.value.state != "going") {
+                        uploads.remove(id)
+                        uploaded(id)
+                    }
                 }
                 is Reply.Failed -> when (answer.code) {
                     "unreachable", "not_paired", "protocol" -> failed(answer.code)
                     else -> {
                         uploads.remove(id)
-                        sent[id] = clock()
-                        check = true
+                        uploaded(id)
                     }
                 }
             }
@@ -488,8 +606,9 @@ class SyncLoop(
                         next.acquire()
                     } else if (answer.value.wanted.isNotEmpty() || answer.value.offered.isNotEmpty()) {
                         run.events.put(Event.Heard(mine, answer.value))
-                        // The PC answers at once while it still wants something.
-                        Thread.sleep(PAUSE_MS)
+                        // The PC answers at once while it still wants something; what it sends
+                        // it says once, and more of that may follow right away.
+                        if (answer.value.wanted.isNotEmpty()) Thread.sleep(PAUSE_MS)
                     }
                     is Reply.Failed -> {
                         run.events.put(Event.Broken(mine, answer.code))
@@ -499,6 +618,17 @@ class SyncLoop(
                     }
                 }
             }
+        }
+    }
+
+    /** A transfer that goes piece by piece: when it began, and the bytes it had then and has now. */
+    private class Pace(private val began: Long, private val from: Long, var done: Long = from) {
+        fun line(way: String, now: Long): String {
+            val seconds = (now - began).coerceAtLeast(1) / 1000.0
+            val mb = (done - from) / 1e6
+            return String.format(
+                Locale.ROOT, "files: %s, %.1f MB in %.2f s, %.1f MB/s, piece by piece", way, mb, seconds, mb / seconds,
+            )
         }
     }
 

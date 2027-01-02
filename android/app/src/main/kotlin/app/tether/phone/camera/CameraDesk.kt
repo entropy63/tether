@@ -26,6 +26,8 @@ sealed interface Do {
     data class Show(val notice: Notice, val heat: Heat = Heat.Fine, val video: Video? = null) : Do
     /** One [CameraDesk.tick] after so long, in place of an earlier one; `null`: none. */
     data class Wake(val millis: Long?) : Do
+    /** This lens does not do 60: keep that, and tell the PC. */
+    data class CannotHold(val lens: String) : Do
     /** The PC is to offer this call once more, when it can be reached. */
     data class Forget(val call: Long) : Do
     data class Note(val what: String, val error: String = "") : Do
@@ -70,6 +72,8 @@ class CameraDesk(
     private var view = CameraView()
     private var video: Video? = null
     private var eye = false
+    /** Lenses that did not come up to 60 in this call. */
+    private val slow = HashSet<String>()
     /** Since when there are pictures; `null`: the lens that was last opened has given none yet. */
     private var pictureAt: Long? = null
     private var askedAt = 0L
@@ -131,6 +135,7 @@ class CameraDesk(
         dials = 0
         wasCut = false
         this.heat = heat
+        if (!again) slow.clear()
         if (!again || new.lens != asked) {
             asked = new.lens
             lens = null
@@ -181,8 +186,13 @@ class CameraDesk(
 
     private fun wanted(lens: Lens): Video {
         val info = info
-        val size = if (info != null) VideoSize(info.width, info.height) else VideoSize(call!!.width, call!!.height)
-        return videoFor(lens, size, info?.bitrate ?: Int.MAX_VALUE, heat)
+        val most = if (lens.id in slow) RATE else Int.MAX_VALUE
+        if (info != null) {
+            val fps = minOf(info.fps, most)
+            return videoFor(lens, VideoSize(info.width, info.height), fps, info.steady, info.bitrate, heat)
+        }
+        val call = call!!
+        return videoFor(lens, VideoSize(call.width, call.height), minOf(call.fps, most), call.steady, Int.MAX_VALUE, heat)
     }
 
     private fun wants(new: CameraInfo) {
@@ -256,8 +266,28 @@ class CameraDesk(
 
     fun free(now: Long): List<Do> = if (at == At.Busy) open(now) else emptyList()
 
-    /** Once more, with the main lens; then the person is asked. */
+    /** At 60 a second clearly fewer came. */
+    fun tooSlow(now: Long): List<Do> = ifBusy { slower("too slow", "", learn = true, now) ?: emptyList() }
+
+    /**
+     * From 60 to 30 in the same call. `null`: 60 is not what it makes. A hot phone slows down by itself, so nothing
+     * is learnt then.
+     */
+    private fun slower(what: String, error: String, learn: Boolean, now: Long): List<Do>? {
+        val lens = lens?.takeIf { (video?.fps ?: 0) > RATE } ?: return null
+        slow.add(lens.id)
+        val kept = if (learn && heat == Heat.Fine) listOf(Do.CannotHold(lens.id)) else emptyList()
+        return listOf(Do.Note(what, error)) + change(now) + kept + notice() + wake(now)
+    }
+
+    /**
+     * Once more, with the main lens; then the person is asked. What fails before the first picture at 60 is tried
+     * at 30 before that.
+     */
     fun failed(error: String, now: Long): List<Do> = ifBusy {
+        if (eye && pictureAt == null) {
+            slower("failed", error, learn = error == SESSION_REFUSED, now)?.let { return@ifBusy it }
+        }
         if (pictureAt?.let { now - it >= STEADY_MS } == true) tries = 0
         if (tries++ == 0) {
             lens = lens?.let { lenses().instead(it) }

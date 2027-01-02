@@ -31,6 +31,9 @@ data class VideoSize(val width: Int, val height: Int) {
     }
 }
 
+/** Pictures a second at which a lens can be held, and the height of the largest picture for it. */
+data class Rate(val fps: Int, val most: Int)
+
 /** One lens that Android lets this app open. */
 data class Lens(
     /** Means something only to this device. */
@@ -54,7 +57,11 @@ data class Lens(
     val least: Int = ZOOM_UNIT,
     /** Zoomed in, the camera itself can also send a part that is not in the middle. */
     val moves: Boolean = false,
+    /** What the person can choose besides "Auto", slowest first. */
+    val rates: List<Rate> = emptyList(),
 ) {
+    fun holds(fps: Int, size: VideoSize) = rates.any { it.fps == fps && size.height <= it.most }
+
     /** What it can do of [view]: the PC may have meant the lens in whose place this one is. */
     fun within(view: CameraView) =
         CameraView(view.zoom.coerceIn(least, most), if (movable) view.x else 0, if (movable) view.y else 0)
@@ -80,6 +87,10 @@ data class Lenses(val all: List<Lens>) {
     /** In place of [lens], when that does not open. */
     fun instead(lens: Lens): Lens = main(lens.front) ?: lens
 
+    /** Without more than 30 a second from those with these names. */
+    fun without(slow: Set<String>) =
+        Lenses(all.map { lens -> if (lens.id in slow) lens.copy(rates = lens.rates.filter { it.fps <= RATE }) else lens })
+
     /** As the PC is told of them: "Lens and size" in docs/camera.md. */
     fun toJson(): String = buildJsonArray {
         for (lens in all) addJsonObject {
@@ -91,6 +102,12 @@ data class Lenses(val all: List<Lens>) {
             put("most", lens.most)
             if (lens.movable) put("moves", true)
             putJsonArray("sizes") { lens.sizes.forEach { add(it.height) } }
+            if (lens.rates.isNotEmpty()) putJsonArray("rates") {
+                for (rate in lens.rates) addJsonObject {
+                    put("fps", rate.fps)
+                    put("most", rate.most)
+                }
+            }
         }
     }.toString()
 }
@@ -117,6 +134,10 @@ data class CameraFacts(
     val cropsBehind: Boolean = false,
     /** The cameras behind this one, when it is several in one. */
     val behind: List<CameraFacts> = emptyList(),
+    /** Pictures a second that it gives in any light. */
+    val holds: List<Int> = emptyList(),
+    /** Sizes that it gives at least 60 times a second in Android's high-speed sessions. */
+    val fast: List<VideoSize> = emptyList(),
 ) {
     enum class Facing { Front, Back, Outside }
 
@@ -126,20 +147,36 @@ data class CameraFacts(
 
 /**
  * The lenses to choose from. [listed] are the cameras in Android's order, in which the main one of a
- * side comes first. [encodes]: the video encoder can do that size at 30 pictures a second.
+ * side comes first. [encodes]: the video encoder can do that size at so many pictures a second.
  */
-fun lensesOf(listed: List<CameraFacts>, encodes: (VideoSize) -> Boolean): Lenses {
+fun lensesOf(listed: List<CameraFacts>, encodes: (VideoSize, Int) -> Boolean): Lenses {
     fun sizes(camera: CameraFacts) = camera.sizes
         .filter { (size, rate) ->
             rate >= RATE - 0.5 && size.width * 9 == size.height * 16 && size.height % 18 == 0 && size.height in 360..4320 &&
-                (size in VideoSize.STEPS || size.pixels > VideoSize.STEPS.last().pixels) && encodes(size)
+                (size in VideoSize.STEPS || size.pixels > VideoSize.STEPS.last().pixels) && encodes(size, RATE)
         }
         .map { it.first }.distinct().sortedBy { it.pixels }.take(MOST_SIZES)
+
+    /**
+     * Of a camera that is opened as, or behind, [whole]: that is the one that is asked for the rate. Some phones do
+     * 60 in an ordinary session and do not say so. That a camera has high-speed sessions shows that its sensor is
+     * fast enough; whether it does it, [RateCheck] sees.
+     */
+    fun rates(camera: CameraFacts, whole: CameraFacts, sizes: List<VideoSize>) = RATES.mapNotNull { fps ->
+        val listed = fps in camera.holds && fps in whole.holds
+        // All sizes are for 30 already, and so for fewer.
+        val most = if (fps <= RATE) sizes.last().takeIf { listed } else sizes.lastOrNull { size ->
+            val can = size in camera.fast || listed && camera.sizes.any { (one, rate) -> one == size && rate >= fps - 0.5 }
+            can && size.height <= FAST_LINES && encodes(size, fps)
+        }
+        most?.let { Rate(fps, it.height) }
+    }
 
     val mains = HashMap<CameraFacts.Facing, CameraFacts>()
     val found = mutableListOf<Lens>()
 
-    fun add(camera: CameraFacts, open: String, behind: String?) {
+    fun add(camera: CameraFacts, whole: CameraFacts, behind: String?) {
+        val open = whole.id
         val sizes = sizes(camera).ifEmpty { return }
         if (!camera.ordinary) return
         val id = if (behind == null) open else "$open.$behind"
@@ -168,6 +205,7 @@ fun lensesOf(listed: List<CameraFacts>, encodes: (VideoSize) -> Boolean): Lenses
             wholes = if (most(camera) > ZOOM_UNIT) wholesOf(camera) else emptyList(),
             most = most(camera),
             moves = camera.offCentre && most(camera) > ZOOM_UNIT,
+            rates = rates(camera, whole, sizes),
         )
     }
 
@@ -189,8 +227,8 @@ fun lensesOf(listed: List<CameraFacts>, encodes: (VideoSize) -> Boolean): Lenses
         )
     }
     // Whole cameras first: they open more surely than one behind another.
-    listed.forEach { add(it, it.id, null) }
-    listed.forEach { whole -> whole.behind.forEach { add(it.copy(facing = whole.facing, mostCrop = if (it.cropsBehind) it.mostCrop else 1f), whole.id, it.id) } }
+    listed.forEach { add(it, it, null) }
+    listed.forEach { whole -> whole.behind.forEach { add(it.copy(facing = whole.facing, mostCrop = if (it.cropsBehind) it.mostCrop else 1f), whole, it.id) } }
     listed.forEach(::addAuto)
     // Back before front, each from the widest to the longest.
     return Lenses(found.sortedWith(compareBy({ it.front }, { it.kind == LensKind.Auto }, { it.zoom })).let(::few))
@@ -248,6 +286,10 @@ private fun zoom(reach: Float, main: Float): Float {
 
 /** What the PC and [CameraView] call a zoom of 1. */
 internal const val ZOOM_UNIT = 100
-private const val RATE = 30
+/** What every lens can do, and every PC takes. */
+internal const val RATE = 30
+private val RATES = listOf(15, 24, 30, 60)
+/** The most at more than [RATE]. */
+private const val FAST_LINES = 1080
 private const val MOST_LENSES = 8
 private const val MOST_SIZES = 12
