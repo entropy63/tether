@@ -35,7 +35,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -51,6 +50,7 @@ import app.tether.phone.ui.Button
 import app.tether.phone.ui.Label
 import app.tether.phone.ui.StopWords
 import app.tether.phone.ui.TextUpTo
+import app.tether.phone.ui.ThisDevice
 import app.tether.phone.ui.Tile
 import app.tether.phone.ui.TileTitle
 import app.tether.phone.ui.theme.LocalColors
@@ -216,7 +216,7 @@ private fun openAppInfo(context: Context) {
 
 @Composable
 internal fun CameraTile(ui: CameraUi, actions: CameraActions) {
-    val device = stringResource(R.string.this_device)
+    val device = ThisDevice.word
     Tile(Modifier.fillMaxWidth(), padding = PaddingValues(0.dp)) {
         Box(Modifier.padding(start = 16.dp, top = 14.dp)) { TileTitle("PC camera") }
         SwitchRow(

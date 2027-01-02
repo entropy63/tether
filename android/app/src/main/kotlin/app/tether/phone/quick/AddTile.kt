@@ -6,17 +6,21 @@ import android.content.Context
 import android.graphics.drawable.Icon
 import android.os.Build
 import app.tether.phone.R
+import app.tether.phone.ui.ThisDevice
 
 enum class QuickTile(val label: Int, val icon: Int, val service: Class<*>) {
     Audio(R.string.quick_audio_tile, R.drawable.ic_headphones, AudioTileService::class.java),
-    Sync(R.string.quick_sync_tile, R.drawable.ic_clipboard, SyncTileService::class.java),
+    Sync(R.string.quick_sync_tile, R.drawable.ic_clipboard, SyncTileService::class.java);
+
+    /** As [label], which Android reads itself and which goes by the window when the app does. */
+    fun name(context: Context): String = if (this == Audio) "${ThisDevice.title} audio" else context.getString(label)
 }
 
 /** Android's own "add this tile?" box; [said] gets one line about how it went. */
 fun addTile(context: Context, tile: QuickTile, said: (String) -> Unit) {
     val byHand = "Swipe down twice, tap the pencil, and drag the tile in."
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return said(byHand)
-    val name = context.getString(tile.label)
+    val name = tile.name(context)
     runCatching {
         context.getSystemService(StatusBarManager::class.java).requestAddTileService(
             ComponentName(context, tile.service),

@@ -35,6 +35,7 @@ import app.tether.phone.ui.Button
 import app.tether.phone.ui.ButtonKind
 import app.tether.phone.ui.Glyph
 import app.tether.phone.ui.Label
+import app.tether.phone.ui.ThisDevice
 import app.tether.phone.ui.theme.LocalColors
 import app.tether.phone.ui.theme.inter
 
@@ -84,7 +85,7 @@ fun RingScreen(pcName: String, stop: () -> Unit, modifier: Modifier = Modifier) 
                     Spacer(Modifier.height(minOf(48.dp, (room - art) / 4)))
                 }
                 // A PC's name never pushes the Stop button off the screen.
-                Label("$pcName is looking\nfor this phone", inter(26f, 750), align = TextAlign.Center, lines = 4)
+                Label("$pcName is looking\nfor this ${ThisDevice.word}", inter(26f, 750), align = TextAlign.Center, lines = 4)
                 Label(
                     "Ringing at full volume", inter(15f, 450), Modifier.padding(top = 10.dp), colors.muted,
                     TextAlign.Center,

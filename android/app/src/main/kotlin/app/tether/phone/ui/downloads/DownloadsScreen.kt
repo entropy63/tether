@@ -77,6 +77,7 @@ import app.tether.phone.ui.Dot
 import app.tether.phone.ui.Glyph
 import app.tether.phone.ui.Label
 import app.tether.phone.ui.LocalBottomCover
+import app.tether.phone.ui.LocalPcInBar
 import app.tether.phone.ui.PAGE_TITLE
 import app.tether.phone.ui.PageHeader
 import app.tether.phone.ui.Sheet
@@ -304,7 +305,7 @@ private fun Header(pcName: String, online: Boolean, back: () -> Unit) {
                 Alignment.Center,
             ) { Glyph(R.drawable.ic_back, 24.dp, description = "Back") }
             Label("Downloads", PAGE_TITLE, Modifier.semantics { heading() }, lines = 1)
-            BoxWithConstraints(Modifier.weight(1f), Alignment.CenterEnd) {
+            if (!LocalPcInBar.current) BoxWithConstraints(Modifier.weight(1f), Alignment.CenterEnd) {
                 val named = maxWidth >= 76.dp
                 Row(
                     Modifier.headerChip(colors.card)

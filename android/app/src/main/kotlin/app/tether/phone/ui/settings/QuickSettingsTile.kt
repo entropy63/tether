@@ -7,8 +7,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import app.tether.phone.quick.QuickTile
 import app.tether.phone.ui.Button
@@ -30,7 +30,7 @@ fun QuickSettingsTile(said: String?, add: (QuickTile) -> Unit) {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Label(stringResource(tile.label), inter(14f, 550), Modifier.weight(1f))
+                Label(tile.name(LocalContext.current), inter(14f, 550), Modifier.weight(1f))
                 Button({ add(tile) }, Modifier.testTag("add ${tile.name}")) { Label("Add", inter(13f, 700)) }
             }
         }

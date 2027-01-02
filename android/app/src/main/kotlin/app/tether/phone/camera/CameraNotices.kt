@@ -10,11 +10,11 @@ import android.content.Intent
 import android.graphics.drawable.Icon
 import app.tether.phone.MainActivity
 import app.tether.phone.R
+import app.tether.phone.ui.ThisDevice
 
 /** What the notices say of the camera. They name no PC and no app, and are seen on the lock screen too. */
 class CameraNotices(private val context: Context) {
     private val manager = context.getSystemService(NotificationManager::class.java)
-    private val device get() = context.getString(R.string.this_device)
 
     /** [service]: the service runs, and its own notice is there to be changed. */
     fun show(state: CameraState, service: Boolean) {
@@ -40,8 +40,8 @@ class CameraNotices(private val context: Context) {
             Notice.Reconnecting -> context.getString(R.string.camera_reconnecting)
             Notice.Stopped -> context.getString(R.string.camera_stopped_text)
             Notice.Busy -> context.getString(R.string.camera_busy_text)
-            Notice.Hot -> context.getString(R.string.camera_too_hot_text, device)
-            Notice.None, Notice.Ready, Notice.Tap, Notice.Again -> context.getString(R.string.camera_ready_text, device)
+            Notice.Hot -> context.getString(R.string.camera_too_hot_text, ThisDevice.word)
+            Notice.None, Notice.Ready, Notice.Tap, Notice.Again -> context.getString(R.string.camera_ready_text, ThisDevice.word)
         }
         val open = PendingIntent.getActivity(
             context, 0,

@@ -45,7 +45,6 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -70,6 +69,8 @@ import app.tether.phone.ui.ButtonKind
 import app.tether.phone.ui.Choice
 import app.tether.phone.ui.ConfirmSheet
 import app.tether.phone.ui.HEADER_TOP
+import app.tether.phone.ui.LocalPcInBar
+import app.tether.phone.ui.LocalRoom
 import app.tether.phone.ui.PAGE_TITLE
 import app.tether.phone.ui.Sheet
 import app.tether.phone.ui.StoppedLine
@@ -80,6 +81,7 @@ import app.tether.phone.ui.Label
 import app.tether.phone.ui.LocalBottomCover
 import app.tether.phone.ui.SwitchKnob
 import app.tether.phone.ui.TextUpTo
+import app.tether.phone.ui.ThisDevice
 import app.tether.phone.ui.Tile
 import app.tether.phone.ui.TileTitle
 import app.tether.phone.ui.dashedBorder
@@ -127,13 +129,9 @@ internal class BoxActions(
 /** What the timer needs to say how it goes. */
 internal class HomeClock(val now: () -> Long, val wall: () -> Long)
 
-/** A page at least this wide has two columns of boxes. */
-private val TWO_COLUMNS = 640.dp
-
 /** By the window and not by the device: a phone on its side can be wide enough too. */
 @Composable
-internal fun homeColumns(): Int =
-    if (with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() } >= TWO_COLUMNS) 2 else 1
+internal fun homeColumns(): Int = if (LocalRoom.current.two) 2 else 1
 
 @Composable
 internal fun homeSight(ui: HomeUi): Sight = Sight(ui.boxes, large = LocalDensity.current.fontScale > 1.3f)
@@ -181,6 +179,7 @@ fun HomeScreen(
     }
 
     val cover = LocalBottomCover.current
+    val inBar = LocalPcInBar.current
     Box(modifier.fillMaxSize()) {
         Column(
             Modifier
@@ -189,7 +188,8 @@ fun HomeScreen(
                 .padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 20.dp + cover),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Header(ui)
+            // At the side the bar has the name and the state in short: here is only what that leaves out.
+            if (!inBar) Header(ui) else if (ui.status != ui.shortStatus) Status(ui, Modifier.padding(horizontal = 4.dp))
             // Never both: stopped, nothing of Tether runs here that could be told of.
             if (stopped) StoppedLine(actions.turnOn, Modifier.padding(horizontal = 4.dp)) else top()
             if (ui.offerPairAgain) {
@@ -233,7 +233,7 @@ fun HomeScreen(
 
         val headerGone = with(LocalDensity.current) { 50.dp.roundToPx() }
         val compact by remember { derivedStateOf { scroll.value > headerGone } }
-        if (compact) SmallHeader(ui)
+        if (compact && !inBar) SmallHeader(ui)
 
         BottomFade()
         if (notice != null) {
@@ -388,7 +388,7 @@ internal fun HomeBoxView(
                 PhoneSound(sound, ui.enabled, phoneName, dim, ::pause)
             } else {
                 HalfSwitch(
-                    "Pause phone sound", R.drawable.ic_phone, 24.dp, sound, ui.enabled, highlight = false, dim,
+                    "Pause ${ThisDevice.word} sound", R.drawable.ic_phone, 24.dp, sound, ui.enabled, highlight = false, dim,
                     short = "Pause sound", onChange = ::pause,
                 )
             }
@@ -410,7 +410,7 @@ internal fun HomeBoxView(
 }
 
 @Composable
-private fun statusColor(dot: StatusDot): Color = when (dot) {
+internal fun statusColor(dot: StatusDot): Color = when (dot) {
     StatusDot.Ok -> LocalColors.current.ok
     StatusDot.Warn -> LocalColors.current.warn
     StatusDot.Off -> LocalColors.current.muted
@@ -418,13 +418,17 @@ private fun statusColor(dot: StatusDot): Color = when (dot) {
 
 @Composable
 private fun Header(ui: HomeUi) {
-    val colors = LocalColors.current
     Column(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = HEADER_TOP, bottom = 2.dp)) {
         Label(ui.pcName, PAGE_TITLE, lines = 1)
-        Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-            Dot(statusColor(ui.dot))
-            Label(ui.status, inter(13f, 450), Modifier.padding(start = 6.dp).testTag("status"), colors.muted)
-        }
+        Status(ui, Modifier.padding(top = 2.dp))
+    }
+}
+
+@Composable
+private fun Status(ui: HomeUi, modifier: Modifier) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        Dot(statusColor(ui.dot))
+        Label(ui.status, inter(13f, 450), Modifier.padding(start = 6.dp).testTag("status"), LocalColors.current.muted)
     }
 }
 
@@ -758,7 +762,7 @@ private fun PhoneSound(
             end = { SwitchKnob(switch.on == true) },
         ) {
             Column {
-                Label("Pause phone sound", inter(14f, 650))
+                Label("Pause ${ThisDevice.word} sound", inter(14f, 650))
                 val how = when (switch.on) {
                     true -> "Paused on the PC"
                     false -> "Playing through the PC"

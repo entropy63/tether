@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
@@ -65,6 +66,8 @@ import app.tether.phone.ui.home.micUi
 import app.tether.phone.ui.downloads.DownloadsTab
 import app.tether.phone.ui.home.rememberDownloadsCard
 import app.tether.phone.ui.home.rememberPcSong
+import app.tether.phone.ui.home.shortStatus
+import app.tether.phone.ui.home.statusDot
 import app.tether.phone.ui.keys.KeysTab
 import app.tether.phone.ui.pad.GamepadPage
 import app.tether.phone.ui.settings.HelperSaid
@@ -102,7 +105,11 @@ fun phoneName(context: Context): String =
 private enum class Screen { Home, Apps, Pad, Downloads, Clipboard, Keys, Stats, Settings, PairAgain, AddDevice }
 
 @Composable
-fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCheck = rememberPhoneCheck()) {
+fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCheck = rememberPhoneCheck()) =
+    CompositionLocalProvider(LocalRoom provides rememberRoom()) { Root(app, clipboard, check) }
+
+@Composable
+private fun Root(app: TetherApp, clipboard: Clipboard, check: PhoneCheck) {
     val pc by app.pcs.current.collectAsStateWithLifecycle()
     val localNetwork = rememberLocalNetwork(onChange = { app.pcs.current.value?.repository?.refresh() })
     val camera = rememberCamera()
@@ -253,9 +260,11 @@ private fun PcRoot(
             }
         }
     }
-    val bare = typing || arranging && onKeys || editing && onHome
+    val room = LocalRoom.current
+    // At the side the bar takes no height. On a phone lying down the keyboard leaves it too little.
+    val bare = if (room.rail) typing && room.low else typing || arranging && onKeys || editing && onHome
     // The pages under the bar run to the bottom edge; everything else stays clear of it.
-    val underBar = !unpaired && screen != Screen.PairAgain && screen != Screen.AddDevice && !bare
+    val underBar = !room.rail && !unpaired && screen != Screen.PairAgain && screen != Screen.AddDevice && !bare
     val sides = if (underBar) WindowInsetsSides.Horizontal + WindowInsetsSides.Top
     else WindowInsetsSides.Horizontal + WindowInsetsSides.Vertical
     Box(
@@ -273,22 +282,25 @@ private fun PcRoot(
                 next = app.settings::setSetupSeen,
                 notifications = notifications.state,
                 allowNotifications = notifications.allow,
+                modifier = Modifier.oneColumn(),
             )
 
-            pc == null || unpaired || screen == Screen.PairAgain -> PairingFlow(
-                controller = app.pairing,
-                currentPc = if (unpaired) null else link.pcName,
-                localNetwork = localNetwork.state,
-                camera = camera.state,
-                allowLocalNetwork = localNetwork.allow,
-                allowCamera = camera.allow,
-                back = if (unpaired) null else ({ screen = Screen.Home }),
-                preview = {
-                    Scanner { code ->
-                        if (localNetwork.state == Permission.Allowed) app.pairing.scanned(code)
-                    }
-                },
-            )
+            pc == null || unpaired || screen == Screen.PairAgain -> Box(Modifier.oneColumn()) {
+                PairingFlow(
+                    controller = app.pairing,
+                    currentPc = if (unpaired) null else link.pcName,
+                    localNetwork = localNetwork.state,
+                    camera = camera.state,
+                    allowLocalNetwork = localNetwork.allow,
+                    allowCamera = camera.allow,
+                    back = if (unpaired) null else ({ screen = Screen.Home }),
+                    preview = {
+                        Scanner { code ->
+                            if (localNetwork.state == Permission.Allowed) app.pairing.scanned(code)
+                        }
+                    },
+                )
+            }
 
             screen == Screen.AddDevice -> {
                 fun close() {
@@ -366,6 +378,9 @@ private fun PcRoot(
                         Screen.PairAgain, Screen.AddDevice -> null
                     },
                     onSelect = {
+                        // At the side the bar stays meanwhile: the tab one is on leads back to its page.
+                        editing = false
+                        arranging = false
                         screen = when (it) {
                             Tab.Home -> Screen.Home
                             Tab.Clipboard -> Screen.Clipboard
@@ -376,6 +391,8 @@ private fun PcRoot(
                     },
                     // The keyboard needs the room, and so does arranging.
                     bar = !bare,
+                    // With one PC there is none to choose, and no page yet that shows several.
+                    pc = BarPc(link.pcName.ifBlank { "Your PC" }, shortStatus(link), statusDot(link)),
                 ) {
                     // The one for the width the page has now.
                     val home = prefs.home.of(homeColumns())
@@ -486,6 +503,7 @@ private fun PcRoot(
                                     }
                                 },
                             ),
+                            Modifier.oneColumn(),
                         )
 
                         Screen.Clipboard -> ClipboardTab(
@@ -495,6 +513,7 @@ private fun PcRoot(
                             turnSyncOn = { if (prefs.stopped) setStopped(false) else setSync(true) },
                             stopped = prefs.stopped,
                             setup = setup,
+                            modifier = Modifier.oneColumn(),
                         )
 
                         Screen.Keys -> KeysTab(

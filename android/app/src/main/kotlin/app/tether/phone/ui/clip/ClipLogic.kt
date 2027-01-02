@@ -6,6 +6,7 @@ import app.tether.phone.clip.ClipKind
 import app.tether.phone.clip.ClipTab
 import app.tether.phone.clip.SyncStatus
 import app.tether.phone.clip.transferred
+import app.tether.phone.ui.ThisDevice
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -91,7 +92,7 @@ fun rowText(
     val source = when {
         item.away -> "On PC"
         item.from != null -> item.from
-        item.fromPhone -> "Phone"
+        item.fromPhone -> ThisDevice.title
         else -> "PC"
     }
     val size = buildList {

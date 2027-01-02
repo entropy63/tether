@@ -39,6 +39,7 @@ import app.tether.phone.ui.Choice
 import app.tether.phone.ui.Glyph
 import app.tether.phone.ui.Label
 import app.tether.phone.ui.TextUpTo
+import app.tether.phone.ui.ThisDevice
 import app.tether.phone.ui.theme.LocalColors
 import app.tether.phone.ui.theme.inter
 
@@ -98,7 +99,7 @@ internal fun PcResolution(ui: PcSizeUi, choose: (PcSize?) -> Unit, ask: () -> Un
     var opened by remember { mutableStateOf(false) }
     val open = opened && !quiet
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Fold(if (ui.matched) "Match phone sets it" else ui.now?.words ?: "As in Windows", open, !quiet) { opened = !open }
+        Fold(if (ui.matched) "Match ${ThisDevice.word} sets it" else ui.now?.words ?: "As in Windows", open, !quiet) { opened = !open }
         if (open) Sizes(ui, choose, ask)
         val why = ui.why?.takeIf { !quiet }
         if (why != null) {

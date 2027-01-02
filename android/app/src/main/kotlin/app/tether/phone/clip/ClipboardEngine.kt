@@ -1,6 +1,7 @@
 package app.tether.phone.clip
 
 import app.tether.phone.Pc
+import app.tether.phone.ui.ThisDevice
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.drop
@@ -98,7 +99,7 @@ class ClipboardEngine(
     private val folder = File(app.noBackupFilesDir, "clip")
     private val store = ClipStore(
         folder, box, native ?: RealClipNative,
-        tablet = app.resources.configuration.smallestScreenWidthDp >= 600,
+        tablet = ThisDevice.tablet,
     ) { app.settings.prefs.value.sync }
     private val files = CopiedFiles(File(folder, "files"))
     /** Where transfers arrive before they move to the chosen folder. */

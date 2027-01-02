@@ -15,6 +15,7 @@ import app.tether.phone.R
 import app.tether.phone.TetherApp
 import app.tether.phone.ofPc
 import app.tether.phone.quick.SwitchReceiver
+import app.tether.phone.ui.ThisDevice
 
 /** The quiet notifications. They never carry anything that was copied. */
 class Notices(private val context: Context) {
@@ -65,6 +66,7 @@ class Notices(private val context: Context) {
                 locked -> R.string.quick_unlock_to_hide
                 else -> R.string.quick_swipe_to_hide
             },
+            ThisDevice.word,
         )
         val sound = audioOn?.takeIf { connected(status) }
         return builder()

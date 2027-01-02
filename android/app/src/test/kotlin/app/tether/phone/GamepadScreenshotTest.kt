@@ -224,4 +224,26 @@ class GamepadScreenshotTest(private val theme: String) {
         settings()
         take("740-settings")
     }
+
+    /** A tablet turns only when it is turned: the page is used upright too. */
+    @Test
+    @Config(qualifiers = "w824dp-h1318dp-port-xhdpi")
+    fun an_upright_tablet() {
+        show()
+        compose.mainClock.advanceTimeBy(1_000)
+        take("tablet-upright")
+        for (button in listOf("Leave", "Gamepad settings")) {
+            val at = compose.onNodeWithContentDescription(button).fetchSemanticsNode().boundsInRoot
+            assertTrue("$button $at", at.width >= 96f && at.bottom <= 1318 * 2)
+        }
+        settings()
+        take("tablet-upright-settings")
+    }
+
+    @Test
+    @Config(qualifiers = "w1318dp-h824dp-land-xhdpi")
+    fun a_tablet_lying_down() {
+        show()
+        take("tablet-lying")
+    }
 }

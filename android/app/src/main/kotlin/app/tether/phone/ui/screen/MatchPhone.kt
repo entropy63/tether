@@ -35,19 +35,22 @@ import app.tether.phone.screen.ShapeNow
 import app.tether.phone.ui.Choice
 import app.tether.phone.ui.Label
 import app.tether.phone.ui.TextUpTo
+import app.tether.phone.ui.ThisDevice
 import app.tether.phone.ui.theme.LocalColors
 import app.tether.phone.ui.theme.inter
 import kotlinx.coroutines.delay
 
 /** Why the picture is Fit although Match phone was chosen. */
-enum class WhyFit(val words: String) {
+enum class WhyFit(private val said: String) {
     Busy("Something is in full screen on the PC, so its monitor stays as it is."),
     Borrowed("Another program has changed the PC's screen, so it stays as it is."),
-    Failed("The PC's monitor could not take the phone's shape."),
+    Failed("The PC's monitor could not take the %s's shape."),
     Duplicated("The PC's screens show the same picture, so they stay as they are."),
     Turned("The PC's screen is turned, so it stays as it is."),
     NotKept("Nobody kept it, so the PC's monitor is back as it was."),
-    Changed("The PC's monitor was put back or changed at the PC."),
+    Changed("The PC's monitor was put back or changed at the PC.");
+
+    val words get() = said.format(ThisDevice.word)
 }
 
 /**
@@ -108,13 +111,13 @@ internal fun PictureChoice(match: MatchUi, choose: (Boolean) -> Unit) {
         Choice(
             match.on, { choose(true) }, Modifier.weight(1f), enabled = match.can,
             contentColor = if (match.can) colors.text else colors.muted,
-        ) { Label("Match phone", inter(13f, 700), lines = 1) }
+        ) { Label("Match ${ThisDevice.word}", inter(13f, 700), lines = 1) }
     }
     Label(
         when {
             !match.can -> SWITCH_FIRST
             match.why != null -> match.why.words
-            else -> "The PC's monitor takes the phone's shape while this is open."
+            else -> "The PC's monitor takes the ${ThisDevice.word}'s shape while this is open."
         },
         inter(12f, 450, 1.4f), color = colors.muted,
     )

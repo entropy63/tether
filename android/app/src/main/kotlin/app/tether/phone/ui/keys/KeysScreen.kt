@@ -1,6 +1,5 @@
 package app.tether.phone.ui.keys
 
-import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -52,7 +51,6 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -83,9 +81,12 @@ import app.tether.phone.ui.HEADER_HIGH
 import app.tether.phone.ui.HEADER_UNDER
 import app.tether.phone.ui.Label
 import app.tether.phone.ui.LocalBottomCover
+import app.tether.phone.ui.LocalPcInBar
+import app.tether.phone.ui.LocalRoom
 import app.tether.phone.ui.PAGE_TITLE
 import app.tether.phone.ui.PageHeader
 import app.tether.phone.ui.TextUpTo
+import app.tether.phone.ui.ThisDevice
 import app.tether.phone.ui.Tile
 import app.tether.phone.ui.headerChip
 import app.tether.phone.ui.keyboardOpen
@@ -149,7 +150,7 @@ private const val FADED = 0.42f
 /** How far everything on the page is from the phone's edges, except the picture of the PC. */
 internal val KEYS_SIDES = 14.dp
 
-internal const val NEEDS_UPDATE = "Update Tether on the PC to use this phone as its mouse and keyboard."
+internal val NEEDS_UPDATE get() = "Update Tether on the PC to use this ${ThisDevice.word} as its mouse and keyboard."
 
 /** "Keys": the phone as the PC's touchpad, air mouse and keyboard. */
 @Composable
@@ -227,10 +228,9 @@ fun KeysScreen(
         } else {
             val message = (ui.blocked?.let(::blockedMessage) ?: ui.notice)?.let { it to (ui.blocked != null) }
             val layout = settings.layout
-            val window = LocalConfiguration.current
-            val upright = window.orientation != Configuration.ORIENTATION_LANDSCAPE
+            val upright = LocalRoom.current.upright
             // Beside a picture the pad of a phone lying down would be left no room. A tablet has it.
-            val high = upright || window.screenHeightDp >= HIGH
+            val high = upright || windowHigh() >= HIGH
             // While tuning, the picture is off, but not forgotten: its choices are there when it comes back.
             val inline = high && !tuning
             val picture = preview.takeIf { ui.screen == true }
@@ -327,8 +327,8 @@ fun KeysScreen(
 /** Touchpad settings gets no less than this: its title and some of what scrolls under it. */
 private val LEAST_PANEL = 120.dp
 
-/** So high, in dp, is a window with room for the picture above the rows also when it is wider than high. */
-private const val HIGH = 600
+/** So high is a window with room for the picture above the rows also when it is wider than high. */
+private val HIGH = 600.dp
 
 /** What the touch area keeps there, if its rows do not need more. */
 private const val LYING_AREA = 200f
@@ -455,6 +455,9 @@ private val HEADER_SHAPE = RoundedCornerShape(12.dp)
 private val SHORT_NAME = 46.dp
 
 @Composable
+private fun windowHigh(): Dp = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
+
+@Composable
 private fun HeaderRow(
     ui: KeysUi,
     named: Boolean,
@@ -465,11 +468,14 @@ private fun HeaderRow(
 ) {
     val colors = LocalColors.current
     // In a window this low, 4 dp more or less is a row more or less: only what a finger needs is left free.
-    val low = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() } < LOW_WINDOW
+    val low = windowHigh() < LOW_WINDOW
     PageHeader(gap = HEADER_GAP, under = if (low) HEADER_UNDER / 2 else HEADER_UNDER) {
         Label(TITLE, PAGE_TITLE, Modifier.padding(end = 4.dp).testTag("title"), lines = 1)
+        val inBar = LocalPcInBar.current
         Box(Modifier.weight(1f), Alignment.CenterEnd) {
-            Row(
+            if (inBar) {
+                if (ui.adminWindows) Glyph(R.drawable.ic_shield, SHIELD, colors.accent, ADMIN_WINDOWS)
+            } else Row(
                 Modifier
                     .headerChip(colors.card)
                     .then(if (named) Modifier else Modifier.semantics { contentDescription = ui.pcName }),

@@ -31,6 +31,7 @@ import app.tether.phone.clip.Clipboard
 import app.tether.phone.ui.Button
 import app.tether.phone.ui.Glyph
 import app.tether.phone.ui.Label
+import app.tether.phone.ui.LocalBottomCover
 import app.tether.phone.ui.theme.LocalColors
 import app.tether.phone.ui.theme.inter
 import kotlinx.coroutines.CoroutineDispatcher
@@ -105,7 +106,7 @@ private fun LockScreen(lock: HistoryLock, check: PhoneCheck, modifier: Modifier)
         }
         Button(
             { ask(auto = false) },
-            Modifier.fillMaxWidth().padding(bottom = 24.dp).height(56.dp),
+            Modifier.fillMaxWidth().padding(bottom = maxOf(24.dp, LocalBottomCover.current + 12.dp)).height(56.dp),
             radius = 16.dp,
         ) { Label("Unlock", inter(15f, 800)) }
     }

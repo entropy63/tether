@@ -35,6 +35,8 @@ import app.tether.phone.link.PcState
 import app.tether.phone.link.PcStats
 import app.tether.phone.link.Phase
 import app.tether.phone.link.Usage
+import app.tether.phone.ui.LocalRoom
+import app.tether.phone.ui.Room
 import app.tether.phone.ui.Tab
 import app.tether.phone.ui.WithBottomBar
 import app.tether.phone.ui.stats.StatsHistory
@@ -73,6 +75,7 @@ class StatsPageTest {
                 CompositionLocalProvider(
                     LocalDensity provides Density(LocalDensity.current.density, text),
                     LocalLayoutDirection provides direction,
+                    LocalRoom provides Room.of(room),
                 ) {
                     Box(Modifier.size(room)) { WithBottomBar(Tab.Stats, {}) { StatsScreen(ui, true, false) } }
                 }

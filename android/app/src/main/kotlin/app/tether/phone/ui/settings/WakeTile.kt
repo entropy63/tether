@@ -20,6 +20,7 @@ import app.tether.phone.link.helperAddress
 import app.tether.phone.ui.Button
 import app.tether.phone.ui.ButtonKind
 import app.tether.phone.ui.Label
+import app.tether.phone.ui.ThisDevice
 import app.tether.phone.ui.Tile
 import app.tether.phone.ui.TileTitle
 import app.tether.phone.ui.clip.Field
@@ -50,7 +51,7 @@ fun helperSaid(answer: HelperAnswer, paired: String): HelperSaid = when (answer)
 private fun words(said: HelperSaid): String = when (said) {
     HelperSaid.Asking -> "Asking…"
     is HelperSaid.Found -> "Found. It wakes ${said.pc}."
-    is HelperSaid.OtherPc -> "Saved, but it wakes ${said.pc}. This phone is paired with ${said.paired}."
+    is HelperSaid.OtherPc -> "Saved, but it wakes ${said.pc}. This ${ThisDevice.word} is paired with ${said.paired}."
     HelperSaid.NotReached -> "Saved, but not reached. Turn Tailscale on, here and on that computer."
     HelperSaid.Strange -> "Saved, but what answered there is not Tether Wake. Check the address."
     HelperSaid.NotAllowed -> "Saved. To reach it, allow local network access at the top of this page."

@@ -47,6 +47,7 @@ import app.tether.phone.link.LinkUi
 import app.tether.phone.link.Phase
 import app.tether.phone.screen.PcScreen
 import app.tether.phone.ui.KeptDirection
+import app.tether.phone.ui.LocalRoom
 import app.tether.phone.ui.LowLatencyWifi
 import app.tether.phone.ui.screenDirection
 import app.tether.phone.ui.screen.ScreenPreview
@@ -154,6 +155,13 @@ fun KeysTab(
     }
 
     LaunchedEffect(arranging, session) { if (arranging) session?.releaseAll() }
+    // Turned, folded or put beside another app, the page is another one under the finger: nothing stays held.
+    val room = LocalRoom.current
+    val arranged = remember { arrayOf(room) }
+    LaunchedEffect(room) {
+        if (arranged[0] != room) session?.releaseAll()
+        arranged[0] = room
+    }
     if (arranging) {
         ArrangeScreen(
             pad.layout, uprightRoom(),

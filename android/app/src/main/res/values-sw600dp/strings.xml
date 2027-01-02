@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="this_device">tablet</string>
+    <!-- For Android's own list of tiles. In the app it is ThisDevice that says what this is. -->
+    <string name="quick_audio_tile">Tablet audio</string>
 </resources>

@@ -40,6 +40,7 @@ import app.tether.phone.R
 import app.tether.phone.clip.ClipAccess
 import app.tether.phone.ui.Glyph
 import app.tether.phone.ui.Label
+import app.tether.phone.ui.ThisDevice
 import app.tether.phone.ui.Tile
 import app.tether.phone.ui.TileTitle
 import app.tether.phone.ui.theme.LocalColors
@@ -206,11 +207,11 @@ fun SyncSetup(access: ClipAccess, actions: SetupActions, folding: Boolean, modif
 private fun LogStep(access: ClipAccess, allow: () -> Unit) {
     val (title, why) = when {
         access.logChecking && access.logQuiet ->
-            "Checking log access" to "No box yet. If none comes, restart the phone and press Allow."
+            "Checking log access" to "No box yet. If none comes, restart the ${ThisDevice.word} and press Allow."
         access.logChecking ->
             "Checking log access" to "If Android asks, choose “Allow one-time access”."
         access.logRefused && access.logNoAnswer ->
-            "Log access is not working" to "Android has not answered. Restart the phone, then press Allow."
+            "Log access is not working" to "Android has not answered. Restart the ${ThisDevice.word}, then press Allow."
         access.logRefused && access.logTooSoon ->
             "Log access is not working" to
                 "Android repeats its last no for a minute. Wait a minute, then press Try again."

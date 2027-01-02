@@ -3,6 +3,7 @@ package app.tether.phone
 import android.app.ActivityManager
 import android.app.Application
 import android.app.UiModeManager
+import android.content.res.Configuration
 import app.tether.phone.apps.AppShelf
 import app.tether.phone.camera.CameraHooks
 import app.tether.phone.clip.Clipboard
@@ -24,6 +25,7 @@ import app.tether.phone.quick.QuickSwitches
 import app.tether.phone.ui.clip.HistoryLock
 import app.tether.phone.ui.phoneName
 import app.tether.phone.ui.setup.PairingController
+import app.tether.phone.ui.ThisDevice
 import app.tether.phone.widget.TetherWidget
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -41,6 +43,17 @@ class TetherApp : Application() {
     val settings by lazy { Settings(this) }
     /** The paired PCs, and everything that belongs to one of them. */
     val pcs by lazy { Pcs(this) }
+
+    override fun onCreate() {
+        super.onCreate()
+        ThisDevice.look(this)
+    }
+
+    /** A device that folds has another screen now. */
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        ThisDevice.look(this)
+    }
 
     /** Whether the app's own screen was made since the app started. */
     var opened = false

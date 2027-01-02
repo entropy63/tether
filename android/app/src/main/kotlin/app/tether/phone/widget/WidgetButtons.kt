@@ -3,9 +3,10 @@ package app.tether.phone.widget
 import app.tether.phone.R
 import app.tether.phone.link.Command
 import app.tether.phone.link.PcState
+import app.tether.phone.ui.ThisDevice
 
 /** Everything the widget can offer, in the order it shows them. */
-enum class WidgetButton(val label: String, val icon: Int) {
+enum class WidgetButton(private val said: String, val icon: Int) {
     Wake("Wake", R.drawable.ic_bolt),
     Sleep("Sleep", R.drawable.ic_sleep),
     Lock("Lock", R.drawable.ic_lock),
@@ -16,7 +17,9 @@ enum class WidgetButton(val label: String, val icon: Int) {
     Lights("Lights", R.drawable.ic_bulb),
     Mute("Mute", R.drawable.ic_mute),
     PlayPause("Play/pause", R.drawable.ic_pause),
-    PhoneSound("Pause phone sound", R.drawable.ic_phone),
+    PhoneSound("Pause %s sound", R.drawable.ic_phone);
+
+    val label get() = said.format(ThisDevice.word)
 }
 
 object WidgetButtons {

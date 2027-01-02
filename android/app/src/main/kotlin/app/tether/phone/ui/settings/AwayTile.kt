@@ -16,6 +16,7 @@ import app.tether.phone.link.isAwayAddress
 import app.tether.phone.ui.Button
 import app.tether.phone.ui.ButtonKind
 import app.tether.phone.ui.Label
+import app.tether.phone.ui.ThisDevice
 import app.tether.phone.ui.Tile
 import app.tether.phone.ui.TileTitle
 import app.tether.phone.ui.clip.Field
@@ -33,7 +34,7 @@ fun AwayTile(fromPc: List<String>, byHand: String, save: (String) -> Unit) {
     var wrong by rememberSaveable { mutableStateOf(false) }
     Tile(Modifier.fillMaxWidth()) {
         TileTitle("Away from home")
-        Label("With Tailscale on the PC and this phone, Tether reaches your PC over any network.", inter(13f, 500, 1.4f))
+        Label("With Tailscale on the PC and this ${ThisDevice.word}, Tether reaches your PC over any network.", inter(13f, 500, 1.4f))
         Label(
             if (fromPc.isEmpty()) "Your PC has not given an away address yet. It does when both are up to date and connected."
             else "From your PC: " + fromPc.joinToString(", "),

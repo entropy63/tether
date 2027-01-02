@@ -1,11 +1,12 @@
 package app.tether.phone.ui.home
 
+import app.tether.phone.ui.ThisDevice
 import kotlin.math.hypot
 
 /** The boxes of Home. [id] is what is stored, [label] what a person reads in "Edit Home". */
 enum class HomeBox(
     val id: String,
-    val label: String,
+    private val said: String,
     /** It can have a whole row. Half of one every box can have. */
     val canBeWide: Boolean,
 ) {
@@ -15,11 +16,13 @@ enum class HomeBox(
     Projection("projection", "Projection", true),
     Lights("lights", "Lights", false),
     TvMode("tv", "TV mode", false),
-    PhoneSound("phone", "Phone sound", true),
+    PhoneSound("phone", "%s sound", true),
     Downloads("downloads", "Downloads", true),
     Timer("timer", "Timer", true),
     Apps("apps", "Open an app", false),
-    Gamepad("gamepad", "Gamepad", false),
+    Gamepad("gamepad", "Gamepad", false);
+
+    val label get() = said.format(ThisDevice.title)
 }
 
 /** One box in its place. Taken off Home it keeps that place, for when it is put back. */

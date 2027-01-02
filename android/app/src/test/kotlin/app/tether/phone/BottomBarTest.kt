@@ -204,6 +204,21 @@ class BottomBarTest {
     }
 
     @Test
+    fun the_button_that_unlocks_the_clipboard_is_above_the_bar() {
+        show(Tab.Clipboard) {
+            ClipboardTab(
+                FakeClipboard(), HistoryLock(), FakeCheck(true), lockHistory = true, dots = true,
+                turnSyncOn = {}, setup = SetupActions(), now = { CLIP_NOW }, decodeOn = Dispatchers.Unconfined,
+            )
+        }
+        for (navigation in listOf(0, 24, 48)) {
+            compose.insets(compose.activity, navigation)
+            val button = compose.onNodeWithText("Unlock").getUnclippedBoundsInRoot()
+            assertTrue("$button", button.bottom < barTop())
+        }
+    }
+
+    @Test
     fun the_home_page_scrolls_its_last_button_clear() {
         show(Tab.Home) {
             HomeScreen(

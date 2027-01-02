@@ -1,5 +1,6 @@
 package app.tether.phone.clip
 
+import app.tether.phone.ui.ThisDevice
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 import kotlinx.coroutines.CoroutineDispatcher
@@ -390,7 +391,7 @@ class LogAccess(
                 check?.join()
                 if (_state.value.answer?.kind == LogAnswer.Kind.NONE) {
                     // Whatever is asked now only queues behind the question Android holds.
-                    update { copy(trial = null, trialResult = "Stopped: Android has not answered. Restart the phone.") }
+                    update { copy(trial = null, trialResult = "Stopped: Android has not answered. Restart the ${ThisDevice.word}.") }
                     return@launch
                 }
                 if (_state.value.flowing) {

@@ -7,6 +7,7 @@ import app.tether.phone.link.PcState
 import app.tether.phone.link.Phase
 import app.tether.phone.link.Projection
 import app.tether.phone.link.TimerState
+import app.tether.phone.ui.ThisDevice
 
 enum class StatusDot { Ok, Off, Warn }
 
@@ -119,40 +120,45 @@ fun statusText(phase: Phase): String = when (phase) {
     Phase.NoAway -> "Not on your home Wi-Fi"
     Phase.NoPermission -> "Local network not allowed"
     Phase.Waking -> "Waking…"
-    Phase.Forgotten -> "This PC no longer knows this phone"
+    Phase.Forgotten -> "This PC no longer knows this ${ThisDevice.word}"
     Phase.WrongPc -> "Another device answered, not your PC"
-    Phase.Mismatch -> "Update Tether on the PC and phone"
+    Phase.Mismatch -> "Update Tether on the PC and ${ThisDevice.word}"
+}
+
+/** Another computer is asked to wake the PC, and that only where Wake would do something. */
+private val LinkUi.asking
+    get() = askingHelper && phase in setOf(Phase.Off, Phase.NoAway, Phase.WrongPc, Phase.Connecting, Phase.Waking)
+
+/** How it goes with the PC, where there is little room. */
+fun shortStatus(link: LinkUi): String = if (link.asking) "Waking…" else when (link.phase) {
+    Phase.Online -> "On"
+    Phase.Off -> "Can't reach PC"
+    Phase.NoNetwork -> "No network"
+    Phase.NoAway -> "Not at home"
+    Phase.Waking -> "Waking…"
+    Phase.Connecting -> "Connecting…"
+    else -> "Not connected"
+}
+
+fun statusDot(link: LinkUi): StatusDot = when (link.phase) {
+    Phase.Online -> StatusDot.Ok
+    Phase.WrongPc -> if (link.asking) StatusDot.Off else StatusDot.Warn
+    Phase.Forgotten, Phase.Mismatch, Phase.NoPermission -> StatusDot.Warn
+    else -> StatusDot.Off
 }
 
 fun homeUi(link: LinkUi): HomeUi {
     val live = link.state.takeIf { link.phase == Phase.Online }
     // What the PC can do: from the live state, else from the last one seen.
     val shape = live ?: link.lastState ?: Everything
-    // Only where Wake would do something, as below.
-    val asking = link.askingHelper && link.phase in setOf(Phase.Off, Phase.NoAway, Phase.WrongPc, Phase.Connecting, Phase.Waking)
+    val asking = link.asking
     // Which one is in use is only known now.
     fun known(outputs: List<AudioOutput>) = if (live != null) outputs else outputs.map { it.copy(current = false) }
     return HomeUi(
         pcName = link.pcName.ifBlank { "Your PC" },
         status = if (asking) "Asking your other computer…" else statusText(link.phase),
-        shortStatus = when {
-            asking -> "Waking…"
-            else -> when (link.phase) {
-                Phase.Online -> "On"
-                Phase.Off -> "Can't reach PC"
-                Phase.NoNetwork -> "No network"
-                Phase.NoAway -> "Not at home"
-                Phase.Waking -> "Waking…"
-                Phase.Connecting -> "Connecting…"
-                else -> "Not connected"
-            }
-        },
-        dot = when (link.phase) {
-            Phase.Online -> StatusDot.Ok
-            Phase.WrongPc -> if (asking) StatusDot.Off else StatusDot.Warn
-            Phase.Forgotten, Phase.Mismatch, Phase.NoPermission -> StatusDot.Warn
-            else -> StatusDot.Off
-        },
+        shortStatus = shortStatus(link),
+        dot = statusDot(link),
         enabled = live != null,
         wake = when (link.phase) {
             Phase.Online -> null

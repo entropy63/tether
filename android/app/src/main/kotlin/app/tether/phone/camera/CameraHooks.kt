@@ -21,6 +21,7 @@ import app.tether.phone.find.PcWait
 import app.tether.phone.link.CameraCall
 import app.tether.phone.link.CameraReady
 import app.tether.phone.link.PcState
+import app.tether.phone.ui.ThisDevice
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import java.io.File
@@ -359,7 +360,7 @@ class CameraHooks(
     }
 
     private fun ready(on: Boolean, seen: Long) = CameraReady(
-        on, seen, lenses().toJson(), tablet = app.resources.configuration.smallestScreenWidthDp >= 600,
+        on, seen, lenses().toJson(), tablet = ThisDevice.tablet,
         photo = true, times = true, sound = mayHear(), mute = !mayHear(),
     )
 

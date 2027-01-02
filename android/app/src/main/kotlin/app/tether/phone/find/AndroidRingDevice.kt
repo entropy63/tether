@@ -24,6 +24,7 @@ import android.os.Vibrator
 import android.os.VibratorManager
 import androidx.core.content.edit
 import app.tether.phone.R
+import app.tether.phone.ui.ThisDevice
 
 class PrefsRingMemory(context: Context) : RingMemory {
     private val prefs = context.getSharedPreferences("find", Context.MODE_PRIVATE)
@@ -172,7 +173,7 @@ class AndroidRingDevice(context: Context) : RingDevice {
         val stop = screen(RingActivity.stopIntent(app), 2)
         return Notification.Builder(app, CHANNEL)
             .setSmallIcon(R.drawable.ic_ring)
-            .setContentTitle(app.getString(R.string.find_title))
+            .setContentTitle(app.getString(R.string.find_title, ThisDevice.word))
             .setContentText(app.getString(R.string.find_text))
             .setCategory(Notification.CATEGORY_ALARM)
             .setVisibility(Notification.VISIBILITY_PUBLIC)

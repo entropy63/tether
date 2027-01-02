@@ -45,19 +45,18 @@
     <string name="quick_sync_is_off">Clipboard sync is off</string>
     <string name="clip_status_off">Off</string>
     <string name="clip_status_no_local_network">Allow local network access in Tether</string>
-    <string name="clip_status_not_paired">No PC paired. Copies stay on this phone.</string>
+    <string name="clip_status_not_paired">No PC paired. Copies stay on this %1$s.</string>
     <string name="clip_status_waiting">Waiting for the PC</string>
     <string name="clip_status_connecting">Looking for the PC</string>
     <string name="clip_status_synced">Synced with the PC</string>
     <string name="clip_status_off_on_pc">Sync is off on the PC</string>
-    <string name="clip_status_mismatch">Update Tether on the PC or the phone</string>
+    <string name="clip_status_mismatch">Update Tether on the PC or the %1$s</string>
     <string name="clip_status_locked">The clipboard history cannot be opened</string>
     <string name="clip_added">Added to Tether</string>
     <string name="clip_too_big">Too big for Tether</string>
     <string name="clip_unreadable">Tether could not read that</string>
     <string name="clip_nothing">Nothing new to send</string>
     <!-- The PC's camera. -->
-    <string name="this_device">phone</string>
     <string name="camera_channel">PC camera</string>
     <string name="camera_tap_channel">Your PC wants the camera</string>
     <string name="camera_sign_channel">Light up the screen</string>
@@ -82,7 +81,7 @@
     <string name="camera_stop">Stop</string>
     <string name="camera_flip">Flip</string>
     <string name="find_channel">Find my phone</string>
-    <string name="find_title">Your PC is looking for this phone</string>
+    <string name="find_title">Your PC is looking for this %1$s</string>
     <string name="find_text">Ringing at full volume</string>
     <string name="find_stop">Stop ringing</string>
     <string name="download_added">Added to the downloads on %1$s</string>

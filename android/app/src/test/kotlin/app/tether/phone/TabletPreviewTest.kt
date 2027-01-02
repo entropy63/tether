@@ -20,6 +20,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.DpRect
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
 import androidx.compose.ui.unit.width
@@ -39,6 +40,8 @@ import app.tether.phone.screen.ScreenOpened
 import app.tether.phone.screen.ScreenPort
 import app.tether.phone.screen.ScreenPrefs
 import app.tether.phone.screen.ScreenSession
+import app.tether.phone.ui.LocalRoom
+import app.tether.phone.ui.Room
 import app.tether.phone.ui.Tab
 import app.tether.phone.ui.WithBottomBar
 import app.tether.phone.ui.keys.KeysTab
@@ -115,7 +118,8 @@ class TabletPreviewTest {
                 screenHeightDp = if (wide) short else long
             }
             val size = if (turn == null) Modifier else Modifier.requiredSize(config.screenWidthDp.dp, config.screenHeightDp.dp)
-            CompositionLocalProvider(LocalConfiguration provides config, LocalLifecycleOwner provides app) {
+            val room = Room.of(DpSize(config.screenWidthDp.dp, config.screenHeightDp.dp))
+            CompositionLocalProvider(LocalConfiguration provides config, LocalRoom provides room, LocalLifecycleOwner provides app) {
                 TetherTheme(dark = true) {
                     Box(size) {
                         WithBottomBar(Tab.Keys, {}) {

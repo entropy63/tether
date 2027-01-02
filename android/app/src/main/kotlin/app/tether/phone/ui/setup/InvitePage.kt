@@ -50,6 +50,7 @@ import app.tether.phone.link.InviteUi
 import app.tether.phone.ui.Button
 import app.tether.phone.ui.ButtonKind
 import app.tether.phone.ui.Label
+import app.tether.phone.ui.ThisDevice
 import app.tether.phone.ui.theme.LocalColors
 import app.tether.phone.ui.theme.inter
 import com.google.zxing.BarcodeFormat
@@ -262,19 +263,19 @@ internal fun mayRetry(why: InviteStop): Boolean = when (why) {
 internal fun stopText(why: InviteStop): String = when (why) {
     InviteStop.Busy -> "The PC is showing a code or a question already, or another phone is. Finish that first."
     InviteStop.Full -> "This PC can keep 8 devices. Remove one on the PC first, in Settings, Phones."
-    InviteStop.Away -> "This works only while this phone is on your home Wi-Fi."
-    InviteStop.TooOften -> "This phone has shown many codes. Wait ten minutes, or use the PC to add the device."
+    InviteStop.Away -> "This works only while this ${ThisDevice.word} is on your home Wi-Fi."
+    InviteStop.TooOften -> "This ${ThisDevice.word} has shown many codes. Wait ten minutes, or use the PC to add the device."
     InviteStop.Unavailable -> "The PC is not on a home network now."
     InviteStop.Expired -> "The time is up. No device scanned the code."
     InviteStop.Declined -> "You did not allow it."
     InviteStop.NoAnswer -> "The time to answer is up, so it was not allowed."
     InviteStop.Left -> "The other device stopped waiting."
-    InviteStop.Replaced -> "The PC or this phone shows a newer code, so this one ended."
+    InviteStop.Replaced -> "The PC or this ${ThisDevice.word} shows a newer code, so this one ended."
     InviteStop.Failed -> "The PC could not add it."
     InviteStop.Unreachable -> "Cannot reach the PC."
     InviteStop.Lost -> "The connection to the PC was lost, so the code ended."
     InviteStop.Unsure -> "The connection to the PC was lost after you pressed Allow. " +
         "The Phones page on the PC shows whether the device was added."
     InviteStop.Closed -> "The code ended because you left this page."
-    InviteStop.NotPaired -> "This phone is not paired with the PC any more."
+    InviteStop.NotPaired -> "This ${ThisDevice.word} is not paired with the PC any more."
 }

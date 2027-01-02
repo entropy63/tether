@@ -51,6 +51,7 @@ import app.tether.phone.input.MouseButton
 import app.tether.phone.ui.Glyph
 import app.tether.phone.ui.Label
 import app.tether.phone.ui.TextUpTo
+import app.tether.phone.ui.ThisDevice
 import app.tether.phone.ui.theme.LocalColors
 import app.tether.phone.ui.theme.inter
 import kotlin.math.abs
@@ -96,7 +97,7 @@ internal data class AirWords(val first: String, val second: String?) {
                 !hold -> AirWords("Tap to start", null)
                 // The settings beside it say what clicks.
                 else -> AirWords(
-                    "Hold and move\nthe phone",
+                    "Hold and move\nthe ${ThisDevice.word}",
                     "Tap to click".takeIf { settings.click == AirClick.Screen && !tuning },
                 )
             }

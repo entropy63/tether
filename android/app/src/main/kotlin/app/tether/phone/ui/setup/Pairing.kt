@@ -2,6 +2,7 @@ package app.tether.phone.ui.setup
 
 import app.tether.phone.link.Answer
 import app.tether.phone.link.LinkCode
+import app.tether.phone.ui.ThisDevice
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -87,13 +88,13 @@ fun shouldOffer(code: String, state: PairState, refused: String?): Boolean =
 
 fun pairError(code: LinkCode): String = when (code) {
     LinkCode.Declined ->
-        "This phone was not allowed, or nobody pressed Allow in time. Show a new code and try again."
+        "This ${ThisDevice.word} was not allowed, or nobody pressed Allow in time. Show a new code and try again."
     LinkCode.CodeExpired -> "That code has expired. Show a new one and scan it."
     LinkCode.BadCode -> "That code did not work. Show a new one and scan it."
     LinkCode.Unreachable ->
-        "Cannot reach the PC. Are the phone and PC on the same Wi-Fi? Check that the firewall on the PC allows Tether."
+        "Cannot reach the PC. Are the ${ThisDevice.word} and PC on the same Wi-Fi? Check that the firewall on the PC allows Tether."
     LinkCode.WrongPc -> "Another device answered, not the PC that showed this code. Check the Wi-Fi and try again."
-    LinkCode.Protocol -> "Pairing failed. Update Tether on the PC and phone, then try again."
+    LinkCode.Protocol -> "Pairing failed. Update Tether on the PC and ${ThisDevice.word}, then try again."
     else -> "Pairing failed. Show a new code on the PC and try again."
 }
 

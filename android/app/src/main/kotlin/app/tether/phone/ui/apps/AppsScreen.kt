@@ -1,6 +1,5 @@
 package app.tether.phone.ui.apps
 
-import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -56,7 +55,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
@@ -84,6 +82,8 @@ import app.tether.phone.ui.Dot
 import app.tether.phone.ui.Glyph
 import app.tether.phone.ui.Label
 import app.tether.phone.ui.LocalBottomCover
+import app.tether.phone.ui.LocalPcInBar
+import app.tether.phone.ui.LocalRoom
 import app.tether.phone.ui.PAGE_TITLE
 import app.tether.phone.ui.PageHeader
 import app.tether.phone.ui.Sheet
@@ -164,8 +164,8 @@ fun AppsScreen(ui: AppsUi, pcName: String, reach: Reach, actions: AppsActions, m
     val message = message(ui, reach, pcName)
     Box(modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().padding(top = 6.dp)) {
-            // Lying down there is no height for two rows.
-            if (LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE) {
+            // Wider than high there is room beside the title, and on a phone no height for two rows.
+            if (LocalRoom.current.rail) {
                 Row(Modifier.padding(start = 8.dp, end = SIDES), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
                     Header(pcName, online, back, Modifier.weight(1f))
                     Search(search, "Search apps on $pcName", Modifier.weight(1f))
@@ -272,7 +272,7 @@ private fun Header(pcName: String, online: Boolean, back: () -> Unit, modifier: 
             ) { Glyph(R.drawable.ic_back, 24.dp, description = "Back") }
             Label("Open an app", PAGE_TITLE, Modifier.semantics { heading() }, lines = 1)
             // The title is whole, and the PC's name gives way. On a narrow phone only its dot stays.
-            BoxWithConstraints(Modifier.weight(1f), Alignment.CenterEnd) {
+            if (!LocalPcInBar.current) BoxWithConstraints(Modifier.weight(1f), Alignment.CenterEnd) {
                 val named = maxWidth >= 76.dp
                 Row(
                     Modifier

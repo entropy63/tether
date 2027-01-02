@@ -36,7 +36,7 @@ object StopWords {
     fun loss(downloads: Boolean, camera: Boolean) = "Until you turn it on again, these will not work: Find my phone, clipboard sync, " +
         "files from the PC, " + (if (downloads) "the notice of a finished download, " else "") +
         (if (camera) "the PC camera, " else "") +
-        "and pausing this phone's sound from the PC.\n\n" +
+        "and pausing this ${ThisDevice.word}'s sound from the PC.\n\n" +
         "Tether still controls your PC while it is open."
     const val YES = "Stop"
     const val NOW = "Tether is stopped in the background"
@@ -46,7 +46,7 @@ object StopWords {
     /** On a tile of Quick Settings. */
     const val TILE = "Stopped"
     /** To something shared to Tether. */
-    const val KEPT = "Kept on this phone. $NOW."
+    val KEPT get() = "Kept on this ${ThisDevice.word}. $NOW."
 }
 
 /** In place of what a tile or an old notice would have done. */

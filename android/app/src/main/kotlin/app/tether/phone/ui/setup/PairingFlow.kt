@@ -9,6 +9,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.tether.phone.R
 import app.tether.phone.ui.ConfirmSheet
+import app.tether.phone.ui.ThisDevice
 
 /** The pairing screen driven by a [PairingController], with its "are you sure" sheet. */
 @Composable
@@ -60,7 +61,7 @@ fun PairingFlow(
             icon = R.drawable.ic_monitor,
             question = if (replacing) "Replace $currentPc with ${asked.pcName}?" else "Pair with ${asked.pcName}?",
             loss = if (replacing) {
-                "This phone will stop controlling $currentPc. You then press Allow on the new PC."
+                "This ${ThisDevice.word} will stop controlling $currentPc. You then press Allow on the new PC."
             } else {
                 "You then press Allow on the PC. Only pair with your own PC."
             },

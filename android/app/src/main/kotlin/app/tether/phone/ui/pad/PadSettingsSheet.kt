@@ -61,6 +61,7 @@ import app.tether.phone.ui.Glyph
 import app.tether.phone.ui.Label
 import app.tether.phone.ui.SwitchKnob
 import app.tether.phone.ui.TextUpTo
+import app.tether.phone.ui.ThisDevice
 import app.tether.phone.ui.theme.LocalColors
 import app.tether.phone.ui.theme.inter
 import kotlin.math.roundToInt
@@ -177,7 +178,7 @@ private fun Switches(
     OnOff("Tick when I press", null, settings.tick) { change(settings.copy(tick = it)) }
     if (aims) {
         Line()
-        OnOff("Aim by turning the phone", "Only while LT is held.", settings.aim) { change(settings.copy(aim = it)) }
+        OnOff("Aim by turning the ${ThisDevice.word}", "Only while LT is held.", settings.aim) { change(settings.copy(aim = it)) }
     }
     Line()
     OnOff("Show the PC’s screen behind the buttons", unseen, settings.behind && unseen == null, unseen == null) {

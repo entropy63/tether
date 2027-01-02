@@ -8,6 +8,7 @@ import android.widget.Toast
 import app.tether.phone.TetherApp
 import app.tether.phone.link.OnceResult
 import app.tether.phone.pcOf
+import app.tether.phone.ui.ThisDevice
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -26,7 +27,7 @@ class WidgetActionReceiver : BroadcastReceiver() {
         val pc = app.pcs.find(pcOf(intent))
         fun say(note: String?) =
             if (widget == null) TetherWidget.update(app, note, pc) else SmallWidgets.update(app, widget, note)
-        if (lockedOut(context)) return say(if (widget == null) "Unlock the phone first" else "Unlock first")
+        if (lockedOut(context)) return say(if (widget == null) "Unlock the ${ThisDevice.word} first" else "Unlock first")
         say(if (widget == null) "Sending…" else "Sending")
         val pending = goAsync()
         finishWithin(app.scope, BROADCAST_MS, pending::finish) {
@@ -83,7 +84,7 @@ fun finishWithin(scope: CoroutineScope, millis: Long, finish: () -> Unit, work: 
 /** Nothing on the widget works on a locked phone; says so when that is the case. */
 fun lockedOut(context: Context): Boolean {
     if (context.getSystemService(KeyguardManager::class.java)?.isDeviceLocked != true) return false
-    Toast.makeText(context.applicationContext, "Unlock the phone first", Toast.LENGTH_SHORT).show()
+    Toast.makeText(context.applicationContext, "Unlock the ${ThisDevice.word} first", Toast.LENGTH_SHORT).show()
     return true
 }
 
@@ -99,7 +100,7 @@ fun widgetMessage(button: WidgetButton, result: OnceResult, pc: String): String?
     OnceResult.NotHome -> "Wake only works on your home Wi-Fi. Settings can add another computer for it."
     OnceResult.NoHelper -> "Your other computer can't be reached. Is Tailscale on?"
     OnceResult.NoPermission -> "Open Tether to allow local network access"
-    OnceResult.Forgotten -> "$pc no longer knows this phone"
+    OnceResult.Forgotten -> "$pc no longer knows this ${ThisDevice.word}"
     OnceResult.CannotDo -> "$pc can't do that"
     OnceResult.Unreachable -> "Can't reach $pc"
 }

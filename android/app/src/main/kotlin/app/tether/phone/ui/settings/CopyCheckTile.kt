@@ -15,6 +15,7 @@ import app.tether.phone.clip.LogAnswer
 import app.tether.phone.ui.Button
 import app.tether.phone.ui.ButtonKind
 import app.tether.phone.ui.Label
+import app.tether.phone.ui.ThisDevice
 import app.tether.phone.ui.Tile
 import app.tether.phone.ui.TileTitle
 import app.tether.phone.ui.theme.LocalColors
@@ -114,18 +115,18 @@ internal fun verdict(check: CopyCheck): String {
         check.noticing && check.lastWindowSent != null -> "Working: a copy made in another app reached the PC."
         check.noticing -> "On. Now copy something in another app, then look here again."
         !check.permission -> "Not working: the permission is missing. Give it from the PC (see Sync setup)."
-        check.logGroup == false -> "Not working: restart the phone, so that the permission takes hold."
+        check.logGroup == false -> "Not working: restart the ${ThisDevice.word}, so that the permission takes hold."
         trial != null && trial.waitSeconds > 0 ->
             "Trying ${trial.command.label} in ${trial.waitSeconds} s. Keep Tether open."
         log.checking && log.quiet ->
-            "No box has come up. If none does, restart the phone and press Check now."
+            "No box has come up. If none does, restart the ${ThisDevice.word} and press Check now."
         log.checking -> "Checking. If Android asks, choose “Allow one-time access”."
         log.flowing && !check.overlay -> "Not working yet: allow “Appear on top”."
         log.flowing && check.lastWindowSent != null -> "Working: a copy made in another app reached the PC."
         log.flowing && log.lastLine != null -> "Android reports copies to Tether. None has reached the PC yet."
         log.flowing -> "Log access is on. Now copy something in another app, then look here again."
         log.refused && log.answer?.kind == LogAnswer.Kind.NONE ->
-            "Not working: Android has not answered. Restart the phone, then check again."
+            "Not working: Android has not answered. Restart the ${ThisDevice.word}, then check again."
         log.refused && log.tooSoon -> "Not working: Android repeats its last no for a minute. Wait, then check again."
         log.refused && log.windowSeen == true ->
             "Not working. Wait a minute, check again and choose “Allow one-time access”."

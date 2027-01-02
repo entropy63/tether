@@ -76,6 +76,7 @@ import app.tether.phone.ui.PAGE_TITLE
 import app.tether.phone.ui.PageHeader
 import app.tether.phone.ui.Sheet
 import app.tether.phone.ui.StopWords
+import app.tether.phone.ui.ThisDevice
 import app.tether.phone.ui.headerChip
 import app.tether.phone.ui.theme.LocalColors
 import app.tether.phone.ui.theme.inter
@@ -279,14 +280,14 @@ fun ClipboardScreen(
     Box(modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().padding(start = 14.dp, end = 14.dp, top = 6.dp)) {
             Header(status)
-            if (stopped) Banner("${StopWords.NOW}. Copies stay on this phone.", StopWords.ON, turnSyncOn)
+            if (stopped) Banner("${StopWords.NOW}. Copies stay on this ${ThisDevice.word}.", StopWords.ON, turnSyncOn)
             else when (status) {
-                SyncStatus.Off -> Banner("Sync is off. Copies stay on this phone.", "Turn on", turnSyncOn)
+                SyncStatus.Off -> Banner("Sync is off. Copies stay on this ${ThisDevice.word}.", "Turn on", turnSyncOn)
                 SyncStatus.NoLocalNetwork ->
                     Banner("Sync needs local network access. Allow it on the Home tab.")
                 SyncStatus.OffOnPc -> Banner("\"Sync with phone\" is off on the PC.")
-                SyncStatus.Mismatch -> Banner("Update Tether on the PC and the phone to sync.")
-                SyncStatus.Locked -> Banner("The history on this phone cannot be opened.")
+                SyncStatus.Mismatch -> Banner("Update Tether on the PC and the ${ThisDevice.word} to sync.")
+                SyncStatus.Locked -> Banner("The history on this ${ThisDevice.word} cannot be opened.")
                 else -> {}
             }
             Field(
@@ -615,7 +616,7 @@ private fun Unprotected() {
     ) {
         Glyph(R.drawable.ic_lock, 20.dp, colors.muted)
         Label(
-            "This phone has no screen lock, so the history is not locked.",
+            "This ${ThisDevice.word} has no screen lock, so the history is not locked.",
             inter(13f, 550), Modifier.weight(1f),
         )
     }

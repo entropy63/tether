@@ -54,6 +54,7 @@ import app.tether.phone.ui.PageHeader
 import app.tether.phone.ui.StopRow
 import app.tether.phone.ui.StopWords
 import app.tether.phone.ui.SwitchKnob
+import app.tether.phone.ui.ThisDevice
 import app.tether.phone.ui.Tile
 import app.tether.phone.ui.TileTitle
 import app.tether.phone.ui.clip.SetupActions
@@ -180,7 +181,7 @@ fun SettingsScreen(ui: SettingsUi, actions: SettingsActions, modifier: Modifier 
                 StopRow(ui.stopped, downloads = ui.tellDownloads != null, camera = ui.camera?.on == true, actions.stop)
                 Divider()
                 SwitchRow(
-                    "Let the PC control this phone's sound",
+                    "Let the PC control this ${ThisDevice.word}'s sound",
                     when {
                         ui.stopped -> StopWords.WAITS
                         ui.sync -> "Play, pause, skip and volume."
@@ -199,7 +200,7 @@ fun SettingsScreen(ui: SettingsUi, actions: SettingsActions, modifier: Modifier 
                 Divider()
                 SwitchRow(
                     "Lock history with fingerprint",
-                    if (ui.screenLock) "Asked when you open the clipboard." else "Set a screen lock on this phone first.",
+                    if (ui.screenLock) "Asked when you open the clipboard." else "Set a screen lock on this ${ThisDevice.word} first.",
                     ui.lockHistory, actions.lockHistory,
                 )
             }
@@ -218,7 +219,7 @@ fun SettingsScreen(ui: SettingsUi, actions: SettingsActions, modifier: Modifier 
                         "Tell me when a download finishes",
                         when {
                             ui.stopped -> StopWords.WAITS
-                            ui.sync -> "A notice on this phone. It names no file."
+                            ui.sync -> "A notice on this ${ThisDevice.word}. It names no file."
                             else -> "Works only while Sync with PC is on."
                         },
                         on, actions.tellDownloads,
@@ -287,7 +288,7 @@ fun SettingsScreen(ui: SettingsUi, actions: SettingsActions, modifier: Modifier 
         ConfirmSheet(
             R.drawable.ic_clipboard,
             "Put the old clipboard back?",
-            "Turn off \"Sync with phone\" on the PC first. This phone's clipboard goes back to " +
+            "Turn off \"Sync with phone\" on the PC first. This ${ThisDevice.word}'s clipboard goes back to " +
                 "${day(ui.kept.before)}. What you copied since then leaves the list, and files " +
                 "deleted since then do not come back. Your clipboard of today is kept aside for 14 days, then deleted.",
             "Put back",
@@ -333,7 +334,7 @@ fun SettingsScreen(ui: SettingsUi, actions: SettingsActions, modifier: Modifier 
         ConfirmSheet(
             R.drawable.ic_trash,
             "Remove ${ui.pcName}?",
-            "This phone forgets the PC. To use it again, scan a new code.",
+            "This ${ThisDevice.word} forgets the PC. To use it again, scan a new code.",
             "Remove",
             onCancel = { removing = false },
             onConfirm = {

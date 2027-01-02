@@ -438,7 +438,10 @@ class TouchpadPanelTest {
     private fun everythingFits(text: Float) {
         show(text)
         val panel = bounds("touchpad panel")
-        assertTrue("$panel is clear of the bar", panel.bottom <= bounds("bottom bar").top)
+        val screen = compose.onRoot().getUnclippedBoundsInRoot()
+        val clear = if (screen.right > screen.bottom) bounds("side bar").right <= panel.left && panel.bottom <= screen.bottom
+        else panel.bottom <= bounds("bottom bar").top
+        assertTrue("$panel is clear of the bar", clear)
         for (control in listOf(
             compose.onNodeWithTag("sensitivity"),
             compose.onNodeWithText("Smooth pointer"),
