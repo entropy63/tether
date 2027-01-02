@@ -134,7 +134,7 @@
     right.append(ringer);
     // The only one needs no name of its own here, but it can get its own one back.
     if (several() || phone.own) right.append(button("ph-rename", PEN, "Rename", phone, () => askName(phone)));
-    right.append(button("ph-remove", TRASH, "Remove", phone, (b) =>
+    right.append(button("del ph-remove", TRASH, "Remove", phone, (b) =>
       several() ? askGone(phone) : call("phones_remove", { id: phone.id, withAdded: false }, b)));
     item.dataset.id = phone.id;
     item.append(tile, who, right);

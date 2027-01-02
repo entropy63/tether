@@ -120,6 +120,10 @@ partners. **2, by stamps**, is for all others.
   as encrypted as it is, for 14 days. Without that copy (a full disk) the old rules stay.
   `store.copied()` says when it was made, `Store::go_back` puts it back at the next start,
   `store.delete_copy()` deletes it earlier: it still holds what was deleted since.
+* The history that the copy took the place of is moved to `<folder>.after-stamps-<ms>`. It can
+  hold passwords too, so it goes 14 days after `<ms>`, or earlier by `store.delete_after()`.
+  Only folders with exactly such a name are deleted: one that a person renamed stays, and so
+  does a locked history that was set aside (`<folder>.aside-<ms>`).
 * A round in which nothing is new is two messages, `hello` and `pull`.
 
 ## Wire

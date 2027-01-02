@@ -380,14 +380,14 @@ class ClipboardEngine(
         sweep()
     }
 
-    override suspend fun copyKept() = history(null) { store.copied() }
+    override suspend fun kept() = history(KeptClips()) { store.kept() }
 
     override suspend fun goBack() = writing.withLock {
         // Files copied since then are not in that history: the next clean-up takes them.
         history(false) { store.goBack().also { changedHere() } }
     }
 
-    override suspend fun deleteCopy() = history(false) { store.deleteCopy().also { bump() } }
+    override suspend fun deleteKept(after: Boolean) = history(false) { store.deleteKept(after).also { bump() } }
 
     override suspend fun saveImage(id: String) = history(false) {
         val png = store.image(id) ?: return@history false

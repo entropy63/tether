@@ -62,6 +62,8 @@ sealed interface Reply<out T> {
 
 val <T> Reply<T>.value: T? get() = (this as? Reply.Ok)?.value
 
+/** When the history from before the update was set aside, and when it took the place of the other. */
+data class KeptClips(val before: Long? = null, val after: Long? = null)
 data class Synced(val changed: Int, val newest: String?)
 /** [offered]: files the person at the PC has just sent to this phone. */
 data class News(val changes: Boolean, val wanted: List<String>, val offered: List<String> = emptyList())
@@ -273,10 +275,13 @@ class ClipStore(
 
     fun clean() = done("clean")
 
-    /** When the history from before the update was set aside, while it is kept. */
-    fun copied(): Long? = call("copied", { it.takeUnless { ok -> ok is JsonNull }?.jsonPrimitive?.long }).value
+    fun kept(): KeptClips = call("copied", { ok ->
+        KeptClips(ok.jsonObject.time("before"), ok.jsonObject.time("after"))
+    }).value ?: KeptClips()
 
-    /** Put that one in the place of this history. */
+    private fun JsonObject.time(name: String) = get(name)?.takeUnless { it is JsonNull }?.jsonPrimitive?.long
+
+    /** Put the one from before the update in the place of this history. */
     @Synchronized
     fun goBack(): Boolean {
         if (!done("go_back")) return false
@@ -284,8 +289,8 @@ class ClipStore(
         return ensureOpen()
     }
 
-    /** Delete that one before its time. */
-    fun deleteCopy() = done("delete_copy")
+    /** Delete one of the two before its time. */
+    fun deleteKept(after: Boolean) = done("delete_copy") { put("after", after) }
 
     /** Forget how far sync got, for a newly paired PC. */
     fun forget() = done("forget")

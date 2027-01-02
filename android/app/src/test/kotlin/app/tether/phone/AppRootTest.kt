@@ -22,6 +22,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import app.tether.phone.clip.KeptClips
 import app.tether.phone.clip.SyncStatus
 import app.tether.phone.data.Settings
 import app.tether.phone.apps.AppShelf
@@ -40,6 +41,7 @@ import app.tether.phone.ui.theme.TetherTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -49,6 +51,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowToast
 import java.io.File
 import kotlinx.coroutines.flow.MutableStateFlow
 
@@ -91,7 +94,7 @@ class AppRootTest {
         compose.onNodeWithText("Settings").performClick()
         compose.waitForIdle()
         compose.onAllNodesWithText("Clipboard before the update").assertCountEquals(0)
-        clipboard.kept = CLIP_NOW
+        clipboard.kept = KeptClips(before = CLIP_NOW)
         clipboard.revision.value++
         until("the row") { compose.onAllNodesWithText("Clipboard before the update").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Put back").performScrollTo().performClick()
@@ -104,11 +107,46 @@ class AppRootTest {
         compose.onNodeWithTag("confirm").performClick()
         compose.waitForIdle()
         assertEquals(1, clipboard.calls.count { it == "goBack" })
+        assertNull(ShadowToast.getLatestToast())
+    }
+
+    @Test
+    fun what_was_there_when_the_old_clipboard_was_put_back_has_a_row_too() {
+        clipboard.kept = KeptClips(after = CLIP_NOW)
+        compose.onNodeWithText("Settings").performClick()
+        val row = compose.onAllNodesWithText("Clipboard from after the update")
+        until("the row") { row.fetchSemanticsNodes().isNotEmpty() }
+        compose.onAllNodesWithText("Put back").assertCountEquals(0)
+        compose.onNodeWithText("Delete now").performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Delete the clipboard from after the update?").assertIsDisplayed()
+        assertFalse("it asks first", "deleteAfter" in clipboard.calls)
+        compose.onNodeWithTag("confirm").performClick()
+        until("no row") { row.fetchSemanticsNodes().isEmpty() }
+        assertEquals(1, clipboard.calls.count { it == "deleteAfter" })
+        assertFalse("deleteCopy" in clipboard.calls)
+    }
+
+    @Test
+    fun an_old_clipboard_that_cannot_be_deleted_is_said() {
+        clipboard.kept = KeptClips(before = CLIP_NOW)
+        clipboard.keptFails = true
+        compose.onNodeWithText("Settings").performClick()
+        until("the row") { compose.onAllNodesWithText("Clipboard before the update").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Delete now").performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("confirm").performClick()
+        until("said") { ShadowToast.getTextOfLatestToast() == "Could not delete it. Try again." }
+        compose.onNodeWithText("Clipboard before the update").assertExists()
+        compose.onNodeWithText("Put back").performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("confirm").performClick()
+        until("said") { ShadowToast.getTextOfLatestToast() == "Could not put it back. Try again." }
     }
 
     @Test
     fun the_clipboard_from_before_the_update_is_deleted_after_one_question() {
-        clipboard.kept = CLIP_NOW
+        clipboard.kept = KeptClips(before = CLIP_NOW)
         compose.onNodeWithText("Settings").performClick()
         until("the row") { compose.onAllNodesWithText("Clipboard before the update").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Delete now").performScrollTo().performClick()

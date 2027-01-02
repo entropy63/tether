@@ -54,6 +54,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -108,6 +109,7 @@ import app.tether.phone.ui.clip.SyncSetup
 import app.tether.phone.ui.clip.SetupActions
 import app.tether.phone.ui.settings.CopyCheckTile
 import app.tether.phone.clip.CopyCheck
+import app.tether.phone.clip.KeptClips
 import app.tether.phone.clip.SyncStatus
 import app.tether.phone.widget.PlacedSmall
 import app.tether.phone.ui.settings.SmallWidgetTile
@@ -333,7 +335,7 @@ class ScreenshotTest(private val theme: String) {
                 SettingsUi(
                     theme = ThemeChoice.Dark, widgetButtons = WidgetButtons.DEFAULT, pcName = "My-PC",
                     phase = Phase.Online, pairedAt = 1_798_070_400_000, version = "0.1.0",
-                    localNetworkMissing = false, access = Allowed, copyKept = 1_798_070_400_000,
+                    localNetworkMissing = false, access = Allowed, kept = KeptClips(before = 1_798_070_400_000),
                 ),
                 SettingsActions(),
             )
@@ -344,6 +346,29 @@ class ScreenshotTest(private val theme: String) {
         compose.onNodeWithText("Delete now").performClick()
         compose.waitForIdle()
         shots("settings-clipboard-delete")
+        black = false
+        compose.onNodeWithText("Cancel").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Put back").performClick()
+        compose.waitForIdle()
+        shots("settings-clipboard-back")
+    }
+
+    @Test
+    fun settings_after_the_old_clipboard_was_put_back() {
+        show {
+            SettingsScreen(
+                SettingsUi(
+                    theme = ThemeChoice.Dark, widgetButtons = WidgetButtons.DEFAULT, pcName = "My-PC",
+                    phase = Phase.Online, pairedAt = 1_798_070_400_000, version = "0.1.0",
+                    localNetworkMissing = false, access = Allowed,
+                    kept = KeptClips(before = 1_798_070_400_000, after = 1_798_070_400_000),
+                ),
+                SettingsActions(),
+            )
+        }
+        compose.onAllNodesWithText("Delete now").onLast().performScrollTo()
+        shots("settings-clipboard-after")
     }
 
     /** The four themes, in the theme they are in. */

@@ -143,20 +143,45 @@
     document.querySelectorAll("select[data-days]").forEach((s) => setDays(s, set[s.dataset.days]));
     if (!$("max").dataset.typing) renderLimit(set.max_mb);
     $("clip-problem").textContent = info.problem ? PROBLEMS[info.problem] || PROBLEMS.failed : "";
-    $("clip-problem").hidden = !info.problem;
+    $("clip-problem").hidden = !info.problem || info.old_waits;
     $("usage").textContent = info.problem === "locked" ? ""
       : info.count.toLocaleString("en-US") + (info.count === 1 ? " item, " : " items, ") + size(info.bytes) + " now.";
-    const until = info.old_until && new Date(info.old_until)
-      .toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
-    $("old-clip").hidden = !until;
-    $("old-clip-until").textContent = until ? "Kept until " + until + ", in case something is missing." : "";
+    const kept = (until) => until ? "Kept until " + day(until) + ", in case something is missing." : "";
+    $("old-clip").hidden = !info.old_until && !info.old_waits;
+    $("old-clip-do").hidden = !!info.old_waits;
+    $("old-clip-until").textContent = info.old_waits
+      ? "Close and start Tether to finish. Quit is in the menu of its icon by the clock." : kept(info.old_until);
+    $("after-clip").hidden = !info.after_until;
+    $("after-clip-until").textContent = kept(info.after_until);
   }
 
-  function askOldClip() {
+  // As long as both are kept.
+  const KEPT_DAYS = 14;
+  const DAY = 24 * 60 * 60 * 1000;
+  const day = (ms) => new Date(ms).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
+
+  function askOldBack() {
+    ask("Put the old clipboard back?",
+      "First turn off \u201cSync with phone\u201d here, or put it back on your other devices too: otherwise they bring "
+        + "their later changes again. This PC\u2019s clipboard goes back to "
+        + day(state.clipboard.old_until - KEPT_DAYS * DAY)
+        + ". What you copied since then leaves the list, and files deleted since then do not come back. "
+        + "Your clipboard of today is kept aside for 14 days, then deleted.",
+      "Put back", () => call("clip_go_back"), null);
+  }
+
+  function askOldDelete() {
     ask("Delete the clipboard from before the update?",
       "It still holds what was deleted since, passwords too. After this there is no way back to it. "
         + "Your clipboard of today stays, and other devices keep theirs.",
-      "Delete now", () => call("clip_delete_old"), null);
+      "Delete now", () => call("clip_delete_old", { after: false }), null);
+  }
+
+  function askAfterDelete() {
+    ask("Delete the clipboard from after the update?",
+      "It holds what you copied before you put the old one back, passwords too. After this there is no way to it. "
+        + "Your clipboard of today stays, and other devices keep theirs.",
+      "Delete now", () => call("clip_delete_old", { after: true }), null);
   }
 
   // What the number and unit boxes say, in megabytes; null when it is not a usable number.
@@ -458,7 +483,9 @@
   $("restart").addEventListener("click", () => {
     ask("Restart Explorer now?", RESTART_WARNING, RESTART, () => call("restart_explorer"), null);
   });
-  $("old-clip-delete").addEventListener("click", askOldClip);
+  $("old-clip-back").addEventListener("click", askOldBack);
+  $("old-clip-delete").addEventListener("click", askOldDelete);
+  $("after-clip-delete").addEventListener("click", askAfterDelete);
   $("confirm-now").addEventListener("click", () => answer("now"));
   $("confirm-later").addEventListener("click", () => answer("later"));
   $("confirm-cancel").addEventListener("click", () => answer("cancel"));

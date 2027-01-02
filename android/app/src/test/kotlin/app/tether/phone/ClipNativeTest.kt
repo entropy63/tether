@@ -26,6 +26,7 @@ import app.tether.phone.clip.ClipboardEngine
 import app.tether.phone.clip.OWN_MARKER
 import app.tether.phone.clip.RealClipNative
 import app.tether.phone.clip.SENSITIVE_MARKER
+import app.tether.phone.clip.KeptClips
 import app.tether.phone.clip.SyncStatus
 import app.tether.phone.data.PcStore
 import app.tether.phone.link.Answer
@@ -158,7 +159,8 @@ class ClipNativeTest {
         File(home, "key").writeBytes(box.seal(ByteArray(32) { 7 }))
         val store = ClipStore(home, box, RealClipNative) { true }
         assertTrue(store.ensureOpen())
-        assertNotNull(store.copied())
+        assertNotNull(store.kept().before)
+        assertNull(store.kept().after)
         // Only Saved: what is old in History is cleaned when it is opened.
         fun saved() = store.list(ClipTab.Saved, "", 50).items
         assertEquals(listOf("copied and saved"), saved().map { it.preview })
@@ -167,10 +169,15 @@ class ClipNativeTest {
         assertTrue(store.goBack())
         assertEquals(listOf("copied and saved"), saved().map { it.preview })
         // What was put back was copied as well.
-        assertNotNull(store.copied())
-        assertTrue(store.deleteCopy())
-        assertNull(store.copied())
+        assertNotNull(store.kept().before)
+        assertTrue(store.deleteKept(after = false))
+        assertNull(store.kept().before)
         assertFalse("there is no way back any more", store.goBack())
+        // So is what was there until then, until it is deleted too.
+        assertNotNull(store.kept().after)
+        assertTrue(store.deleteKept(after = true))
+        assertEquals(KeptClips(), store.kept())
+        assertEquals(listOf("history"), home.list().orEmpty().filter { it.startsWith("history") })
         assertEquals(1, saved().size)
         // The bridge has one history for the whole process: the next test opens its own.
     }

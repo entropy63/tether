@@ -282,6 +282,7 @@ fn main() {
             clip_commands::clip_save_image,
             clip_commands::clip_start_fresh,
             clip_commands::clip_delete_old,
+            clip_commands::clip_go_back,
             clip_commands::popup_hide,
             clip_commands::popup_ready,
             clip_commands::popup_enter,

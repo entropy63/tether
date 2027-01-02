@@ -211,6 +211,113 @@ fn going_back_puts_the_copy_in_place_and_keeps_what_was_there() {
     assert_eq!(previews(&open(&aside[0])), ["only after"]);
 }
 
+/// It can hold a password too, so it goes like the copy does.
+#[test]
+fn what_was_there_when_going_back_goes_after_two_weeks() {
+    let (tmp, dir) = old();
+    drop(open(&dir));
+    Store::go_back(&dir).unwrap();
+    assert!(Store::goes_back(&dir));
+    let mut store = open(&dir);
+    assert!(!Store::goes_back(&dir));
+    let back = store.after().unwrap();
+    let aside = dir.with_file_name(format!("history.after-stamps-{back}"));
+    assert!(aside.join("log.bin").exists());
+
+    // None of these has exactly the name that Tether gives: renamed, set aside because it was
+    // locked, of another history, or no folder at all.
+    let others = [
+        "history.after-stamps-1 mine".to_owned(),
+        "history.after-stamps-1-copy".into(),
+        "history.after-stamps-".into(),
+        "my history.after-stamps-1".into(),
+        "history.aside-1".into(),
+        "History.after-stamps-3".into(),
+    ];
+    for name in &others {
+        copy_folder(&aside, &tmp.path().join(name));
+    }
+    fs::write(tmp.path().join("history.after-stamps-2"), b"a file").unwrap();
+    drop(store);
+    store = open(&dir);
+    assert_eq!(store.after(), Some(back));
+
+    store.clean(&LIMITS, back + 14 * DAY).unwrap();
+    assert!(aside.exists());
+    // A clock set to a wrong year deletes nothing.
+    store.clean(&LIMITS, 4_000_000_000_000).unwrap();
+    assert!(aside.exists() && store.after().is_some());
+    let kept = previews(&store);
+    store.clean(&LIMITS, back + 14 * DAY + 1).unwrap();
+    assert!(!aside.exists() && store.after().is_none());
+    assert_eq!(previews(&store), kept);
+    for name in &others {
+        assert!(tmp.path().join(name).join("log.bin").exists(), "{name}");
+    }
+    assert!(tmp.path().join("history.after-stamps-2").exists());
+}
+
+#[test]
+fn what_was_there_when_going_back_can_be_deleted_before_its_time() {
+    let (tmp, dir) = old();
+    for _ in 0..2 {
+        drop(open(&dir));
+        Store::go_back(&dir).unwrap();
+    }
+    let mut store = open(&dir);
+    let before = previews(&store);
+    // A second one, of an earlier time.
+    copy_folder(&dir, &dir.with_file_name("history.after-stamps-7-1"));
+    drop(store);
+    store = open(&dir);
+    assert!(store.after().unwrap() > 7, "the newest counts");
+    store.delete_after().unwrap();
+    assert_eq!(store.after(), None);
+    let mut left: Vec<_> = fs::read_dir(tmp.path()).unwrap().map(|f| f.unwrap().path()).collect();
+    left.sort();
+    assert_eq!(left, [dir.clone(), copy_of(&dir)], "both are gone, the history and its copy stay");
+    assert_eq!(previews(&store), before);
+    store.delete_after().unwrap();
+    drop(store);
+    assert_eq!(open(&dir).after(), None);
+}
+
+/// Another program holds a picture of the copy: it is told of until all of it is gone.
+#[cfg(windows)]
+#[test]
+fn a_copy_that_was_deleted_in_part_can_be_deleted_again() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let (_tmp, dir) = old();
+    let mut store = open(&dir);
+    fs::rename(copy_of(&dir), dir.with_file_name("history.before-stamps.part")).unwrap();
+    let log = dir.with_file_name("history.before-stamps.part").join("log.bin");
+    let held = fs::OpenOptions::new().read(true).share_mode(0).open(&log).unwrap();
+    assert!(store.delete_copy().is_err() && store.copied().is_some());
+    drop(held);
+    store.delete_copy().unwrap();
+    assert!(store.copied().is_none() && !log.exists());
+}
+
+/// A file in it is held by another program: it is still told of, and goes later.
+#[cfg(windows)]
+#[test]
+fn one_that_cannot_be_deleted_now_goes_later() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let (_tmp, dir) = old();
+    drop(open(&dir));
+    Store::go_back(&dir).unwrap();
+    let mut store = open(&dir);
+    let back = store.after().unwrap();
+    let log = dir.with_file_name(format!("history.after-stamps-{back}")).join("log.bin");
+    let held = fs::OpenOptions::new().read(true).share_mode(0).open(&log).unwrap();
+    assert!(store.delete_after().is_err());
+    assert_eq!(store.after(), Some(back));
+    store.clean(&LIMITS, back + 14 * DAY + 1).unwrap();
+    drop(held);
+    store.clean(&LIMITS, back + 14 * DAY + 1).unwrap();
+    assert!(store.after().is_none() && !log.exists());
+}
+
 /// What 0.21 knew and 0.14 did not is all there after the update, and after the way back.
 #[test]
 fn a_history_of_0_21_keeps_all_it_knew() {

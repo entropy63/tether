@@ -2,6 +2,7 @@
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
+use tether_clip::Store;
 use tether_core::{AudioEvent, PhoneRef, Settings, Status, StatusKind, Theme};
 
 use crate::history::{Clip, Problem};
@@ -25,6 +26,10 @@ pub struct ClipboardView {
     problem: Option<&'static str>,
     /// Until when the history from before the update is kept; `None` when there is none.
     old_until: Option<u64>,
+    /// That one is to be put back, which could not be done yet.
+    old_waits: bool,
+    /// Until when the history it took the place of is kept.
+    after_until: Option<u64>,
 }
 
 #[derive(Serialize, Clone)]
@@ -55,6 +60,9 @@ pub fn push_state(app: &AppHandle) {
 fn clipboard(app: &App, clip: &Clip) -> ClipboardView {
     let (shortcut_label, shortcut_error, winv_waiting) = clip.keys_view(&app.settings().clipboard);
     let history = clip.history();
+    let until = |kept: fn(&Store) -> Option<u64>| {
+        history.store.as_ref().and_then(kept).map(|made| made + tether_clip::COPY_KEPT_MS)
+    };
     ClipboardView {
         count: history.store.as_ref().map_or(0, |s| s.len()),
         bytes: history.store.as_ref().map_or(0, |s| s.stored_bytes()),
@@ -62,7 +70,9 @@ fn clipboard(app: &App, clip: &Clip) -> ClipboardView {
         shortcut_error,
         winv_waiting,
         problem: history.problem.map(Problem::name),
-        old_until: history.store.as_ref().and_then(|s| s.copied()).map(|made| made + tether_clip::COPY_KEPT_MS),
+        old_until: until(Store::copied),
+        old_waits: history.store.is_none() && clip.goes_back(),
+        after_until: until(Store::after),
     }
 }
 

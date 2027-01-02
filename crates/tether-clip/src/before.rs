@@ -26,6 +26,9 @@ const GENERATION: &str = "generation";
 const GO_BACK: &str = "go-back";
 const FILES: [&str; 3] = ["key.bin", "log.bin", GENERATION];
 const BLOBS: &str = "blobs";
+/// What was there when the copy was put back stands beside it under this name, then when that
+/// was. Only folders with exactly such a name are ever deleted.
+pub(crate) const AFTER: &str = ".after-stamps-";
 /// At the end of the copy's name, while it is not whole.
 const PART: &str = ".part";
 
@@ -130,11 +133,11 @@ pub(crate) fn made(dir: &Path) -> Option<u64> {
 /// Delete the copy. Only ever a folder that [`keep`] finished. It loses its name first, so
 /// that half of one is never put back; [`sweep`] goes on with what a refusal left.
 pub(crate) fn delete(dir: &Path) -> io::Result<()> {
+    sweep(dir)?;
     if made(dir).is_none() {
         return Ok(());
     }
     let copy = copy_of(dir);
-    sweep(dir)?;
     disk::rename(&copy, &beside(&copy, PART))?;
     sweep(dir)
 }
@@ -156,10 +159,15 @@ pub(crate) fn go_back(dir: &Path) -> io::Result<()> {
     File::create(copy_of(dir).join(GO_BACK)).map(|_| ())
 }
 
+/// Whether that was asked for and is not done yet.
+pub(crate) fn goes_back(dir: &Path) -> bool {
+    copy_of(dir).join(GO_BACK).exists()
+}
+
 /// `aside` moves the history out of the way without deleting anything of it.
 pub(crate) fn finish(dir: &Path, aside: impl FnOnce() -> io::Result<Option<PathBuf>>) -> io::Result<()> {
     let copy = copy_of(dir);
-    if copy.join(GO_BACK).exists() {
+    if goes_back(dir) {
         let aside = aside()?;
         disk::rename(&copy, dir)?;
         let part = fs::read_to_string(dir.join(COPIED)).is_ok_and(|note| note.ends_with("part"));
@@ -177,6 +185,30 @@ pub(crate) fn finish(dir: &Path, aside: impl FnOnce() -> io::Result<Option<PathB
     Ok(())
 }
 
+/// The histories that the copy took the place of, with when it did, the newest last.
+pub(crate) fn after(dir: &Path) -> Vec<(u64, PathBuf)> {
+    let Some(start) = dir.file_name().and_then(|n| n.to_str()).map(|n| format!("{n}{AFTER}")) else {
+        return Vec::new();
+    };
+    let Some(Ok(all)) = dir.parent().map(fs::read_dir) else { return Vec::new() };
+    let mut found: Vec<_> = all
+        .filter_map(Result::ok)
+        .filter(|f| f.file_type().is_ok_and(|t| t.is_dir()))
+        .filter_map(|f| Some((moved_at(f.file_name().to_str()?.strip_prefix(&start)?)?, f.path())))
+        .collect();
+    found.sort_unstable();
+    found
+}
+
+/// The time in a name as `Store` writes it: milliseconds, and `-1` to `-999` if there was one
+/// already. `None` for anything else, such as a folder that a person gave a name.
+fn moved_at(ending: &str) -> Option<u64> {
+    let (at, n) = ending.split_once('-').map_or((ending, None), |(at, n)| (at, Some(n)));
+    let time = at.parse::<u64>().ok().filter(|t| *t < 1 << 53 && t.to_string() == at)?;
+    let right = n.is_none_or(|n| n.parse::<u16>().is_ok_and(|v| (1..1000).contains(&v) && v.to_string() == n));
+    right.then_some(time)
+}
+
 /// Tells a history that was put back from the one before. Empty for all others.
 pub(crate) fn generation(dir: &Path) -> Vec<u8> {
     fs::read(dir.join(GENERATION)).unwrap_or_default()
@@ -185,6 +217,24 @@ pub(crate) fn generation(dir: &Path) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_names_that_tether_gives_count() {
+        assert_eq!(moved_at("1800000000000"), Some(1_800_000_000_000));
+        assert_eq!(moved_at("1800000000000-2"), Some(1_800_000_000_000));
+        for other in ["", "mine", "1800000000000 mine", "1800000000000-", "1800000000000-0", "1800000000000-01"]
+            .into_iter()
+            .chain([
+                "1800000000000-1000",
+                "1800000000000-2-3",
+                "01800000000000",
+                "+1800000000000",
+                "18446744073709551615",
+            ])
+        {
+            assert_eq!(moved_at(other), None, "{other}");
+        }
+    }
 
     /// As on Android, where an app may not give a file a second name.
     #[test]

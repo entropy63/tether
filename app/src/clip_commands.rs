@@ -15,7 +15,7 @@ use crate::history::{limits, now_ms, Clip, Problem};
 use crate::phones::{Phones, Seen};
 use crate::{
     commands::{self, StateView},
-    popup, sync, App,
+    popup, reading, sync, App,
 };
 
 const DAY_MS: u64 = 86_400_000;
@@ -287,11 +287,29 @@ pub fn clip_start_fresh(handle: AppHandle, clip: State<'_, Clip>) -> Result<(), 
     Ok(())
 }
 
-/// Delete the clipboard from before the update. The page has asked.
+/// Delete the clipboard from before the update, or with `after` the one it took the place of.
+/// The page has asked.
 #[tauri::command(async)]
-pub fn clip_delete_old(handle: AppHandle, app: State<'_, App>, clip: State<'_, Clip>) -> Result<StateView, String> {
-    clip.delete_copy()?;
+pub fn clip_delete_old(
+    handle: AppHandle,
+    app: State<'_, App>,
+    clip: State<'_, Clip>,
+    after: bool,
+) -> Result<StateView, String> {
+    clip.delete_kept(after)?;
     Ok(commands::current(&handle, &app))
+}
+
+/// Put the clipboard from before the update back. The page has asked.
+#[tauri::command(async)]
+pub fn clip_go_back(handle: AppHandle, app: State<'_, App>, clip: State<'_, Clip>) -> Result<StateView, String> {
+    let done = clip.go_back();
+    reading::wake(&handle);
+    sync::changed(&handle);
+    popup::history_changed(&handle);
+    // Also when it waits: the row says so.
+    commands::push_state(&handle);
+    done.map(|()| commands::current(&handle, &app))
 }
 
 /// Ask the phone for content that is still there.

@@ -967,7 +967,7 @@ test("the clipboard from before the update is deleted after one question", "inde
     await press(page, "Escape");
     assert.equal(await count(page, "clip_delete_old"), 0, "it asks first");
 
-    await page.evaluate(() => { window.__mock.fail.clip_delete_old = "Could not delete the old clipboard. Try again later."; });
+    await page.evaluate(() => { window.__mock.fail.clip_delete_old = "Could not delete it. Try again."; });
     await page.click("#old-clip-delete");
     await page.click("#confirm-now");
     await settle(page);
@@ -979,6 +979,49 @@ test("the clipboard from before the update is deleted after one question", "inde
     await settle(page);
     assert.equal(await count(page, "clip_delete_old"), 2);
     assert.ok(!(await visible(page, "#old-clip")));
+    assert.deepEqual(await page.evaluate(() => window.__mock.calls.filter((c) => c.cmd === "clip_delete_old").pop().args),
+      { after: false });
+  });
+
+test("the clipboard from before the update is put back after one question", "index.html",
+  { config: { oldUntil: new Date(2027, 0, 16, 12).getTime() } }, async (page) => {
+    assert.deepEqual(await page.locator("#old-clip button").allTextContents(), ["Put back", "Delete now"]);
+    assert.ok(!(await visible(page, "#after-clip")));
+    await page.click("#old-clip-back");
+    assert.equal(await page.textContent("#confirm-title"), "Put the old clipboard back?");
+    const text = await page.textContent("#confirm-text");
+    assert.match(text, /turn off \u201cSync with phone\u201d here, or put it back on your other devices too/);
+    assert.match(text, /goes back to 2 January 2027\. What you copied since then leaves the list/);
+    assert.match(text, /Your clipboard of today is kept aside for 14 days, then deleted\./);
+    assert.equal(await page.evaluate(() => document.activeElement.id), "confirm-cancel");
+    await press(page, "Escape");
+    assert.equal(await count(page, "clip_go_back"), 0, "it asks first");
+    await page.click("#old-clip-back");
+    assert.equal(await page.textContent("#confirm-now"), "Put back");
+    await page.click("#confirm-now");
+    await settle(page);
+    assert.equal(await count(page, "clip_go_back"), 1);
+
+    assert.match(await page.textContent("#after-clip"), /Clipboard from after the update/);
+    assert.equal(await page.textContent("#after-clip-until"), "Kept until 16 January 2027, in case something is missing.");
+    await page.click("#after-clip-delete");
+    assert.equal(await page.textContent("#confirm-title"), "Delete the clipboard from after the update?");
+    await page.click("#confirm-now");
+    await settle(page);
+    assert.deepEqual(await page.evaluate(() => window.__mock.calls.filter((c) => c.cmd === "clip_delete_old").pop().args),
+      { after: true });
+    assert.ok(!(await visible(page, "#after-clip")) && (await visible(page, "#old-clip")));
+  });
+
+test("a way back that cannot be finished now says what to do", "index.html",
+  { config: { oldUntil: new Date(2027, 0, 16, 12).getTime(), backWaits: true } }, async (page) => {
+    await page.click("#old-clip-back");
+    await page.click("#confirm-now");
+    await settle(page);
+    assert.equal(await page.textContent("#error"), "Close and start Tether to finish.");
+    assert.match(await page.textContent("#old-clip-until"), /^Close and start Tether to finish\. Quit is in the menu/);
+    assert.ok(!(await visible(page, "#old-clip-back")) && !(await visible(page, "#old-clip-delete")));
+    assert.ok(!(await visible(page, "#clip-problem")), "nothing is wrong with the disk");
   });
 
 test("clipboard options are sent by name", "index.html", {}, async (page) => {

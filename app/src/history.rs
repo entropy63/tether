@@ -119,14 +119,42 @@ impl Clip {
         Ok(())
     }
 
-    /// The copy from before the new rules of sync goes before its time.
-    pub fn delete_copy(&self) -> Result<(), String> {
+    /// The copy from before the new rules of sync goes before its time; with `after`, what was
+    /// there when that copy was put back.
+    pub fn delete_kept(&self, after: bool) -> Result<(), String> {
         let mut history = self.history();
         let Some(store) = history.store.as_mut() else { return Err("The clipboard history is not open".into()) };
-        store.delete_copy().map_err(|e| {
-            log::warn!("history: the old copy was not deleted: {}", e.kind());
-            "Could not delete the old clipboard. Try again later.".to_string()
+        let done = if after { store.delete_after() } else { store.delete_copy() };
+        done.map_err(|e| {
+            log::warn!("history: an old copy was not deleted: {}", e.kind());
+            "Could not delete it. Try again.".to_string()
         })
+    }
+
+    /// Put the copy from before the new rules in the place of the history, and open that. If
+    /// a file is held, it is done at the next start, or as soon as it can be.
+    pub fn go_back(&self) -> Result<(), String> {
+        let mut history = self.history();
+        Store::go_back(&self.dir).map_err(|e| {
+            log::warn!("history: the old copy was not put back: {}", e.kind());
+            "Could not put it back. Try again.".to_string()
+        })?;
+        // Its files are let go of before `open` moves them.
+        history.store = None;
+        *history = open(&self.dir);
+        match history.store.as_mut() {
+            Some(store) => {
+                store.set_sharing(self.sharing.load(Ordering::SeqCst));
+                Ok(())
+            }
+            None if self.goes_back() => Err("Close and start Tether to finish.".into()),
+            None => Err("The old clipboard could not be opened.".into()),
+        }
+    }
+
+    /// The copy is still to be put back.
+    pub fn goes_back(&self) -> bool {
+        Store::goes_back(&self.dir)
     }
 
     /// While sync is off, new copies are marked to stay on this PC.
@@ -304,9 +332,68 @@ mod tests {
         std::fs::write(copy.join("copied"), "1800000000000 word whole").unwrap();
         let clip = Clip::new(dir.clone());
         assert_eq!(clip.history().store.as_ref().unwrap().copied(), Some(1_800_000_000_000));
-        clip.delete_copy().unwrap();
+        clip.delete_kept(false).unwrap();
         assert!(!copy.exists() && dir.exists());
         assert_eq!(clip.history().store.as_ref().unwrap().copied(), None);
+        drop(clip);
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    fn words(text: &str) -> Capture {
+        Capture { content: tether_clip::Content::Text { text: text.into(), html: None, rtf: None }, private: false }
+    }
+
+    fn shown(clip: &Clip) -> Vec<String> {
+        let history = clip.history();
+        let list = history.store.as_ref().unwrap().list(tether_clip::Tab::History, "", 0, 9);
+        list.items.into_iter().map(|i| i.preview).collect()
+    }
+
+    /// A history with a copy of it beside it, as the update leaves them.
+    fn updated(name: &str) -> (PathBuf, Clip) {
+        let home = std::env::temp_dir().join(format!("tether-back-{name}-{}", std::process::id()));
+        let dir = home.join("clipboard");
+        let clip = Clip::new(dir.clone());
+        clip.history().store.as_mut().unwrap().add(words("before"), 1).unwrap();
+        drop(clip);
+        // Without this mark it is an old history, which is copied at the first start.
+        std::fs::remove_file(dir.join("stamps")).unwrap();
+        let clip = Clip::new(dir);
+        clip.history().store.as_mut().unwrap().add(words("since then"), 2).unwrap();
+        (home, clip)
+    }
+
+    #[test]
+    fn the_old_clipboard_is_put_back_at_once_and_todays_is_kept_aside() {
+        let (home, clip) = updated("now");
+        clip.set_sharing(false);
+        clip.go_back().unwrap();
+        assert!(!clip.goes_back());
+        assert_eq!(shown(&clip), ["before"]);
+        assert!(clip.history().store.as_ref().unwrap().after().is_some());
+        let limits = limits(&ClipboardSettings::default());
+        assert!(clip.add(words("goes on"), &limits).is_some(), "copies are saved in it");
+        clip.delete_kept(true).unwrap();
+        assert_eq!(clip.history().store.as_ref().unwrap().after(), None);
+        drop(clip);
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    /// Another program holds a file of the history, which then cannot be moved.
+    #[cfg(windows)]
+    #[test]
+    fn a_way_back_that_waits_is_finished_at_the_next_start() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let (home, clip) = updated("later");
+        let log = home.join("clipboard").join("log.bin");
+        let held = std::fs::OpenOptions::new().read(true).share_mode(1).open(log).unwrap();
+        assert_eq!(clip.go_back().unwrap_err(), "Close and start Tether to finish.");
+        assert!(clip.goes_back() && clip.history().store.is_none());
+        drop(held);
+        drop(clip);
+        let clip = Clip::new(home.join("clipboard"));
+        assert!(!clip.goes_back());
+        assert_eq!(shown(&clip), ["before"]);
         drop(clip);
         std::fs::remove_dir_all(home).unwrap();
     }

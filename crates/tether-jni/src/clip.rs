@@ -113,12 +113,16 @@ enum Call {
     Here {
         tablet: bool,
     },
-    /// When the history from before the update was set aside, while it is kept.
+    /// When the history from before the update was set aside, and the one it took the place
+    /// of when it was put back, while they are kept.
     Copied,
     /// Put that one back. The history is closed: open it again.
     GoBack,
-    /// Delete that one before its time.
-    DeleteCopy,
+    /// Delete one of the two before its time.
+    DeleteCopy {
+        #[serde(default)]
+        after: bool,
+    },
     Sync {
         handle: i64,
         /// On mobile data: see [`Replica::hold_pictures`].
@@ -444,8 +448,10 @@ pub fn call(request: &str) -> String {
         Call::Remove { id, tab } => with(|c| done(c.store.remove(&id, tab, now()))),
         Call::Clean => with(|c| done(c.store.clean(&LIMITS, now()))),
         Call::Forget => with(|c| done(c.replica.forget())),
-        Call::DeleteCopy => with(|c| done(c.store.delete_copy())),
-        Call::Copied => with(|c| ok(json!(c.store.copied()))),
+        Call::DeleteCopy { after } => {
+            with(|c| done(if after { c.store.delete_after() } else { c.store.delete_copy() }))
+        }
+        Call::Copied => with(|c| ok(json!({ "before": c.store.copied(), "after": c.store.after() }))),
         Call::GoBack => {
             let mut clip = lock();
             let Some(dir) = clip.as_ref().map(|c| c.dir.clone()) else { return error("closed") };

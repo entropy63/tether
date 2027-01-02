@@ -5,8 +5,6 @@
 .ph-empty{color:var(--mu);font-weight:450}
 
 .ph-ring,.ph-rename,.ph-remove{display:flex;gap:7px;align-items:center}
-.ph-remove{background:var(--badbg);color:var(--bad)}
-.ph-remove:hover:not(:disabled){background:var(--badbg);filter:brightness(1.08)}
 
 /* Three buttons in a row: their words are enough, and the name gets the room. */
 .ph-list.three .r{gap:8px}

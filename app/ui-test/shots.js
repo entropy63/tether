@@ -95,6 +95,13 @@ const SHOTS = {
   "pc-set-clip-kept": ["index.html", { ...tall, config: { oldUntil: new Date(2027, 0, 16, 12).getTime() } }, async () => {}],
   "pc-set-clip-kept-delete": ["index.html", { ...tall, config: { oldUntil: new Date(2027, 0, 16, 12).getTime() } },
     (p) => p.click("#old-clip-delete")],
+  "pc-set-clip-kept-back": ["index.html", { ...tall, config: { oldUntil: new Date(2027, 0, 16, 12).getTime() } },
+    (p) => p.click("#old-clip-back")],
+  "pc-set-clip-after": ["index.html", { ...tall, config: {
+    oldUntil: new Date(2027, 0, 20, 12).getTime(), afterUntil: new Date(2027, 0, 20, 12).getTime(),
+  } }, async () => {}],
+  "pc-set-clip-waits": ["index.html", { ...tall, config: { oldUntil: new Date(2027, 0, 16, 12).getTime(), backWaits: true } },
+    async (p) => { await p.click("#old-clip-back"); await p.click("#confirm-now"); }],
   "pc-set-clip-window": ["index.html", {}, async () => {}],
   "pc-set-keys": ["index.html", tall, (p) => p.click('[data-page="shortcuts"]')],
   "pc-set-keys-recording": ["index.html", tall, async (p) => {

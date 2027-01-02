@@ -7,6 +7,7 @@ import android.graphics.Paint
 import android.graphics.Shader
 import app.tether.phone.clip.ClipAccess
 import app.tether.phone.clip.CopyCheck
+import app.tether.phone.clip.KeptClips
 import app.tether.phone.clip.ClipContent
 import app.tether.phone.clip.ClipItem
 import app.tether.phone.clip.ClipKind
@@ -133,19 +134,22 @@ class FakeClipboard(
         set(tab, tabs.getValue(tab).filter { it.id != id })
     }
 
-    /** The history from before the update, while it is kept. */
-    var kept: Long? = null
+    /** The histories from around the update, while they are kept. */
+    var kept = KeptClips()
+    /** Putting back and deleting are refused, as by a full or damaged disk. */
+    var keptFails = false
 
-    override suspend fun copyKept() = kept
+    override suspend fun kept() = kept
 
     override suspend fun goBack(): Boolean {
         calls += "goBack"
-        return true
+        return !keptFails
     }
 
-    override suspend fun deleteCopy(): Boolean {
-        calls += "deleteCopy"
-        kept = null
+    override suspend fun deleteKept(after: Boolean): Boolean {
+        calls += if (after) "deleteAfter" else "deleteCopy"
+        if (keptFails) return false
+        kept = if (after) kept.copy(after = null) else kept.copy(before = null)
         revision.value++
         return true
     }

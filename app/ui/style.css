@@ -105,6 +105,8 @@ select.unit{min-width:86px}
 .combo .key{color:var(--tx)}
 .bt.pri{background:var(--acc);color:var(--onacc)}
 .bt.pri:hover:not(:disabled){background:var(--acc);filter:brightness(1.08)}
+.bt.del{background:var(--badbg);color:var(--bad)}
+.bt.del:hover:not(:disabled){background:var(--badbg);filter:brightness(1.08)}
 /* Claude: lines to copy, and what was done. */
 .fr.code{display:block}
 .code .top{display:flex;gap:14px;align-items:center}

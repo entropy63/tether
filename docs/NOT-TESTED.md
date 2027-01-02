@@ -152,8 +152,10 @@ the new one by hand, updated at random moments. What only the real devices can s
 - An app stopped by Android in the middle of the first round.
 - PC, phone and tablet after a night asleep: the same list on all three.
 - "Put back" and "Delete now" on a phone, with a made-up history on a test build.
-- "Delete now" in the real window of the PC. On the PC the way back is by hand: close Tether, give
-  the folder `clipboard` another name, and call `clipboard.before-stamps` `clipboard`.
+- "Put back" and "Delete now" in the real window of the PC. "Put back" opens the history again in
+  place, with Tether running. Only when another program holds a file of it does the row ask to close
+  and start Tether; that is tested with a made-up history and a held file.
+- The history set aside by "Put back" going away by itself after 14 real days.
 - Battery over a day, compared with the version before.
 
 ## Tether for Claude

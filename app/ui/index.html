@@ -65,7 +65,14 @@
         </div>
         <div class="fr" id="old-clip" hidden>
           <div>Clipboard before the update<small id="old-clip-until"></small></div>
-          <div class="r"><button type="button" class="bt" id="old-clip-delete">Delete now</button></div>
+          <div class="r" id="old-clip-do">
+            <button type="button" class="bt" id="old-clip-back">Put back</button>
+            <button type="button" class="bt del" id="old-clip-delete">Delete now</button>
+          </div>
+        </div>
+        <div class="fr" id="after-clip" hidden>
+          <div>Clipboard from after the update<small id="after-clip-until"></small></div>
+          <div class="r"><button type="button" class="bt del" id="after-clip-delete">Delete now</button></div>
         </div>
       </div>
       <h2>Clean up</h2>

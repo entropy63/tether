@@ -278,6 +278,8 @@ pub struct Store {
     new_rules: bool,
     /// When that copy was made, until it is deleted.
     copied: Option<u64>,
+    /// What was there when that copy was put back, while it is kept.
+    after: Vec<(u64, PathBuf)>,
 }
 
 /// Never prints what is stored.
@@ -290,7 +292,7 @@ impl std::fmt::Debug for Store {
 impl Store {
     pub fn open(dir: &Path, protector: &dyn Protector) -> Result<(Store, OpenReport), OpenError> {
         let now_ms = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
-        before::finish(dir, || Self::move_aside(dir, now_ms))?;
+        before::finish(dir, || Self::move_aside(dir, before::AFTER, now_ms))?;
         fs::create_dir_all(dir)?;
         let (cipher, epoch) = load_key(dir, protector)?;
         let log = dir.join(LOG_FILE);
@@ -348,6 +350,7 @@ impl Store {
             kind: PlaceKind::default(),
             new_rules,
             copied: before::made(dir),
+            after: before::after(dir),
         };
         if damaged > 0 {
             log::warn!("clipboard history: {damaged} records could not be read; a copy of the log is kept");
@@ -391,23 +394,58 @@ impl Store {
     /// Delete that copy before its time: it still holds what was deleted since. There is no
     /// way back to it then.
     pub fn delete_copy(&mut self) -> io::Result<()> {
-        let done = before::delete(&self.dir);
-        self.copied = before::made(&self.dir);
-        done
+        before::delete(&self.dir)?;
+        // Told of until nothing of it is left.
+        self.copied = None;
+        Ok(())
     }
 
     /// Put that copy in the place of the history the next time it is opened. What is there
-    /// now is moved aside, not deleted.
+    /// now is moved aside, and deleted by [`clean`](Self::clean) as long after that as the copy
+    /// would have been.
     pub fn go_back(dir: &Path) -> io::Result<()> {
         before::go_back(dir)
     }
 
-    /// Move the whole folder aside (never delete), so that a new history can start.
-    pub fn set_aside(dir: &Path, now_ms: u64) -> io::Result<()> {
-        Self::move_aside(dir, now_ms).map(|_| ())
+    /// The copy is still to take the place of the history in this folder.
+    pub fn goes_back(dir: &Path) -> bool {
+        before::goes_back(dir)
     }
 
-    fn move_aside(dir: &Path, now_ms: u64) -> io::Result<Option<PathBuf>> {
+    /// When the copy was last put back, while what was there until then is kept.
+    pub fn after(&self) -> Option<u64> {
+        self.after.last().map(|(at, _)| *at)
+    }
+
+    /// Delete what was there when the copy was put back, before its time.
+    pub fn delete_after(&mut self) -> io::Result<()> {
+        self.drop_after(|_| true)
+    }
+
+    /// One that could not be deleted to its end is tried again at the next `clean`.
+    fn drop_after(&mut self, which: impl Fn(u64) -> bool) -> io::Result<()> {
+        let mut done = Ok(());
+        self.after.retain(|(at, dir)| {
+            if !which(*at) {
+                return true;
+            }
+            match fs::remove_dir_all(dir) {
+                Err(e) if e.kind() != ErrorKind::NotFound => {
+                    done = Err(e);
+                    true
+                }
+                _ => false,
+            }
+        });
+        done
+    }
+
+    /// Move the whole folder aside (never delete), so that a new history can start.
+    pub fn set_aside(dir: &Path, now_ms: u64) -> io::Result<()> {
+        Self::move_aside(dir, ".aside-", now_ms).map(|_| ())
+    }
+
+    fn move_aside(dir: &Path, ending: &str, now_ms: u64) -> io::Result<Option<PathBuf>> {
         match fs::symlink_metadata(dir) {
             Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
             other => other?,
@@ -415,7 +453,7 @@ impl Store {
         let name = dir.file_name().ok_or_else(|| io::Error::from(ErrorKind::InvalidInput))?;
         for n in 0..1000u32 {
             let mut aside = name.to_os_string();
-            aside.push(format!(".aside-{now_ms}"));
+            aside.push(format!("{ending}{now_ms}"));
             if n > 0 {
                 aside.push(format!("-{n}"));
             }
@@ -743,10 +781,12 @@ impl Store {
             self.commit(records)?;
         }
         self.drop_blobs();
-        let old = self.copied.is_some_and(|made| clock_ok && now_ms.saturating_sub(made) > before::COPY_KEPT_MS);
-        let gone = if old { self.delete_copy() } else { before::sweep(&self.dir) };
-        if let Err(e) = gone {
-            log::warn!("clipboard history: the old copy was not deleted: {}", e.kind());
+        let old = |made: u64| clock_ok && now_ms.saturating_sub(made) > before::COPY_KEPT_MS;
+        let copy = if self.copied.is_some_and(old) { self.delete_copy() } else { before::sweep(&self.dir) };
+        for gone in [copy, self.drop_after(old)] {
+            if let Err(e) = gone {
+                log::warn!("clipboard history: an old copy was not deleted: {}", e.kind());
+            }
         }
         let expired = clock_ok && self.index.tombs.values().any(|t| now_ms.saturating_sub(t.ms) > TOMBSTONE_MS);
         if self.index.purge || self.index.stale > 0 || expired {

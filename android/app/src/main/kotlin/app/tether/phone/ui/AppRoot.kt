@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Build
 import android.os.SystemClock
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -33,6 +34,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.tether.phone.BuildConfig
 import app.tether.phone.TetherApp
 import app.tether.phone.clip.Clipboard
+import app.tether.phone.clip.KeptClips
 import app.tether.phone.clip.Notices
 import app.tether.phone.link.InviteFeed
 import app.tether.phone.link.LinkCode
@@ -311,10 +313,17 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
                 val saveFolder = rememberSaveFolder(clipboard, prefs.saveIn, shown = screen == Screen.Settings)
                 var tileSaid by remember { mutableStateOf<String?>(null) }
                 val revision by clipboard.revision.collectAsStateWithLifecycle()
-                val copyKept by produceState<Long?>(null, screen, revision) {
-                    if (screen == Screen.Settings) value = clipboard.copyKept()
+                val kept by produceState(KeptClips(), screen, revision) {
+                    if (screen == Screen.Settings) value = clipboard.kept()
                 }
                 val scope = rememberCoroutineScope()
+                // A person who deletes passwords has to know when they are still there.
+                fun orSay(why: String, action: suspend () -> Boolean) {
+                    scope.launch { if (!action()) Toast.makeText(context, why, Toast.LENGTH_LONG).show() }
+                }
+                fun deleteKept(after: Boolean) = ownerFirst("Delete the old clipboard") {
+                    orSay("Could not delete it. Try again.") { clipboard.deleteKept(after) }
+                }
 
                 WithBottomBar(
                     selected = when (screen) {
@@ -371,7 +380,7 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
                                 wideSound = home.isWide(HomeBox.Sound),
                                 saveFolder = saveFolder.ui,
                                 camera = cameraSettings.ui,
-                                copyKept = copyKept,
+                                kept = kept,
                             ),
                             SettingsActions(
                                 checkCopies = clipboard::allowLogs,
@@ -384,10 +393,12 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
                                     app.settings.setWidgetButtons(WidgetButtons.toggle(prefs.widgetButtons, it))
                                     TetherWidget.update(app)
                                 },
-                                goBack = { ownerFirst("Put the old clipboard back") { scope.launch { clipboard.goBack() } } },
-                                deleteCopy = {
-                                    ownerFirst("Delete the old clipboard") { scope.launch { clipboard.deleteCopy() } }
+                                goBack = {
+                                    ownerFirst("Put the old clipboard back") {
+                                        orSay("Could not put it back. Try again.") { clipboard.goBack() }
+                                    }
                                 },
+                                deleteKept = ::deleteKept,
                                 removePc = {
                                     ownerFirst("Remove this PC") {
                                         screen = Screen.Home

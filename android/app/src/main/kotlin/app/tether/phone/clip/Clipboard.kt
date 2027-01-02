@@ -46,12 +46,12 @@ interface Clipboard {
     /** Whether the chosen folder can be reached now. */
     suspend fun folderReachable(): Boolean = true
 
-    /** When the history from before the update was set aside, while it is kept. */
-    suspend fun copyKept(): Long? = null
-    /** Put it back in the place of this history. */
+    /** The histories from around the update that are still there. */
+    suspend fun kept(): KeptClips = KeptClips()
+    /** Put the one from before the update back in the place of this history. */
     suspend fun goBack(): Boolean = false
-    /** Delete it before its time: it still holds what was deleted since. */
-    suspend fun deleteCopy(): Boolean = false
+    /** Delete one of them before its time: it still holds what was deleted since. */
+    suspend fun deleteKept(after: Boolean): Boolean = false
 
     /** Look at [access] again, for example after returning from Android's settings. */
     fun refreshAccess()

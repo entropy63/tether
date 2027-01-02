@@ -73,7 +73,7 @@
   const info = {
     count: 128, bytes: 47185920, shortcut_label: "Win+Alt+V", shortcut_error: null, winv_waiting: false,
     problem: config.problem || (config.scenario === "locked" ? "locked" : null),
-    old_until: config.oldUntil || null,
+    old_until: config.oldUntil || null, old_waits: false, after_until: config.afterUntil || null,
   };
   // The phone, as clip_list tells it. No phone paired unless a test says so.
   const phone = Object.assign({ paired: false, connected: false }, config.sync);
@@ -256,8 +256,17 @@
       info.problem = null;
       return null;
     },
-    clip_delete_old() {
-      info.old_until = null;
+    clip_delete_old({ after }) {
+      info[after ? "after_until" : "old_until"] = null;
+      return state();
+    },
+    clip_go_back() {
+      if (config.backWaits) {
+        Object.assign(info, { old_until: null, old_waits: true, problem: "failed" });
+        mock.emit("state", state());
+        throw "Close and start Tether to finish.";
+      }
+      info.after_until = info.old_until;
       return state();
     },
     popup_hide: () => null,

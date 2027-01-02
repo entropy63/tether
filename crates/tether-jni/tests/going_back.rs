@@ -39,7 +39,11 @@ fn the_history_from_before_the_update_can_be_put_back() {
 
     assert_eq!(clip::call(r#"{"op":"go_back"}"#), r#"{"error":"closed"}"#);
     assert_eq!(open(), r#"{"ok":{"damaged":0}}"#);
-    assert!(good(json!({"op":"copied"})).is_u64());
+    let kept = || {
+        let kept = good(json!({"op":"copied"}));
+        (kept["before"].is_u64(), kept["after"].is_u64())
+    };
+    assert_eq!(kept(), (true, false));
     let names = || saved().iter().map(|i| i["preview"].clone()).collect::<Vec<Value>>();
     assert_eq!(names(), ["copied and saved"]);
     good(json!({"op":"remove","id":saved()[0]["id"],"tab":"saved"}));
@@ -52,10 +56,13 @@ fn the_history_from_before_the_update_can_be_put_back() {
     assert_eq!(names(), ["copied and saved"]);
 
     // What was put back was copied as well. Deleted, there is no way back any more.
-    assert!(good(json!({"op":"copied"})).is_u64());
+    // What was there until then is kept as long, or until it is deleted too.
+    assert_eq!(kept(), (true, true));
     good(json!({"op":"delete_copy"}));
-    assert!(good(json!({"op":"copied"})).is_null());
+    assert_eq!(kept(), (false, true));
     assert_eq!(clip::call(r#"{"op":"go_back"}"#), r#"{"error":"gone"}"#);
+    good(json!({"op":"delete_copy","after":true}));
+    assert_eq!(kept(), (false, false));
     assert_eq!(names(), ["copied and saved"]);
 }
 
