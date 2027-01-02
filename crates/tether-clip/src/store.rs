@@ -440,8 +440,12 @@ impl Store {
         self.after.last().map(|old| old.since)
     }
 
-    /// Delete what was there when the copy was put back, before its time.
+    /// Delete what was there when the copy was put back, before its time. Refused while it
+    /// still has pictures that this history misses.
     pub fn delete_after(&mut self) -> io::Result<()> {
+        if !self.after.is_empty() && before::misses_pictures(&self.dir) {
+            return Err(ErrorKind::ResourceBusy.into());
+        }
         self.drop_after(|_| true)
     }
 
@@ -522,7 +526,8 @@ impl Store {
         }
         let dirty = old.map_or(gone_dirty, |m| m.sync.dirty) | if quiet { 0 } else { DIRTY_HISTORY };
         let local = !self.sharing && old.is_none_or(|m| m.sync.local);
-        let kept = old.filter(|_| quiet).map(|m| m.sync.rev);
+        // That the others have to hide it too is told all the same.
+        let kept = old.filter(|m| quiet && m.private == private).map(|m| m.sync.rev);
         let rev = match kept {
             Some(rev) => rev,
             None => self.next_rev(now_ms),
@@ -808,7 +813,8 @@ impl Store {
         self.drop_blobs();
         let over = self.copied.as_mut().is_some_and(|copy| copy.is_over(now_ms));
         let copy = if over { self.delete_copy() } else { before::sweep(&self.dir) };
-        for gone in [copy, self.drop_after(|old| old.is_over(now_ms))] {
+        let needed = before::misses_pictures(&self.dir);
+        for gone in [copy, self.drop_after(|old| !needed && old.is_over(now_ms))] {
             if let Err(e) = gone {
                 log::warn!("clipboard history: an old copy was not deleted: {}", e.kind());
             }

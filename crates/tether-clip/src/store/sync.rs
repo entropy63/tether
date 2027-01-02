@@ -152,7 +152,8 @@ impl Store {
             created: m.created_ms,
             history: history(m.history, m.history_ms),
             saved: saved(m.saved.is_some(), m.saved_ms),
-            title: m.title.clone(),
+            // Saved here with sync off, its title is not told either.
+            title: m.title.clone().filter(|_| own & DIRTY_SAVED == 0),
             from_phone: m.from_phone,
             from: None,
             home: None,

@@ -247,6 +247,11 @@ pub(crate) fn complete<'a>(dir: &Path, blobs: impl Iterator<Item = &'a String>) 
     }
 }
 
+/// Whether [`complete`] has still to bring pictures from what was set aside.
+pub(crate) fn misses_pictures(dir: &Path) -> bool {
+    dir.join(COPIED).exists()
+}
+
 /// They are moved, not copied: that takes no room, and a full disk may be why they did not
 /// fit. What was set aside is there to look at, not to be used again.
 fn bring_back<'a>(

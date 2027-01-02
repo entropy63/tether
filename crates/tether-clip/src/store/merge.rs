@@ -285,7 +285,7 @@ impl Store {
             created: m.created_ms,
             history,
             saved,
-            title: m.title.clone(),
+            title: m.title.clone().filter(|_| saved.is_some_and(|m| m.on)),
             from_phone: m.from_phone,
             from: m.from.clone(),
             home,

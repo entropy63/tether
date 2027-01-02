@@ -267,8 +267,37 @@ impl Net {
                 // deleted it before cannot get it any more.
                 let lost = self.cleans && stands.contains(&None) && last.get(&(name.clone(), true)) == Some(&true);
                 let lost = lost && tab == Tab::History;
-                let differ = stands.contains(&Some(true)) && stands.contains(&Some(false)) && !lost;
-                assert!(!differ, "{what}: {} in {tab:?}: {stands:?}", self.called(&name));
+                let differ = |a: Option<bool>, b: Option<bool>| a.is_some_and(|a| b == Some(!a));
+                let linked = links.iter().any(|&(a, b)| differ(stands[a], stands[b]));
+                let apart = stands.contains(&Some(true)) && stands.contains(&Some(false));
+                assert!(!linked && (!apart || lost), "{what}: {} in {tab:?}: {stands:?}", self.called(&name));
+            }
+        }
+        self.looks_alike(what);
+    }
+
+    /// What is told shows alike wherever it is: private, and its title. What was only copied
+    /// with sync off never leaves its device.
+    fn looks_alike(&self, what: &str) {
+        for tab in [Tab::History, Tab::Saved] {
+            let mut seen: HashMap<String, (usize, bool, Option<String>)> = HashMap::new();
+            for (n, node) in self.nodes.iter().enumerate() {
+                let store = node.store.lock().unwrap();
+                for item in store.list(tab, "", 0, 100_000).items {
+                    let own = item.preview.strip_prefix(ONLY).is_some_and(|p| !p.starts_with(&format!("{n},")));
+                    assert!(!own, "{what}: {} came to {n}", item.preview);
+                    let told = store.news(&item.id).unwrap().filter(|_| store.is_shared(&item.id));
+                    let mark = told.and_then(|(_, c)| if tab == Tab::History { c.history } else { c.saved });
+                    if mark.is_some_and(|m| m.on) {
+                        let title = item.title.filter(|_| tab == Tab::Saved);
+                        let (first, private, old) = seen
+                            .entry(store.name_of(&item.id))
+                            .or_insert_with(|| (n, item.private, title.clone()))
+                            .clone();
+                        let (here, there) = ((item.private, title), (private, old));
+                        assert_eq!(there, here, "{what}: {:?} in {tab:?} on {first} and {n}", item.preview);
+                    }
+                }
             }
         }
     }
@@ -305,6 +334,8 @@ impl Random {
     }
 }
 
+/// The start of a text that is only copied with sync off. The number of the device follows.
+const ONLY: &str = "only on ";
 const WORDS: [&str; 6] = ["alpha", "beta", "gamma", "delta", "epsilon", "zeta"];
 
 /// One of the words, a text or picture whose content goes after its change, or a file: one of
@@ -340,7 +371,8 @@ fn act(net: &Net, random: &mut Random, node: usize, last: &mut Last) {
     let mut store = net.nodes[node].store.lock().unwrap();
     match random.below(6) {
         0 | 1 => {
-            copy(&mut store, thing(net, random.below(THINGS), node), now, last);
+            let what = Capture { private: random.chance(5), ..thing(net, random.below(THINGS), node) };
+            copy(&mut store, what, now, last);
         }
         2 => {
             let word = WORDS[random.below(WORDS.len())];
@@ -460,8 +492,10 @@ fn one_run(name: &str, pcs: usize, phones: usize, links: &[(usize, usize)], trou
             net.nodes[node].hub.set_on(false);
             let mut store = net.nodes[node].store.lock().unwrap();
             store.set_sharing(false);
+            store.add(text(&format!("{ONLY}{node}, {step}")), net.now(node)).unwrap();
             for _ in 0..1 + random.below(2) {
-                store.add(thing(&net, random.below(THINGS), node), net.now(node)).unwrap();
+                let what = Capture { private: random.chance(5), ..thing(&net, random.below(THINGS), node) };
+                store.add(what, net.now(node)).unwrap();
             }
             store.set_sharing(true);
             drop(store);
@@ -517,8 +551,8 @@ fn one_run(name: &str, pcs: usize, phones: usize, links: &[(usize, usize)], trou
     } else if trouble.off {
         net.settle_all_but_own(links, &what, &last);
     } else {
-        // Two PCs whose clocks are more than a year apart took the same old mark for
-        // their own, each from another device: nobody knows any more which was right.
+        // Two PCs whose clocks differ, if only by minutes, took the same old mark for their
+        // own, each from another device: nobody knows any more which was right.
         let makers = !(trouble.joins && trouble.clocks);
         net.settle(links, &what, makers);
     }

@@ -427,6 +427,27 @@ fn pictures_that_cannot_come_back_now_come_later() {
     }
 }
 
+/// As long as they are missing, what was set aside is the only place that has them: neither
+/// the two weeks nor the person deletes it.
+#[test]
+fn what_still_has_the_missing_pictures_is_not_deleted() {
+    let (_tmp, dir, picture) = with_a_picture_left_out();
+    fs::remove_dir(copy_of(&dir).join("blobs")).unwrap();
+    fs::write(copy_of(&dir).join("blobs"), b"").unwrap();
+    let mut store = open(&dir);
+    let back = store.after().unwrap();
+    assert!(store.delete_after().is_err());
+    store.clean(&LIMITS, back + 15 * DAY).unwrap();
+    assert_eq!(store.after(), Some(back), "still told of");
+    drop(store);
+    fs::remove_file(dir.join("blobs")).unwrap();
+    fs::create_dir(dir.join("blobs")).unwrap();
+    let mut store = open(&dir);
+    assert!(store.content(&picture).is_ok());
+    store.delete_after().unwrap();
+    assert_eq!(store.after(), None);
+}
+
 /// A history whose copy, and what was there when an earlier copy was put back, have these
 /// times. Each is told of by its time as long as it is kept.
 fn with_times(copied: u64, after: u64) -> (tempfile::TempDir, PathBuf) {

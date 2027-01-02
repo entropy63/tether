@@ -283,7 +283,15 @@ impl Replica {
             }
             self.push(store, link, now)?;
         }
+        let waiting = self.saved.held.len();
         let outcome = self.pull(store, link, limits, now)?;
+        if self.saved.held.len() > waiting {
+            // The PC shows openly what is private here. It hears so at once: the next round may
+            // be long in coming. That one tells it if this fails, and what came is here already.
+            if let Err(e) = self.push_stamped(store, link, now) {
+                log::info!("sync: what is private is told in the next round: {e:?}");
+            }
+        }
         if limits.max_bytes > 0 && store.stored_bytes() > limits.max_bytes {
             store.clean(limits, now())?;
         }
@@ -498,6 +506,7 @@ impl Replica {
             let stamped = self.stamped();
             // With nothing left to tell, what comes now is all the PC's own news.
             let told = stamped && store.news_after(self.saved.push).is_empty();
+            let mut held = self.saved.held.clone();
             store.batch(|store| {
                 for mut change in changes {
                     let fits = if stamped { wire::check_stamped(&mut change) } else { wire::check(&mut change) };
@@ -506,7 +515,14 @@ impl Replica {
                     }
                     wire::shift_change(&mut change, theirs, now());
                     if stamped {
-                        touched.extend(self.take(store, link, change, limits, now)?);
+                        let open = !change.private && change.body.is_some();
+                        let Some(id) = self.take(store, link, change, limits, now)? else { continue };
+                        // Private is private on all: told, whatever else the PC knows.
+                        let hidden = store.item(&id).is_some_and(|i| i.private);
+                        if open && hidden && !held.contains(&id) {
+                            held.push(id.clone());
+                        }
+                        touched.push(id);
                         continue;
                     }
                     if too_old(store, &change, limits, now()) {
@@ -525,8 +541,8 @@ impl Replica {
                 Ok::<(), SyncError>(())
             })??;
             let push = if told { store.sync_rev() } else { self.saved.push };
-            if !stamped || (cursor, push) != (self.saved.cursor, self.saved.push) {
-                (self.saved.cursor, self.saved.push) = (cursor, push);
+            if !stamped || (cursor, push, &held) != (self.saved.cursor, self.saved.push, &self.saved.held) {
+                (self.saved.cursor, self.saved.push, self.saved.held) = (cursor, push, held);
                 self.save()?;
             }
             if !more {

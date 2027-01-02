@@ -120,7 +120,10 @@ partners. **2, by stamps**, is for all others.
 * What was cleaned here, or copied here with sync off, stands differently than its stamp
   says; that is never told, and the same act does not undo it. What stood there before such a
   copy is told: that it was taken out of History goes on to the others, by the old rules too.
-* Private on one device is private on all, for good.
+* Private on one device is private on all, for good. What comes in the clear and is private
+  here is told back: by the PC with its new revision, by a phone at the end of the same round.
+  That something is private is told even if it was copied here with sync off; nothing else of
+  such a copy is, nor the title of what was saved that way.
 * `from` is where it was last copied. A deletion remembers it.
 * A history that was put back from a copy has another epoch, so everything is compared. The
   phone writes down which one it had, and does so beside an older PC as well.
@@ -133,7 +136,8 @@ partners. **2, by stamps**, is for all others.
   `store.delete_copy()` deletes it earlier: it still holds what was deleted since.
 * Where a file cannot have two names (Android) the copy may lack big pictures (`part` in its
   note). When it is put back they are moved from what was set aside; until all are there the
-  note keeps its name, every start tries again, and the old rules stay.
+  note keeps its name, every start tries again, and the old rules stay. As long as that is so,
+  what was set aside is not deleted, neither for its age nor by `store.delete_after()`.
 * The history that the copy took the place of is moved to `<folder>.after-stamps-<ms>`. It can
   hold passwords too, so it goes 14 days after `<ms>`, or earlier by `store.delete_after()`.
   Only folders with exactly such a name are deleted: one that a person renamed stays, and so

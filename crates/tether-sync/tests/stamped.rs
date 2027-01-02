@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use common::*;
 use serde_json::{json, Value};
-use tether_clip::{content_hash, Limits, Store, Tab};
+use tether_clip::{content_hash, Capture, Device, Limits, Store, Tab};
 use tether_link::LinkError;
 use tether_sync::{Channel, Hub, Library};
 
@@ -307,5 +307,124 @@ fn a_copy_with_sync_off_is_not_told_when_the_same_is_saved_elsewhere() {
         assert_eq!(in_history, [vec![words.to_owned()], vec![]], "old rules {old}, copied on the PC {on_the_pc}");
         assert_eq!(previews(&rig.pc(), Tab::Saved), [words]);
         assert_eq!(previews(&rig.phone.store, Tab::Saved), [words]);
+    }
+}
+
+fn hidden(rig: &Rig) -> [Vec<bool>; 2] {
+    [&rig.pc(), &rig.phone.store].map(|s| s.list(Tab::History, "", 0, 9).items.iter().map(|i| i.private).collect())
+}
+
+/// Private on one device is private on all, whoever copies it again in the clear. One round
+/// is enough.
+#[test]
+fn what_is_private_on_one_device_hides_what_comes_in_the_clear() {
+    for on_the_pc in [true, false] {
+        let mut rig = rig();
+        let secret = || Capture { private: true, ..text("made-up secret") };
+        let id = rig.copy_pc(secret());
+        rig.sync();
+        rig.sync();
+        // Forgotten on one device with the item, and copied again.
+        if on_the_pc {
+            delete_pc(&mut rig, &id);
+            rig.copy_pc(text("made-up secret"));
+        } else {
+            let id = rig.on_phone(&id);
+            rig.time.pass(1000);
+            let now = rig.phone_now();
+            rig.phone.store.remove(&id, Tab::History, now).unwrap();
+            rig.copy_phone(text("made-up secret"));
+        }
+        rig.sync();
+        assert_eq!(hidden(&rig), [[true], [true]], "copied on the PC: {on_the_pc}");
+        let mut link = rig.channel();
+        rig.sync_over(&mut link).unwrap();
+        assert_eq!(link.calls, 2, "then it is quiet");
+    }
+}
+
+/// What came stays when the connection breaks before the PC heard that it is private. The next
+/// round tells it.
+#[test]
+fn that_something_is_private_is_told_later_if_it_must() {
+    let mut rig = rig();
+    let id = rig.copy_pc(Capture { private: true, ..text("made-up secret") });
+    rig.sync();
+    delete_pc(&mut rig, &id);
+    rig.copy_pc(text("made-up secret"));
+    let mut link = rig.channel();
+    link.left = Some(2);
+    assert_eq!(rig.sync_over(&mut link).unwrap().changed, 1);
+    assert_eq!(hidden(&rig), [[false], [true]]);
+    rig.sync();
+    assert_eq!(hidden(&rig), [[true], [true]]);
+}
+
+/// What a copy made with sync off says about a thing the others have, is only that it is
+/// private.
+#[test]
+fn private_is_told_though_it_was_copied_with_sync_off() {
+    for on_the_pc in [true, false] {
+        let mut rig = rig();
+        rig.copy_pc(text("made-up secret"));
+        rig.sync();
+        let secret = Capture { private: true, ..text("made-up secret") };
+        if on_the_pc {
+            rig.pc().set_sharing(false);
+            rig.copy_pc(secret);
+            rig.pc().set_sharing(true);
+        } else {
+            rig.phone.store.set_sharing(false);
+            rig.copy_phone(secret);
+            rig.phone.store.set_sharing(true);
+        }
+        rig.sync();
+        assert_eq!(hidden(&rig), [[true], [true]], "copied on the PC: {on_the_pc}");
+    }
+}
+
+/// Saved with sync off, its title is nobody's business either.
+#[test]
+fn the_title_of_what_is_saved_only_here_is_not_told() {
+    let mut rig = rig();
+    rig.pc().set_sharing(false);
+    let now = rig.time.now();
+    rig.pc().add_saved("my bank", "x", now).unwrap();
+    rig.pc().set_sharing(true);
+    rig.copy_phone(text("x"));
+    rig.sync();
+    rig.sync();
+    let pc = rig.pc();
+    let told: Vec<_> = pc.news_after(0).iter().map(|(_, id)| pc.news(id).unwrap().unwrap().1).collect();
+    assert_eq!(told.iter().map(|c| (c.saved.is_some(), c.title.clone())).collect::<Vec<_>>(), [(false, None)]);
+    let old: Vec<_> = pc.changes_after(0).iter().map(|(_, id)| pc.change(id).unwrap().unwrap().1).collect();
+    assert_eq!(old.iter().map(|c| (c.saved.is_some(), c.title.clone())).collect::<Vec<_>>(), [(false, None)]);
+    assert_eq!(previews(&pc, Tab::Saved), ["x"]);
+}
+
+/// Wherever the connection breaks, no file of the history stays open, and the next rounds
+/// bring both in step.
+#[test]
+fn a_broken_round_holds_no_file() {
+    for left in 0..8 {
+        let mut rig = rig();
+        for i in 0..5 {
+            rig.copy_pc(image(50_000, i));
+            rig.copy_phone(text(&format!("t{i}")));
+        }
+        let mut link = rig.channel();
+        link.left = Some(left);
+        let _ = rig.sync_over(&mut link);
+        // Windows lets no folder go in which a file is open.
+        for name in ["phone", "pc"] {
+            let dir = rig.dir.path().join(name);
+            std::fs::rename(&dir, dir.with_extension("moved")).unwrap();
+            std::fs::rename(dir.with_extension("moved"), &dir).unwrap();
+        }
+        rig.phone.store = open(rig.dir.path().join("elsewhere"), Device::Phone);
+        rig.phone.store = open(rig.dir.path().join("phone"), Device::Phone);
+        rig.sync();
+        rig.sync();
+        rig.assert_same();
     }
 }
