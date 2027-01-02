@@ -29,9 +29,11 @@ data class ClipItem(
     val hasThumb: Boolean,
     /** Where its files were saved on this phone, if they were. */
     val folder: String? = null,
+    /** The name of the device it was copied on, when that is neither this one nor the PC. */
+    val from: String? = null,
 )
 
-/** A file that came over from the PC and is on the phone now: a tap opens it. */
+/** A file that came over from another device and is on the phone now: a tap opens it. */
 val ClipItem.transferred: Boolean get() = !away && !fromPhone && fileCount > 0
 
 data class ClipPage(val items: List<ClipItem>, val total: Int)

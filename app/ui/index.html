@@ -63,6 +63,10 @@
           <span id="l-mask">Show passwords as dots<small>Click Show to see one in the popup.</small></span>
           <div class="r"><button type="button" class="sw" role="switch" id="mask" aria-labelledby="l-mask"></button></div>
         </div>
+        <div class="fr" id="old-clip" hidden>
+          <div>Clipboard before the update<small id="old-clip-until"></small></div>
+          <div class="r"><button type="button" class="bt" id="old-clip-delete">Delete now</button></div>
+        </div>
       </div>
       <h2>Clean up</h2>
       <div class="set">
@@ -448,7 +452,7 @@
     <div class="btns">
       <button type="button" class="bt" id="confirm-cancel">Cancel</button>
       <button type="button" class="bt" id="confirm-later">Later, at next sign-in</button>
-      <button type="button" class="bt pri" id="confirm-now">Restart Explorer now</button>
+      <button type="button" class="bt pri" id="confirm-now"></button>
     </div>
   </div>
 </div>

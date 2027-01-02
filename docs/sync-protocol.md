@@ -10,6 +10,7 @@ Protocol version 1. Code: `crates/tether-sync` (rules of both sides), `crates/te
 // Once. `key` is 32 random bytes that the Android Keystore wraps; never on disk in the clear.
 let (mut store, report) = Store::open(history_dir, &KeyProtector::new(&key))?;
 store.set_device(Device::Phone);
+store.set_here("", PlaceKind::Phone);          // or Tablet; the PC adds the name it gave the device
 store.set_sharing(sync_switch_is_on);          // and again when the switch changes
 let mut replica = Replica::open(&state_file);  // replica.forget() after pairing anew
 let limits = Limits { text_days: 30, photo_days: 7, video_days: 7, file_days: 7, max_bytes };
@@ -31,7 +32,7 @@ itself with a request (`info()`) before the next. Only on the home Wi-Fi.
 **Loop.** `replica.waiter()` gives a `Waiter`; `waiter.wait(&mut s1, 55, &clock)` on its own
 thread returns `News { changes, wanted }` as soon as the PC has something, or empty after
 55 s. Then, on the thread that owns `replica` and `store`: on `changes` call `sync`; for
-each id in `wanted` call `replica.upload_step(&store, &mut s2, id, &clock)` until it
+each one in `wanted` (an id here, or the name between devices: `store.by_name`) call `replica.upload_step(&store, &mut s2, id, &clock)` until it
 returns `Done`, `Cancelled` or `Gone` (syncing between pieces when something new comes, so
 text is not held up). Take a fresh `waiter()` after each `sync`. Also call `sync` right
 after a local copy, pin or delete.
@@ -49,7 +50,8 @@ copy made on the phone. Set `ClipDescription.EXTRA_IS_SENSITIVE` when `item.priv
 `content://` file into app storage first and record that path.
 
 **List.** `store.list(Tab::History | Tab::Saved, query, offset, limit)` gives `Item`s:
-`from_phone` says "Phone" or "PC"; `away` means the content is still on the PC and has a
+`from` is the name of another device it was copied on, else `from_phone` says "Phone" or
+"PC"; `away` means the content is still on the PC and has a
 Transfer button: call `replica.download_step(&mut store, &mut session, id, folder, &clock)`
 until `Done`, one call per piece, so the screen can show `Going { done, total }` and a
 Cancel (`replica.cancel_download(id, folder)`). Then move the files where the user wants
@@ -64,17 +66,16 @@ first sync message.
 
 ## Rules
 
-* Every item has two marks, **history** and **saved**, each `{on, at}`: whether it is in
-  that tab and when that last changed. The title goes with `saved`. The later `at` wins.
-  Both off = deleted; the times are remembered for a year, so a late copy of something
-  deleted afterwards does not return.
-* The PC decides every merge (its own wins a tie). The phone sends only what it changed
-  and takes the PC's state for everything else.
-* The same text or picture copied on both sides becomes one item under the PC's id; the
-  phone is told to rename (`renamed`).
+There are two sets, and each side says which it knows: `rules` in the request and in
+`hello`, absent for 1. The smaller number counts. **1, by time**, is for older
+partners. **2, by stamps**, is for all others.
+
+### Both
+
 * Clocks: every message carries the sender's `now`; the receiver shifts all times by
   `own now − sender's now`, and nothing may be later than the receiver's now.
-* Cleaning by age or size is each device's own and never deletes on the other.
+* Cleaning by age or size is each device's own and never deletes on the other. Nothing is
+  removed for its age while the clock says 2040 or later.
 * Copies made while the sync switch is off never leave their device. Copying something
   already shared again while off moves it up on that device only.
 * Text up to 4 MB and pictures up to 10 MB cross by themselves. Pictures up to 64 MB and
@@ -85,17 +86,53 @@ first sync message.
 * A file arrives under a `.tether-….part` name and gets its own name only when complete,
   never over another file.
 
+### 1, by time
+
+* Every item has two marks, **history** and **saved**, each `{on, at}`: whether it is in
+  that tab and when that last changed. The title goes with `saved`. The later `at` wins.
+  Both off = deleted; the times are remembered for a year, so a late copy of something
+  deleted afterwards does not return.
+* The PC decides every merge (its own wins a tie). The phone sends only what it changed
+  and takes the PC's state for everything else.
+* The same text or picture copied on both sides becomes one item under the PC's id; the
+  phone is told to rename (`renamed`).
+
+### 2, by stamps
+
+* Each of the two marks has a **stamp** `{c, d}`: a count and the device that made it. It
+  is made when a person changes the mark and is never changed on its way. The larger stamp
+  wins, on every device alike; nobody decides. The same stamp is the same act.
+* `c` is the time in milliseconds on the PC's clock, at least one more than the count of
+  the stamp it replaces. The PC makes it at once, a phone at the start of the next round,
+  written down before anything is sent. Above 2^53 it is refused.
+* `d` is the first 8 bytes of the history's epoch, and 0 for what is from before stamps.
+* Between devices an item goes by its **name**: the hash of a text or picture, the id of
+  anything else. Each device keeps its own id for it. A name must never be in a log, a file
+  name or a folder name, as a short text can be guessed from it.
+* A deletion of something unknown is kept and passed on. It does not touch a copy made
+  here while sync was off.
+* What was cleaned here, or copied here with sync off, stands differently than its stamp
+  says; that is never told, and the same act does not undo it.
+* Private on one device is private on all, for good.
+* `from` is where it was last copied. A deletion remembers it.
+* A history that was put back from a copy has another epoch, so everything is compared.
+* Before the first change by these rules the history is copied to `<folder>.before-stamps`,
+  as encrypted as it is, for 14 days. Without that copy (a full disk) the old rules stay.
+  `store.copied()` says when it was made, `Store::go_back` puts it back at the next start,
+  `store.delete_copy()` deletes it earlier: it still holds what was deleted since.
+* A round in which nothing is new is two messages, `hello` and `pull`.
+
 ## Wire
 
 Each message is JSON inside `Request::Sync { body }` / `Response::Sync { body }` of the
 link (TLS 1.3, pinned certificates, paired phones only, home network only). A frame is at
 most 64 KiB, so content goes in pieces of at most 45,000 bytes (base64).
 
-Request: `{"v":1,"now":ms,"op":…}`. Answer: `{"now":ms,"re":…}`.
+Request: `{"v":1,"rules":2,"now":ms,"op":…}`. Answer: `{"now":ms,"re":…}`.
 
 | op | fields | answer (`re`) |
 |---|---|---|
-| `hello` | | `hello {epoch}`; a new epoch means: send everything again |
+| `hello` | | `hello {epoch, rules?}`; a new epoch means: send everything again. By stamps it begins with `2-` |
 | `push` | `changes[≤100]` | `pushed {done[], need[{id,parts}], renamed[[phone,pc]]}` |
 | `pull` | `epoch, cursor` | `page {epoch, changes[], cursor, more}` |
 | `get` | `id, part, offset` | `data {total, tag, data}` |
@@ -116,7 +153,10 @@ A change:
 
 `body` is absent for a deletion. Other bodies: `{"type":"image","hash","len","width",
 "height","thumb":bytes}` and `{"type":"files","files":[{"name","size"}]}`. `hash` is
-SHA-256 of `"t"` + text or `"i"` + PNG. Text over 8 KB is not inline: it is a `text` part.
+SHA-256 of `"t"` + text or `"i"` + PNG. By stamps `id` is the name, each mark has
+`"stamp":{"c":0,"d":0}`, a deletion has `hash`, and there may be `from` and `home`, each
+`{"id":0,"name":"","kind":"pc|phone|tablet"}`: where it was copied, and who has the content.
+Text over 8 KB is not inline: it is a `text` part.
 
 ## Files on a connection of their own
 
@@ -145,7 +185,8 @@ its way), `tether-sync/src/lane.rs` (words), `lane/fetch.rs` and `lane/give.rs` 
 | `arrived {id, storage}` | phone | all files of the item have their names |
 | `cannot {id}` | phone | it cannot send this item (any more) |
 
-`n` stands for one file going once; `storage` is milliseconds, for the log. Unknown words are passed over.
+By stamps `id` is the name here too; a phone asks `Library::called` for it. The PC takes its own ids as well, which
+older phones say. `n` stands for one file going once; `storage` is milliseconds, for the log. Unknown words are passed over.
 
 **No waiting.** The sender never waits for an answer to a piece. Up to 32 files are asked for or announced before
 the first is through, so small ones follow each other without a pause. A file is opened once. Giving a whole item

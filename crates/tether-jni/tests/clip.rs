@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde_json::{json, Value};
-use tether_clip::{Capture, Content, Device, KeyProtector, Limits, Store, Tab};
+use tether_clip::{Arrived, Capture, Content, Device, KeyProtector, Limits, PlaceKind, Store, Tab};
 use tether_jni::{api, clip};
 use tether_link::server::{FileWork, Handler, Server, ServerOptions};
 use tether_link::{Command, CommandError, Fingerprint, Identity, PhoneStore, State, WakeTarget};
@@ -142,6 +142,58 @@ fn copies_go_both_ways_over_the_link() {
     let saved = good(json!({"op":"list","tab":"saved","query":"addr","offset":0,"limit":5}));
     assert_eq!(saved["total"], 1);
 
+    // A big picture stays here until the PC asks for it. The PC asks by the name between
+    // devices; the app hears its own id, and what it uploads or stops goes by that.
+    let picture = |fill: u8| {
+        let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+        png.extend_from_slice(&800u32.to_be_bytes());
+        png.extend_from_slice(&600u32.to_be_bytes());
+        png.resize(11 * 1024 * 1024, fill);
+        png
+    };
+    let png = picture(7);
+    let added: Value = serde_json::from_str(&clip::add_image(png.clone(), Vec::new(), false, 0)).unwrap();
+    let id = added["ok"]["id"].clone();
+    good(json!({"op":"sync","handle":handle}));
+    let there = pc_store.lock().unwrap().list(Tab::History, "", 0, 1).items.remove(0);
+    assert!(there.away);
+    let asked = [Identity::from_bytes(&me).unwrap().fingerprint()];
+    for stop in [true, false] {
+        assert!(pc.0.want(&there.id, &asked));
+        let wanted = good(json!({"op":"wait","handle":handle,"secs":1}))["wanted"].clone();
+        assert_eq!(wanted, json!([id]));
+        if stop {
+            good(json!({"op":"cancel_upload","handle":handle,"id":id}));
+            assert!(pc_store.lock().unwrap().item(&there.id).unwrap().away);
+            continue;
+        }
+        while good(json!({"op":"upload","handle":handle,"id":id}))["state"] != "done" {}
+    }
+    assert_eq!(
+        pc_store.lock().unwrap().content(&there.id).unwrap(),
+        Content::Image { png, width: 800, height: 600, thumb: Vec::new() }
+    );
+    good(json!({"op":"remove","id":id,"tab":"history"}));
+
+    // Copied on a tablet, which the PC heard of: here it has the tablet's name, and is
+    // not of this phone. What is of the PC, or of this phone, says so as before.
+    let (mut tablet, _) = Store::open(&dir.path().join("tablet"), &KeyProtector::new(&[8; 32])).unwrap();
+    tablet.set_device(Device::Phone);
+    tablet.set_here("Tab S8", PlaceKind::Tablet);
+    let words = Content::Text { text: "from the tablet".into(), html: None, rtf: None };
+    let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_millis() as u64;
+    tablet.add(Capture { content: words.clone(), private: false }, now).unwrap();
+    tablet.settle(&|at| at, false).unwrap();
+    let (_, told) = tablet.news(&tablet.list(Tab::History, "", 0, 1).items[0].id).unwrap().unwrap();
+    pc_store.lock().unwrap().merge(told, Arrived::Full(words), now).unwrap();
+    good(json!({"op":"sync","handle":handle}));
+    let of = |preview: &str| list().into_iter().find(|i| i["preview"] == preview).unwrap();
+    let from = |row: &Value| (row["from"].clone(), row["from_phone"].clone());
+    assert_eq!(from(&of("from the tablet")), (json!("Tab S8"), json!(false)));
+    assert_eq!(from(&of("from the PC")), (Value::Null, json!(false)));
+    assert_eq!(from(&of("from the phone")), (Value::Null, json!(true)));
+    good(json!({"op":"remove","id":of("from the tablet")["id"],"tab":"history"}));
+
     // A file each way, on connections of their own; while one is under way the history answers.
     let sent = dir.path().join("sent.bin");
     std::fs::write(&sent, vec![7; 30_000_000]).unwrap();
@@ -177,6 +229,44 @@ fn copies_go_both_ways_over_the_link() {
     assert_eq!(done["state"], "done");
     assert!(done["note"].as_str().unwrap().starts_with("files: 1 from the PC, 30.0 MB in "), "{done}");
     assert_eq!(std::fs::read(folder.join("sent.bin")).unwrap().len(), 30_000_000);
+    // Big pictures on such connections, one each way: each side has its own id for them.
+    let mine: Value = serde_json::from_str(&clip::add_image(picture(8), Vec::new(), false, 0)).unwrap();
+    let mine = mine["ok"]["id"].as_str().unwrap().to_owned();
+    let theirs = Content::Image { png: picture(9), width: 800, height: 600, thumb: Vec::new() };
+    let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_millis() as u64;
+    pc_store.lock().unwrap().add(Capture { content: theirs, private: false }, now).unwrap();
+    good(json!({"op":"sync","handle":handle}));
+    let pictures: Vec<Value> = list().into_iter().filter(|i| i["kind"] == "photo").collect();
+    let theirs = pictures.iter().find(|i| i["id"] != mine.as_str()).unwrap()["id"].as_str().unwrap().to_owned();
+    let on = |handle: i64, op: &str, ask: Value, id: &str| loop {
+        let moved = good(json!({"op":op,"handle":handle,(if op == "files_give" { "ids" } else { "items" }):[ask]}));
+        for one in moved.as_array().unwrap() {
+            assert_eq!(one["id"], id, "the app hears its own id");
+            if one["state"] != "going" {
+                return one["state"].clone();
+            }
+        }
+    };
+    let folder = dir.path().join("phone-in").join(&theirs);
+    assert_eq!(on(down, "files_fetch", json!({"id":theirs,"folder":folder}), &theirs), "done");
+    assert!(clip::image(&theirs) == picture(9));
+    let there = pc_store.lock().unwrap().list(Tab::History, "", 0, 9).items;
+    let there = there.into_iter().find(|i| i.away && i.from_phone).unwrap().id;
+    assert!(pc.0.want(&there, &asked));
+    let up = connect();
+    assert_eq!(own(up, true), true);
+    let wanted = good(json!({"op":"wait","handle":handle,"secs":1}))["wanted"].clone();
+    assert_eq!(wanted, json!([mine]));
+    assert_eq!(on(up, "files_give", json!(mine), &mine), "done");
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while pc_store.lock().unwrap().item(&there).unwrap().away {
+        assert!(std::time::Instant::now() < end, "it is kept beside the connection");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    api::close(up);
+    for id in [&mine, &theirs] {
+        good(json!({"op":"remove","id":id,"tab":"history"}));
+    }
     // The wrong way round: refused, and closed.
     assert_eq!(call(json!({"op":"files_give","handle":down,"ids":[id]}))["error"], "protocol");
     assert_eq!(call(json!({"op":"files_fetch","handle":down,"items":[]}))["error"], "unreachable");

@@ -326,6 +326,26 @@ class ScreenshotTest(private val theme: String) {
         shots("settings")
     }
 
+    @Test
+    fun settings_with_the_clipboard_from_before_the_update() {
+        show {
+            SettingsScreen(
+                SettingsUi(
+                    theme = ThemeChoice.Dark, widgetButtons = WidgetButtons.DEFAULT, pcName = "My-PC",
+                    phase = Phase.Online, pairedAt = 1_798_070_400_000, version = "0.1.0",
+                    localNetworkMissing = false, access = Allowed, copyKept = 1_798_070_400_000,
+                ),
+                SettingsActions(),
+            )
+        }
+        compose.onNodeWithText("Delete now").performScrollTo()
+        shots("settings-clipboard-kept")
+        black = false
+        compose.onNodeWithText("Delete now").performClick()
+        compose.waitForIdle()
+        shots("settings-clipboard-delete")
+    }
+
     /** The four themes, in the theme they are in. */
     @Composable
     private fun Themes(chosen: ThemeChoice) {

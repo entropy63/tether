@@ -1,6 +1,7 @@
 //! Tests that need to look inside, or to seed thousands of items without flushing each.
 
 use super::*;
+use crate::Stamp;
 use std::time::Instant;
 
 struct Fake;
@@ -233,4 +234,83 @@ fn five_thousand_items_open_and_search_quickly() {
 #[ignore = "prints timings"]
 fn bench_5000() {
     time_5000();
+}
+
+/// Compacting writes deletions in any order, so the order in the log says nothing.
+#[test]
+fn of_two_deletions_of_the_same_text_the_later_counts() {
+    let dead = |id: &str, rev: u64| Record::Dead {
+        id: id.into(),
+        ms: rev,
+        history_ms: rev,
+        saved_ms: 0,
+        sync: SyncMeta { rev, dirty: 0, local: false },
+        hash: "same".into(),
+        stamps: Stamps::default(),
+        from: None,
+        from_phone: false,
+    };
+    for order in [[1, 2], [2, 1]] {
+        let mut index = Index::default();
+        order.iter().for_each(|n| index.apply(0, 0, dead(&n.to_string(), *n)));
+        assert_eq!(index.tomb_hashes["same"], "2");
+    }
+}
+
+fn on(device: Device) -> (tempfile::TempDir, Store) {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut s = open(&tmp.path().join("clips"));
+    s.set_device(device);
+    (tmp, s)
+}
+
+#[test]
+fn the_pc_stamps_an_act_at_once_and_always_higher() {
+    let (_tmp, mut s) = on(Device::Pc);
+    let me = s.device_id();
+    let id = s.add(text("a"), 5_000).unwrap().id;
+    assert_eq!(s.index.items[&id].stamps.history_stamp, Some(Stamp { count: 5_000, device: me }));
+    // The clock went back.
+    s.add(text("a"), 3_000).unwrap();
+    assert_eq!(s.index.items[&id].stamps.history_stamp, Some(Stamp { count: 5_001, device: me }));
+    s.pin(&id, 6_000).unwrap();
+    s.remove(&id, Tab::History, 7_000).unwrap();
+    s.remove(&id, Tab::Saved, 8_000).unwrap();
+    let gone = s.index.tombs[&id].stamps;
+    assert_eq!((gone.history_stamp.unwrap().count, gone.saved_stamp.unwrap().count), (7_000, 8_000));
+    // Copied again: another item, higher than the deletion, whatever the clock says.
+    let again = s.add(text("a"), 1_000).unwrap().id;
+    let stamps = s.index.items[&again].stamps;
+    assert_eq!((stamps.history_stamp.unwrap().count, stamps.saved_stamp.unwrap().count), (7_001, 8_000));
+}
+
+#[test]
+fn the_phone_leaves_the_stamp_to_the_next_round() {
+    let (_tmp, mut s) = on(Device::Phone);
+    let id = s.add(text("a"), 5_000).unwrap().id;
+    let stamps = s.index.items[&id].stamps;
+    assert_eq!((stamps.history_stamp, stamps.pending), (None, DIRTY_HISTORY));
+}
+
+#[test]
+fn what_only_differs_here_is_marked_so() {
+    let (_tmp, mut s) = on(Device::Pc);
+    let days = Limits { text_days: 7, photo_days: 7, video_days: 7, file_days: 7, max_bytes: 0 };
+    let kept = s.add(text("kept"), 1_000).unwrap().id;
+    s.pin(&kept, 1_001).unwrap();
+    let old = s.add(text("old"), 1_002).unwrap().id;
+    let before = s.index.items[&old].stamps.history_stamp;
+    s.clean(&days, 8 * DAY_MS + 2_000).unwrap();
+    assert_eq!(s.index.items[&kept].stamps.own, DIRTY_HISTORY);
+    let gone = s.index.tombs[&old].stamps;
+    assert_eq!((gone.own, gone.history_stamp), (DIRTY_HISTORY, before));
+}
+
+#[test]
+fn a_wrong_year_cleans_nothing() {
+    let (_tmp, mut s) = on(Device::Pc);
+    let days = Limits { text_days: 7, photo_days: 7, video_days: 7, file_days: 7, max_bytes: 0 };
+    s.add(text("a"), 1_800_000_000_000).unwrap();
+    assert_eq!(s.clean(&days, LATEST_MS).unwrap(), 0);
+    assert_eq!(s.len(), 1);
 }

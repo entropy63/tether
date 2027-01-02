@@ -48,6 +48,10 @@ impl Library for PcLibrary {
     fn limits(&self) -> Limits {
         LIMITS
     }
+
+    fn name_of(&self, who: Fingerprint) -> String {
+        format!("Device {}", who.to_hex().trim_start_matches('0').chars().next().unwrap_or('0'))
+    }
 }
 
 pub struct Pc {
@@ -63,12 +67,23 @@ pub struct Phone {
     pub skew: AtomicI64,
 }
 
+/// `tests/old_rules.rs` runs the same tests as if one side were an older Tether.
+pub const OLD: bool = matches!(env!("CARGO_CRATE_NAME").as_bytes(), b"old_rules");
+
+pub fn key(byte: u8) -> Fingerprint {
+    Fingerprint([byte; 32])
+}
+
 /// Messages handed straight to the PC, with the connection breaking when told to.
 pub struct Direct {
     pub who: Fingerprint,
+    /// Leaves out what an older Tether does not say. Each side then takes the other for one.
+    pub old: bool,
     pub hub: Arc<Hub<PcLibrary>>,
     pub effects: Arc<Mutex<Vec<Effects>>>,
     pub time: Time,
+    /// How wrong the clock of the side that answers is.
+    pub skew: i64,
     /// Calls left before the connection breaks. `None`: it holds.
     pub left: Option<usize>,
     /// When it breaks, whether the PC still got the message (and the answer is lost).
@@ -77,15 +92,18 @@ pub struct Direct {
 }
 
 impl Channel for Direct {
-    fn call(&mut self, body: Value, _wait: Duration) -> Result<Value, LinkError> {
+    fn call(&mut self, mut body: Value, _wait: Duration) -> Result<Value, LinkError> {
+        if self.old {
+            body.as_object_mut().unwrap().remove("rules");
+        }
         let breaks = self.left == Some(0);
         if breaks && !self.after {
             return Err(LinkError::Unreachable);
         }
         // What really goes over the link must fit one frame.
         assert!(serde_json::to_vec(&body).unwrap().len() < tether_link::frame::MAX_FRAME - 1024);
-        let time = self.time.clone();
-        let (reply, effects) = self.hub.handle(self.who, body, move || time.now());
+        let (time, skew) = (self.time.clone(), self.skew);
+        let (reply, effects) = self.hub.handle(self.who, body, move || time.now().saturating_add_signed(skew));
         assert!(serde_json::to_vec(&reply).unwrap().len() < tether_link::frame::MAX_FRAME - 1024);
         self.effects.lock().unwrap().push(effects);
         self.calls += 1;
@@ -159,7 +177,12 @@ pub fn picture_of(store: &Store) -> Vec<String> {
     let line = |tab: &str, i: &Item| {
         format!(
             "{tab} {} {:?} private={} title={:?} from_phone={} {}",
-            i.id, i.kind, i.private, i.title, i.from_phone, i.preview
+            store.name_of(&i.id),
+            i.kind,
+            i.private,
+            i.title,
+            i.from_phone,
+            i.preview
         )
     };
     let mut out: Vec<String> = Vec::new();
@@ -176,6 +199,18 @@ pub fn previews(store: &Store, tab: Tab) -> Vec<String> {
 impl Rig {
     pub fn pc(&self) -> std::sync::MutexGuard<'_, Store> {
         self.pc.store.lock().unwrap()
+    }
+
+    /// The id on the phone of an item of the PC. Under the old rules they were the same.
+    pub fn on_phone(&self, id: &str) -> String {
+        let name = self.pc().name_of(id);
+        self.phone.store.by_name(&name).unwrap_or_else(|| id.to_owned())
+    }
+
+    /// The id on the PC of an item of the phone.
+    pub fn on_pc(&self, id: &str) -> String {
+        let name = self.phone.store.name_of(id);
+        self.pc().by_name(&name).unwrap_or_else(|| id.to_owned())
     }
 
     pub fn phone_now(&self) -> u64 {
@@ -203,9 +238,11 @@ impl Rig {
     pub fn channel_of(&self, who: Fingerprint) -> Direct {
         Direct {
             who,
+            old: OLD,
             hub: self.pc.hub.clone(),
             effects: self.pc.effects.clone(),
             time: self.time.clone(),
+            skew: 0,
             left: None,
             after: false,
             calls: 0,
@@ -263,4 +300,16 @@ pub fn wait(rig: &mut Rig, link: &mut dyn Channel, takes_files: bool) -> News {
     let waiter = rig.phone.replica.waiter();
     let waiter = if takes_files { waiter.taking_files() } else { waiter };
     waiter.wait(link, 0, &clock).unwrap()
+}
+
+pub fn copy_folder(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for file in fs::read_dir(from).unwrap().map(Result::unwrap) {
+        let target = to.join(file.file_name());
+        if file.path().is_dir() {
+            copy_folder(&file.path(), &target);
+        } else {
+            fs::copy(file.path(), target).unwrap();
+        }
+    }
 }

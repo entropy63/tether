@@ -28,6 +28,7 @@ fn pictures_cross_by_themselves_up_to_the_limit() {
     let big = rig.copy_pc(image(11 * MB, 3));
     rig.sync();
     rig.assert_same();
+    let (small, from_phone, big) = (rig.on_phone(&small), rig.on_pc(&from_phone), rig.on_phone(&big));
     assert_eq!(rig.phone.store.content(&small).unwrap(), image(300_000, 1).content);
     assert_eq!(rig.pc().content(&from_phone).unwrap(), image(200_000, 2).content);
     let item = rig.phone.store.item(&big).unwrap();
@@ -54,9 +55,11 @@ fn on_mobile_data_pictures_wait_unless_asked_for() {
     let words = rig.copy_phone(text("still goes"));
     rig.phone.replica.send_now(&shared);
     rig.sync();
+    let from_pc = rig.on_phone(&from_pc);
     let item = rig.phone.store.item(&from_pc).unwrap();
     assert!(item.away && item.thumb.is_some(), "only its preview came");
-    assert!(rig.pc().item(&copied).is_none(), "a copied picture stays on the phone");
+    assert_eq!(rig.pc().len(), 3, "a copied picture stays on the phone");
+    let (shared, words) = (rig.on_pc(&shared), rig.on_pc(&words));
     assert!(rig.pc().item(&shared).is_some() && rig.pc().item(&words).is_some());
     // Transfer still brings the one from the PC.
     let folder = rig.dir.path().join("phone-downloads");
@@ -66,6 +69,7 @@ fn on_mobile_data_pictures_wait_unless_asked_for() {
     // Back on Wi-Fi the waiting one goes by itself.
     rig.phone.replica.hold_pictures(false);
     rig.sync();
+    let copied = rig.on_pc(&copied);
     assert_eq!(rig.pc().content(&copied).unwrap(), image(200_000, 2).content);
 }
 
@@ -73,14 +77,16 @@ fn on_mobile_data_pictures_wait_unless_asked_for() {
 fn a_big_picture_from_the_phone_comes_when_the_pc_asks() {
     let mut rig = rig();
     let id = rig.copy_phone(image(11 * MB, 4));
+    let name = rig.phone.store.name_of(&id);
     rig.sync();
+    let id = rig.on_pc(&id);
     assert!(rig.pc().item(&id).unwrap().away);
     assert!(rig.pc.hub.want(&id, &[PHONE]));
     let mut link = rig.channel();
     let time = rig.time.clone();
     let news = rig.phone.replica.waiter().wait(&mut link, 1, &move || time.now()).unwrap();
-    assert_eq!(news.wanted, std::slice::from_ref(&id));
-    while upload(&mut rig, &mut link, &id).unwrap() != Progress::Done {}
+    assert_eq!(news.wanted, [if OLD { id.clone() } else { name }]);
+    while upload(&mut rig, &mut link, &news.wanted[0]).unwrap() != Progress::Done {}
     assert_eq!(rig.pc().content(&id).unwrap(), image(11 * MB, 4).content);
     assert!(rig.pc.hub.transfers().is_empty());
 }

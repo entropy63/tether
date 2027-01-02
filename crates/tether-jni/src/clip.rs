@@ -12,12 +12,13 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::Deserialize;
 use serde_json::{json, Value};
-use tether_clip::{Capture, Content, Device, Item, KeyProtector, Limits, OpenError, Store, Tab};
+use tether_clip::{Capture, Content, Device, Item, KeyProtector, Limits, OpenError, PlaceKind, Store, Tab};
 use tether_sync::{wire, FetchLane, GiveLane, Library, Moved, Progress, Replica, SyncError, Wanted};
 
 use crate::api;
 
 struct Clip {
+    dir: PathBuf,
     store: Store,
     replica: Replica,
 }
@@ -38,6 +39,9 @@ impl Library for Shared {
     }
     fn limits(&self) -> Limits {
         LIMITS
+    }
+    fn called(&self, id: &str) -> String {
+        lock().as_ref().map_or_else(|| id.to_owned(), |clip| clip.replica.name_of(&clip.store, id))
     }
 }
 
@@ -105,6 +109,16 @@ enum Call {
     },
     Clean,
     Forget,
+    /// What this device is. Its name is not known here: the PC adds the one it was given.
+    Here {
+        tablet: bool,
+    },
+    /// When the history from before the update was set aside, while it is kept.
+    Copied,
+    /// Put that one back. The history is closed: open it again.
+    GoBack,
+    /// Delete that one before its time.
+    DeleteCopy,
     Sync {
         handle: i64,
         /// On mobile data: see [`Replica::hold_pictures`].
@@ -203,9 +217,10 @@ pub fn open(dir: &str, key: &[u8], state_file: &str) -> String {
     match Store::open(Path::new(dir), &KeyProtector::new(key)) {
         Ok((mut store, report)) => {
             store.set_device(Device::Phone);
+            store.set_here("", PlaceKind::Phone);
             // A failed clean-up is tried again later; the history still opens.
             let _ = store.clean(&LIMITS, now());
-            *clip = Some(Clip { store, replica: Replica::open(Path::new(state_file)) });
+            *clip = Some(Clip { dir: dir.into(), store, replica: Replica::open(Path::new(state_file)) });
             ok(json!({ "damaged": report.damaged }))
         }
         Err(OpenError::Locked) => error("locked"),
@@ -280,7 +295,9 @@ fn row(item: &Item) -> Value {
         "height": item.height,
         "file_count": item.file_count,
         "file_bytes": item.file_bytes,
-        "from_phone": item.from_phone,
+        // On a tablet a copy made on the phone was not made here.
+        "from_phone": item.from_phone && item.from.is_none(),
+        "from": item.from.as_ref().filter(|p| p.kind != PlaceKind::Pc && !p.name.is_empty()).map(|p| p.name.as_str()),
         "away": item.away,
         "has_thumb": item.thumb.is_some(),
     })
@@ -427,6 +444,24 @@ pub fn call(request: &str) -> String {
         Call::Remove { id, tab } => with(|c| done(c.store.remove(&id, tab, now()))),
         Call::Clean => with(|c| done(c.store.clean(&LIMITS, now()))),
         Call::Forget => with(|c| done(c.replica.forget())),
+        Call::DeleteCopy => with(|c| done(c.store.delete_copy())),
+        Call::Copied => with(|c| ok(json!(c.store.copied()))),
+        Call::GoBack => {
+            let mut clip = lock();
+            let Some(dir) = clip.as_ref().map(|c| c.dir.clone()) else { return error("closed") };
+            match Store::go_back(&dir) {
+                Ok(()) => {
+                    // Its files are let go of before the next `open` moves them.
+                    *clip = None;
+                    ok(Value::Null)
+                }
+                Err(_) => error("gone"),
+            }
+        }
+        Call::Here { tablet } => with(|c| {
+            c.store.set_here("", if tablet { PlaceKind::Tablet } else { PlaceKind::Phone });
+            ok(Value::Null)
+        }),
         Call::SendNow { id } => with(|c| {
             c.replica.send_now(&id);
             ok(Value::Null)
@@ -446,18 +481,21 @@ pub fn call(request: &str) -> String {
             let Some(waiter) = lock().as_ref().map(|c| c.replica.waiter()) else { return error("closed") };
             api::with_session(handle, |session| {
                 let waiter = if takes_files { waiter.taking_files() } else { waiter };
-                synced(
-                    waiter
-                        .wait(session, secs, &now)
-                        .map(|n| json!({ "changes": n.changes, "wanted": n.wanted, "offered": n.offered })),
-                )
+                synced(waiter.wait(session, secs, &now).map(|n| {
+                    // A PC that goes by stamps asks by the name between devices. The app only
+                    // knows ids. The history is taken now, not during the wait.
+                    let clip = lock();
+                    let here = |name: String| clip.as_ref().and_then(|c| c.store.by_name(&name)).unwrap_or(name);
+                    let wanted: Vec<_> = n.wanted.into_iter().map(here).collect();
+                    json!({ "changes": n.changes, "wanted": wanted, "offered": n.offered })
+                }))
             })
         }
         Call::Upload { handle, id } => api::with_session(handle, |session| {
             with(|c| synced(progress(c.replica.upload_step(&c.store, session, &id, &now))))
         }),
         Call::CancelUpload { handle, id } => api::with_session(handle, |session| {
-            with(|c| synced(c.replica.cancel_upload(session, &id, &now).map(|()| Value::Null)))
+            with(|c| synced(c.replica.cancel_upload(&c.store, session, &id, &now).map(|()| Value::Null)))
         }),
         Call::Download { handle, id, folder, again } => api::with_session(handle, |session| {
             with(|c| {

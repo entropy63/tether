@@ -39,6 +39,10 @@ impl Library for AppLibrary {
         let settings = self.0.try_state::<App>().map(|a| a.settings().clipboard).unwrap_or_default();
         limits(&settings)
     }
+
+    fn name_of(&self, who: Fingerprint) -> String {
+        self.0.try_state::<Phones>().map(|p| p.name_of(who)).unwrap_or_default()
+    }
 }
 
 /// The last file sent from the phone controls, and the device it is for.

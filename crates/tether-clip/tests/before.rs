@@ -1,0 +1,263 @@
+//! The update: a history as 0.14 or 0.21 left it, its copy, and the way back.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use tether_clip::{Capture, Content, Device, KeyProtector, Limits, Store, Tab};
+
+const DAY: u64 = 86_400_000;
+const LIMITS: Limits = Limits { text_days: 0, photo_days: 0, video_days: 0, file_days: 0, max_bytes: 0 };
+
+fn copy_folder(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for file in fs::read_dir(from).unwrap().map(Result::unwrap) {
+        let target = to.join(file.file_name());
+        if file.path().is_dir() {
+            copy_folder(&file.path(), &target);
+        } else {
+            fs::copy(file.path(), target).unwrap();
+        }
+    }
+}
+
+/// Every file with its content, by its path in the folder.
+fn files(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut out = Vec::new();
+    for file in fs::read_dir(dir).unwrap().map(Result::unwrap) {
+        let path = file.path();
+        if path.is_dir() {
+            out.extend(files(&path).into_iter().map(|(p, b)| (Path::new(&file.file_name()).join(p), b)));
+        } else {
+            out.push((file.file_name().into(), fs::read(&path).unwrap()));
+        }
+    }
+    out.sort();
+    out
+}
+
+/// A history from 0.14 in a folder of its own.
+fn old() -> (tempfile::TempDir, PathBuf) {
+    left_by("0.14")
+}
+
+fn left_by(version: &str) -> (tempfile::TempDir, PathBuf) {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("history");
+    copy_folder(&Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/history-{version}")), &dir);
+    (tmp, dir)
+}
+
+fn open(dir: &Path) -> Store {
+    let (mut store, report) = Store::open(dir, &KeyProtector::new(&[7; 32])).unwrap();
+    assert_eq!(report.damaged, 0);
+    store.set_device(Device::Phone);
+    store
+}
+
+fn words(text: &str) -> Capture {
+    Capture { content: Content::Text { text: text.into(), html: None, rtf: None }, private: false }
+}
+
+fn previews(store: &Store) -> Vec<String> {
+    store.list(Tab::History, "", 0, 100).items.into_iter().map(|i| i.preview.chars().take(20).collect()).collect()
+}
+
+fn copy_of(dir: &Path) -> PathBuf {
+    dir.with_file_name("history.before-stamps")
+}
+
+#[test]
+fn an_old_history_is_copied_before_anything_changes() {
+    for version in ["0.14", "0.21"] {
+        is_copied_before_anything_changes(version);
+    }
+}
+
+fn is_copied_before_anything_changes(version: &str) {
+    let (_tmp, dir) = left_by(version);
+    let before = files(&dir);
+    let mut store = open(&dir);
+    assert!(store.new_rules() && store.copied().is_some());
+    let mut copy = files(&copy_of(&dir));
+    copy.retain(|(name, _)| name != Path::new("copied"));
+    assert_eq!(copy, before, "byte for byte");
+    // Nothing of the history itself was touched by the update.
+    let mut now = files(&dir);
+    now.retain(|(name, _)| name != Path::new("stamps"));
+    assert_eq!(now, before);
+    // Changed and opened again: the copy stays as it was.
+    store.add(words("after the update"), 1_800_000_000_000).unwrap();
+    drop(store);
+    open(&dir);
+    let mut copy = files(&copy_of(&dir));
+    copy.retain(|(name, _)| name != Path::new("copied"));
+    assert_eq!(copy, before);
+}
+
+#[test]
+fn a_new_history_has_nothing_to_copy() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("history");
+    let store = open(&dir);
+    assert!(store.new_rules() && store.copied().is_none());
+    drop(store);
+    assert!(open(&dir).copied().is_none(), "nor at the next start");
+}
+
+#[test]
+fn a_copy_cut_short_is_made_again() {
+    let (_tmp, dir) = old();
+    let part = dir.with_file_name("history.before-stamps.part");
+    fs::create_dir_all(part.join("blobs")).unwrap();
+    fs::write(part.join("log.bin"), b"half").unwrap();
+    let store = open(&dir);
+    assert!(store.new_rules() && !part.exists());
+    drop(store);
+    copy_folder(&copy_of(&dir), &dir.with_file_name("other"));
+    assert_eq!(previews(&open(&dir.with_file_name("other"))).len(), 4);
+}
+
+#[test]
+fn without_a_copy_the_old_rules_stay() {
+    let (_tmp, dir) = old();
+    // Something that cannot be cleared away stands where the copy is built.
+    fs::write(dir.with_file_name("history.before-stamps.part"), b"").unwrap();
+    let store = open(&dir);
+    assert!(!store.new_rules());
+    assert_eq!(previews(&store).len(), 4, "but the history works");
+    drop(store);
+    fs::remove_file(dir.with_file_name("history.before-stamps.part")).unwrap();
+    assert!(open(&dir).new_rules());
+}
+
+#[test]
+fn the_copy_goes_after_two_weeks() {
+    let (_tmp, dir) = old();
+    let mut store = open(&dir);
+    let made = store.copied().unwrap();
+    store.clean(&LIMITS, made + 14 * DAY).unwrap();
+    assert!(copy_of(&dir).exists());
+    // A clock set to a wrong year deletes nothing.
+    store.clean(&LIMITS, 4_000_000_000_000).unwrap();
+    assert!(copy_of(&dir).exists());
+    store.clean(&LIMITS, made + 14 * DAY + 1).unwrap();
+    assert!(!copy_of(&dir).exists() && store.copied().is_none());
+    drop(store);
+    assert!(open(&dir).copied().is_none(), "and none is made again");
+}
+
+/// It holds what was deleted since, a password too.
+#[test]
+fn the_copy_can_be_deleted_before_its_time() {
+    let (tmp, dir) = old();
+    let mut store = open(&dir);
+    let before = previews(&store);
+    store.add(words("after the update"), 1_800_000_000_000).unwrap();
+    store.delete_copy().unwrap();
+    assert_eq!(store.copied(), None);
+    let left: Vec<_> = fs::read_dir(tmp.path()).unwrap().map(|f| f.unwrap().path()).collect();
+    assert_eq!(left, std::slice::from_ref(&dir), "nothing of it is left");
+    assert_eq!(previews(&store)[1..], before, "the history stays as it is");
+    store.delete_copy().unwrap();
+    assert!(Store::go_back(&dir).is_err(), "there is no way back any more");
+    drop(store);
+    let store = open(&dir);
+    assert!(store.copied().is_none() && store.new_rules(), "and none is made again");
+    assert_eq!(previews(&store).len(), before.len() + 1);
+}
+
+#[test]
+fn half_of_a_copy_is_never_put_back_and_goes_later() {
+    let (_tmp, dir) = old();
+    let part = dir.with_file_name("history.before-stamps.part");
+    let mut store = open(&dir);
+    // It cannot be deleted now: it stays whole, and can still be put back.
+    fs::write(&part, b"").unwrap();
+    assert!(store.delete_copy().is_err());
+    assert!(store.copied().is_some() && copy_of(&dir).join("log.bin").exists());
+    fs::remove_file(&part).unwrap();
+    // The power went in the middle of it.
+    fs::rename(copy_of(&dir), &part).unwrap();
+    drop(store);
+    let mut store = open(&dir);
+    assert!(store.copied().is_none() && Store::go_back(&dir).is_err());
+    store.clean(&LIMITS, 1_800_000_000_000).unwrap();
+    assert!(!part.exists());
+}
+
+#[test]
+fn going_back_puts_the_copy_in_place_and_keeps_what_was_there() {
+    let (tmp, dir) = old();
+    let mut store = open(&dir);
+    let (before, epoch) = (previews(&store), store.epoch().to_owned());
+    for item in store.list(Tab::History, "", 0, 100).items {
+        store.remove(&item.id, Tab::History, 1_800_000_000_000).unwrap();
+    }
+    store.add(words("only after"), 1_800_000_000_001).unwrap();
+    drop(store);
+    Store::go_back(&dir).unwrap();
+    let store = open(&dir);
+    assert_eq!(previews(&store), before);
+    let photo = store.list(Tab::History, "", 0, 100).items.into_iter().find(|i| i.width > 0).unwrap();
+    assert!(store.content(&photo.id).is_ok(), "with its pictures");
+    assert_ne!(store.epoch(), epoch, "the other devices compare everything again");
+    let epoch = store.epoch().to_owned();
+    drop(store);
+    assert_eq!(open(&dir).epoch(), epoch, "once");
+    // What was there is moved aside.
+    let aside = fs::read_dir(tmp.path()).unwrap().map(|f| f.unwrap().path());
+    let aside: Vec<_> = aside.filter(|p| p != &dir && p != &copy_of(&dir)).collect();
+    assert_eq!(aside.len(), 1);
+    assert_eq!(previews(&open(&aside[0])), ["only after"]);
+}
+
+/// What 0.21 knew and 0.14 did not is all there after the update, and after the way back.
+#[test]
+fn a_history_of_0_21_keeps_all_it_knew() {
+    let (_tmp, dir) = left_by("0.21");
+    let check = |store: &Store| {
+        let items = store.list(Tab::History, "", 0, 100).items;
+        let shown: Vec<_> = items.iter().map(|i| i.preview.as_str()).collect();
+        assert_eq!(shown, ["only here", "copied again", "", "a made-up secret", "holiday.pdf", "from the phone"]);
+        assert!(items[3].private && items[4].away && items[4].from_phone);
+        assert_eq!(items[4].home, Some("01".repeat(32)), "which device to ask for it");
+        assert!(items.iter().all(|i| i.from.is_none()), "nobody wrote down where it was copied");
+        let found = store.list(Tab::History, "words in the picture", 0, 9).items;
+        assert!(found.len() == 1 && found[0].id == items[2].id, "the words read in the picture");
+        assert!(matches!(store.content(&found[0].id), Ok(Content::Image { width: 800, .. })));
+        let saved = store.list(Tab::Saved, "", 0, 9).items;
+        assert_eq!((saved.len(), saved[0].title.as_deref()), (1, Some("Greeting")));
+    };
+    let mut store = open(&dir);
+    check(&store);
+    for item in store.list(Tab::History, "", 0, 100).items {
+        store.remove(&item.id, Tab::History, 1_800_000_000_000).unwrap();
+    }
+    drop(store);
+    Store::go_back(&dir).unwrap();
+    check(&open(&dir));
+}
+
+#[test]
+fn going_back_cut_short_is_finished_at_the_next_start() {
+    let (_tmp, dir) = old();
+    let before = previews(&open(&dir));
+    Store::go_back(&dir).unwrap();
+    // The power went after the first of the two renames.
+    fs::rename(&dir, dir.with_file_name("history.aside")).unwrap();
+    assert_eq!(previews(&open(&dir)), before);
+}
+
+/// The person renames the two folders by hand, with the program closed.
+#[test]
+fn going_back_by_hand_works_too() {
+    let (_tmp, dir) = old();
+    let store = open(&dir);
+    let (before, epoch) = (previews(&store), store.epoch().to_owned());
+    drop(store);
+    fs::rename(&dir, dir.with_file_name("history.new")).unwrap();
+    fs::rename(copy_of(&dir), &dir).unwrap();
+    let store = open(&dir);
+    assert_eq!(previews(&store), before);
+    assert_ne!(store.epoch(), epoch);
+}

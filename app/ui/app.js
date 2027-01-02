@@ -146,6 +146,17 @@
     $("clip-problem").hidden = !info.problem;
     $("usage").textContent = info.problem === "locked" ? ""
       : info.count.toLocaleString("en-US") + (info.count === 1 ? " item, " : " items, ") + size(info.bytes) + " now.";
+    const until = info.old_until && new Date(info.old_until)
+      .toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
+    $("old-clip").hidden = !until;
+    $("old-clip-until").textContent = until ? "Kept until " + until + ", in case something is missing." : "";
+  }
+
+  function askOldClip() {
+    ask("Delete the clipboard from before the update?",
+      "It still holds what was deleted since, passwords too. After this there is no way back to it. "
+        + "Your clipboard of today stays, and other devices keep theirs.",
+      "Delete now", () => call("clip_delete_old"), null);
   }
 
   // What the number and unit boxes say, in megabytes; null when it is not a usable number.
@@ -262,10 +273,12 @@
 
   /* ---------- Confirm box (no native dialogs) ---------- */
 
-  function ask(title, text, now, later) {
+  // `yes` is what the button for `now` says.
+  function ask(title, text, yes, now, later) {
     asking = { now, later, back: document.activeElement };
     $("confirm-title").textContent = title;
     $("confirm-text").textContent = text;
+    $("confirm-now").textContent = yes;
     $("confirm-later").hidden = !later;
     $("confirm").hidden = false;
     $("confirm-cancel").focus();
@@ -281,12 +294,13 @@
     else if (choice === "later") later();
   }
 
+  const RESTART = "Restart Explorer now";
   const RESTART_WARNING = "Restarting closes open folder windows, and the taskbar blinks.";
 
   function askWinV() {
     const on = $("winv").getAttribute("aria-checked") !== "true";
     ask(on ? "Use Win+V?" : "Give Win+V back to Windows?",
-      "Windows Explorer must restart for this. " + RESTART_WARNING,
+      "Windows Explorer must restart for this. " + RESTART_WARNING, RESTART,
       async () => {
         if (await call("set_win_v", { on })) await call("restart_explorer");
       },
@@ -442,8 +456,9 @@
 
   $("winv").addEventListener("click", askWinV);
   $("restart").addEventListener("click", () => {
-    ask("Restart Explorer now?", RESTART_WARNING, () => call("restart_explorer"), null);
+    ask("Restart Explorer now?", RESTART_WARNING, RESTART, () => call("restart_explorer"), null);
   });
+  $("old-clip-delete").addEventListener("click", askOldClip);
   $("confirm-now").addEventListener("click", () => answer("now"));
   $("confirm-later").addEventListener("click", () => answer("later"));
   $("confirm-cancel").addEventListener("click", () => answer("cancel"));

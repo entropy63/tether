@@ -43,9 +43,10 @@ fun clip(
     hasThumb: Boolean = false,
     files: Int = if (kind == ClipKind.File || kind == ClipKind.Video) 1 else 0,
     folder: String? = TRANSFER_FOLDER.takeIf { files > 0 && !fromPhone && !away },
+    from: String? = null,
 ) = ClipItem(
     id, kind, private, saved, title, CLIP_NOW - ago * MINUTE, if (private) "" else preview,
-    width, height, files, bytes, fromPhone, away, hasThumb, folder,
+    width, height, files, bytes, fromPhone, away, hasThumb, folder, from,
 )
 
 /** Made-up rows like the design's. */
@@ -130,6 +131,23 @@ class FakeClipboard(
     override suspend fun remove(id: String, tab: ClipTab) {
         calls += "remove $id ${tab.wire}"
         set(tab, tabs.getValue(tab).filter { it.id != id })
+    }
+
+    /** The history from before the update, while it is kept. */
+    var kept: Long? = null
+
+    override suspend fun copyKept() = kept
+
+    override suspend fun goBack(): Boolean {
+        calls += "goBack"
+        return true
+    }
+
+    override suspend fun deleteCopy(): Boolean {
+        calls += "deleteCopy"
+        kept = null
+        revision.value++
+        return true
     }
 
     override suspend fun saveImage(id: String): Boolean {

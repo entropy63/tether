@@ -13,7 +13,10 @@ use tether_win::winv;
 
 use crate::history::{limits, now_ms, Clip, Problem};
 use crate::phones::{Phones, Seen};
-use crate::{commands, popup, sync, App};
+use crate::{
+    commands::{self, StateView},
+    popup, sync, App,
+};
 
 const DAY_MS: u64 = 86_400_000;
 /// Between two pastes, so the other program has read the clipboard before it changes.
@@ -37,6 +40,8 @@ pub struct Row {
     thumb: Option<String>,
     days_left: Option<u64>,
     from_phone: bool,
+    /// The name of the device it was copied on, where there are several.
+    from: Option<String>,
     /// The content is still on the phone.
     away: bool,
     transfer: Option<tether_sync::Transfer>,
@@ -65,7 +70,7 @@ pub struct SyncView {
     several: bool,
 }
 
-/// `devices` is for the names, where there are several.
+/// `devices` is empty unless there are several: only then does a row name them.
 fn row(item: Item, s: &ClipboardSettings, now: u64, devices: &[Seen]) -> Row {
     let home = item.home.filter(|_| item.away).and_then(|id| devices.iter().find(|d| d.id == id));
     let masked = item.private && s.mask_private;
@@ -93,6 +98,7 @@ fn row(item: Item, s: &ClipboardSettings, now: u64, devices: &[Seen]) -> Row {
         thumb,
         days_left,
         from_phone: item.from_phone,
+        from: item.from.filter(|p| !devices.is_empty() && !p.name.is_empty()).map(|p| p.name),
         away: item.away,
         transfer: None,
         home: home.map(|d| d.name.clone()),
@@ -279,6 +285,13 @@ pub fn clip_start_fresh(handle: AppHandle, clip: State<'_, Clip>) -> Result<(), 
     clip.start_fresh()?;
     sync::changed(&handle);
     Ok(())
+}
+
+/// Delete the clipboard from before the update. The page has asked.
+#[tauri::command(async)]
+pub fn clip_delete_old(handle: AppHandle, app: State<'_, App>, clip: State<'_, Clip>) -> Result<StateView, String> {
+    clip.delete_copy()?;
+    Ok(commands::current(&handle, &app))
 }
 
 /// Ask the phone for content that is still there.

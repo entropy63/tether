@@ -13,8 +13,10 @@ fn copies_cross_in_both_directions_and_keep_their_source() {
     let a = rig.copy_pc(text("from the pc"));
     let b = rig.copy_phone(text("from the phone"));
     let out = rig.sync();
-    assert_eq!(out.changed, 2, "the pc's item and the echo of the phone's own");
+    let echo = usize::from(OLD);
+    assert_eq!(out.changed, 1 + echo, "the pc's item; old rules also have the echo of the phone's own");
     rig.assert_same();
+    let (a, b) = (rig.on_phone(&a), rig.on_pc(&b));
     assert!(rig.pc().item(&b).unwrap().from_phone);
     assert!(!rig.phone.store.item(&a).unwrap().from_phone);
     assert_eq!(previews(&rig.pc(), Tab::History), ["from the phone", "from the pc"]);
@@ -33,7 +35,7 @@ fn the_newest_copy_is_reported_so_it_can_become_the_clipboard() {
     rig.pc.effects.lock().unwrap().clear();
     assert_eq!(rig.sync().newest, None, "the phone's own copy is not handed back to it");
     let newest: Vec<String> = rig.pc.effects.lock().unwrap().iter().filter_map(|e| e.newest.clone()).collect();
-    assert_eq!(newest, [id]);
+    assert_eq!(newest, [rig.on_pc(&id)]);
     // An older copy that arrives late does not take the clipboard.
     rig.copy_phone(text("made before"));
     rig.copy_pc(text("made after"));
@@ -52,7 +54,8 @@ fn the_same_text_copied_on_both_sides_is_one_item() {
     rig.assert_same();
     assert_eq!(rig.pc().len(), 1);
     assert_eq!(rig.phone.store.len(), 1);
-    assert!(rig.phone.store.item(&on_pc).is_some(), "the pc's id wins");
+    // The old rules had to agree on an id, and the PC's won. By stamps each keeps its own.
+    assert!(rig.phone.store.item(if OLD { &on_pc } else { &on_phone }).is_some());
     assert!(rig.pc().item(&on_pc).unwrap().from_phone, "the later copy was the phone's");
 }
 
@@ -63,7 +66,8 @@ fn deletions_travel_and_a_later_copy_brings_the_item_back() {
     rig.sync();
     rig.time.pass(1000);
     let now = rig.phone_now();
-    rig.phone.store.remove(&id, Tab::History, now).unwrap();
+    let there = rig.on_phone(&id);
+    rig.phone.store.remove(&there, Tab::History, now).unwrap();
     rig.sync();
     assert_eq!(rig.pc().len(), 0);
     rig.assert_same();
@@ -76,8 +80,10 @@ fn deletions_travel_and_a_later_copy_brings_the_item_back() {
 
 #[test]
 fn the_later_of_delete_and_copy_wins_while_apart() {
-    for copy_last in [true, false] {
+    let clocks = [0, 3_600_000, -3_600_000];
+    for (copy_last, skew) in clocks.into_iter().flat_map(|skew| [(true, skew), (false, skew)]) {
         let mut rig = rig();
+        rig.phone.skew.store(skew, Ordering::SeqCst);
         let id = rig.copy_pc(text("contested"));
         rig.sync();
         rig.time.pass(1000);
@@ -95,7 +101,7 @@ fn the_later_of_delete_and_copy_wins_while_apart() {
         }
         rig.sync();
         rig.sync();
-        assert_eq!(rig.pc().len(), usize::from(copy_last), "copy_last={copy_last}");
+        assert_eq!(rig.pc().len(), usize::from(copy_last), "copy_last={copy_last}, skew {skew}");
         rig.assert_same();
     }
 }
@@ -108,7 +114,8 @@ fn a_saved_text_survives_being_removed_from_history_elsewhere() {
     // Saved on the phone, then removed from History on the PC, which had not heard.
     rig.time.pass(1000);
     let now = rig.phone_now();
-    rig.phone.store.pin(&id, now).unwrap();
+    let there = rig.on_phone(&id);
+    rig.phone.store.pin(&there, now).unwrap();
     rig.time.pass(1000);
     let now = rig.time.now();
     rig.pc().remove(&id, Tab::History, now).unwrap();
@@ -127,7 +134,8 @@ fn saved_texts_and_titles_travel_and_the_later_change_wins() {
     let id = rig.phone.store.add_saved("Wi-Fi", "hunter2", now).unwrap();
     rig.sync();
     rig.assert_same();
-    assert_eq!(rig.pc().item(&id).unwrap().title.as_deref(), Some("Wi-Fi"));
+    let there = rig.on_pc(&id);
+    assert_eq!(rig.pc().item(&there).unwrap().title.as_deref(), Some("Wi-Fi"));
     rig.time.pass(1000);
     let now = rig.time.now();
     rig.pc().add_saved("Home Wi-Fi", "hunter2", now).unwrap();
@@ -156,11 +164,13 @@ fn wrong_clocks_do_not_change_who_was_later() {
         // Deleted on the phone after the PC's last change: the deletion wins.
         rig.time.pass(1000);
         let now = rig.phone_now();
-        rig.phone.store.remove(&second, Tab::History, now).unwrap();
+        let there = rig.on_phone(&second);
+        rig.phone.store.remove(&there, Tab::History, now).unwrap();
         rig.sync();
         assert!(rig.pc().item(&second).is_none(), "skew {skew}");
         // Nothing is dated after the receiver's own now.
-        let pc_copied = rig.pc().item(&first).unwrap().copied_ms;
+        let there = rig.on_pc(&first);
+        let pc_copied = rig.pc().item(&there).unwrap().copied_ms;
         assert!(pc_copied <= rig.time.now());
         assert!(rig.phone.store.item(&first).unwrap().copied_ms <= rig.phone_now());
     }
@@ -176,6 +186,7 @@ fn private_copies_stay_private_on_the_other_side() {
     other.private = true;
     let b = rig.copy_pc(other);
     rig.sync();
+    let (a, b) = (rig.on_pc(&a), rig.on_phone(&b));
     assert!(rig.pc().item(&a).unwrap().private);
     assert!(rig.phone.store.item(&b).unwrap().private);
 }
@@ -192,7 +203,7 @@ fn what_is_copied_while_sync_is_off_stays_on_its_device() {
     // Copied again with sync on: now it goes.
     rig.copy_pc(text("only here"));
     rig.sync();
-    assert!(rig.phone.store.item(&kept).is_some());
+    assert!(rig.phone.store.item(&rig.on_phone(&kept)).is_some());
 }
 
 #[test]
@@ -200,10 +211,11 @@ fn cleaning_on_one_side_does_not_delete_on_the_other() {
     let mut rig = rig();
     let id = rig.copy_pc(text("old but kept on the phone"));
     rig.sync();
+    let there = rig.on_phone(&id);
     let now = rig.time.now() + 40 * DAY;
     assert_eq!(rig.pc().clean(&LIMITS, now).unwrap(), 1);
     rig.sync();
-    assert!(rig.phone.store.item(&id).is_some());
+    assert!(rig.phone.store.item(&there).is_some());
 }
 
 #[test]
@@ -260,6 +272,7 @@ fn long_and_rich_texts_arrive_whole() {
     let c = rig.copy_pc(Capture { content: rich, private: false });
     rig.sync();
     rig.assert_same();
+    let (a, b, c) = (rig.on_phone(&a), rig.on_pc(&b), rig.on_phone(&c));
     assert_eq!(rig.phone.store.content(&a).unwrap(), text(&long).content);
     assert_eq!(rig.pc().content(&b).unwrap(), text(&awkward).content);
     assert_eq!(rig.phone.store.content(&c).unwrap(), text("bold").content, "only the words cross");
@@ -325,7 +338,9 @@ fn random_changes_and_broken_connections_still_converge() {
         rig.sync();
         rig.sync();
         assert_eq!(picture_of(&rig.pc()), picture_of(&rig.phone.store), "seed {seed}");
-        assert!(rig.phone.store.unsent().is_empty(), "seed {seed}");
+        let mut link = rig.channel();
+        assert_eq!(rig.sync_over(&mut link).unwrap().changed, 0, "seed {seed}");
+        assert_eq!(link.calls, 2, "nothing is left to say but hello and what is new, seed {seed}");
     }
 }
 
@@ -378,7 +393,30 @@ fn copying_a_shared_item_again_with_sync_off_is_not_told_later() {
     rig.phone.store.set_sharing(true);
     assert!(rig.phone.store.unsent().is_empty());
 
+    let id = rig.on_pc(&id);
     let before = rig.pc().item(&id).unwrap().copied_ms;
     rig.sync();
     assert_eq!(rig.pc().item(&id).unwrap().copied_ms, before);
+}
+
+/// Each side has deleted and copied the same words more than once, so that they go by
+/// several ids.
+#[test]
+fn a_deletion_reaches_what_was_copied_again_elsewhere() {
+    let mut rig = rig();
+    rig.copy_phone(text("again"));
+    rig.sync();
+    let id = rig.on_pc(&rig.phone.store.list(Tab::History, "", 0, 1).items[0].id.clone());
+    let now = rig.time.now() + 1;
+    rig.pc().remove(&id, Tab::History, now).unwrap();
+    rig.copy_pc(text("again"));
+    // Deleted on the phone last, which still knows the first one.
+    rig.time.pass(1000);
+    let now = rig.phone_now();
+    let there = rig.phone.store.list(Tab::History, "", 0, 1).items[0].id.clone();
+    rig.phone.store.remove(&there, Tab::History, now).unwrap();
+    rig.sync();
+    assert!(previews(&rig.pc(), Tab::History).is_empty());
+    rig.sync();
+    rig.assert_same();
 }

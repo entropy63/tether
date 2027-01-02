@@ -3,6 +3,8 @@
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
+use crate::Place;
+
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
@@ -109,6 +111,8 @@ pub struct Item {
     pub file_bytes: u64,
     /// The latest copy was made on the phone (otherwise on the PC).
     pub from_phone: bool,
+    /// The device it was made on, when that is another one and its name is known.
+    pub from: Option<Place>,
     /// The content is still on the other device and can be fetched with Transfer.
     pub away: bool,
     /// The key of the device it is on. `None`: not known, or the content is here.

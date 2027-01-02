@@ -19,7 +19,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -81,6 +83,7 @@ import app.tether.phone.widget.requestWidget
 import app.tether.phone.widget.widgetsPlaced
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** What the person calls this phone, for the PC's list of paired phones. */
@@ -307,6 +310,11 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
                 val cameraSettings = rememberCameraSettings(app.camera, prefs, link)
                 val saveFolder = rememberSaveFolder(clipboard, prefs.saveIn, shown = screen == Screen.Settings)
                 var tileSaid by remember { mutableStateOf<String?>(null) }
+                val revision by clipboard.revision.collectAsStateWithLifecycle()
+                val copyKept by produceState<Long?>(null, screen, revision) {
+                    if (screen == Screen.Settings) value = clipboard.copyKept()
+                }
+                val scope = rememberCoroutineScope()
 
                 WithBottomBar(
                     selected = when (screen) {
@@ -363,6 +371,7 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
                                 wideSound = home.isWide(HomeBox.Sound),
                                 saveFolder = saveFolder.ui,
                                 camera = cameraSettings.ui,
+                                copyKept = copyKept,
                             ),
                             SettingsActions(
                                 checkCopies = clipboard::allowLogs,
@@ -374,6 +383,10 @@ fun AppRoot(app: TetherApp, clipboard: Clipboard = app.clipboard, check: PhoneCh
                                 toggleWidgetButton = {
                                     app.settings.setWidgetButtons(WidgetButtons.toggle(prefs.widgetButtons, it))
                                     TetherWidget.update(app)
+                                },
+                                goBack = { ownerFirst("Put the old clipboard back") { scope.launch { clipboard.goBack() } } },
+                                deleteCopy = {
+                                    ownerFirst("Delete the old clipboard") { scope.launch { clipboard.deleteCopy() } }
                                 },
                                 removePc = {
                                     ownerFirst("Remove this PC") {

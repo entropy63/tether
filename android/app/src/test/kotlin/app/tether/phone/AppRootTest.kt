@@ -3,6 +3,7 @@ package app.tether.phone
 import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
@@ -83,6 +84,45 @@ class AppRootTest {
     private fun until(what: String, met: () -> Boolean) = compose.waitUntil(what, 10_000) {
         shadowOf(Looper.getMainLooper()).idle()
         met()
+    }
+
+    @Test
+    fun the_clipboard_from_before_the_update_can_be_put_back_while_it_is_kept() {
+        compose.onNodeWithText("Settings").performClick()
+        compose.waitForIdle()
+        compose.onAllNodesWithText("Clipboard before the update").assertCountEquals(0)
+        clipboard.kept = CLIP_NOW
+        clipboard.revision.value++
+        until("the row") { compose.onAllNodesWithText("Clipboard before the update").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Put back").performScrollTo().performClick()
+        compose.waitForIdle()
+        assertFalse("it asks first", "goBack" in clipboard.calls)
+        compose.onNodeWithText("Cancel").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Put back").performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("confirm").performClick()
+        compose.waitForIdle()
+        assertEquals(1, clipboard.calls.count { it == "goBack" })
+    }
+
+    @Test
+    fun the_clipboard_from_before_the_update_is_deleted_after_one_question() {
+        clipboard.kept = CLIP_NOW
+        compose.onNodeWithText("Settings").performClick()
+        until("the row") { compose.onAllNodesWithText("Clipboard before the update").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Delete now").performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Delete the clipboard from before the update?").assertIsDisplayed()
+        compose.onNodeWithText("Cancel").performClick()
+        compose.waitForIdle()
+        assertFalse("it asks first", "deleteCopy" in clipboard.calls)
+        compose.onNodeWithText("Delete now").performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("confirm").performClick()
+        until("no row") { compose.onAllNodesWithText("Clipboard before the update").fetchSemanticsNodes().isEmpty() }
+        assertEquals(1, clipboard.calls.count { it == "deleteCopy" })
+        assertFalse("goBack" in clipboard.calls)
     }
 
     @Test

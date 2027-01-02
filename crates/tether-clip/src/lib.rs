@@ -10,6 +10,7 @@
 //! Nothing that was copied is ever written in plain text, and nothing is ever logged but
 //! counts and error kinds. A store that cannot be read is never emptied or overwritten.
 
+mod before;
 mod change;
 mod crypto;
 mod disk;
@@ -17,6 +18,7 @@ mod record;
 mod store;
 mod types;
 
+pub use before::COPY_KEPT_MS;
 pub use change::*;
 pub use crypto::KeyProtector;
 pub use store::{content_hash, Store};

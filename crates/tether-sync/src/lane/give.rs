@@ -16,6 +16,8 @@ use crate::wire::{Part, Why};
 
 struct Item {
     id: String,
+    /// What the PC calls it.
+    name: String,
     /// Empty: a picture.
     paths: Vec<PathBuf>,
     picture: Vec<u8>,
@@ -146,6 +148,7 @@ impl GiveLane {
             };
             self.items.push(Item {
                 id: id.clone(),
+                name: self.lib.called(id),
                 paths,
                 picture,
                 bytes,
@@ -189,7 +192,7 @@ impl GiveLane {
             let id = item.id.clone();
             return self.cannot(&id).map(Some);
         };
-        let word = Word::Put { n, id: out.id.clone(), part: out.part, total: out.total, tag: out.tag };
+        let word = Word::Put { n, id: item.name.clone(), part: out.part, total: out.total, tag: out.tag };
         self.line.word(&word).map_err(lost)?;
         self.outs.push_back(Announced { out, ready: false });
         Ok(None)
@@ -252,8 +255,11 @@ impl GiveLane {
 
     /// This phone cannot send the item (any more): the PC is told.
     fn cannot(&mut self, id: &str) -> Result<Moved, SyncError> {
+        // Known from before, if it is gone from the history now.
+        let name = self.items.iter().find(|i| i.id == id).map(|i| i.name.clone());
+        let name = name.unwrap_or_else(|| self.lib.called(id));
         self.drop_item(id);
-        self.line.word(&Word::Cannot { id: id.to_owned() }).map_err(lost)?;
+        self.line.word(&Word::Cannot { id: name }).map_err(lost)?;
         Ok(Moved { id: id.to_owned(), now: Ok(Progress::Gone), note: None })
     }
 

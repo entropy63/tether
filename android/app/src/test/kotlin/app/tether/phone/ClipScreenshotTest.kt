@@ -143,6 +143,22 @@ class ClipScreenshotTest(private val theme: String) {
         clip("photo", "IMG_2041.png", app.tether.phone.clip.ClipKind.Photo, ago = 20, bytes = 2_400_000, files = 1),
     )
 
+    /** With a tablet on the same PC: what was copied there says so. */
+    @Test
+    fun rows_of_several_devices() {
+        val rows = listOf(
+            clip("tablet", "Meeting moved to Thursday, 15:30 in the small room", from = "Galaxy Tab"),
+            clip("pc", "github.com/example/tether/releases", ago = 9),
+            clip("phone", "12 Example Street, Sampletown", ago = 14, fromPhone = true),
+            clip(
+                "file", "invoice-december.pdf", app.tether.phone.clip.ClipKind.File, ago = 70, bytes = 219_000,
+                from = "Galaxy Tab",
+            ),
+        )
+        clipboard(FakeClipboard(rows))
+        shot("clip-devices")
+    }
+
     @Test
     fun received_files() {
         clipboard(FakeClipboard(history = received()))

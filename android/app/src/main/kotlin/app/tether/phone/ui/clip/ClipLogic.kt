@@ -90,6 +90,7 @@ fun rowText(
     }
     val source = when {
         item.away -> "On PC"
+        item.from != null -> item.from
         item.fromPhone -> "Phone"
         else -> "PC"
     }

@@ -61,6 +61,8 @@ impl Store {
 
     /// Mark a change made here by the person.
     pub(super) fn touch(&mut self, entry: &mut Entry, bit: u8, now_ms: u64) {
+        entry.stamps = self.stamps_of(Some(&entry.id), &entry.hash);
+        self.stamp_act(&mut entry.stamps, bit, now_ms);
         let at = if bit == DIRTY_HISTORY { &mut entry.history_ms } else { &mut entry.saved_ms };
         // Records of 0.2.0: take the time they imply.
         let before = match bit {
@@ -113,8 +115,13 @@ impl Store {
     }
 
     fn build_change(&self, id: &str, marks: u8) -> io::Result<Option<(u64, Change)>> {
-        let history = |m: Mark| (marks & DIRTY_HISTORY != 0).then_some(m);
-        let saved = |m: Mark| (marks & DIRTY_SAVED != 0).then_some(m);
+        let own = match (self.index.items.get(id), self.index.tombs.get(id)) {
+            (Some(m), _) => m.stamps.own,
+            (None, Some(t)) => t.stamps.own,
+            (None, None) => 0,
+        };
+        let history = |on, at| (marks & !own & DIRTY_HISTORY != 0).then_some(Mark { on, at, stamp: None });
+        let saved = |on, at| (marks & DIRTY_SAVED != 0).then_some(Mark { on, at, stamp: None });
         let Some(m) = self.index.items.get(id) else {
             return Ok(self.index.tombs.get(id).map(|t| {
                 let change = Change {
@@ -122,10 +129,13 @@ impl Store {
                     kind: Kind::Text,
                     private: false,
                     created: 0,
-                    history: history(Mark { on: false, at: t.history_ms }),
-                    saved: saved(Mark { on: false, at: t.saved_ms }),
+                    history: history(false, t.history_ms),
+                    saved: saved(false, t.saved_ms),
                     title: None,
                     from_phone: false,
+                    from: None,
+                    home: None,
+                    hash: None,
                     body: None,
                 };
                 (t.sync.rev, change)
@@ -136,17 +146,19 @@ impl Store {
             kind: m.kind,
             private: m.private,
             created: m.created_ms,
-            history: history(Mark { on: m.history, at: m.history_ms }),
-            saved: saved(Mark { on: m.saved.is_some(), at: m.saved_ms }),
+            history: history(m.history, m.history_ms),
+            saved: saved(m.saved.is_some(), m.saved_ms),
             title: m.title.clone(),
             from_phone: m.from_phone,
-            body: Some(self.change_body(id)?),
+            from: None,
+            home: None,
+            hash: None,
+            body: Some(self.change_body(id, self.read_entry(id)?)?),
         };
         Ok(Some((rev_of(m), change)))
     }
 
-    fn change_body(&self, id: &str) -> io::Result<ChangeBody> {
-        let entry = self.read_entry(id)?;
+    pub(super) fn change_body(&self, id: &str, entry: Entry) -> io::Result<ChangeBody> {
         let len = |b: &BlobRef| b.len.saturating_sub(crate::crypto::OVERHEAD as u64);
         Ok(match entry.body {
             Body::Text { head, blob: None } => ChangeBody::Text {
@@ -305,14 +317,14 @@ impl Store {
     fn held(&self, id: &str) -> Held {
         if let Some(m) = self.index.items.get(id) {
             Held {
-                history: Mark { on: m.history, at: m.history_ms },
-                saved: Mark { on: m.saved.is_some(), at: m.saved_ms },
+                history: Mark { on: m.history, at: m.history_ms, stamp: None },
+                saved: Mark { on: m.saved.is_some(), at: m.saved_ms, stamp: None },
                 dirty: m.sync.dirty,
             }
         } else if let Some(t) = self.index.tombs.get(id) {
             Held {
-                history: Mark { on: false, at: t.history_ms },
-                saved: Mark { on: false, at: t.saved_ms },
+                history: Mark { on: false, at: t.history_ms, stamp: None },
+                saved: Mark { on: false, at: t.saved_ms, stamp: None },
                 dirty: t.sync.dirty,
             }
         } else {
@@ -320,7 +332,8 @@ impl Store {
         }
     }
 
-    /// Merge one arriving item or deletion. Its times are already on this device's clock.
+    /// Merge one arriving item or deletion by the rules from before there were stamps: with
+    /// an older Tether on the other side. Its times are already on this device's clock.
     /// Under [`Policy::Newer`] the item gets a new revision even when nothing changed, so
     /// that the sender is told how it stands.
     pub fn apply(&mut self, change: Change, arrived: Arrived, policy: Policy, now_ms: u64) -> io::Result<Applied> {
@@ -331,7 +344,11 @@ impl Store {
             Some(ChangeBody::Text { hash, .. } | ChangeBody::Image { hash, .. }) => Some(hash.clone()),
             _ => None,
         };
-        let elsewhere = hash.as_ref().filter(|_| !self.index.items.contains_key(&change.id));
+        // A deletion says no content. Of something that was copied here again under another
+        // id since, it is known by what was deleted.
+        let deleted = || self.index.tombs.get(&change.id).map(|t| t.hash.clone()).filter(|h| !h.is_empty());
+        let content = hash.clone().or_else(|| deleted().filter(|_| policy == Policy::Newer));
+        let elsewhere = content.as_ref().filter(|_| !self.index.items.contains_key(&change.id));
         let twin = elsewhere.and_then(|h| self.index.hashes.get(h)).cloned();
         let target = match (twin, policy) {
             (Some(other), Policy::Newer) => other,
@@ -342,15 +359,15 @@ impl Store {
             }
             // The same content, deleted under another id: the times decide whether
             // this copy is older than that deletion.
-            (None, Policy::Newer) if !self.index.tombs.contains_key(&change.id) => {
+            (None, Policy::Newer) => {
                 elsewhere.and_then(|h| self.index.tomb_hashes.get(h)).unwrap_or(&change.id).clone()
             }
-            (None, _) => change.id.clone(),
+            (None, Policy::Theirs) => change.id.clone(),
         };
 
         let held = self.held(&target);
         let takes = |new: Option<Mark>, old: Mark, bit: u8| {
-            let new = new.map(|m| Mark { on: m.on, at: m.at.min(now_ms) })?;
+            let new = new.map(|m| Mark { on: m.on, at: m.at.min(now_ms), stamp: None })?;
             let wins = match policy {
                 Policy::Newer => new.at > old.at,
                 Policy::Theirs => held.dirty & bit == 0,
@@ -361,6 +378,16 @@ impl Store {
         let new_saved = takes(change.saved, held.saved, DIRTY_SAVED);
         let history = new_history.unwrap_or(held.history);
         let saved = new_saved.unwrap_or(held.saved);
+        // An older phone knows no stamps: the PC makes one for what it takes from it. What
+        // an older PC says has none until that PC has learnt to make them.
+        let mut stamps = self.stamps_of(Some(&target), hash.as_deref().unwrap_or_default());
+        for (new, bit) in [(new_history, DIRTY_HISTORY), (new_saved, DIRTY_SAVED)] {
+            match (new, policy) {
+                (Some(new), Policy::Newer) => self.stamp_act(&mut stamps, bit, new.at),
+                (Some(_), Policy::Theirs) => stamps.forget(bit),
+                (None, _) => {}
+            }
+        }
         // What this side still has to send; the PC sends by revision instead.
         let dirty = match policy {
             Policy::Newer => 0,
@@ -378,7 +405,9 @@ impl Store {
             let sync = SyncMeta { rev: self.next_rev(now_ms), dirty, local: false };
             let hash = self.index.items.get(&target).map(|m| m.hash.clone()).unwrap_or_default();
             let (history_ms, saved_ms) = (history.at, saved.at);
-            let record = Record::Dead { id: target, ms: now_ms, history_ms, saved_ms, sync, hash };
+            let (from, from_phone) = self.maker_of(&target).unwrap_or_default();
+            let record =
+                Record::Dead { id: target, ms: now_ms, history_ms, saved_ms, sync, hash, stamps, from, from_phone };
             self.commit(vec![record])?;
             self.tidy(Some(now_ms));
             return Ok(done);
@@ -391,6 +420,7 @@ impl Store {
             let state = |e: &Entry| (e.history, e.saved.is_some(), e.history_ms, e.saved_ms, e.private, e.from_phone);
             let before = state(&entry);
             let old_title = entry.title.clone();
+            entry.stamps = stamps;
             entry.history = history.on;
             entry.history_ms = history.at;
             if policy == Policy::Theirs && held.dirty & DIRTY_HISTORY == 0 {
@@ -399,6 +429,7 @@ impl Store {
             if new_history.is_some_and(|m| m.on && m.at != held.history.at) {
                 entry.copied_ms = history.at;
                 entry.from_phone = change.from_phone;
+                entry.from = change.from.clone();
                 entry.seq = self.index.next_seq();
             }
             if let Some(mark) = new_saved {
@@ -433,6 +464,9 @@ impl Store {
             return Ok(Applied::NeedContent { id: target });
         }
         let copied = if history.on { history.at } else { change.created.min(now_ms) };
+        // Deleted, and only saved again: it is still copied where it was.
+        let known = self.maker_of(&target).filter(|_| policy == Policy::Newer && !new_history.is_some_and(|m| m.on));
+        let (from, from_phone) = known.unwrap_or((change.from.clone(), change.from_phone));
         let mut entry = Entry {
             id: target.clone(),
             kind: change.kind,
@@ -448,8 +482,11 @@ impl Store {
             history_ms: history.at,
             saved_ms: saved.at,
             sync: SyncMeta { rev: self.next_rev(now_ms), dirty, local: false },
-            from_phone: change.from_phone,
+            from_phone,
             seen: None,
+            stamps,
+            lies: change.from.clone(),
+            from,
         };
         match arrived {
             Arrived::Full(content) => {
@@ -464,7 +501,7 @@ impl Store {
         Ok(done)
     }
 
-    fn put_away(
+    pub(super) fn put_away(
         &mut self,
         mut entry: Entry,
         body: Option<ChangeBody>,
@@ -520,6 +557,9 @@ impl Store {
             saved_ms,
             sync: SyncMeta { rev: m.sync.rev, dirty: 0, local: true },
             hash: String::new(),
+            stamps: Stamps::default(),
+            from: None,
+            from_phone: false,
         };
         // Content files are tied to the id, so they are written again. A picture that
         // is not here just goes: the arriving item replaces it.

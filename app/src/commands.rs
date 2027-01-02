@@ -23,6 +23,8 @@ pub struct ClipboardView {
     shortcut_error: Option<String>,
     winv_waiting: bool,
     problem: Option<&'static str>,
+    /// Until when the history from before the update is kept; `None` when there is none.
+    old_until: Option<u64>,
 }
 
 #[derive(Serialize, Clone)]
@@ -60,6 +62,7 @@ fn clipboard(app: &App, clip: &Clip) -> ClipboardView {
         shortcut_error,
         winv_waiting,
         problem: history.problem.map(Problem::name),
+        old_until: history.store.as_ref().and_then(|s| s.copied()).map(|made| made + tether_clip::COPY_KEPT_MS),
     }
 }
 

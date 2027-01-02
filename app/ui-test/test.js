@@ -540,6 +540,14 @@ test("a long name is made to fit again once the letters of the app are there", "
     assert.match(await page.textContent("#chip"), /^Samsung .*\u2026.* connected$/);
   });
 
+test("with several devices a row names the one it came from", "popup.html", { config: { sync: linked, history: [
+  { text: "From the tablet", from_phone: true, from: "Tab S8", copied_ms: Date.now() - 2 * MIN },
+  { text: "From before the update", from_phone: true, copied_ms: Date.now() - 2 * MIN },
+  { text: "From here", copied_ms: Date.now() - 2 * MIN },
+] } }, async (page) => {
+  assert.deepEqual(await metas(page), ["Tab S8 \u00b7 2 min ago", "Phone \u00b7 2 min ago", "PC \u00b7 2 min ago"]);
+});
+
 test("paired but away, or nothing paired: no chip and no banner", "popup.html", synced, async (page) => {
   await page.evaluate(() => { window.__mock.phone.connected = false; });
   await emit(page, "history-changed");
@@ -942,6 +950,37 @@ test("Clipboard is the first and default page", "index.html", {}, async (page) =
   ["Sync with phone", "Phone copies go to the clipboard", "Show passwords as dots"]);
 });
 
+test("no row for a clipboard from before the update when there is none", "index.html", {}, async (page) => {
+  assert.ok(!(await visible(page, "#old-clip")));
+});
+
+test("the clipboard from before the update is deleted after one question", "index.html",
+  { config: { oldUntil: new Date(2027, 0, 16, 12).getTime() } }, async (page) => {
+    assert.match(await page.textContent("#old-clip"), /Clipboard before the update/);
+    assert.equal(await page.textContent("#old-clip-until"), "Kept until 16 January 2027, in case something is missing.");
+    await page.click("#old-clip-delete");
+    assert.equal(await page.textContent("#confirm-title"), "Delete the clipboard from before the update?");
+    assert.match(await page.textContent("#confirm-text"), /what was deleted since, passwords too.*no way back/);
+    assert.equal(await page.textContent("#confirm-now"), "Delete now");
+    assert.ok(!(await visible(page, "#confirm-later")));
+    assert.equal(await page.evaluate(() => document.activeElement.id), "confirm-cancel");
+    await press(page, "Escape");
+    assert.equal(await count(page, "clip_delete_old"), 0, "it asks first");
+
+    await page.evaluate(() => { window.__mock.fail.clip_delete_old = "Could not delete the old clipboard. Try again later."; });
+    await page.click("#old-clip-delete");
+    await page.click("#confirm-now");
+    await settle(page);
+    assert.match(await page.textContent("#error"), /Could not delete/);
+    assert.ok(await visible(page, "#old-clip"), "it is still there");
+    await page.evaluate(() => { delete window.__mock.fail.clip_delete_old; });
+    await page.click("#old-clip-delete");
+    await page.click("#confirm-now");
+    await settle(page);
+    assert.equal(await count(page, "clip_delete_old"), 2);
+    assert.ok(!(await visible(page, "#old-clip")));
+  });
+
 test("clipboard options are sent by name", "index.html", {}, async (page) => {
   await page.click("#mask");
   assert.deepEqual(await last(page, "set_clipboard_option"), { name: "mask_private", value: false });
@@ -1069,6 +1108,7 @@ test("Use Win+V asks first: cancel, later, restart now", "index.html", {}, async
 
   await page.click("#restart");
   assert.ok(!(await visible(page, "#confirm-later")));
+  assert.equal(await page.textContent("#confirm-now"), "Restart Explorer now");
   await page.click("#confirm-cancel");
   assert.equal(await count(page, "restart_explorer"), 0);
   await page.click("#restart");

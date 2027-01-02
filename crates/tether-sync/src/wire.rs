@@ -3,9 +3,18 @@
 
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::{Deserialize, Serialize};
-use tether_clip::{Change, ChangeBody, Content};
+use tether_clip::{Change, ChangeBody, Content, Stamp};
 
 pub const VERSION: u32 = 1;
+/// How changes are merged. 1: by their times, and the PC decides; what a [`Request`]
+/// without a number means.
+pub const BY_TIME: u32 = 1;
+/// By the stamps in the marks, alike on both sides.
+pub const BY_STAMP: u32 = 2;
+/// Starts the epoch of a PC that goes by stamps with this partner. As the epoch is another
+/// one then, a change of the rules (either side updated, or gone back to an older Tether)
+/// makes both compare everything once.
+pub const STAMPED: &str = "2-";
 /// How much bigger than announced a file may arrive: it may have grown since it was
 /// copied, but a few bytes announced must not turn into a full disk.
 pub const GROWTH: u64 = 16 * 1024 * 1024;
@@ -107,10 +116,21 @@ pub enum Ask {
 #[derive(Serialize, Deserialize)]
 pub struct Request {
     pub v: u32,
+    /// The newest rules the sender knows: [`BY_TIME`] or [`BY_STAMP`].
+    #[serde(default = "by_time", skip_serializing_if = "is_by_time")]
+    pub rules: u32,
     /// The sender's clock, so that times can be put on the receiver's.
     pub now: u64,
     #[serde(flatten)]
     pub ask: Ask,
+}
+
+fn by_time() -> u32 {
+    BY_TIME
+}
+
+fn is_by_time(rules: &u32) -> bool {
+    *rules == BY_TIME
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -142,6 +162,9 @@ pub struct Need {
 pub enum Reply {
     Hello {
         epoch: String,
+        /// The rules this phone and the PC go by from here on, as in [`Request::rules`].
+        #[serde(default = "by_time", skip_serializing_if = "is_by_time")]
+        rules: u32,
     },
     /// `done` are taken. For `need`, send the parts and push those changes again.
     /// `renamed` pairs are (phone's id, PC's id) for content the PC already knew:
@@ -208,6 +231,11 @@ fn is_hash(hash: &str) -> bool {
     hash.len() == 64 && hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
+/// What an item can be called between two devices that go by stamps: see [`Change::id`].
+pub fn is_name(name: &str) -> bool {
+    is_id(name) || is_hash(name)
+}
+
 /// Width and height from a PNG's header.
 pub fn png_size(png: &[u8]) -> Option<(u32, u32)> {
     if png.len() < 24 || &png[..8] != b"\x89PNG\r\n\x1a\n" || &png[12..16] != b"IHDR" {
@@ -239,11 +267,26 @@ pub fn text(bytes: Vec<u8>) -> Option<Content> {
     (!text.is_empty() && text.len() as u64 <= MAX_TEXT).then_some(Content::Text { text, html: None, rtf: None })
 }
 
+/// The same as [`check`], for a change that comes with stamps.
+pub fn check_stamped(change: &mut Change) -> bool {
+    let named = match &change.body {
+        Some(ChangeBody::Text { hash, .. } | ChangeBody::Image { hash, .. }) => change.id == *hash,
+        _ => is_id(&change.id),
+    };
+    let sane = |s: Option<Stamp>| s.is_some_and(|s| s.count <= Stamp::MAX_COUNT);
+    let stamped = [change.history, change.saved].into_iter().flatten().all(|m| sane(m.stamp));
+    for place in [&mut change.from, &mut change.home].into_iter().flatten() {
+        cut(&mut place.name, MAX_NAME);
+    }
+    named && stamped && change.hash.as_ref().is_none_or(|h| is_hash(h)) && fits(change)
+}
+
 /// Bring an arriving change within the rules; `false` means it is not taken at all.
 pub fn check(change: &mut Change) -> bool {
-    if !is_id(&change.id) {
-        return false;
-    }
+    is_id(&change.id) && fits(change)
+}
+
+fn fits(change: &mut Change) -> bool {
     if let Some(t) = &mut change.title {
         cut(t, MAX_TITLE);
     }
@@ -335,7 +378,7 @@ mod tests {
             tag: u64::MAX,
             data: encode(&vec![255; CHUNK]),
         };
-        let json = serde_json::to_vec(&Request { v: 1, now: u64::MAX, ask }).unwrap();
+        let json = serde_json::to_vec(&Request { v: 1, rules: BY_STAMP, now: u64::MAX, ask }).unwrap();
         assert!(json.len() < tether_link::frame::MAX_FRAME - 1024, "{}", json.len());
         assert_eq!(decode(&encode(&vec![7; CHUNK])).unwrap().len(), CHUNK);
         assert!(decode(&encode(&vec![7; CHUNK + 100])).is_none());

@@ -1,4 +1,4 @@
-//! A phone and a tablet on one PC. The replica here is the code of the released apps 0.9.0 to 0.11.0.
+//! A phone and a tablet on one PC. `old_rules.rs` runs this once more as apps before 0.19 speak.
 
 mod common;
 
@@ -113,7 +113,9 @@ impl Two {
         (id, path)
     }
     fn phone_sends_all(&mut self, id: &str) {
-        self.phone(|rig, link| while upload(rig, link, id).unwrap() != Progress::Done {});
+        // By the name that both devices know, whatever each calls it itself.
+        let name = if OLD { id.to_owned() } else { self.rig.pc().name_of(id) };
+        self.phone(|rig, link| while upload(rig, link, &name).unwrap() != Progress::Done {});
         assert!(!self.rig.pc().item(id).unwrap().away);
         assert!(self.rig.pc.hub.transfers().is_empty());
     }
@@ -218,14 +220,15 @@ fn nothing_is_asked_when_no_device_is_paired() {
 fn only_the_device_that_is_asked_can_send_the_content() {
     let mut both = two();
     let (file, _) = both.file_on_phone();
-    let picture = both.rig.copy_phone(image(11 * 1024 * 1024, 3));
+    let here = both.rig.copy_phone(image(11 * 1024 * 1024, 3));
     both.phone(|rig, link| rig.sync_over(link)).unwrap();
-    for id in [file, picture] {
+    let picture = both.rig.on_pc(&here);
+    for (id, here) in [(file.clone(), file), (picture, here)] {
         assert!(both.rig.pc.hub.want(&id, &[PHONE, TABLET]));
-        both.phone(|rig, link| upload(rig, link, &id)).unwrap();
+        both.phone(|rig, link| upload(rig, link, &here)).unwrap();
         // The tablet has it as well, from an older time, and would send its own over it.
         let mut as_tablet = both.rig.channel_of(TABLET);
-        assert_eq!(upload(&mut both.rig, &mut as_tablet, &id).unwrap(), Progress::Cancelled);
+        assert_eq!(upload(&mut both.rig, &mut as_tablet, &here).unwrap(), Progress::Cancelled);
         both.phone_sends_all(&id);
     }
 }

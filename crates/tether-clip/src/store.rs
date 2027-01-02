@@ -5,8 +5,11 @@
 //! blobs that nothing points to any more deleted.
 
 use crate::crypto::{hex, random, random_id, Cipher, KEY_LEN};
-use crate::record::{self, BlobRef, Body, Entry, Record, SyncMeta, DIRTY_HISTORY, DIRTY_SAVED};
-use crate::{disk, Added, Capture, Content, Device, Item, Kind, Limits, OpenError, OpenReport, Page, Protector, Tab};
+use crate::record::{self, BlobRef, Body, Entry, Record, Stamps, SyncMeta, DIRTY_HISTORY, DIRTY_SAVED};
+use crate::{
+    before, disk, Added, Capture, Content, Device, Item, Kind, Limits, OpenError, OpenReport, Page, Place, PlaceKind,
+    Protector, Tab,
+};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
@@ -37,6 +40,8 @@ const STALE_MIN: usize = 1 << 20;
 /// An interrupted save leaves a blob or two behind. With more unknown files than this,
 /// something else happened and they are all kept.
 const SWEEP_MAX: usize = 8;
+/// 2040-01-01. A clock that says more is wrong, and nothing is removed for its age by it.
+const LATEST_MS: u64 = 2_208_988_800_000;
 
 /// What the index keeps of one item. Full text and paths stay on disk.
 struct Meta {
@@ -67,7 +72,9 @@ struct Meta {
     history_ms: u64,
     saved_ms: u64,
     sync: SyncMeta,
+    stamps: Stamps,
     from_phone: bool,
+    from: Option<Place>,
     away: bool,
     home: Option<String>,
 }
@@ -100,7 +107,9 @@ impl Meta {
             history_ms: if e.history_ms == 0 && e.history { e.copied_ms } else { e.history_ms },
             saved_ms: if e.saved_ms == 0 { e.saved.map_or(0, |s| s.0) } else { e.saved_ms },
             sync: e.sync,
+            stamps: e.stamps,
             from_phone: e.from_phone,
+            from: e.from,
             away: false,
             home: None,
         };
@@ -162,12 +171,16 @@ struct Tomb {
     saved_ms: u64,
     sync: SyncMeta,
     hash: String,
+    stamps: Stamps,
+    from: Option<Place>,
+    from_phone: bool,
 }
 
 impl Tomb {
     fn record(&self, id: &str) -> Record {
-        let Tomb { ms, history_ms, saved_ms, sync, ref hash } = *self;
-        Record::Dead { id: id.to_owned(), ms, history_ms, saved_ms, sync, hash: hash.clone() }
+        let Tomb { ms, history_ms, saved_ms, sync, ref hash, stamps, ref from, from_phone } = *self;
+        let (hash, from) = (hash.clone(), from.clone());
+        Record::Dead { id: id.to_owned(), ms, history_ms, saved_ms, sync, hash, stamps, from, from_phone }
     }
 }
 
@@ -213,7 +226,7 @@ impl Index {
                 self.hashes.insert(new.hash.clone(), id.clone());
                 self.items.insert(id, new);
             }
-            Record::Dead { id, ms, history_ms, saved_ms, sync, mut hash } => {
+            Record::Dead { id, ms, history_ms, saved_ms, sync, mut hash, stamps, from, from_phone } => {
                 self.rev = self.rev.max(sync.rev);
                 if let Some(old) = self.items.remove(&id) {
                     self.stale += old.len;
@@ -227,10 +240,12 @@ impl Index {
                 if hash.is_empty() {
                     hash = self.tombs.get(&id).map(|t| t.hash.clone()).unwrap_or_default();
                 }
-                if !hash.is_empty() {
+                // Deleted more than once: the last one counts, in whatever order they are read.
+                let newer = |t: &String| self.tombs.get(t).is_some_and(|t| t.sync.rev > sync.rev);
+                if !hash.is_empty() && !self.tomb_hashes.get(&hash).is_some_and(newer) {
                     self.tomb_hashes.insert(hash.clone(), id.clone());
                 }
-                self.tombs.insert(id, Tomb { ms, history_ms, saved_ms, sync, hash });
+                self.tombs.insert(id, Tomb { ms, history_ms, saved_ms, sync, hash, stamps, from, from_phone });
             }
         }
     }
@@ -256,6 +271,13 @@ pub struct Store {
     sharing: bool,
     /// Changes when the history starts afresh under a new key.
     epoch: String,
+    /// What the other devices show for this one. The phone does not know its own.
+    name: String,
+    kind: PlaceKind,
+    /// The history as it was before the new rules of sync is kept, or there was none.
+    new_rules: bool,
+    /// When that copy was made, until it is deleted.
+    copied: Option<u64>,
 }
 
 /// Never prints what is stored.
@@ -267,6 +289,8 @@ impl std::fmt::Debug for Store {
 
 impl Store {
     pub fn open(dir: &Path, protector: &dyn Protector) -> Result<(Store, OpenReport), OpenError> {
+        let now_ms = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+        before::finish(dir, || Self::move_aside(dir, now_ms))?;
         fs::create_dir_all(dir)?;
         let (cipher, epoch) = load_key(dir, protector)?;
         let log = dir.join(LOG_FILE);
@@ -286,6 +310,7 @@ impl Store {
                     }
                     let data = record::header(&cipher)?;
                     disk::replace(&log, &dir.join(LOG_TMP), &data, true)?;
+                    before::not_needed(dir);
                     data
                 }
             },
@@ -306,6 +331,8 @@ impl Store {
             damaged += 1;
         }
         damaged += scan.damaged;
+        // Before the first thing is written.
+        let new_rules = before::keep(dir, now_ms);
 
         let mut store = Store {
             dir: dir.to_path_buf(),
@@ -317,6 +344,10 @@ impl Store {
             device: Device::default(),
             sharing: true,
             epoch,
+            name: String::new(),
+            kind: PlaceKind::default(),
+            new_rules,
+            copied: before::made(dir),
         };
         if damaged > 0 {
             log::warn!("clipboard history: {damaged} records could not be read; a copy of the log is kept");
@@ -341,10 +372,44 @@ impl Store {
         Ok((store, OpenReport { damaged }))
     }
 
+    /// For tests with thousands of writes: leave it to the system when they reach the disk.
+    #[doc(hidden)]
+    pub fn hurry(&mut self) {
+        self.durable = false;
+    }
+
+    /// Whether sync may go by stamps. Not as long as there is no copy of what was before.
+    pub fn new_rules(&self) -> bool {
+        self.new_rules
+    }
+
+    /// When the copy from before the new rules of sync was made, while it is kept.
+    pub fn copied(&self) -> Option<u64> {
+        self.copied
+    }
+
+    /// Delete that copy before its time: it still holds what was deleted since. There is no
+    /// way back to it then.
+    pub fn delete_copy(&mut self) -> io::Result<()> {
+        let done = before::delete(&self.dir);
+        self.copied = before::made(&self.dir);
+        done
+    }
+
+    /// Put that copy in the place of the history the next time it is opened. What is there
+    /// now is moved aside, not deleted.
+    pub fn go_back(dir: &Path) -> io::Result<()> {
+        before::go_back(dir)
+    }
+
     /// Move the whole folder aside (never delete), so that a new history can start.
     pub fn set_aside(dir: &Path, now_ms: u64) -> io::Result<()> {
+        Self::move_aside(dir, now_ms).map(|_| ())
+    }
+
+    fn move_aside(dir: &Path, now_ms: u64) -> io::Result<Option<PathBuf>> {
         match fs::symlink_metadata(dir) {
-            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
             other => other?,
         };
         let name = dir.file_name().ok_or_else(|| io::Error::from(ErrorKind::InvalidInput))?;
@@ -356,7 +421,7 @@ impl Store {
             }
             let target = dir.with_file_name(aside);
             if fs::symlink_metadata(&target).is_err() {
-                return disk::rename(dir, &target);
+                return disk::rename(dir, &target).map(|()| Some(target));
             }
         }
         Err(ErrorKind::AlreadyExists.into())
@@ -371,7 +436,11 @@ impl Store {
         let repeated = old.is_some();
         let existing_picture = existing.clone().filter(|_| old.is_some_and(|m| m.kind == Kind::Photo && !m.unread));
         let saved = old.and_then(|m| m.saved);
-        let saved_ms = old.map_or(0, |m| m.saved_ms);
+        // Deleted, and copied again before the others heard of it: that it is not in Saved
+        // any more is still to be told.
+        let gone = self.gone(&hash).filter(|_| !repeated);
+        let saved_ms = old.map_or(gone.map_or(0, |t| t.saved_ms), |m| m.saved_ms);
+        let gone_dirty = gone.map_or(0, |t| t.sync.dirty & DIRTY_SAVED);
         let title = old.and_then(|m| m.title.clone());
         let private = private || old.is_some_and(|m| m.private);
         let created_ms = old.map_or(now_ms, |m| m.created_ms);
@@ -380,7 +449,13 @@ impl Store {
         // With sync off, a repeat of something already shared moves it up here only:
         // the other device is not told, now or later.
         let quiet = !self.sharing && old.is_some_and(|m| !m.sync.local);
-        let dirty = old.map_or(0, |m| m.sync.dirty) | if quiet { 0 } else { DIRTY_HISTORY };
+        let mut stamps = self.stamps_of(existing.as_deref(), &hash);
+        if !quiet {
+            self.stamp_act(&mut stamps, DIRTY_HISTORY, now_ms);
+        } else if old.is_some_and(|m| !m.history) {
+            stamps.own |= DIRTY_HISTORY;
+        }
+        let dirty = old.map_or(gone_dirty, |m| m.sync.dirty) | if quiet { 0 } else { DIRTY_HISTORY };
         let local = !self.sharing && old.is_none_or(|m| m.sync.local);
         let kept = old.filter(|_| quiet).map(|m| m.sync.rev);
         let rev = match kept {
@@ -413,6 +488,9 @@ impl Store {
                 Some(id) => self.read_entry(id).ok().and_then(|e| e.seen),
                 None => None,
             },
+            stamps,
+            from: Some(self.here()),
+            lies: None,
         };
         // A repeat writes its content afresh: newer formatting wins and a lost blob heals.
         self.put_new(entry, &content)?;
@@ -522,6 +600,13 @@ impl Store {
             id
         } else {
             let id = random_id()?;
+            let mut stamps = self.stamps_of(None, &hash);
+            // As in `add`. Where it was copied does not change by saving it again.
+            let gone = self.gone(&hash).filter(|t| t.history_ms > 0 || t.stamps.history_stamp.is_some());
+            let (history_ms, gone_dirty) = gone.map_or((0, 0), |t| (t.history_ms, t.sync.dirty & DIRTY_HISTORY));
+            let maker = gone.map(|t| (t.from_phone, t.from.clone()));
+            let (from_phone, from) = maker.unwrap_or((self.device == Device::Phone, Some(self.here())));
+            self.stamp_act(&mut stamps, DIRTY_SAVED, now_ms);
             let entry = Entry {
                 id: id.clone(),
                 kind: Kind::Text,
@@ -534,17 +619,25 @@ impl Store {
                 seq: self.index.next_seq(),
                 hash,
                 body: Body::Text { head: String::new(), blob: None },
-                history_ms: 0,
+                history_ms,
                 saved_ms: now_ms,
-                sync: SyncMeta { rev: self.next_rev(now_ms), dirty: DIRTY_SAVED, local: !self.sharing },
-                from_phone: self.device == Device::Phone,
+                sync: SyncMeta { rev: self.next_rev(now_ms), dirty: DIRTY_SAVED | gone_dirty, local: !self.sharing },
+                from_phone,
                 seen: None,
+                stamps,
+                from,
+                lies: None,
             };
             self.put_new(entry, &content)?;
             id
         };
         self.tidy(Some(now_ms));
         Ok(id)
+    }
+
+    /// The deletion of this content, if it is known.
+    fn gone(&self, hash: &str) -> Option<&Tomb> {
+        self.index.tomb_hashes.get(hash).and_then(|id| self.index.tombs.get(id))
     }
 
     /// History tab: take it out of history (a saved one stays in Saved).
@@ -581,9 +674,15 @@ impl Store {
                 Tab::Saved => &mut saved_ms,
             };
             *at = now_ms.max(*at + 1);
-            let (dirty, local, hash) = (m.sync.dirty | bit, m.sync.local, m.hash.clone());
+            let (dirty, local) = (m.sync.dirty | bit, m.sync.local);
+            // What was only ever here is not known by its content afterwards: the same
+            // text from another device has nothing to do with it.
+            let hash = if local { String::new() } else { m.hash.clone() };
+            let mut stamps = self.stamps_of(Some(id), &m.hash);
+            self.stamp_act(&mut stamps, bit, now_ms);
+            let (from, from_phone) = (m.from.clone(), m.from_phone);
             let sync = SyncMeta { rev: self.next_rev(now_ms), dirty, local };
-            Record::Dead { id: id.to_owned(), ms: now_ms, history_ms, saved_ms, sync, hash }
+            Record::Dead { id: id.to_owned(), ms: now_ms, history_ms, saved_ms, sync, hash, stamps, from, from_phone }
         };
         self.commit(vec![record])?;
         self.tidy(Some(now_ms));
@@ -593,6 +692,8 @@ impl Store {
     /// Age rules per kind, then the size limit (oldest first until it fits). Saved never go.
     /// Returns how many items left History.
     pub fn clean(&mut self, limits: &Limits, now_ms: u64) -> io::Result<usize> {
+        // A clock set to a wrong year must not empty the history.
+        let clock_ok = now_ms < LATEST_MS;
         let mut records = Vec::new();
         let mut removed = 0;
         let mut total = 0;
@@ -600,7 +701,7 @@ impl Store {
         let mut candidates = Vec::new();
         for (id, m) in &self.index.items {
             let days = u64::from(limits.days(m.kind));
-            let aged = m.history && days > 0 && now_ms.saturating_sub(m.copied_ms) > days * DAY_MS;
+            let aged = clock_ok && m.history && days > 0 && now_ms.saturating_sub(m.copied_ms) > days * DAY_MS;
             if aged && m.saved.is_none() {
                 records.push(cleaned(id, m, now_ms));
                 removed += 1;
@@ -614,6 +715,7 @@ impl Store {
                     match self.read_entry(id) {
                         Ok(mut entry) => {
                             entry.history = false;
+                            entry.stamps.own |= DIRTY_HISTORY;
                             records.push(Record::Put(Box::new(entry)));
                             removed += 1;
                         }
@@ -641,7 +743,12 @@ impl Store {
             self.commit(records)?;
         }
         self.drop_blobs();
-        let expired = self.index.tombs.values().any(|t| now_ms.saturating_sub(t.ms) > TOMBSTONE_MS);
+        let old = self.copied.is_some_and(|made| clock_ok && now_ms.saturating_sub(made) > before::COPY_KEPT_MS);
+        let gone = if old { self.delete_copy() } else { before::sweep(&self.dir) };
+        if let Err(e) = gone {
+            log::warn!("clipboard history: the old copy was not deleted: {}", e.kind());
+        }
+        let expired = clock_ok && self.index.tombs.values().any(|t| now_ms.saturating_sub(t.ms) > TOMBSTONE_MS);
         if self.index.purge || self.index.stale > 0 || expired {
             // The removals are already safe, so a failure here is not one of `clean`.
             if let Err(e) = self.rewrite(Some(now_ms)) {
@@ -681,6 +788,7 @@ impl Store {
             file_count: m.file_count,
             file_bytes: m.file_bytes,
             from_phone: m.from_phone,
+            from: m.from.as_ref().filter(|p| p.id != self.device_id() && !p.name.is_empty()).cloned(),
             away: m.away,
             home: m.home.clone(),
             thumb: m.thumb.as_ref().and_then(|t| self.read_blob(id, "thumb", t).ok()).map(Arc::new),
@@ -821,7 +929,7 @@ impl Store {
             places.push(out.len());
             out.extend_from_slice(record);
         }
-        let expired = |ms: u64| now_ms.is_some_and(|now| now.saturating_sub(ms) > TOMBSTONE_MS);
+        let expired = |ms: u64| now_ms.is_some_and(|now| now < LATEST_MS && now.saturating_sub(ms) > TOMBSTONE_MS);
         for (id, tomb) in self.index.tombs.iter().filter(|(_, t)| !expired(t.ms)) {
             out.extend(record::frame(&self.cipher, &tomb.record(id))?);
         }
@@ -880,8 +988,15 @@ impl Store {
 /// the last real change, so that only a later one brings the item back.
 fn cleaned(id: &str, m: &Meta, now_ms: u64) -> Record {
     let sync = SyncMeta { rev: m.sync.rev, dirty: 0, local: true };
-    let (history_ms, saved_ms, hash) = (m.history_ms, m.saved_ms, m.hash.clone());
-    Record::Dead { id: id.to_owned(), ms: now_ms, history_ms, saved_ms, sync, hash }
+    let (history_ms, saved_ms) = (m.history_ms, m.saved_ms);
+    // As in `remove`: what never left this device is forgotten as if it had never been.
+    let hash = if m.sync.local { String::new() } else { m.hash.clone() };
+    let mut stamps = if m.sync.local { Stamps::default() } else { m.stamps };
+    if !m.sync.local {
+        stamps.own |= DIRTY_HISTORY;
+    }
+    let (from, from_phone) = (m.from.clone(), m.from_phone);
+    Record::Dead { id: id.to_owned(), ms: now_ms, history_ms, saved_ms, sync, hash, stamps, from, from_phone }
 }
 
 /// Unseal the data key, or make one if there is no history at all.
@@ -891,7 +1006,7 @@ fn load_key(dir: &Path, protector: &dyn Protector) -> Result<(Cipher, String), O
         Ok(sealed) => {
             let plain = Zeroizing::new(protector.unprotect(&sealed).map_err(|_| OpenError::Locked)?);
             let key: &[u8; KEY_LEN] = plain.as_slice().try_into().map_err(|_| OpenError::Locked)?;
-            Ok((Cipher::new(key), epoch_of(key)))
+            Ok((Cipher::new(key), epoch_of(key, &before::generation(dir))))
         }
         Err(e) if e.kind() == ErrorKind::NotFound => {
             if has_history(dir)? {
@@ -905,16 +1020,18 @@ fn load_key(dir: &Path, protector: &dyn Protector) -> Result<(Cipher, String), O
                 return Err(OpenError::Io(ErrorKind::Other));
             }
             disk::replace(&path, &dir.join(KEY_TMP), &sealed, true)?;
-            Ok((Cipher::new(&key), epoch_of(&key)))
+            Ok((Cipher::new(&key), epoch_of(&key, &[])))
         }
         Err(e) => Err(e.into()),
     }
 }
 
-fn epoch_of(key: &[u8; KEY_LEN]) -> String {
+/// `generation` is empty but for a history that was put back from a copy.
+fn epoch_of(key: &[u8; KEY_LEN], generation: &[u8]) -> String {
     let mut h = Sha256::new();
     h.update(b"tether-epoch");
     h.update(key);
+    h.update(generation);
     hex(&h.finalize()[..16])
 }
 
@@ -1102,6 +1219,7 @@ fn file_name(path: &str) -> &str {
     }
 }
 
+mod merge;
 mod sync;
 
 #[cfg(test)]

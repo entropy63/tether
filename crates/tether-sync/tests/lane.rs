@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use common::*;
 use serde_json::{json, Value};
-use tether_clip::{Content, Device, Limits, Store};
+use tether_clip::{content_hash, Content, Device, Limits, Store};
 use tether_link::files::{Came, FileLine};
 use tether_link::server::{FileWork, Handler, Server, ServerOptions};
 use tether_link::{client, Command, CommandError, Fingerprint, Identity, PhoneStore, Session, State, WakeTarget};
@@ -68,6 +68,13 @@ impl Library for PhoneLibrary {
     }
     fn limits(&self) -> Limits {
         LIMITS
+    }
+    fn called(&self, id: &str) -> String {
+        if OLD {
+            id.to_owned()
+        } else {
+            self.0.lock().unwrap().name_of(id)
+        }
     }
 }
 
@@ -251,11 +258,20 @@ fn files_reach_the_pc_only_when_it_asked_for_them() {
 
 #[test]
 fn big_pictures_go_this_way_too() {
-    let (both, (down, up)) = Both::new(|rig| (rig.copy_pc(image(11 * MB, 3)), rig.copy_phone(image(12 * MB, 4))));
+    let (both, (_, up)) = Both::new(|rig| {
+        let made = (rig.copy_pc(image(11 * MB, 3)), rig.copy_phone(image(12 * MB, 4)));
+        rig.sync();
+        made
+    });
+    // What each side calls the picture of the other.
+    let here = |store: &Store, hash: &str| store.find_hash(hash).unwrap().to_owned();
+    let down = here(&both.phone.lock().unwrap(), &content_hash(&image(11 * MB, 3).content));
+    let (mine, up) = (up, here(&both.rig.pc(), &content_hash(&image(12 * MB, 4).content)));
     assert_eq!(fetch_all(&mut both.fetching(), vec![both.wanted(&down)])[0].now, Ok(Progress::Done));
     assert_eq!(both.phone.lock().unwrap().content(&down).unwrap(), image(11 * MB, 3).content);
     assert!(both.rig.pc.hub.want(&up, &[both.me()]));
-    assert_eq!(give_all(&mut both.giving(), vec![up.clone()])[0].now, Ok(Progress::Done));
+    let mine = if OLD { up.clone() } else { mine };
+    assert_eq!(give_all(&mut both.giving(), vec![mine])[0].now, Ok(Progress::Done));
     until("kept", || both.rig.pc.hub.transfers().is_empty());
     assert_eq!(both.rig.pc().content(&up).unwrap(), image(12 * MB, 4).content);
 }

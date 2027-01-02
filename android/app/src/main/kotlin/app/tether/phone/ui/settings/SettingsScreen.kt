@@ -108,6 +108,8 @@ data class SettingsUi(
     val saveFolder: SaveFolderUi = SaveFolderUi(),
     /** `null` hides the group. */
     val camera: CameraUi? = null,
+    /** When the clipboard history from before the update was set aside, while it is kept. */
+    val copyKept: Long? = null,
 )
 
 class SettingsActions(
@@ -137,12 +139,16 @@ class SettingsActions(
     val wideSound: (Boolean) -> Unit = {},
     val saveFolder: SaveFolderActions = SaveFolderActions(),
     val camera: CameraActions = CameraActions(),
+    val goBack: () -> Unit = {},
+    val deleteCopy: () -> Unit = {},
 )
 
 @Composable
 fun SettingsScreen(ui: SettingsUi, actions: SettingsActions, modifier: Modifier = Modifier) {
     val colors = LocalColors.current
     var removing by rememberSaveable { mutableStateOf(false) }
+    var goingBack by rememberSaveable { mutableStateOf(false) }
+    var deletingCopy by rememberSaveable { mutableStateOf(false) }
     Box(modifier.fillMaxSize()) {
         Column(
             Modifier
@@ -195,6 +201,8 @@ fun SettingsScreen(ui: SettingsUi, actions: SettingsActions, modifier: Modifier 
                     ui.lockHistory, actions.lockHistory,
                 )
             }
+
+            ui.copyKept?.let { at -> CopyKeptTile(at, { goingBack = true }, { deletingCopy = true }) }
 
             SaveFolderTile(ui.saveFolder, actions.saveFolder)
 
@@ -270,6 +278,37 @@ fun SettingsScreen(ui: SettingsUi, actions: SettingsActions, modifier: Modifier 
         BottomFade()
     }
 
+    if (goingBack && ui.copyKept != null) {
+        ConfirmSheet(
+            R.drawable.ic_clipboard,
+            "Put the old clipboard back?",
+            "Turn off \"Sync with phone\" on the PC first. This phone's clipboard goes back to " +
+                "${day(ui.copyKept)}. What you copied since then leaves the list, and files " +
+                "deleted since then do not come back.",
+            "Put back",
+            onCancel = { goingBack = false },
+            onConfirm = {
+                goingBack = false
+                actions.goBack()
+            },
+        )
+    }
+
+    if (deletingCopy && ui.copyKept != null) {
+        ConfirmSheet(
+            R.drawable.ic_trash,
+            "Delete the clipboard from before the update?",
+            "It still holds what was deleted since, passwords too. After this there is no way back to it. " +
+                "Your clipboard of today stays, and other devices keep theirs.",
+            "Delete now",
+            onCancel = { deletingCopy = false },
+            onConfirm = {
+                deletingCopy = false
+                actions.deleteCopy()
+            },
+        )
+    }
+
     if (removing) {
         ConfirmSheet(
             R.drawable.ic_trash,
@@ -282,6 +321,21 @@ fun SettingsScreen(ui: SettingsUi, actions: SettingsActions, modifier: Modifier 
                 actions.removePc()
             },
         )
+    }
+}
+
+private const val COPY_KEPT_MS = 14 * 24 * 60 * 60_000L
+
+private fun day(at: Long) = DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(at))
+
+@Composable
+private fun CopyKeptTile(at: Long, goBack: () -> Unit, delete: () -> Unit) = Tile(Modifier.fillMaxWidth()) {
+    TileTitle("Clipboard before the update")
+    Label("Kept until ${day(at + COPY_KEPT_MS)}, in case something is missing.", inter(13f, 450), color = LocalColors.current.muted)
+    Spacer(Modifier.height(12.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(goBack) { Label("Put back", inter(13f, 700)) }
+        Button(delete, kind = ButtonKind.Danger) { Label("Delete now", inter(13f, 700)) }
     }
 }
 

@@ -93,6 +93,12 @@ impl<L: Library> Hub<L> {
         Ok(Mine(self, key))
     }
 
+    /// A partner that goes by stamps says the name of an item, an older one the id: one is
+    /// never taken for the other, so this connection need not know which partner it has.
+    fn id_here(&self, name: String) -> String {
+        self.id_of(true, name)
+    }
+
     // To the phone.
 
     fn give(&self, who: Fingerprint, line: &mut FileLine, tell: Tell) -> io::Result<()> {
@@ -117,7 +123,7 @@ impl<L: Library> Hub<L> {
                             if asks.len() > AHEAD {
                                 return Err(ErrorKind::InvalidData.into());
                             }
-                            asks.push_back(Get { n, id, part, offset, tag });
+                            asks.push_back(Get { n, id: self.id_here(id), part, offset, tag });
                         }
                         Word::Told { bytes } => {
                             if !giver.flow.told(bytes, Instant::now(), live()) {
@@ -133,7 +139,7 @@ impl<L: Library> Hub<L> {
                             }
                         }
                         Word::Arrived { id, storage } => {
-                            if let Some(mut took) = took.remove(&id) {
+                            if let Some(mut took) = took.remove(&self.id_here(id)) {
                                 took.there += Duration::from_millis(storage);
                                 log::info!("{}", took.on_lane("to a phone", line.waited()));
                             }
@@ -206,7 +212,7 @@ impl<L: Library> Hub<L> {
 
     /// Only files and pictures that the history holds, and shares, are ever opened.
     fn open(&self, who: Fingerprint, ask: &Get) -> Result<Out, Why> {
-        if !wire::is_id(&ask.id) {
+        if !wire::is_name(&ask.id) {
             return Err(Why::Bad);
         }
         if let Some(why) = self.refused(who, &ask.id, ask.part) {
@@ -308,6 +314,7 @@ impl<L: Library> Hub<L> {
                     if coming.len() > AHEAD || coming.contains_key(&n) {
                         return Err(ErrorKind::InvalidData.into());
                     }
+                    let id = self.id_here(id);
                     match self.expect(who, &id, part, total, tag, line.waited(), tell) {
                         Ok(file) => {
                             line.word(&Word::Have { n, from: file.at })?;
@@ -333,6 +340,7 @@ impl<L: Library> Hub<L> {
                     }
                 }
                 Some(Came::Word(Word::Cannot { id })) => {
+                    let id = self.id_here(id);
                     coming.retain(|_, one| one.id != id);
                     let changed = {
                         let mut state = self.state();
@@ -362,7 +370,7 @@ impl<L: Library> Hub<L> {
         waited: Duration,
         tell: Tell,
     ) -> Result<In, Why> {
-        if !wire::is_id(id) || total > part.limit() {
+        if !wire::is_name(id) || total > part.limit() {
             return Err(Why::Bad);
         }
         let names = self.store(|s| s.away(id)).flatten().ok_or(Why::Gone)?;

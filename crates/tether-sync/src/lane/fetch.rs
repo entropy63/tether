@@ -30,6 +30,8 @@ pub struct Wanted {
 
 struct Item {
     id: String,
+    /// What the PC calls it.
+    name: String,
     folder: PathBuf,
     /// Empty: a picture.
     names: Vec<FileInfo>,
@@ -218,6 +220,7 @@ impl FetchLane {
             let staged = vec![None; names.len().max(1)];
             self.items.push(Item {
                 id: wanted.id.clone(),
+                name: self.lib.called(&wanted.id),
                 folder: wanted.folder.clone(),
                 names,
                 bytes,
@@ -254,8 +257,9 @@ impl FetchLane {
         let here = files::find_staged(&item.folder, &item.id, at as u32).filter(|_| part != Part::Image);
         let (tag, offset) = here.unwrap_or((0, 0));
         let (n, id) = (self.next, item.id.clone());
+        let word = Word::Get { n, id: item.name.clone(), part, offset, tag };
         self.next += 1;
-        self.line.word(&Word::Get { n, id: id.clone(), part, offset, tag }).map_err(lost)?;
+        self.line.word(&word).map_err(lost)?;
         self.coming.insert(n, Coming { id, at, file: None });
         Ok(())
     }
@@ -394,7 +398,7 @@ impl FetchLane {
         item.took.storage += named.took;
         let (now, note) = match named.done {
             Ok(()) => {
-                let word = Word::Arrived { id: named.id.clone(), storage: millis(named.took) };
+                let word = Word::Arrived { id: item.name, storage: millis(named.took) };
                 self.line.word(&word).map_err(lost)?;
                 (Ok(Progress::Done), Some(item.took.on_lane("from the PC", self.line.waited())))
             }

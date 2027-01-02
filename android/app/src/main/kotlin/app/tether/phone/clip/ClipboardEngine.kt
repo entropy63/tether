@@ -94,7 +94,10 @@ class ClipboardEngine(
     sound: SoundDevice = AndroidSoundDevice(app),
 ) : Clipboard, NoticedCopies {
     private val folder = File(app.noBackupFilesDir, "clip")
-    private val store = ClipStore(folder, box, native ?: DialledClipNative(link)) { app.settings.prefs.value.sync }
+    private val store = ClipStore(
+        folder, box, native ?: DialledClipNative(link),
+        tablet = app.resources.configuration.smallestScreenWidthDp >= 600,
+    ) { app.settings.prefs.value.sync }
     private val files = CopiedFiles(File(folder, "files"))
     /** Where transfers arrive before they move to the chosen folder. */
     private val incoming = File(folder, "incoming")
@@ -376,6 +379,15 @@ class ClipboardEngine(
         store.remove(id, tab)
         sweep()
     }
+
+    override suspend fun copyKept() = history(null) { store.copied() }
+
+    override suspend fun goBack() = writing.withLock {
+        // Files copied since then are not in that history: the next clean-up takes them.
+        history(false) { store.goBack().also { changedHere() } }
+    }
+
+    override suspend fun deleteCopy() = history(false) { store.deleteCopy().also { bump() } }
 
     override suspend fun saveImage(id: String) = history(false) {
         val png = store.image(id) ?: return@history false

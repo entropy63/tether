@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tether_clip::{content_hash, Arrived, Change, ChangeBody, Content, FileInfo, Limits, Policy, Store, Tab};
+use tether_clip::{content_hash, Arrived, Change, ChangeBody, Content, FileInfo, Limits, Merged, Policy, Store, Tab};
 use tether_link::{LinkError, Session};
 
 use crate::files;
@@ -113,9 +113,9 @@ impl Waiter {
     pub fn wait(&self, link: &mut dyn Channel, secs: u32, now: &dyn Fn() -> u64) -> Result<News, SyncError> {
         let secs = secs.min(wire::MAX_WAIT_SECS);
         let ask = Ask::Wait { epoch: self.epoch.clone(), cursor: self.cursor, secs, takes_files: self.takes_files };
-        match ask_on(link, ask, Duration::from_secs(u64::from(secs)), now)?.0 {
+        match ask_on(link, rules_of(&self.epoch), ask, Duration::from_secs(u64::from(secs)), now)?.0 {
             Reply::News { changes, mut wanted, mut offered } => {
-                wanted.retain(|id| wire::is_id(id));
+                wanted.retain(|id| wire::is_name(id));
                 offered.retain(|id| wire::is_id(id));
                 Ok(News { changes, wanted, offered })
             }
@@ -124,8 +124,17 @@ impl Waiter {
     }
 }
 
-fn ask_on(link: &mut dyn Channel, ask: Ask, wait: Duration, now: Clock) -> Result<(Reply, u64), SyncError> {
-    let request = Request { v: wire::VERSION, now: now(), ask };
+/// The rules agreed on with the PC whose epoch this is.
+fn rules_of(epoch: &str) -> u32 {
+    if epoch.starts_with(wire::STAMPED) {
+        wire::BY_STAMP
+    } else {
+        wire::BY_TIME
+    }
+}
+
+fn ask_on(link: &mut dyn Channel, rules: u32, ask: Ask, wait: Duration, now: Clock) -> Result<(Reply, u64), SyncError> {
+    let request = Request { v: wire::VERSION, rules, now: now(), ask };
     let body = serde_json::to_value(request).map_err(|_| SyncError::Protocol)?;
     let answer = link.call(body, wait).map_err(SyncError::Link)?;
     let answer: Answer = serde_json::from_value(answer).map_err(|_| SyncError::Protocol)?;
@@ -137,8 +146,19 @@ fn ask_on(link: &mut dyn Channel, ask: Ask, wait: Duration, now: Clock) -> Resul
 
 #[derive(Serialize, Deserialize, Default)]
 struct Saved {
+    /// Of the PC, with [`wire::STAMPED`] in front when both go by stamps.
     epoch: String,
+    /// What the PC had is known up to here.
     cursor: u64,
+    /// Of this device's own history: the two below mean nothing for another one.
+    #[serde(default)]
+    own: String,
+    /// The PC was told everything up to here, by this device's revisions...
+    #[serde(default)]
+    push: u64,
+    /// ...but for these, which wait for Wi-Fi.
+    #[serde(default)]
+    held: Vec<String>,
 }
 
 pub struct Replica {
@@ -187,7 +207,20 @@ impl Replica {
     }
 
     fn ask(&self, link: &mut dyn Channel, ask: Ask, wait: Duration, now: Clock) -> Result<(Reply, u64), SyncError> {
-        ask_on(link, ask, wait, now)
+        ask_on(link, rules_of(&self.saved.epoch), ask, wait, now)
+    }
+
+    fn stamped(&self) -> bool {
+        rules_of(&self.saved.epoch) == wire::BY_STAMP
+    }
+
+    /// What the PC calls an item of this device.
+    pub fn name_of(&self, store: &Store, id: &str) -> String {
+        if self.stamped() {
+            store.name_of(id)
+        } else {
+            id.to_owned()
+        }
     }
 
     /// How far this phone has got, for waiting on another thread.
@@ -203,22 +236,113 @@ impl Replica {
         limits: &Limits,
         now: Clock,
     ) -> Result<Outcome, SyncError> {
-        let epoch = match self.ask(link, Ask::Hello, NO_WAIT, now)?.0 {
-            Reply::Hello { epoch } => epoch,
+        let known = if store.new_rules() { wire::BY_STAMP } else { wire::BY_TIME };
+        let (epoch, rules, theirs) = match ask_on(link, known, Ask::Hello, NO_WAIT, now)? {
+            (Reply::Hello { epoch, rules }, theirs) => (epoch, rules, theirs),
             _ => return Err(SyncError::Protocol),
         };
-        if epoch != self.saved.epoch {
-            // A PC this phone has not synced with, or whose history started again.
-            store.send_all_again()?;
-            self.saved = Saved { epoch, cursor: 0 };
-            self.save()?;
+        if rules != rules_of(&epoch) || rules > known {
+            return Err(SyncError::Protocol);
         }
-        self.push(store, link, now)?;
+        if let Some(plain) = epoch.strip_prefix(wire::STAMPED) {
+            let ours = now();
+            let on_pc = move |at| wire::shift(at, ours, theirs);
+            if epoch != self.saved.epoch || self.saved.own != store.epoch() {
+                // The first time by stamps, or another history on either side: compare
+                // everything. One that was in step under the old rules knows better about
+                // what has no stamp; any other PC has to be told of that too.
+                store.settle(&on_pc, self.saved.epoch != plain)?;
+                self.saved = Saved { epoch, own: store.epoch().to_owned(), ..Saved::default() };
+                self.save()?;
+            } else {
+                store.settle(&on_pc, false)?;
+            }
+            self.push_stamped(store, link, now)?;
+        } else {
+            if epoch != self.saved.epoch {
+                // A PC this phone has not synced with, or whose history started again.
+                store.send_all_again()?;
+                self.saved = Saved { epoch, ..Saved::default() };
+                self.save()?;
+            }
+            self.push(store, link, now)?;
+        }
         let outcome = self.pull(store, link, limits, now)?;
         if limits.max_bytes > 0 && store.stored_bytes() > limits.max_bytes {
             store.clean(limits, now())?;
         }
         Ok(outcome)
+    }
+
+    /// Tell the PC everything after the push cursor.
+    fn push_stamped(&mut self, store: &mut Store, link: &mut dyn Channel, now: Clock) -> Result<(), SyncError> {
+        let waited = self.saved.held.iter().map(|id| (0, id.clone())).collect::<Vec<_>>();
+        let mut queue = waited.into_iter().chain(store.news_after(self.saved.push)).peekable();
+        let mut upto = self.saved.push;
+        while queue.peek().is_some() {
+            let mut batch: Vec<(String, u64, Change)> = Vec::new();
+            let mut bytes = 0;
+            let mut held = self.saved.held.clone();
+            while let Some((place, id)) = queue.peek().cloned() {
+                if batch.len() == wire::PAGE_ITEMS {
+                    break;
+                }
+                // `None`: gone since, nothing to tell, too big to go, or unreadable.
+                let change = store.news(&id).ok().flatten();
+                let change = change.and_then(|(rev, mut c)| wire::check_stamped(&mut c).then_some((rev, c)));
+                let waits = self.hold_pictures
+                    && !self.asked.contains(&id)
+                    && change.as_ref().is_some_and(|(_, c)| matches!(c.body, Some(ChangeBody::Image { .. })));
+                if let (Some((rev, change)), false) = (change, waits) {
+                    let size = serde_json::to_vec(&change).map_or(0, |j| j.len());
+                    if !batch.is_empty() && bytes + size > wire::PAGE_BYTES {
+                        break;
+                    }
+                    bytes += size;
+                    batch.push((id.clone(), rev, change));
+                }
+                held.retain(|h| *h != id);
+                if waits {
+                    held.push(id);
+                }
+                upto = upto.max(place);
+                queue.next();
+            }
+            if !batch.is_empty() {
+                let done = self.deliver(store, link, &batch, now)?;
+                let taken: Vec<(String, u64)> =
+                    batch.iter().filter(|b| done.contains(&b.2.id)).map(|b| (b.0.clone(), b.1)).collect();
+                store.sent(&taken)?;
+            }
+            if (upto, &held) != (self.saved.push, &self.saved.held) {
+                (self.saved.push, self.saved.held) = (upto, held);
+                self.save()?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Send changes, with the content the PC asks for. Returns the names it has taken.
+    fn deliver(
+        &self,
+        store: &Store,
+        link: &mut dyn Channel,
+        batch: &[(String, u64, Change)],
+        now: Clock,
+    ) -> Result<Vec<String>, SyncError> {
+        let (mut done, need, _) = self.send(link, batch.iter().map(|b| b.2.clone()).collect(), now)?;
+        for need in need {
+            let Some((id, _, change)) = batch.iter().find(|b| b.2.id == need.id) else { continue };
+            let parts: Option<Vec<_>> = need.parts.iter().map(|p| Some((*p, whole(store, id, *p)?))).collect();
+            // Gone meanwhile: the next round tells what became of it.
+            let Some(parts) = parts else { continue };
+            for (part, data) in parts {
+                self.put_whole(link, &need.id, part, &data, now)?;
+            }
+            // One at a time, so that the PC holds one item's content at once.
+            done.extend(self.send(link, vec![change.clone()], now)?.0);
+        }
+        Ok(done)
     }
 
     fn push(&mut self, store: &mut Store, link: &mut dyn Channel, now: Clock) -> Result<(), SyncError> {
@@ -346,12 +470,20 @@ impl Replica {
             if epoch != self.saved.epoch || (more && cursor <= self.saved.cursor) {
                 return Err(SyncError::Protocol);
             }
+            let stamped = self.stamped();
+            // With nothing left to tell, what comes now is all the PC's own news.
+            let told = stamped && store.news_after(self.saved.push).is_empty();
             store.batch(|store| {
                 for mut change in changes {
-                    if !wire::check(&mut change) {
+                    let fits = if stamped { wire::check_stamped(&mut change) } else { wire::check(&mut change) };
+                    if !fits {
                         continue;
                     }
                     wire::shift_change(&mut change, theirs, now());
+                    if stamped {
+                        touched.extend(self.take(store, link, change, limits, now)?);
+                        continue;
+                    }
                     if too_old(store, &change, limits, now()) {
                         continue;
                     }
@@ -367,8 +499,11 @@ impl Replica {
                 }
                 Ok::<(), SyncError>(())
             })??;
-            self.saved.cursor = cursor;
-            self.save()?;
+            let push = if told { store.sync_rev() } else { self.saved.push };
+            if !stamped || (cursor, push) != (self.saved.cursor, self.saved.push) {
+                (self.saved.cursor, self.saved.push) = (cursor, push);
+                self.save()?;
+            }
             if !more {
                 break;
             }
@@ -379,6 +514,32 @@ impl Replica {
             .filter(|i| !i.from_phone && !i.away && now().saturating_sub(i.copied_ms) <= DAY_MS)
             .map(|i| i.id);
         Ok(outcome)
+    }
+
+    /// Merge one change from the PC by its stamps. Returns the item's id if it changed.
+    fn take(
+        &self,
+        store: &mut Store,
+        link: &mut dyn Channel,
+        change: Change,
+        limits: &Limits,
+        now: Clock,
+    ) -> Result<Option<String>, SyncError> {
+        // First without its content, which is fetched only if the change counts.
+        let mut merged = store.merge(change.clone(), Arrived::Nothing, now())?;
+        if merged == Merged::NeedContent && !too_old(store, &change, limits, now()) {
+            let arrived = match self.arrival(store, link, &change, now) {
+                Ok(Some(arrived)) => arrived,
+                // Gone meanwhile: the PC will say so.
+                Ok(None) | Err(SyncError::Refused(Why::Gone)) => return Ok(None),
+                Err(e) => return Err(e),
+            };
+            merged = store.merge(change, arrived, now())?;
+        }
+        Ok(match merged {
+            Merged::Changed { id } => Some(id),
+            Merged::Same | Merged::NeedContent => None,
+        })
     }
 
     /// Fetch what a change from the PC needs. `None`: it cannot be had.
@@ -453,7 +614,8 @@ impl Replica {
         Ok((total, tag, piece))
     }
 
-    /// Send the next piece of content the PC asked for.
+    /// Send the next piece of content the PC asked for. `id`: of the item here, or the name
+    /// that the PC used.
     pub fn upload_step(
         &mut self,
         store: &Store,
@@ -461,20 +623,21 @@ impl Replica {
         id: &str,
         now: Clock,
     ) -> Result<Progress, SyncError> {
-        if !store.is_shared(id) {
-            self.stop_upload(link, id, now)?;
+        let Some(here) = store.by_name(id).filter(|here| store.is_shared(here)) else {
+            self.stop_upload(link, id, id, now)?;
             return Ok(Progress::Gone);
-        }
+        };
+        let name = self.name_of(store, &here);
         let mut moving = self.moving.remove(id).unwrap_or_default();
         // A picture is read and decrypted once, not again for every piece of it.
         let mut files = None;
         if moving.picture.is_empty() {
-            match store.content(id).ok() {
+            match store.content(&here).ok() {
                 Some(Content::Files { paths, bytes }) => files = Some((paths, bytes)),
                 Some(Content::Image { png, .. }) => moving.picture = png,
                 Some(Content::Text { .. }) => return Ok(Progress::Gone),
                 None => {
-                    self.stop_upload(link, id, now)?;
+                    self.stop_upload(link, id, &name, now)?;
                     return Ok(Progress::Gone);
                 }
             }
@@ -483,7 +646,7 @@ impl Replica {
             Some((paths, bytes)) => {
                 let Some(path) = paths.get(moving.file as usize) else { return Ok(Progress::Done) };
                 let Ok((total, tag, piece)) = read_piece(Path::new(path), moving.offset) else {
-                    self.stop_upload(link, id, now)?;
+                    self.stop_upload(link, id, &name, now)?;
                     return Ok(Progress::Gone);
                 };
                 // The file changed under our hands: from the start again.
@@ -503,7 +666,7 @@ impl Replica {
                 (Part::Image, piece, png.len() as u64, 0, png.len() as u64)
             }
         };
-        let ask = Ask::Put { id: id.to_owned(), part, offset: moving.offset, total, tag, data: wire::encode(&piece) };
+        let ask = Ask::Put { id: name, part, offset: moving.offset, total, tag, data: wire::encode(&piece) };
         let have = match self.ask(link, ask, NO_WAIT, now) {
             Ok((Reply::Have { offset }, _)) if offset <= total => offset,
             Ok(_) => return Err(SyncError::Protocol),
@@ -528,15 +691,22 @@ impl Replica {
         Ok(Progress::Going { done, total: whole_total })
     }
 
-    fn stop_upload(&mut self, link: &mut dyn Channel, id: &str, now: Clock) -> Result<(), SyncError> {
+    fn stop_upload(&mut self, link: &mut dyn Channel, id: &str, name: &str, now: Clock) -> Result<(), SyncError> {
         self.moving.remove(id);
-        self.ask(link, Ask::Cancel { id: id.to_owned() }, NO_WAIT, now)?;
+        self.ask(link, Ask::Cancel { id: name.to_owned() }, NO_WAIT, now)?;
         Ok(())
     }
 
     /// The person on the phone stopped sending what the PC asked for.
-    pub fn cancel_upload(&mut self, link: &mut dyn Channel, id: &str, now: Clock) -> Result<(), SyncError> {
-        self.stop_upload(link, id, now)
+    pub fn cancel_upload(
+        &mut self,
+        store: &Store,
+        link: &mut dyn Channel,
+        id: &str,
+        now: Clock,
+    ) -> Result<(), SyncError> {
+        let name = self.name_of(store, id);
+        self.stop_upload(link, id, &name, now)
     }
 
     /// Stop fetching a file the PC sent, and tell the PC.
@@ -604,7 +774,8 @@ impl Replica {
         let item = store.item(id).ok_or(SyncError::Store(std::io::ErrorKind::NotFound))?;
         let mut moving = self.moving.remove(id).unwrap_or_default();
         let part = if names.is_empty() { Part::Image } else { Part::File(moving.file) };
-        let (total, tag, piece) = match self.get_piece(link, id, part, moving.offset, now) {
+        let name = self.name_of(store, id);
+        let (total, tag, piece) = match self.get_piece(link, &name, part, moving.offset, now) {
             Ok(got) => got,
             Err(SyncError::Refused(Why::Gone)) => {
                 files::discard(folder, id);

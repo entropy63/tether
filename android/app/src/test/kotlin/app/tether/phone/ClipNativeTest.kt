@@ -19,10 +19,12 @@ import android.provider.OpenableColumns
 import app.tether.phone.clip.SAMSUNG_FILES
 import app.tether.phone.clip.ClipContent
 import app.tether.phone.clip.ClipKind
+import app.tether.phone.clip.ClipStore
 import app.tether.phone.clip.ClipTab
 import app.tether.phone.clip.Opening
 import app.tether.phone.clip.ClipboardEngine
 import app.tether.phone.clip.OWN_MARKER
+import app.tether.phone.clip.RealClipNative
 import app.tether.phone.clip.SENSITIVE_MARKER
 import app.tether.phone.clip.SyncStatus
 import app.tether.phone.data.PcStore
@@ -146,6 +148,32 @@ class ClipNativeTest {
     }.toByteArray()
 
     private fun clipText() = clipboard.primaryClip?.getItemAt(0)?.text?.toString()
+
+    /** The made-up history that 0.14 left, with the key it was made with. */
+    @Test
+    fun the_history_from_before_the_update_is_put_back() {
+        val home = folder.newFolder("clip")
+        File("../../crates/tether-clip/tests/history-0.14").copyRecursively(File(home, "history"))
+        val box = FlipBox()
+        File(home, "key").writeBytes(box.seal(ByteArray(32) { 7 }))
+        val store = ClipStore(home, box, RealClipNative) { true }
+        assertTrue(store.ensureOpen())
+        assertNotNull(store.copied())
+        // Only Saved: what is old in History is cleaned when it is opened.
+        fun saved() = store.list(ClipTab.Saved, "", 50).items
+        assertEquals(listOf("copied and saved"), saved().map { it.preview })
+        assertTrue(store.remove(saved().single().id, ClipTab.Saved))
+        assertEquals(0, saved().size)
+        assertTrue(store.goBack())
+        assertEquals(listOf("copied and saved"), saved().map { it.preview })
+        // What was put back was copied as well.
+        assertNotNull(store.copied())
+        assertTrue(store.deleteCopy())
+        assertNull(store.copied())
+        assertFalse("there is no way back any more", store.goBack())
+        assertEquals(1, saved().size)
+        // The bridge has one history for the whole process: the next test opens its own.
+    }
 
     @Test
     fun captures_stores_and_copies_through_the_real_core() {

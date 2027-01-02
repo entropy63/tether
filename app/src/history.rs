@@ -7,7 +7,8 @@ use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use tauri::{AppHandle, Manager};
-use tether_clip::{Capture, Device, Limits, OpenError, Store};
+use tether_clip::{Capture, Device, Limits, OpenError, PlaceKind, Store};
+use tether_control::{Machine, SystemMachine};
 use tether_core::{ClipboardSettings, Shortcut};
 use tether_win::{ClipHost, Dpapi, HostEvent};
 
@@ -81,6 +82,8 @@ fn open(dir: &std::path::Path) -> History {
     match Store::open(dir, &Dpapi) {
         Ok((mut store, report)) => {
             store.set_device(Device::Pc);
+            // What another device shows for a copy made here.
+            store.set_here(&SystemMachine::default().pc_name(), PlaceKind::Pc);
             log::info!("history: {} items, {} unreadable records", store.len(), report.damaged);
             History { problem: (report.damaged > 0).then_some(Problem::Damaged), store: Some(store) }
         }
@@ -114,6 +117,16 @@ impl Clip {
             store.set_sharing(self.sharing.load(Ordering::SeqCst));
         }
         Ok(())
+    }
+
+    /// The copy from before the new rules of sync goes before its time.
+    pub fn delete_copy(&self) -> Result<(), String> {
+        let mut history = self.history();
+        let Some(store) = history.store.as_mut() else { return Err("The clipboard history is not open".into()) };
+        store.delete_copy().map_err(|e| {
+            log::warn!("history: the old copy was not deleted: {}", e.kind());
+            "Could not delete the old clipboard. Try again later.".to_string()
+        })
     }
 
     /// While sync is off, new copies are marked to stay on this PC.
@@ -277,4 +290,24 @@ pub fn start(app: &AppHandle, settings: &ClipboardSettings) {
             clip.clean(&limits(&state.settings().clipboard));
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_old_copy_is_deleted_on_request_and_the_history_stays() {
+        let home = std::env::temp_dir().join(format!("tether-copy-{}", std::process::id()));
+        let (dir, copy) = (home.join("clipboard"), home.join("clipboard.before-stamps"));
+        std::fs::create_dir_all(&copy).unwrap();
+        std::fs::write(copy.join("copied"), "1800000000000 word whole").unwrap();
+        let clip = Clip::new(dir.clone());
+        assert_eq!(clip.history().store.as_ref().unwrap().copied(), Some(1_800_000_000_000));
+        clip.delete_copy().unwrap();
+        assert!(!copy.exists() && dir.exists());
+        assert_eq!(clip.history().store.as_ref().unwrap().copied(), None);
+        drop(clip);
+        std::fs::remove_dir_all(home).unwrap();
+    }
 }

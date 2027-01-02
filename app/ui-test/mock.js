@@ -25,7 +25,7 @@
   const item = (o) => Object.assign({
     id: newId(), kind: "text", private: false, saved: false, title: null, text: "", copied_ms: now,
     width: 0, height: 0, file_count: 0, file_bytes: 0, size: 100, thumb: null,
-    from_phone: false, away: false, transfer: null,
+    from_phone: false, from: null, away: false, transfer: null,
   }, o);
 
   function sample() {
@@ -73,6 +73,7 @@
   const info = {
     count: 128, bytes: 47185920, shortcut_label: "Win+Alt+V", shortcut_error: null, winv_waiting: false,
     problem: config.problem || (config.scenario === "locked" ? "locked" : null),
+    old_until: config.oldUntil || null,
   };
   // The phone, as clip_list tells it. No phone paired unless a test says so.
   const phone = Object.assign({ paired: false, connected: false }, config.sync);
@@ -156,7 +157,7 @@
       id: it.id, kind: it.kind, private: it.private, masked, saved: it.saved, title: it.title,
       preview: masked ? "" : it.text.replace(/\s+/g, " ").slice(0, 300), copied_ms: it.copied_ms,
       width: it.width, height: it.height, file_count: it.file_count, file_bytes: it.file_bytes, size: it.size,
-      thumb: it.thumb, from_phone: it.from_phone, away: it.away, transfer: it.transfer && { ...it.transfer },
+      thumb: it.thumb, from_phone: it.from_phone, from: it.from, away: it.away, transfer: it.transfer && { ...it.transfer },
       home: it.home ?? null, home_there: !!it.home_there,
       days_left: tab === "saved" || !days ? null : Math.max(0, days - Math.floor((now - it.copied_ms) / DAY) - 1),
     };
@@ -254,6 +255,10 @@
     clip_start_fresh() {
       info.problem = null;
       return null;
+    },
+    clip_delete_old() {
+      info.old_until = null;
+      return state();
     },
     popup_hide: () => null,
     popup_ready: () => null,

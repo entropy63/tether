@@ -485,6 +485,12 @@ impl Phones {
         seen.clone()
     }
 
+    /// The name the person sees for this device; empty when it is not paired.
+    pub fn name_of(&self, who: Fingerprint) -> String {
+        let store = self.store();
+        store.phones().iter().find(|p| p.fingerprint == who).map(|p| p.name.clone()).unwrap_or_default()
+    }
+
     fn store(&self) -> MutexGuard<'_, PhoneStore> {
         self.store.lock().unwrap_or_else(|p| p.into_inner())
     }

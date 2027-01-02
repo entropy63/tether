@@ -6,3 +6,6 @@
 *.http -text
 # A signed module for a driver.
 *.bin binary
+# Histories as older versions left them: every byte counts.
+crates/tether-clip/tests/history-0.14/** -text
+crates/tether-clip/tests/history-0.21/** -text

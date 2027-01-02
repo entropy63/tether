@@ -127,7 +127,9 @@
       sizes(item, parts);
       return parts.join(" \u00b7 ");
     }
-    if (item.from_phone || (sync && sync.paired)) parts.push(item.from_phone ? "Phone" : "PC");
+    if (item.from || item.from_phone || (sync && sync.paired)) {
+      parts.push(item.from || (item.from_phone ? "Phone" : "PC"));
+    }
     parts.push(ago(item.copied_ms));
     if (item.kind !== "text") {
       sizes(item, parts);

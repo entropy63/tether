@@ -140,6 +140,22 @@ machine. The Windows test run drives the installed app with a pretend phone
 - A full disk on real Windows.
 - Folders are not transferred, and only plain text crosses (no rich formatting).
 
+## Clipboard sync by stamps, and the copy before the update
+
+The rules run with up to four devices at random against the real history, and a made-up history
+of 0.14 and one of 0.21 go through the update. The real code of 0.14 and 0.21.0 was played against
+the new one by hand, updated at random moments. What only the real devices can show:
+
+- Whether Android allows second names for files in the app's folder. If not, up to 256 MB are
+  copied and stay for 14 days; how long that takes at the first start.
+- The first start with a real, large history, and the first round over Wi-Fi.
+- An app stopped by Android in the middle of the first round.
+- PC, phone and tablet after a night asleep: the same list on all three.
+- "Put back" and "Delete now" on a phone, with a made-up history on a test build.
+- "Delete now" in the real window of the PC. On the PC the way back is by hand: close Tether, give
+  the folder `clipboard` another name, and call `clipboard.before-stamps` `clipboard`.
+- Battery over a day, compared with the version before.
+
 ## Tether for Claude
 
 The built `tether.exe --mcp` was driven by a script that speaks MCP, against a pretend Tether with

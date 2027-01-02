@@ -10,7 +10,7 @@
 //! damaged stretch, and tell a half-written last record from damage.
 
 use crate::crypto::{Cipher, OVERHEAD};
-use crate::Kind;
+use crate::{Kind, Place, Stamp};
 use serde::{Deserialize, Serialize};
 use std::io;
 
@@ -95,6 +95,66 @@ pub(crate) struct Entry {
     /// The text read from a picture, on this device only. None: not read yet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seen: Option<String>,
+    #[serde(flatten)]
+    pub stamps: Stamps,
+    /// Where the latest copy was made.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<Place>,
+    /// For a body that is away: the device that has it, however many others passed it on.
+    /// (`home` in [`Body::Away`] is the partner to ask for it.)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lies: Option<Place>,
+}
+
+/// The stamps of the two marks. An older Tether drops all of it from what it writes; what
+/// it leaves is the same as a record from before there were stamps.
+#[derive(Serialize, Deserialize, Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub(crate) struct Stamps {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history_stamp: Option<Stamp>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saved_stamp: Option<Stamp>,
+    /// Marks changed here that have no stamp for it yet: the one stored is of the act
+    /// before. Only on a phone, which makes stamps by the PC's clock.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub pending: u8,
+    /// Marks that stand differently here than the stamp says (cleaned, or copied again
+    /// while sync was off). Never told to anyone.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub own: u8,
+}
+
+impl Stamps {
+    pub fn slot(&mut self, bit: u8) -> &mut Option<Stamp> {
+        if bit == DIRTY_HISTORY {
+            &mut self.history_stamp
+        } else {
+            &mut self.saved_stamp
+        }
+    }
+
+    pub fn get(&self, bit: u8) -> Option<Stamp> {
+        if bit == DIRTY_HISTORY {
+            self.history_stamp
+        } else {
+            self.saved_stamp
+        }
+    }
+
+    /// The mark stands as an arriving one said, with the stamp that came with it.
+    pub fn take(&mut self, bit: u8, stamp: Option<Stamp>) {
+        *self.slot(bit) = stamp;
+        self.pending &= !bit;
+        self.own &= !bit;
+    }
+
+    pub fn forget(&mut self, bit: u8) {
+        self.take(bit, None);
+    }
+}
+
+fn is_zero(n: &u8) -> bool {
+    *n == 0
 }
 
 /// What sync keeps about a record, for items and deletions alike.
@@ -132,6 +192,13 @@ pub(crate) enum Record {
         /// thing on the other device from a new one. Only ever stored encrypted.
         #[serde(default)]
         hash: String,
+        #[serde(flatten)]
+        stamps: Stamps,
+        /// Where it was copied, for when it is saved again.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<Place>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        from_phone: bool,
     },
 }
 
@@ -257,6 +324,9 @@ mod tests {
             saved_ms: 0,
             sync: SyncMeta::default(),
             hash: String::new(),
+            stamps: Stamps::default(),
+            from: None,
+            from_phone: false,
         }
     }
 

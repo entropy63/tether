@@ -9,7 +9,9 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use serde::Serialize;
 use serde_json::Value;
-use tether_clip::{content_hash, Applied, Arrived, Change, ChangeBody, Content, Limits, Policy, Store, Tab};
+use tether_clip::{
+    content_hash, Applied, Arrived, Change, ChangeBody, Content, Limits, Merged, Place, PlaceKind, Policy, Store, Tab,
+};
 use tether_link::client::Closer;
 use tether_link::Fingerprint;
 
@@ -30,6 +32,14 @@ pub trait Library: Send + Sync {
     /// Run `work` on the history. `false` when there is none to work on.
     fn with_store(&self, work: &mut dyn FnMut(&mut Store)) -> bool;
     fn limits(&self) -> Limits;
+    /// What the person calls this paired device. Asked before the history is locked.
+    fn name_of(&self, _who: Fingerprint) -> String {
+        String::new()
+    }
+    /// What the PC calls an item of this phone: see [`crate::Replica::name_of`]. Not for a PC.
+    fn called(&self, id: &str) -> String {
+        id.to_owned()
+    }
 }
 
 /// What a message led to, for the app to act on.
@@ -341,21 +351,34 @@ impl<L: Library> Hub<L> {
             .collect()
     }
 
-    /// Answer one message from the paired phone `who`. May block while it asks to wait.
+    /// Answer one message from the paired device `who`. May block while it asks to wait.
     pub fn handle(&self, who: Fingerprint, body: Value, clock: impl Fn() -> u64) -> (Value, Effects) {
         let mut effects = Effects::default();
         let reply = match serde_json::from_value::<Request>(body) {
             Err(_) => no(Why::Bad),
             Ok(request) if request.v != wire::VERSION => no(Why::Version),
-            Ok(Request { now, ask, .. }) => self.answer(who, ask, now, &clock, &mut effects),
+            Ok(Request { now, ask, rules, .. }) => {
+                let stamped = rules >= wire::BY_STAMP && self.store(|s| s.new_rules()).unwrap_or(false);
+                self.answer(who, stamped, ask, now, &clock, &mut effects)
+            }
         };
         let answer = Answer { now: clock(), reply };
         (serde_json::to_value(answer).unwrap_or(Value::Null), effects)
     }
 
+    /// The id here of an item that a partner calls `name`. One that is not here (yet) keeps
+    /// the name: only what is on its way in memory is ever filed under it.
+    fn id_of(&self, stamped: bool, name: String) -> String {
+        match stamped {
+            true => self.store(|s| s.by_name(&name)).flatten().unwrap_or(name),
+            false => name,
+        }
+    }
+
     fn answer(
         &self,
         who: Fingerprint,
+        stamped: bool,
         ask: Ask,
         theirs: u64,
         clock: &impl Fn() -> u64,
@@ -373,27 +396,32 @@ impl<L: Library> Hub<L> {
                     effects.transfers |= state.offers.len() < before;
                 }
             }
-            return self.wait(who, &epoch, cursor, secs);
+            return self.wait(who, stamped, &epoch, cursor, secs);
         }
         if self.state().off {
             return no(Why::Off);
         }
         match ask {
-            Ask::Hello => self.store(|s| Reply::Hello { epoch: s.epoch().to_owned() }).unwrap_or(no(Why::Off)),
-            Ask::Push { changes } => self.push(who, changes, theirs, clock(), effects),
-            Ask::Pull { epoch, cursor } => self.pull(&epoch, cursor),
-            Ask::Get { id, part, offset } => self.serve(who, &id, part, offset, effects),
-            Ask::Put { id, part, offset, total, tag, data } => {
-                self.put(who, &id, part, offset, total, tag, &data, effects)
+            Ask::Hello => {
+                let rules = if stamped { wire::BY_STAMP } else { wire::BY_TIME };
+                self.store(|s| Reply::Hello { epoch: epoch_of(s, stamped), rules }).unwrap_or(no(Why::Off))
             }
-            Ask::Cancel { id } => {
+            Ask::Push { changes } if stamped => self.push_stamped(who, changes, theirs, clock(), effects),
+            Ask::Push { changes } => self.push(who, changes, theirs, clock(), effects),
+            Ask::Pull { epoch, cursor } => self.pull(stamped, &epoch, cursor),
+            Ask::Get { id, part, offset } => self.serve(who, &self.id_of(stamped, id), part, offset, effects),
+            Ask::Put { id, part, offset, total, tag, data } => {
+                self.put(who, &self.id_of(stamped, id), part, offset, total, tag, &data, effects)
+            }
+            Ask::Cancel { id: name } => {
+                let id = self.id_of(stamped, name.clone());
                 let mut state = self.state();
                 if let Some(offer) = state.offers.get_mut(&(who, id.clone())).filter(|o| o.open()) {
                     offer.sent.state = Sending::Cancelled;
                     effects.transfers = true;
                 }
                 effects.transfers |= self.cannot(who, &id, &mut state);
-                Reply::Pushed { done: vec![id], need: Vec::new(), renamed: Vec::new() }
+                Reply::Pushed { done: vec![name], need: Vec::new(), renamed: Vec::new() }
             }
             Ask::Wait { .. } => no(Why::Bad),
         }
@@ -411,9 +439,9 @@ impl<L: Library> Hub<L> {
         true
     }
 
-    fn wait(&self, who: Fingerprint, epoch: &str, cursor: u64, secs: u32) -> Reply {
+    fn wait(&self, who: Fingerprint, stamped: bool, epoch: &str, cursor: u64, secs: u32) -> Reply {
         self.state().devices.entry(who).or_default().waiting += 1;
-        let reply = self.news_for(who, epoch, cursor, secs);
+        let reply = self.news_for(who, stamped, epoch, cursor, secs);
         // Not there any more: it was removed meanwhile.
         if let Some(device) = self.state().devices.get_mut(&who) {
             device.waiting = device.waiting.saturating_sub(1);
@@ -422,7 +450,7 @@ impl<L: Library> Hub<L> {
         reply
     }
 
-    fn news_for(&self, who: Fingerprint, epoch: &str, cursor: u64, secs: u32) -> Reply {
+    fn news_for(&self, who: Fingerprint, stamped: bool, epoch: &str, cursor: u64, secs: u32) -> Reply {
         let until = Instant::now() + Duration::from_secs(u64::from(secs.min(wire::MAX_WAIT_SECS)));
         loop {
             let (seen, off, wanted, due) = {
@@ -434,8 +462,12 @@ impl<L: Library> Hub<L> {
                 (state.news, state.off, wanted, due)
             };
             if !off {
-                let changes = self.store(|s| s.epoch() != epoch || !s.changes_after(cursor).is_empty());
-                let Some(changes) = changes else { return no(Why::Off) };
+                let asked = self.store(|s| {
+                    let changes = epoch_of(s, stamped) != epoch || !news_after(s, stamped, cursor).is_empty();
+                    let name = |id: &String| if stamped { s.name_of(id) } else { id.clone() };
+                    (changes, wanted.iter().map(name).collect::<Vec<_>>())
+                });
+                let Some((changes, wanted)) = asked else { return no(Why::Off) };
                 if changes || !wanted.is_empty() || !due.is_empty() {
                     let mut state = self.state();
                     for id in &due {
@@ -458,7 +490,74 @@ impl<L: Library> Hub<L> {
         }
     }
 
+    /// From a partner that goes by stamps. Nothing is renamed and nobody decides: both sides
+    /// come to the same by themselves.
+    fn push_stamped(
+        &self,
+        who: Fingerprint,
+        changes: Vec<Change>,
+        theirs: u64,
+        now: u64,
+        effects: &mut Effects,
+    ) -> Reply {
+        let name = self.lib.name_of(who);
+        self.push_by(changes, now, effects, |store, mut change, parts, limits| {
+            if !wire::check_stamped(&mut change) {
+                log::warn!("sync: a change from the phone broke the rules");
+                return Ok(Pushed::Dropped);
+            }
+            wire::shift_change(&mut change, theirs, now);
+            for place in [&mut change.from, &mut change.home].into_iter().flatten().filter(|p| p.name.is_empty()) {
+                place.name.clone_from(&name);
+            }
+            // First without its content, which is asked for only if the change counts.
+            let mut merged = store.merge(change.clone(), Arrived::Nothing, now)?;
+            if merged == Merged::NeedContent {
+                let arrived = match arrival(store, who, &change, parts, limits, now) {
+                    Arrival::Ready(arrived) => arrived,
+                    Arrival::Need(wanted) => return Ok(Pushed::Need(wanted)),
+                    Arrival::Refused => return Ok(Pushed::Dropped),
+                };
+                merged = store.merge(change, arrived, now)?;
+            }
+            Ok(match merged {
+                Merged::Changed { id } => Pushed::Changed(id),
+                Merged::Same | Merged::NeedContent => Pushed::Dropped,
+            })
+        })
+    }
+
+    /// From a phone that does not know stamps.
     fn push(&self, who: Fingerprint, changes: Vec<Change>, theirs: u64, now: u64, effects: &mut Effects) -> Reply {
+        // It says nothing about itself, so its key stands in for the id of its history.
+        let id = u64::from_str_radix(&who.to_hex()[..16], 16).unwrap_or(0);
+        let caller = Place { id, name: self.lib.name_of(who), kind: PlaceKind::Other };
+        self.push_by(changes, now, effects, |store, mut change, parts, limits| {
+            if !wire::check(&mut change) {
+                log::warn!("sync: a change from the phone broke the rules");
+                return Ok(Pushed::Dropped);
+            }
+            wire::shift_change(&mut change, theirs, now);
+            change.from = change.from_phone.then(|| caller.clone());
+            let arrived = match arrival(store, who, &change, parts, limits, now) {
+                Arrival::Ready(arrived) => arrived,
+                Arrival::Need(wanted) => return Ok(Pushed::Need(wanted)),
+                Arrival::Refused => return Ok(Pushed::Dropped),
+            };
+            Ok(match store.apply(change, arrived, Policy::Newer, now)? {
+                Applied::Done { id } => Pushed::Changed(id),
+                Applied::NeedContent { .. } => Pushed::Dropped,
+            })
+        })
+    }
+
+    fn push_by(
+        &self,
+        changes: Vec<Change>,
+        now: u64,
+        effects: &mut Effects,
+        take: impl Fn(&mut Store, Change, &Parts, &Limits) -> std::io::Result<Pushed>,
+    ) -> Reply {
         if changes.len() > wire::PAGE_ITEMS {
             return no(Why::Bad);
         }
@@ -473,36 +572,21 @@ impl<L: Library> Hub<L> {
             let mut renamed = Vec::new();
             let mut failed = false;
             let flushed = store.batch(|store| {
-                for mut change in changes {
+                for change in changes {
                     let sent = change.id.clone();
-                    if !wire::check(&mut change) {
-                        log::warn!("sync: a change from the phone broke the rules");
-                        done.push(sent);
-                        continue;
-                    }
-                    wire::shift_change(&mut change, theirs, now);
-                    let arrived = match arrival(store, who, &change, &parts, &limits, now) {
-                        Arrival::Ready(arrived) => arrived,
-                        Arrival::Need(wanted) => {
-                            need.push(Need { id: sent, parts: wanted });
-                            continue;
-                        }
-                        Arrival::Refused => {
-                            parts.retain(|(id, _), _| id != &sent);
-                            done.push(sent);
-                            continue;
-                        }
-                    };
-                    match store.apply(change, arrived, Policy::Newer, now) {
-                        Ok(Applied::Done { id }) => {
-                            if id != sent {
-                                renamed.push((sent.clone(), id.clone()));
+                    match take(store, change, &parts, &limits) {
+                        Ok(Pushed::Need(wanted)) => need.push(Need { id: sent, parts: wanted }),
+                        Ok(taken) => {
+                            if let Pushed::Changed(id) = taken {
+                                // Of no use to a partner that goes by names.
+                                if id != sent {
+                                    renamed.push((sent.clone(), id.clone()));
+                                }
+                                touched.push(id);
                             }
-                            touched.push(id);
                             parts.retain(|(id, _), _| id != &sent);
                             done.push(sent);
                         }
-                        Ok(Applied::NeedContent { .. }) => done.push(sent),
                         Err(e) => {
                             log::error!("sync: a change was not saved: {}", e.kind());
                             failed = true;
@@ -544,17 +628,22 @@ impl<L: Library> Hub<L> {
         Reply::Pushed { done, need, renamed }
     }
 
-    fn pull(&self, epoch: &str, cursor: u64) -> Reply {
+    fn pull(&self, stamped: bool, epoch: &str, cursor: u64) -> Reply {
         self.store(|store| {
-            let cursor = if epoch != store.epoch() || cursor > store.sync_rev() { 0 } else { cursor };
-            let list = store.changes_after(cursor);
+            let ours = epoch_of(store, stamped);
+            let cursor = if epoch != ours || cursor > store.sync_rev() { 0 } else { cursor };
+            let list = news_after(store, stamped, cursor);
             let mut changes: Vec<(u64, Change)> = Vec::new();
             let mut bytes = 0;
             let mut upto = cursor;
             let mut more = false;
             for (rev, id) in list {
-                let change = match store.change(&id) {
-                    Ok(found) => found.and_then(|(_, mut change)| wire::check(&mut change).then_some(change)),
+                let (found, check): (_, fn(&mut Change) -> bool) = match stamped {
+                    true => (store.news(&id), wire::check_stamped),
+                    false => (store.change(&id), wire::check),
+                };
+                let change = match found {
+                    Ok(found) => found.and_then(|(_, mut change)| check(&mut change).then_some(change)),
                     Err(e) => {
                         log::warn!("sync: an item could not be read: {}", e.kind());
                         None
@@ -578,7 +667,7 @@ impl<L: Library> Hub<L> {
                 upto = rev;
             }
             let changes = changes.into_iter().map(|c| c.1).collect();
-            Reply::Page { epoch: store.epoch().to_owned(), changes, cursor: upto, more }
+            Reply::Page { epoch: ours, changes, cursor: upto, more }
         })
         .unwrap_or(no(Why::Off))
     }
@@ -617,7 +706,7 @@ impl<L: Library> Hub<L> {
     }
 
     fn get(&self, id: &str, part: Part, offset: u64) -> Reply {
-        if !wire::is_id(id) {
+        if !wire::is_name(id) {
             return no(Why::Bad);
         }
         if let Part::File(n) = part {
@@ -664,7 +753,7 @@ impl<L: Library> Hub<L> {
     ) -> Reply {
         let piece = wire::decode(data);
         let Some(piece) = piece.filter(|p| {
-            wire::is_id(id) && total <= part.limit() && offset.checked_add(p.len() as u64).is_some_and(|e| e <= total)
+            wire::is_name(id) && total <= part.limit() && offset.checked_add(p.len() as u64).is_some_and(|e| e <= total)
         }) else {
             return no(Why::Bad);
         };
@@ -882,6 +971,27 @@ pub(crate) fn read_piece(path: &Path, offset: u64) -> std::io::Result<(u64, u64,
 pub(crate) fn version(data: &Metadata) -> u64 {
     let changed = data.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis());
     (changed as u64).rotate_left(20) ^ data.len()
+}
+
+/// What became of a pushed change.
+enum Pushed {
+    /// The item, under its id here, may be different now.
+    Changed(String),
+    /// Known, older than what is here, or not to be had.
+    Dropped,
+    Need(Vec<Part>),
+}
+
+fn epoch_of(store: &Store, stamped: bool) -> String {
+    format!("{}{}", if stamped { wire::STAMPED } else { "" }, store.epoch())
+}
+
+fn news_after(store: &Store, stamped: bool, cursor: u64) -> Vec<(u64, String)> {
+    if stamped {
+        store.news_after(cursor)
+    } else {
+        store.changes_after(cursor)
+    }
 }
 
 enum Arrival {

@@ -81,6 +81,8 @@ class ClipStore(
     private val folder: File,
     private val box: SecretBox,
     private val native: ClipNative,
+    /** Other devices show another picture for a copy from a tablet. */
+    private val tablet: Boolean = false,
     private val sharing: () -> Boolean,
 ) {
     private val keyFile = AtomicFile(File(folder, "key"))
@@ -106,7 +108,10 @@ class ClipStore(
             }
         }.getOrNull() // The library or the Keystore is not there.
         isOpen = opened is Reply.Ok
-        if (isOpen) setSharing(sharing())
+        if (isOpen) {
+            setSharing(sharing())
+            done("here") { put("tablet", tablet) }
+        }
         return isOpen
     }
 
@@ -234,6 +239,7 @@ class ClipStore(
             fromPhone = flag("from_phone"),
             away = flag("away"),
             hasThumb = flag("has_thumb"),
+            from = row["from"].takeUnless { it is JsonNull }?.jsonPrimitive?.content,
         )
     }
 
@@ -266,6 +272,20 @@ class ClipStore(
     }
 
     fun clean() = done("clean")
+
+    /** When the history from before the update was set aside, while it is kept. */
+    fun copied(): Long? = call("copied", { it.takeUnless { ok -> ok is JsonNull }?.jsonPrimitive?.long }).value
+
+    /** Put that one in the place of this history. */
+    @Synchronized
+    fun goBack(): Boolean {
+        if (!done("go_back")) return false
+        isOpen = false
+        return ensureOpen()
+    }
+
+    /** Delete that one before its time. */
+    fun deleteCopy() = done("delete_copy")
 
     /** Forget how far sync got, for a newly paired PC. */
     fun forget() = done("forget")
